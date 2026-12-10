@@ -6,3 +6,4 @@ third_party/pdfium/
 .DS_Store
 *.log
 docs/research
+app/desktop/src-tauri/gen/
