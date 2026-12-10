@@ -1,0 +1,8 @@
+/target
+**/node_modules
+app/desktop/dist/*
+!app/desktop/dist/index.html
+third_party/pdfium/
+.DS_Store
+*.log
+docs/research
