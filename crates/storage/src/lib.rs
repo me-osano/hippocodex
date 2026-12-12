@@ -29,6 +29,42 @@ pub struct Storage {
     conn: Connection,
 }
 
+/// v3 migration: add `documents.kind` when missing and backfill the
+/// confident cases. Rows left with `kind=''` fall back to extension
+/// derivation at read time. Poisoned rows (original_name overwritten
+/// with `<hash>.bin` by blob-path opens) are recovered when they have
+/// multiple pages or stored page texts; the desktop shell additionally
+/// repairs remaining PDF rows by sniffing blob headers at startup.
+fn migrate_kind_column(conn: &Connection) -> CoreResult<()> {
+    let has_kind: bool = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('documents') WHERE name='kind'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
+        .map_err(db_err)?;
+    if !has_kind {
+        conn.execute_batch("ALTER TABLE documents ADD COLUMN kind TEXT NOT NULL DEFAULT '';")
+            .map_err(db_err)?;
+    }
+    conn.execute_batch(
+        "UPDATE documents SET kind='pdf' WHERE kind='' AND (
+            lower(original_name) LIKE '%.pdf' OR page_count > 1
+            OR EXISTS (SELECT 1 FROM page_texts pt WHERE pt.document_id = documents.id));
+         UPDATE documents SET kind='markdown' WHERE kind='' AND (
+            lower(original_name) LIKE '%.md' OR lower(original_name) LIKE '%.markdown'
+            OR lower(original_name) LIKE '%.mkd');
+         UPDATE documents SET kind='image' WHERE kind='' AND (
+            lower(original_name) LIKE '%.png' OR lower(original_name) LIKE '%.jpg'
+            OR lower(original_name) LIKE '%.jpeg' OR lower(original_name) LIKE '%.gif'
+            OR lower(original_name) LIKE '%.webp' OR lower(original_name) LIKE '%.bmp'
+            OR lower(original_name) LIKE '%.svg');",
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
 fn db_err(e: rusqlite::Error) -> CoreError {
     CoreError::Io(format!("sqlite: {e}"))
 }
@@ -60,6 +96,9 @@ impl Storage {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_err)?;
+        if version < 3 {
+            migrate_kind_column(&conn)?;
+        }
         if version < schema::SCHEMA_VERSION {
             conn.execute_batch(&format!(
                 "PRAGMA user_version = {};",
@@ -340,6 +379,34 @@ mod tests {
         db.trash_document(&id).unwrap();
         assert!(db.search_library("sample").unwrap().is_empty());
         assert!(db.search_library("conscious").unwrap().is_empty());
+    }
+
+    #[test]
+    fn blob_open_upsert_preserves_name_and_kind() {
+        // Regression: opening a managed PDF goes through its blob path
+        // ("<hash>.bin"); that upsert must not overwrite the stored
+        // original_name/kind (which flipped PDFs to "text" in the UI).
+        let mut db = Storage::in_memory().unwrap();
+        let id = upsert_sample(&mut db);
+        let mut blob_info = sample_info();
+        blob_info.kind = DocumentKind::Text;
+        let blob_name = format!("{}.bin", "a".repeat(64));
+        db.upsert_document(&blob_info, &"a".repeat(64), &blob_name, Some(4))
+            .unwrap();
+        let doc = db.get_document_by_hash(&id).unwrap().unwrap();
+        assert_eq!(doc.original_name, "sample.pdf");
+        assert_eq!(doc.kind, DocumentKind::Pdf);
+        assert_eq!(db.list_library().unwrap()[0].kind, DocumentKind::Pdf);
+    }
+
+    #[test]
+    fn stored_kind_wins_over_extension() {
+        let mut db = Storage::in_memory().unwrap();
+        let info = sample_info();
+        db.upsert_document(&info, &"b".repeat(64), "scan.bin", Some(4))
+            .unwrap();
+        let doc = db.get_document_by_hash(&"b".repeat(64)).unwrap().unwrap();
+        assert_eq!(doc.kind, DocumentKind::Pdf);
     }
 
     #[test]

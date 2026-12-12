@@ -5,6 +5,27 @@ use hippo_core::*;
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 
+/// Effective kind for a row: the explicit `kind` column when present,
+/// otherwise the historical extension derivation from `original_name`.
+fn kind_of(stored: &str, original_name: &str) -> DocumentKind {
+    match stored {
+        "pdf" => DocumentKind::Pdf,
+        "markdown" => DocumentKind::Markdown,
+        "text" => DocumentKind::Text,
+        "code" => DocumentKind::Code,
+        "image" => DocumentKind::Image,
+        "word" => DocumentKind::Text,
+        _ => kind_for_path(std::path::Path::new(original_name)),
+    }
+}
+
+/// True for content-addressed blob file names (`<64-hex>.bin`). Such a
+/// name carries no user filename information and must never overwrite
+/// a stored `original_name`/`kind` (blob-path opens pass this name).
+pub(crate) fn is_blob_name(name: &str) -> bool {
+    name.len() == 68 && name.ends_with(".bin") && name[..64].chars().all(|c| c.is_ascii_hexdigit())
+}
+
 impl Storage {
     /// Insert or refresh a managed document row keyed by content hash;
     /// returns the document id (which equals the hash). A user-renamed
@@ -17,10 +38,28 @@ impl Storage {
         byte_size: Option<i64>,
     ) -> CoreResult<DocumentId> {
         let now = now_secs();
+        // Blob-path opens (managed PDFs are opened via their blob file)
+        // arrive with original_name = "<hash>.bin" and a derived kind.
+        // Never let that overwrite the stored user filename/kind.
+        let existing: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT original_name, kind FROM documents WHERE content_hash=?1",
+                params![content_hash],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(db_err)?;
+        let (eff_original_name, eff_kind) = match &existing {
+            Some((stored_name, stored_kind)) if is_blob_name(original_name) => {
+                (stored_name.clone(), kind_of(stored_kind, stored_name))
+            }
+            _ => (original_name.to_string(), info.kind),
+        };
         self.conn
             .execute(
-                "INSERT INTO documents (id, content_hash, title, author, original_name, page_count, file_size, needs_password, created_at, last_opened_at)
-                 VALUES (?1,?1,?2,?3,?4,?5,?6,?7,?8,?8)
+                "INSERT INTO documents (id, content_hash, title, author, original_name, page_count, file_size, needs_password, kind, created_at, last_opened_at)
+                 VALUES (?1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)
                  ON CONFLICT(content_hash) DO UPDATE SET
                    title=COALESCE(documents.title, excluded.title),
                    author=excluded.author,
@@ -28,8 +67,9 @@ impl Storage {
                    page_count=excluded.page_count,
                    file_size=COALESCE(excluded.file_size, documents.file_size),
                    needs_password=excluded.needs_password,
+                   kind=excluded.kind,
                    last_opened_at=excluded.last_opened_at",
-                params![content_hash, info.title, info.author, original_name, info.page_count as i64, byte_size, info.needs_password as i64, now],
+                params![content_hash, info.title, info.author, eff_original_name, info.page_count as i64, byte_size, info.needs_password as i64, eff_kind.as_str(), now],
             )
             .map_err(db_err)?;
         // Title/author may have been refreshed: keep the FTS5
@@ -51,7 +91,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, original_name, title, author, page_count, needs_password FROM documents WHERE deleted_at_unix IS NULL ORDER BY last_opened_at DESC, rowid DESC LIMIT ?1",
+                "SELECT id, original_name, title, author, page_count, needs_password, kind FROM documents WHERE deleted_at_unix IS NULL ORDER BY last_opened_at DESC, rowid DESC LIMIT ?1",
             )
             .map_err(db_err)?;
         let rows = stmt
@@ -60,7 +100,7 @@ impl Storage {
                 Ok(DocumentInfo {
                     id: r.get(0)?,
                     source_path: None,
-                    kind: kind_for_path(std::path::Path::new(&original_name)),
+                    kind: kind_of(&r.get::<_, String>(6)?, &original_name),
                     title: r.get(2)?,
                     author: r.get(3)?,
                     page_count: r.get::<_, i64>(4)? as u32,
@@ -79,7 +119,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, original_name, title, author, page_count, needs_password FROM documents WHERE deleted_at_unix IS NULL ORDER BY last_opened_at DESC, rowid DESC",
+                "SELECT id, original_name, title, author, page_count, needs_password, kind FROM documents WHERE deleted_at_unix IS NULL ORDER BY last_opened_at DESC, rowid DESC",
             )
             .map_err(db_err)?;
         let rows = stmt
@@ -88,7 +128,7 @@ impl Storage {
                 Ok(DocumentInfo {
                     id: r.get(0)?,
                     source_path: None,
-                    kind: kind_for_path(std::path::Path::new(&original_name)),
+                    kind: kind_of(&r.get::<_, String>(6)?, &original_name),
                     title: r.get(2)?,
                     author: r.get(3)?,
                     page_count: r.get::<_, i64>(4)? as u32,
@@ -107,7 +147,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, original_name, title, author, page_count, needs_password FROM documents WHERE id=?1",
+                "SELECT id, original_name, title, author, page_count, needs_password, kind FROM documents WHERE id=?1",
             )
             .map_err(db_err)?;
         stmt.query_row(params![id], |r| {
@@ -115,7 +155,7 @@ impl Storage {
             Ok(DocumentInfo {
                 id: r.get(0)?,
                 source_path: None,
-                kind: kind_for_path(std::path::Path::new(&original_name)),
+                kind: kind_of(&r.get::<_, String>(6)?, &original_name),
                 title: r.get(2)?,
                 author: r.get(3)?,
                 page_count: r.get::<_, i64>(4)? as u32,
@@ -136,7 +176,7 @@ impl Storage {
                 .prepare(
                     "SELECT id, original_name, title, author, page_count, file_size,
                             needs_password, created_at, last_opened_at, deleted_at_unix,
-                            (SELECT AVG(quality) FROM page_texts WHERE document_id = documents.id)
+                            (SELECT AVG(quality) FROM page_texts WHERE document_id = documents.id), kind
                      FROM documents WHERE content_hash=?1",
                 )
                 .map_err(db_err)?;
@@ -144,7 +184,7 @@ impl Storage {
                 let original_name: String = r.get(1)?;
                 Ok(LibraryDocument {
                     id: r.get(0)?,
-                    kind: kind_for_path(std::path::Path::new(&original_name)),
+                    kind: kind_of(&r.get::<_, String>(11)?, &original_name),
                     title: r.get(2)?,
                     author: r.get(3)?,
                     original_name,
@@ -213,6 +253,17 @@ impl Storage {
         super::search_index::refresh_metadata_row(&self.conn, id)?;
         Ok(())
     }
+    /// Set a document's explicit kind (used by the desktop shell's
+    /// startup repair for rows poisoned before the kind column).
+    pub fn set_document_kind(&mut self, id: &str, kind: DocumentKind) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "UPDATE documents SET kind=?1 WHERE id=?2",
+                params![kind.as_str(), id],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
     pub fn delete_document(&mut self, id: &str) -> CoreResult<()> {
         // FTS5 rows do not cascade with the FK; delete them in the
         // same transaction (SEARCH.md §5).
@@ -236,7 +287,7 @@ impl Storage {
                 .prepare(
                     "SELECT id, original_name, title, author, page_count, file_size,
                             needs_password, created_at, last_opened_at, deleted_at_unix,
-                            (SELECT AVG(quality) FROM page_texts WHERE document_id = documents.id)
+                            (SELECT AVG(quality) FROM page_texts WHERE document_id = documents.id), kind
                      FROM documents ORDER BY last_opened_at DESC, rowid DESC",
                 )
                 .map_err(db_err)?;
@@ -245,7 +296,7 @@ impl Storage {
                     let original_name: String = r.get(1)?;
                     Ok(LibraryDocument {
                         id: r.get(0)?,
-                        kind: kind_for_path(std::path::Path::new(&original_name)),
+                        kind: kind_of(&r.get::<_, String>(11)?, &original_name),
                         title: r.get(2)?,
                         author: r.get(3)?,
                         original_name,

@@ -117,6 +117,47 @@ pub fn blob_path(blobs_dir: &Path, hash: &str) -> PathBuf {
     blobs_dir.join(shard).join(format!("{hash}.bin"))
 }
 
+/// True for content-addressed blob file names (`<64-hex>.bin`).
+fn is_blob_file_name(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| {
+            n.len() == 68 && n.ends_with(".bin") && n[..64].chars().all(|c| c.is_ascii_hexdigit())
+        })
+        .unwrap_or(false)
+}
+
+/// Repair rows whose kind was poisoned before the explicit kind column
+/// existed (blob-path opens overwrote `original_name` with `<hash>.bin`,
+/// flipping PDFs to "text"). Sniffs each non-PDF blob's first bytes;
+/// anything starting with `%PDF-` gets kind=pdf restored. Returns the
+/// number repaired.
+fn repair_pdf_kinds(storage: &mut Storage, blobs_dir: &Path) -> usize {
+    use std::io::Read;
+    let Ok(docs) = storage.list_library() else {
+        return 0;
+    };
+    let mut fixed = 0;
+    for doc in docs {
+        if doc.kind == DocumentKind::Pdf {
+            continue;
+        }
+        let blob = blob_path(blobs_dir, &doc.id);
+        let mut head = [0u8; 5];
+        let is_pdf = std::fs::File::open(&blob)
+            .map(|mut f| f.read_exact(&mut head).is_ok() && &head == b"%PDF-")
+            .unwrap_or(false);
+        if is_pdf
+            && storage
+                .set_document_kind(&doc.id, DocumentKind::Pdf)
+                .is_ok()
+        {
+            fixed += 1;
+        }
+    }
+    fixed
+}
+
 /// Reclaim blob files for permanently deleted documents. Document ids
 /// are content hashes with exactly one row per hash, so once the row
 /// is gone no library entry can reference the blob. Best-effort: a
@@ -515,6 +556,27 @@ fn open_any_blocking(state: &Arc<AppState>, canonical: &Path) -> Result<OpenFile
     if in_library && let Ok(mut storage) = state.storage.lock() {
         let _ = storage.touch_last_opened(&hash);
     }
+    // Blob-path opens (canonical == "<hash>.bin") carry no user filename:
+    // take title and extension-derived kind from the stored row instead.
+    let stored_row = if in_library {
+        let storage = state.storage.lock().unwrap();
+        storage.get_document_by_hash(&hash).ok().flatten()
+    } else {
+        None
+    };
+    let (title, kind_path) = match (&stored_row, is_blob_file_name(canonical)) {
+        (Some(row), true) => {
+            let stem = Path::new(&row.original_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string());
+            (
+                row.title.clone().or(stem),
+                PathBuf::from(&row.original_name),
+            )
+        }
+        _ => (title, canonical.to_path_buf()),
+    };
     let base = |kind: DocumentKind| OpenFileResult {
         kind,
         path: result_path.clone(),
@@ -593,10 +655,10 @@ fn open_any_blocking(state: &Arc<AppState>, canonical: &Path) -> Result<OpenFile
                 String::from_utf8(bytes)
             }
             .map_err(|_| "this file is not valid UTF-8 text".to_string())?;
-            let path_kind = kind_for_path(canonical);
+            let path_kind = kind_for_path(&kind_path);
             let (kind, language) = match path_kind {
                 DocumentKind::Markdown => (DocumentKind::Markdown, None),
-                DocumentKind::Code => (DocumentKind::Code, language_for_path(canonical)),
+                DocumentKind::Code => (DocumentKind::Code, language_for_path(&kind_path)),
                 _ => (DocumentKind::Text, None),
             };
             *state.current_file.lock().unwrap() = None;
@@ -1219,6 +1281,10 @@ async fn switch_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result
         match storage.purge_expired_trash_ids(hippo_storage::TRASH_RETENTION_SECS) {
             Ok(ids) => remove_blob_files(&blobs, &ids),
             Err(e) => eprintln!("[workspace] trash purge failed: {e}"),
+        }
+        let repaired = repair_pdf_kinds(&mut storage, &blobs);
+        if repaired > 0 {
+            eprintln!("[workspace] repaired {repaired} document kind(s) to pdf");
         }
         *state.searcher.lock().unwrap() = InMemorySearcher::default();
         *state.info.lock().unwrap() = None;
@@ -2330,6 +2396,10 @@ pub fn run() {
                     remove_blob_files(&blobs_dir, &ids);
                 }
                 Err(e) => eprintln!("[startup] trash purge failed: {e}"),
+            }
+            let repaired = repair_pdf_kinds(&mut storage, &blobs_dir);
+            if repaired > 0 {
+                eprintln!("[startup] repaired {repaired} document kind(s) to pdf");
             }
             let mut pdf_engine = PdfEngine::new();
             let resource_dir = handle.path().resource_dir().ok();

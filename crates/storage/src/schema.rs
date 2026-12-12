@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS documents (
     page_count    INTEGER NOT NULL,
     file_size     INTEGER,
     needs_password INTEGER NOT NULL DEFAULT 0,
+    kind          TEXT NOT NULL DEFAULT '',
     deleted_at_unix INTEGER,
     created_at    INTEGER NOT NULL,
     last_opened_at INTEGER NOT NULL
@@ -106,7 +107,11 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// Current `PRAGMA user_version`. Version 1 adds the FTS5
 /// `search_fts` index (disposable; rebuilt from `page_texts`).
 /// Version 2 adds `notes` + `note_versions`.
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+/// Version 3 adds the explicit `documents.kind` column (kind used to be
+/// derived from the original filename's extension at read time, which
+/// misclassified blobs whose stored name was overwritten — see
+/// `upsert_document`).
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 /// Parser/extractor version recorded with every indexed page text.
 pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
 /// Default trash retention: soft-deleted documents older than this are
