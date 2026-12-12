@@ -65,6 +65,7 @@
 	import ToolsView from "./components/ToolsView.svelte";
 	import NotesView from "./components/NotesView.svelte";
 	import SettingsPanel from "./components/SettingsPanel.svelte";
+	import ShortcutHelp from "./components/ShortcutHelp.svelte";
 	import CommandPalette from "./components/CommandPalette.svelte";
 	import type { PaletteEntry } from "./components/CommandPalette.svelte";
 	import {
@@ -296,7 +297,11 @@
 			.filter((d) => d.deleted_at_unix == null)
 			.map((d) => ({
 				id: d.id,
-				title: d.title,
+				title: d.title ?? (() => {
+					const base = basename(d.original_name);
+					const dot = base.lastIndexOf(".");
+					return dot > 0 ? base.slice(0, dot) : base;
+				})(),
 				author: d.author,
 				page_count: d.page_count,
 				page_sizes: [],
@@ -336,6 +341,16 @@
 	let importProgress = $state<ImportProgress | null>(null);
 	let hippobundleOpen = $state(false);
 	let paletteOpen = $state(false);
+	let shortcutsOpen = $state(false);
+
+	function toggleShortcuts() {
+		if (shortcutsOpen) {
+			shortcutsOpen = false;
+			return;
+		}
+		settingsOpen = false;
+		shortcutsOpen = true;
+	}
 	// Bundle awaiting its passphrase (encrypted-import retry without
 	// re-picking the file).
 	let pendingBundlePath = $state<string | null>(null);
@@ -889,6 +904,7 @@
 		{ id: "toggle-sidebar", label: "Toggle sidebar", hint: "", group: "Actions", run: () => toggleSidebar() },
 		{ id: "fullscreen", label: "Toggle fullscreen", hint: "F11", group: "Actions", run: () => void toggleFullscreen() },
 		{ id: "open-settings", label: "Open settings", hint: "Ctrl ,", group: "Actions", run: () => (settingsOpen = true) },
+		{ id: "open-shortcuts", label: "Keyboard shortcuts", hint: "?", group: "Actions", run: () => toggleShortcuts() },
 		...visibleRecents.map((recent) => ({
 			id: `recent-${recent.id}`,
 			label: recent.title ?? recent.id,
@@ -1195,6 +1211,18 @@
 		if (event.key === "Escape" && settingsOpen) {
 			settingsOpen = false;
 		}
+		if (event.key === "?" && !mod) {
+			const target = event.target as HTMLElement | null;
+			const typing =
+				target instanceof HTMLInputElement ||
+				target instanceof HTMLTextAreaElement ||
+				target instanceof HTMLSelectElement ||
+				target?.isContentEditable === true;
+			if (!typing) {
+				event.preventDefault();
+				toggleShortcuts();
+			}
+		}
 		if (event.key === "Escape" && (passwordPath || passwordLibraryId)) {
 			passwordPath = null;
 			passwordLibraryId = null;
@@ -1376,7 +1404,8 @@
 		onRemoveRecent={removeRecent}
 		onClearRecents={clearRecents}
 		onWidthChange={setSidebarWidth}
-		onToggleSidebar={toggleSidebar}
+		{shortcutsOpen}
+		onToggleShortcuts={toggleShortcuts}
 		onThemeCycle={cycleTheme}
 	/>
 
@@ -1489,6 +1518,8 @@
 		onClose={() => (paletteOpen = false)}
 		searchDocumentText={searchPaletteText}
 	/>
+
+	<ShortcutHelp open={shortcutsOpen} onClose={() => (shortcutsOpen = false)} />
 
 	<SettingsPanel
 		open={settingsOpen}

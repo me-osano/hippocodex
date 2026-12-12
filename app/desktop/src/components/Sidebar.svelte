@@ -28,7 +28,8 @@
 		onRemoveRecent: (id: string) => void;
 		onClearRecents: () => void;
 		onWidthChange: (width: number) => void;
-		onToggleSidebar: () => void;
+		shortcutsOpen: boolean;
+		onToggleShortcuts: () => void;
 		onThemeCycle: () => void;
 		onActivateWorkspace: (id: string) => void;
 		onCreateWorkspace: (name: string) => void;
@@ -57,7 +58,8 @@
 		onRemoveRecent,
 		onClearRecents,
 		onWidthChange,
-		onToggleSidebar,
+		shortcutsOpen,
+		onToggleShortcuts,
 		onThemeCycle,
 		onActivateWorkspace,
 		onCreateWorkspace,
@@ -198,12 +200,15 @@
 			<Icon name="eye" size={17} />
 		</TooltipButton>
 		<TooltipButton
-			class="sidebar-rail-button"
-			onclick={onToggleSidebar}
-			aria-label="Expand sidebar"
-			label="Expand sidebar"
+			class={`sidebar-rail-button ${shortcutsOpen ? "is-active" : ""}`}
+			onclick={onToggleShortcuts}
+			aria-label="Keyboard shortcuts"
+			aria-expanded={shortcutsOpen}
+			aria-controls="shortcut-panel"
+			label="Keyboard shortcuts"
+			shortcut="?"
 		>
-			<Icon name="chevron-right" size={17} />
+			<Icon name="keyboard" size={17} />
 		</TooltipButton>
 		<div class="workspace-switch workspace-switch-bottom">
 			<TooltipButton
@@ -234,6 +239,14 @@
 				/>
 			{/if}
 		</div>
+		<TooltipButton
+			class="sidebar-rail-button"
+			onclick={onOpenSettings}
+			aria-label="Settings"
+			label="Settings (Ctrl+,)"
+		>
+			<Icon name="gear" size={17} />
+		</TooltipButton>
 	</div>
 
 	<button type="button" class="sidebar-open-button" onclick={onOpenFile}>
@@ -373,6 +386,17 @@
 				{/if}
 			</div>
 			<TooltipButton
+				class={`sidebar-utility-button ${shortcutsOpen ? "is-active" : ""}`}
+				onclick={onToggleShortcuts}
+				aria-label="Keyboard shortcuts"
+				aria-expanded={shortcutsOpen}
+				aria-controls="shortcut-panel"
+				label="Keyboard shortcuts"
+				shortcut="?"
+			>
+				<Icon name="keyboard" size={16} />
+			</TooltipButton>
+			<TooltipButton
 				class="sidebar-utility-button"
 				onclick={onOpenSettings}
 				aria-label="Settings"
@@ -387,14 +411,6 @@
 				label="Switch theme"
 			>
 				<Icon name="eye" size={16} />
-			</TooltipButton>
-			<TooltipButton
-				class="sidebar-utility-button"
-				onclick={onToggleSidebar}
-				aria-label="Collapse sidebar"
-				label="Collapse sidebar"
-			>
-				<Icon name="chevron-left" size={16} />
 			</TooltipButton>
 		</div>
 	</footer>
