@@ -92,6 +92,12 @@
   `maximized=true` in storage, making every later launch restore
   maximized. New PDFs open at 150% magnification; a saved reading
   position keeps its own zoom.
+- **Toasts double as notifications**: every toast is also prepended to
+  a capped (8) recent-activity list behind the titlebar bell popover
+  (dot badge while non-empty, Clear all, Esc/outside-click close) —
+  the reference build's model. Theme switching lives in Settings and
+  the command palette; there are no theme-cycle toggles in the
+  sidebar/titlebar.
 - **Display identity/settings are localStorage-only** (global, not
   per-workspace): identity (name/avatar display/workspace list),
   appearance, notes settings, sidebar/window state. Text scale is the
