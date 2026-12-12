@@ -170,9 +170,16 @@ GIF/BMP/WebP headers), and JPEGs get EXIF via kamadak-exif.
   every later re-import/open of the same bytes. Author, original name and
   page count refresh from the newest sighting; `file_size` keeps the first
   non-null value.
-- **Recents** are simply documents ordered by `last_opened_at DESC`
-  (non-trashed); opening/importing an existing document touches the
-  timestamp.
+- **Recents** merge two sources, newest first (max 10 shown): library
+  documents ordered by `last_opened_at DESC` (non-trashed; opening one
+  touches the timestamp), plus *external* opens tracked in localStorage
+  (`hippocodex.external-recents.v1`, `lib/recents.ts`) for files opened
+  from disk that were never imported — those have no `documents` row, so
+  without this they would never appear in Recents. External entries
+  dedupe by content hash: once the same bytes enter the library, the
+  library entry replaces the external one. Removing a recent hides the
+  library entry (local hidden-id list) or deletes the external entry;
+  Clear recents does both.
 - Because identity is content, two *different* documents that happen to
   share bytes are intentionally indistinguishable — there is no
   "same content, different metadata" case in v1.

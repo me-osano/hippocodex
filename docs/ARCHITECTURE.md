@@ -84,6 +84,14 @@
   live in `notes`/`note_versions` with revision-checked saves (the
   document identity *is* a content hash, which cannot survive edits).
   Notes are not yet in Hippobundles or FTS search (see TODO Phase 4).
+- **Window restore happens before first paint**: the window starts
+  hidden, the frontend applies saved geometry/maximized state, then
+  shows it (a 4 s Rust timer shows it anyway if the frontend never
+  loads). Window state also flushes immediately on close-request —
+  the 400 ms debounce alone could lose an unmaximize+quit and stick
+  `maximized=true` in storage, making every later launch restore
+  maximized. New PDFs open at 150% magnification; a saved reading
+  position keeps its own zoom.
 - **Display identity/settings are localStorage-only** (global, not
   per-workspace): identity (name/avatar display/workspace list),
   appearance, notes settings, text scale, sidebar/window state. No
