@@ -16,7 +16,8 @@ deliberate deviations from the original plan.
 - [x] Zoom in/out, fit width, fit page, page navigation, thumbnails sidebar
 - [x] In-document search (extracted text, jump-to-hit)
 - [x] Reading position persistence (SQLite), recent documents, drag & drop
-- [x] Light / dark / sepia themes, keyboard shortcuts
+- [x] Six themes (Light, Dark, AMOLED, Paper, Darkish, Whitish) + reduce-effects
+      and text scale in Settings (Ctrl+,), keyboard shortcuts, command palette (Ctrl+K)
 - [x] Text selection/copy (char geometry text layer via PDFium)
 - [x] Highlight annotations (drag-to-create with note, overlay, Notes tab, delete)
 - [x] Bookmarks (Ctrl+D, panel, delete)
@@ -32,8 +33,11 @@ deliberate deviations from the original plan.
       Settings panel (Ctrl+,), command palette (Ctrl+K)
 - [x] Bundled libpdfium + generated app icons (`tauri build` verified)
 
-Roadmap and remaining phases: see `TODO.md`. Sidebar has Pages / Outline /
-Bookmarks / Notes tabs; enable 🖍 Highlight and drag on a page to annotate.
+Roadmap and remaining phases: see `TODO.md` (status snapshot included).
+The reader sidebar has Pages / Outline / Bookmarks / Annotations tabs;
+enable 🖍 Highlight and drag on a page to annotate. App views: Home,
+Library, Notes, Tools, Trash — see `docs/LIBRARY.md` for the store,
+`docs/SEARCH.md` for search, and `docs/DOCTOOLS.md` for converters.
 
 ## Prerequisites
 
@@ -58,12 +62,18 @@ to bundle (verified: the Linux `.deb` contains
 
 ```bash
 # from repo root
-cargo test --workspace                 # Rust tests (engine compiles with pdfium via the desktop crate's default feature)
+cargo test --workspace                 # 61 Rust tests (+1 ignored FTS perf spike)
+cargo clippy --workspace --all-targets && cargo fmt --check
 cargo run -p hippo-document --features pdfium --example smoke -- path/to/file.pdf
 
 # desktop (dev):
 npm --prefix app/desktop install
 npm --prefix app/desktop run tauri dev
+
+# verify (same gates as CI):
+npm --prefix app/desktop run check     # svelte-check 0/0
+npm --prefix app/desktop run build     # production frontend build
+npm --prefix app/desktop run tauri -- build   # bundles (needs fetch-pdfium.sh first)
 ```
 
 Manual binary: `cargo build -p hippocodex-desktop && ./target/debug/hippocodex-desktop`

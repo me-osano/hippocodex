@@ -4,6 +4,8 @@
 > **Reference:** The mature project at `~/Projects/hippocodex` is a read-only parts bin. Its `ROADMAP.md`, `TODO.md`, `REVIEW.md`, `ARCHITECTURE.md` and `FILELIBRARY.md` explain how the previous build worked and why decisions were made. They are not the plan for this rebuild, but inform the phase breakdown below.
 >
 > **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
+>
+> **Status snapshot (2026-12-12):** Phases 0–3 complete; FTS5 Stage 1 shipped; notes thin slice + settings panel shipped. 61 Rust tests pass (+1 ignored perf spike), clippy/fmt clean, `svelte-check` 0/0. Remaining headline work: hosted CI first run (push), live GUI pass, SEARCH Stage 2, library-wide indexing of unopened docs, rich-text editor decision. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
 
 **Tagline:** Your sources, remembered and quoted.
 
@@ -23,12 +25,12 @@
 
 **Target:** v0.0 — Build, run, and verify the toolchain
 
-- [x] Cargo workspace: `core`, `pdf-engine`, `viewer`, `storage`, `search`
+- [x] Cargo workspace: `core`, `document`, `storage`, `search`, `operations`, `tools`
 - [x] Tauri 2 + Svelte 5 frontend scaffold with Vite, TypeScript, strict CSP
 - [x] Rust PDFium integration (`pdfium-render`, feature-gated, fetch script)
 - [x] Strict CSP; no network capability; native picker/dialogs only
-- [ ] `rustfmt.toml`, `clippy.toml` still to do (workspace is not yet fmt-clean). 
-- [ ] CI workflow added (`.github/workflows/ci.yml`: cargo test + clippy, frontend type-check + build); first green run pending first push
+- [x] Workspace is `cargo fmt`-clean and clippy-clean (`cargo fmt --check` in CI); `rustfmt.toml`/`clippy.toml` config files still optional
+- [ ] CI workflow added (`.github/workflows/ci.yml`: fmt check + cargo test + clippy, frontend type-check + build); first hosted green run pending first push (no git remote configured yet)
 - [ ] Pre-commit hooks, dependabot, release automation skeleton
 
 **Exit criteria:** `cargo build && npm run build && npm run tauri build` succeeds on Linux/macOS/Windows CI; type checks pass; no CSP violations.
@@ -82,7 +84,7 @@
 - [x] Recents persist; themes and keyboard shortcuts work; core flows usable keyboard-only
 - [ ] Malformed, empty, textless and wrong-extension files produce useful messages, not crashes (error toasts + password retry implemented; malformed-file live pass still pending)
 - [ ] Annotations persist across reopens; bookmarks navigate; outline works; search highlights visible on pages (code-complete incl. SQLite persistence; final live click-through pending)
-- [ ] Automated tests cover detection, page jump, error states and no-network behaviour; CI green (21 Rust tests + clippy + `svelte-check` green locally; CI workflow added, first hosted run pending)
+- [ ] Automated tests cover detection, page jump, error states and no-network behaviour; CI green (61 Rust tests + 1 ignored perf spike, clippy/fmt clean, `svelte-check` 0/0 locally; CI workflow committed, first hosted run pending first push)
 
 > **Slice verification note (2026-12-11):** shell/Home/Recents/PDF-reader slice audited end-to-end — `npm run check` 0 errors/0 warnings, `cargo test --workspace` 21 passed, clippy clean, production build clean, all shipped controls wired to real commands/state, no undefined CSS variables in shipped code. Live GUI click-through of search-outline-highlight panes is still pending: the compositor requires interactive consent for synthetic input, so those flows are code-verified but not yet click-verified in-session.
 
@@ -113,13 +115,13 @@
 ### 2.3 Background rendering and indexing
 
 - [x] Background prefetch rendering using `RenderScheduler` epochs + LRU cache eviction (priority worker queue, overscan prefetch, epoch drops stale work, L1 LRU)
-- [ ] Tantivy library-wide full-text index (rebuildable from SQLite+text; versioned schema) — deferred; SQL search over `page_texts` ships for v0.2 (strategy: [docs/SEARCH.md](docs/SEARCH.md))
+- [x] Library-wide full-text search engine decided: **FTS5** (Stage 1 shipped below), not Tantivy — Tantivy remains a benchmark reference, revisited only on a measured Stage-3 deficit (strategy: [docs/SEARCH.md](docs/SEARCH.md))
 - [x] SQLite FTS5 library search (Stage 1 shipped: `search_fts` populated transactionally in `save_page_texts`, BM25 + `snippet()` behind the unchanged `search_library` signature, disposable/rebuildable via `rebuild_search_index`, trigram tokenizer verified present; see [docs/SEARCH.md](docs/SEARCH.md) Stage 1)
 - [ ] OCR (Tesseract) for scanned documents; extraction job tracking with progress UI — deferred
 
 ### 2.4 PDF operations
 
-- [ ] PDF operations crate: merge/split/extract/rotate pages, print to PDF — deferred to the tools phase
+- [x] PDF operations: shipped as Phase 3 (`crates/tools` — merge/split/organize/rotate/compress/extract); print-to-PDF remains out of scope
 - [x] Bundle libpdfium with the app (Tauri `bundle.resources` via per-platform `tauri.<platform>.conf.json` overlays; resolver probes the resource dir first; verified inside the Linux `.deb`) + real icons regenerated from the 512×512 source (`tauri icon`: valid `.icns`/`.ico`)
 
 ### 2.5 Exit criteria for Phase 2
@@ -127,9 +129,9 @@
 - [x] Import → reopen → trash → undo works; originals are never modified (storage tests cover trash/restore/purge; CAS copies are read-only w.r.t. originals; final live click-through pending)
 - [x] Restore from an export works on clean install (bundle round-trip test: fresh storage + empty blob dir → byte-identical restore)
 - [x] No network calls anywhere (strict CSP `default-src 'self'`; audit found no fetch/XHR/WebSocket/URL use in shipped frontend code)
-- [ ] Library search and filtering responsive (<200ms on 1k docs) — implemented with bounded SQL queries; not yet benchmarked at 1k docs
+- [x] Library search and filtering responsive (<200ms on 1k docs) — measured: worst-case common-term FTS query 42 ms on a synthetic 1k-doc × 5-page vault (ignored perf test `search_perf_1k_docs`); 10k-doc latency still unmeasured
 
-> **Phase 2 slice note (2026-12-11):** Library view wired into the shell (sidebar Library/Trash, grid/list, search incl. full-text hits that open at page, collections/tags CRUD + per-document toggles, bulk trash/restore/delete, bundle export/import). Verified: `cargo test` 28 passed (incl. storage trash/search/migration and bundle round-trip), `svelte-check` 0/0, production build clean. Deferred with intent: Tantivy/FTS5 (SQL search ships), OCR, PDF-ops crate, pdfium bundling, extraction-quality heuristic.
+> **Phase 2 slice note (2026-12-11):** Library view wired into the shell (sidebar Library/Trash, grid/list, search incl. full-text hits that open at page, collections/tags CRUD + per-document toggles, bulk trash/restore/delete, bundle export/import). Verified: `cargo test` 28 passed (incl. storage trash/search/migration and bundle round-trip), `svelte-check` 0/0, production build clean. Deferred with intent: Tantivy/FTS5 (SQL search ships), OCR, PDF-ops crate, pdfium bundling, extraction-quality heuristic. *(Historical note — FTS5, PDF ops, and pdfium bundling have since shipped; see the 2026-12-12 snapshot at the top.)*
 
 ---
 
@@ -154,7 +156,7 @@
 ### 3.2 Converter architecture
 
 - [x] Pure Rust converters read no paths and write no files; PDF-to-JPG renders through the single PDFium worker (the previous document is reopened afterwards) and returns JPEG bytes to native code
-- [ ] Markdown to PDF reads the current saved note text by ID inside native code (notes land in Phase 4; today it reads picked/library Markdown files)
+- [ ] Markdown to PDF reads the current saved note text by ID inside native code (notes shipped as a thin Phase 4 slice, but as separate records — the tool still reads picked/library Markdown documents only)
 - [x] Outputs written through native save/folder dialogs; writes refuse vault originals, recorded source paths and content-addressed files directory
 - [x] Inputs capped at 128 MB each / 200 MB per run, 64 files, 5,000 pages, 500 outputs, 32 MB per rendered JPEG; encrypted PDFs rejected; no OCR or model runtime
 
@@ -257,14 +259,14 @@
 
 ### 4.8 Exit criteria for Phase 4
 
-- [ ] Create → edit → reopen → export works for new `.md` notes
+- [x] Create → edit → reopen → export works for new `.md` notes (thin slice: `.md` export; PDF export pending)
 - [ ] Existing `.txt` library files remain editable
-- [ ] Imported originals and stored blobs remain immutable
-- [ ] Text and annotation records stay within native bounds (ID + bounded text only)
-- [ ] No network call is added
-- [ ] Round-trip Markdown fidelity passes test suite (100% node/mark coverage)
-- [ ] Autosave recovers unsaved edits after crash
-- [ ] Editor responsive: no IPC on keystrokes, debounced saves only (<16ms frame budget)
+- [x] Imported originals and stored blobs remain immutable
+- [x] Text and annotation records stay within native bounds (ID + bounded text only; note bodies capped at 2 MiB in storage)
+- [x] No network call is added
+- [ ] Round-trip Markdown fidelity passes test suite (100% node/mark coverage) — rich-text slice
+- [ ] Autosave recovers unsaved edits after crash — debounced autosave persists to SQLite, but edits inside the 700 ms window (and with autosave off, unsaved drafts) are not crash-recovered; no localStorage recovery snapshot yet
+- [ ] Editor responsive: no IPC on keystrokes, debounced saves only (<16ms frame budget) — no-IPC-on-keystrokes holds by construction; frame budget unmeasured
 
 ---
 
@@ -314,7 +316,7 @@
 ### 6.1 Indexing pipeline
 
 - [ ] Structure-aware chunking with page and character provenance; tables kept intact; extraction quality stored per page
-- [x] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema (`user_version` 1); rebuild via `Storage::rebuild_search_index` + opportunistic rebuild on open for pre-FTS5 databases — Stage 1 shipped (1k-doc worst-case query 42 ms in the ignored perf test `search_perf_1k_docs`)
+- [x] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema (`user_version` 1 for FTS, 2 with notes); rebuild via `Storage::rebuild_search_index` + opportunistic rebuild on open for pre-FTS5 databases — Stage 1 shipped (1k-doc worst-case query 42 ms in the ignored perf test `search_perf_1k_docs`)
 - [ ] Incremental indexing on document add/update/delete; background job with progress (job tracking in storage + library detail progress landed; FTS now syncs transactionally with `save_page_texts`/upsert/rename/delete — library-wide indexing of *unopened* documents remains, see LIBRARY.md §11.3)
 - [ ] Per-workspace indexes; global search aggregates with workspace scoring
 
@@ -335,7 +337,7 @@
 
 - [ ] A hit opens the exact page (PDF) or line (text/Markdown)
 - [ ] Search stays responsive on a 10k-document vault (<200ms typical)
-- [ ] Index rebuild is deterministic and tested (reproducible from SQLite)
+- [x] Index rebuild is deterministic and tested (reproducible from SQLite — `rebuild_search_index` equivalence/determinism tests)
 
 ---
 
@@ -484,64 +486,73 @@
 
 ---
 
-## Current focus: Phase 2 — Library and storage
+## Current focus (2026-12-12)
+
+**Done since the Phase 2 plan below was written:** content-addressed
+library + trash/undo + Hippobundles, background priority rendering,
+FTS5 Stage 1 library search (BM25, transactional, rebuildable),
+libpdfium bundling + generated icons (Linux `.deb` verified), blob
+reclamation on permanent delete, the eleven document tools, command
+palette, notes thin slice, and the settings panel. The checked-off
+Phase 2 list this section used to carry is preserved in §2.1–2.5 above.
 
 **Next steps (in order):**
 
-1. **Content-addressed immutable copies with dedup (SHA-256)** — ✓ done: copy on open, hash, store in `blobs/{hash[0..2]}/{hash}.pdf`; SQLite stores `blob_hash` reference
-2. **Soft delete with trash and undo** — ✓ done: `deleted_at_unix` timestamp, trash UI, 30-day expiry purge at startup, restore command
-3. **Background prefetch rendering using RenderScheduler epochs + LRU** — ✓ done: epoch-based priority, visible pages first, LRU eviction at memory budget
-4. **Tantivy library-wide full-text index** — schema versioned, incremental updates, rebuild command (deferred; SQL search over `page_texts` ships; strategy in [docs/SEARCH.md](docs/SEARCH.md))
-5. **SQLite FTS5 search index** — virtual table on `page_texts` + `notes`, populated transactionally with extraction (primary plan per [docs/SEARCH.md](docs/SEARCH.md) Stage 1, not a fallback)
-6. **PDF operations crate** — merge/split/extract/rotate as pure Rust functions (no IPC paths)
-7. **Bundle libpdfium with the app (Tauri resources) + real icons** — platform-specific bundles, app icon set
+1. **Push + hosted CI first green run** — no git remote is configured yet; the committed workflow (fmt/clippy/test/check/build) has only run locally.
+2. **Live GUI pass** — malformed/textless/wrong-extension files, annotation persistence click-through, and the new Notes/Settings/palette flows (TODO 1.5 items still open; everything so far is unit/type/build-verified).
+3. **SEARCH Stage 2** — query parser/AST (phrase/Boolean/field syntax), reranking boosts, 150 ms debounce + cancellation; notes join FTS via a kind column (schema `user_version` bump).
+4. **Library-scale indexing** — background indexing of *unopened* documents (today: on open; title-searchable before that), then chunking with char provenance (Stage 3 prerequisites).
+5. **Rich-text editor decision + slice** — settle Tiptap/ProseMirror vs alternatives (TODO §4.1) before building §4.2/4.3; notes already have the versioned storage + autosave foundation.
+6. **Smaller queued items** — avatar picture chooser (`canChoosePicture`, currently false), per-workspace settings persistence, notes in Hippobundles, diagnostics command for `rebuild_search_index`, 10k-doc latency measurement.
 
 ---
 
 ## Architecture reference (for implementers)
 
-### Layered architecture
+See `docs/ARCHITECTURE.md` for the as-built architecture. Summary:
+
+### Layered architecture (as built)
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  Presentation — Svelte 5                                    │
-│  Workspace · Sidebar · Toolbar · Tabs · Settings · Palette  │
+│  Home · Library · Reader · Notes · Tools · Settings · Palette │
 ├─────────────────────────────────────────────────────────────┤
-│  Editor — TypeScript                                        │
-│  ProseMirror / Tiptap  │  Schema · State · Transactions    │
-│  Document model (JSON) │  Markdown adapter (Import/Export)  │
+│  Notes editor (thin slice)                                  │
+│  Source textarea + sanitised preview; debounced autosave    │
+│  (ProseMirror rich text is a future slice — TODO §4.1)      │
 ├─────────────────────────────────────────────────────────────┤
-│  Tauri IPC — Typed commands · Events · Validation           │
+│  Tauri IPC — typed commands · pdfpage:// + hippodoc://      │
+│  protocols · native dialogs · events                        │
 ├─────────────────────────────────────────────────────────────┤
-│  Rust backend                                               │
-│  Document manager · Workspace manager · Persistence engine  │
-│  File watcher · Search/indexer · Export engine              │
+│  Rust backend (crates/*)                                    │
+│  hippo-document (PDFium worker queue) · hippo-storage       │
+│  (SQLite/workspace, FTS5, notes) · hippo-tools (pure)       │
+│  hippo-operations (bundles) · hippo-search (in-document)    │
 ├─────────────────────────────────────────────────────────────┤
-│  Filesystem (.md, images, attachments)    SQLite (metadata) │
+│  App-private storage (per-workspace DB + blobs) · SQLite    │
 └─────────────────────────────────────────────────────────────┘
 ```
 
 ### Key architectural invariants
 
-1. **Editor owns live state** — Rust never receives keystrokes; IPC only on save/load/export
-2. **ID-only boundary** — Webview sends/receives library IDs and bounded text; never filesystem paths
-3. **Immutable originals** — Imported bytes never modified; edits create new versions in library
-4. **Content-addressed storage** — SHA-256 of original bytes = blob address; deduplication automatic
-5. **Single SQLite per workspace** — WAL mode; FTS5 for search; migrations versioned
-6. **No network in core** — Tauri `allowlist` empty; CSP `default-src 'self'`
+1. **Editor owns live state** — Rust never receives keystrokes; IPC only on save/load/export (notes autosave is debounced, revision-checked)
+2. **ID-only boundary** — Webview sends/receives library IDs (content hashes), note IDs and bounded text; never filesystem paths for managed data
+3. **Immutable originals** — Imported bytes never modified; note edits create new versions, not new blobs
+4. **Content-addressed storage** — SHA-256 of original bytes = blob address; deduplication automatic; permanent delete reclaims the blob file
+5. **Single SQLite per workspace** — FTS5 for library search (disposable/rebuildable); schema versioned minimally via `PRAGMA user_version` (v2) over idempotent DDL; WAL not enabled
+6. **No network in core** — minimal Tauri capabilities (dialog/window/event); CSP `default-src 'self'` plus `pdfpage:`/`hippodoc:` image schemes
 
-### Recommended Rust dependencies (phased)
+### Dependencies (as built)
 
-| Phase | Crates |
+| Area | Crates in use |
 |-------|--------|
-| 0–1 | `tauri`, `pdfium-render`, `lopdf`, `serde`, `serde_json`, `tokio`, `rusqlite`/`sqlx`, `notify`, `blake3`, `uuid`, `thiserror`, `tracing` |
-| 2 | `tantivy`, `walkdir`, `tempfile`, `zip` (guarded) |
-| 3 | `pdfium-render` (JPG), `docx-rs`/`calamine`, `comrak`, `qpdf`/`ghostscript` (system) |
-| 4 | (same as 0–1; editor is TypeScript) |
-| 6 | `tantivy` (full), `fst` (dictionaries, gated) |
-| 9 | `tauri-plugin-android`, `jni` (minimal) |
-| 11 | `sqlcipher`/`rusqlite` (encryption), `age`, `cargo-audit`, `cargo-fuzz` |
+| Shell/engine | `tauri` 2, `pdfium-render`, `lopdf`, `serde`/`serde_json`, `rusqlite` (bundled SQLite, FTS5+trigram verified) |
+| Storage/bundles | `rusqlite`, `zip`, `flate2`, `sha2`, `argon2`/`chacha20poly1305` (bundle encryption, in `hippo-operations`) |
+| Tools | `lopdf`, `image`, `zip`, `flate2`, `quick-xml` (all pure Rust; no system binaries) |
+| Frontend | `marked` + `dompurify` (Markdown), `highlight.js` (code), Svelte 5, Vite 6 |
+| Gated/future | Tantivy (benchmark only, on measured deficit), OCR engine (opt-in only), editor framework (decision open), SQLCipher/`age` (Phase 11 TODO) |
 
 ---
 
-*Last updated: 2026-12-10 — Phase 2 in progress*
+*Last updated: 2026-12-12 — Phases 0–3 complete, FTS5 Stage 1 + notes/settings thin slices shipped; next: push/CI, live GUI pass, SEARCH Stage 2*

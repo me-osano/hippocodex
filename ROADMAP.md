@@ -1,12 +1,16 @@
 # Hippocodex Roadmap — new build
 
 > **Status:** authoritative plan for the rebuilt project.
-> **Date:** 2026-12-10
+> **Date:** 2026-12-10 · **Status snapshot updated:** 2026-12-12
 > **Reference only:** `~/Projects/hippocodex/` is a read-only parts bin. Its `ROADMAP.md`, `TODO.md`, `REVIEW.md`, `ARCHITECTURE.md` and `FILELIBRARY.md` explain how the previous build worked and why decisions were made. They are not the plan for this rebuild.
 
 **Tagline:** Your sources, remembered and quoted.
 
 **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
+
+> **Status snapshot (2026-12-12):** Phases 0–2 complete; the library (Phase 3), tools (Phase 4), and local spaces/settings (Phase 6) are shipped; offline search (Phase 7) has shipped its FTS5 Stage 1; editing (Phase 5) has shipped a thin notes slice (versioned Markdown records, source editor) with rich text still pending. §4 below is the original plan text — phase headings and appended status notes carry what actually shipped, and `TODO.md` is the checklist authority for done/not-done.
+>
+> **Phase-number mapping:** `TODO.md` numbers differ from this file from Phase 3 on — ROADMAP 3 Library = TODO 2, ROADMAP 4 Tools = TODO 3, ROADMAP 5 Editing = TODO 4, ROADMAP 6 Spaces = TODO 5, ROADMAP 7 Search = TODO 6. Later phases align again (evidence/study/Android/packs/trust).
 
 ---
 
@@ -38,25 +42,24 @@ For Phase 1, only the first two blocks exist:
 
 ```text
 hippocodexv2/
-├─ Cargo.toml              virtual workspace, trimmed to crates that exist
+├─ Cargo.toml              virtual workspace (members below)
 ├─ crates/
 │  ├─ core/                shared types, traits (DocumentRenderer/Search/Storage), errors
-│  ├─ pdf-engine/          PDFium renderer + lopdf text extraction (feature `pdfium`)
-│  ├─ viewer/              pure scheduling logic: scale bucketing, visible range, tiles, LRU, epochs
-│  ├─ storage/             SQLite (rusqlite): documents, reading progress, bookmarks, annotations
-│  └─ search/              in-document search over extracted text
-├─ app/
-│  ├─ desktop/             Tauri 2 shell + Svelte 5 frontend (virtualized viewer)
-│  │  ├─ src/              Svelte components, styles, TypeScript API
-│  │  └─ src-tauri/        minimal Tauri 2 shell: pick, read, dialogs, CSP
-│  └─ package.json         pinned web dependencies
+│  ├─ document/            PDFium renderer + lopdf extraction (feature `pdfium`); scheduling: scale ladder, visible range, LRU, epochs
+│  ├─ storage/             SQLite (rusqlite) per workspace: documents, labels, page_texts, FTS5 index, notes, jobs
+│  ├─ search/              in-document search over extracted text
+│  ├─ operations/          Hippobundle v1 export/import (+ encryption)
+│  └─ tools/               pure-Rust document converters
+├─ app/desktop/            Tauri 2 shell + Svelte 5 frontend (viewer, library, tools, notes, settings)
+│  ├─ src/                 Svelte components, styles, TypeScript API
+│  └─ src-tauri/           worker/protocol/commands; per-platform tauri.<platform>.conf.json bundle libpdfium
 ├─ scripts/                fetch-pdfium.sh
-├─ docs/                   current contracts and research notes
+├─ docs/                   ARCHITECTURE / LIBRARY / SEARCH / DOCTOOLS
 ├─ TODO.md                 working checklist
 └─ ROADMAP.md              this file
 ```
 
-Later phases add Rust workspace crates only when a phase needs them: `ingest` (extraction), `index` (BM25), `answer` (quote-only assembly), `bundle`, `study`, `packs`, and `cli`. The webview never parses untrusted archives or chooses arbitrary filesystem paths; the native side owns both.
+Later phases add Rust workspace crates only when a phase needs them: `ingest` (extraction), `index` (BM25), `answer` (quote-only assembly), `study`, `packs`, and `cli`. (As built: bundles landed in `operations`, converters in `tools`, and BM25 lives in `storage` as FTS5 — no separate ingest/index crates exist.) The webview never parses untrusted archives or chooses arbitrary filesystem paths; the native side owns both.
 
 ---
 
@@ -94,7 +97,7 @@ Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later 
 **1.3 Light formats and reading comfort**
 - Markdown (sanitised HTML, code highlighting), text/code with language hints, images with zoom/fit
 - Content-based format detection: magic bytes win over extensions
-- Four restrained themes — Light, Dark, Sepia, AMOLED — plus Reduce effects; visible focus, labelled controls, reduced motion support
+- Six restrained themes — Light, Dark, AMOLED, Paper, Darkish, Whitish — plus Reduce effects (and a settings text-scale); visible focus, labelled controls, reduced motion support
 - No cross-document search yet; search inside the open document is enough
 
 **1.4 Optional formats gate**
@@ -119,69 +122,73 @@ Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later 
 - Password-protected PDF detection (lopdf) + unlock prompt
 - Search result highlighting overlay on pages (char geometry positions via text layer `<mark>` elements)
 
-### Phase 3 — Library and storage *(v0.2)*
+### Phase 3 — Library and storage *(v0.2, complete)*
 
 **Goal:** imported sources become durable, inspectable records.
 
-- SQLite schema with migrations, stable IDs, tombstones, `updated_at`, extraction/parser version fields and an `encryption_mode` marker
+- SQLite schema (stable content-hash IDs, soft-delete tombstones, per-page extraction quality + parser version); schema versioning is minimal — `PRAGMA user_version` over idempotent DDL, not a step-migration framework — and there is no `encryption_mode` marker (encryption exists on bundles only)
 - Content-addressed immutable copies of original bytes; content-hash dedup; soft delete with trash and undo
 - Per-page extraction quality, character counts and parser version stored as bounded native records; page text stays in the viewer
 - Library view and notes; virtual folders/tags if needed; two-phase native import with allowlist re-check
 - Versioned portable hippobundle export/import with native pickers and round-trip restore
 
-**Exit criteria:** import → reopen → trash → undo works; originals are never modified; restore from an export works; no network calls.
+**Exit criteria:** import → reopen → trash → undo works; originals are never modified; restore from an export works; no network calls. **Status:** met for the document library; permanent delete also reclaims blob files (shipped later).
 
-### Phase 4 — Local document tools *(v0.2)*
+### Phase 3a — Distribution basics *(shipped with Phase 3/4)*
+
+- libpdfium bundled via Tauri `bundle.resources` (per-platform config overlays; resolver probes the resource dir first) and real generated app icons. Linux `.deb` build verified to contain the library; macOS/Windows bundles unverified.
+
+### Phase 4 — Local document tools *(v0.2, complete)*
 
 **Goal:** keep common PDF, image and Word conversions on-device without weakening the library's immutability or no-network rules.
 
 - A Tools workspace holds eleven local converters: the nine from the mature archive plus PDF to Markdown and Markdown to PDF, with a searchable catalog, category filters and an explicit local workflow
 - The Tools toggle sits in the bottom sidebar section directly above Trash in both the expanded sidebar and the collapsed rail; the command palette can also open it
-- Native pickers and numeric library IDs become opaque handles. Pure Rust converters read no paths and write no files; PDF-to-JPG is the single webview-rendered step and returns only base64 JPEG bytes to native code. Markdown to PDF reads the current saved note text by ID inside native code.
+- Native pickers and content-hash library IDs are the handles (file inputs send picker-approved paths to read bytes at run time). Pure Rust converters read no paths and write no files; PDF-to-JPG renders through the single native PDFium worker (not the webview) and returns JPEG bytes to native code. Markdown to PDF reads picked/library Markdown documents by ID; a notes-by-ID source is still pending.
 - Outputs are written through native save/folder dialogs. Writes refuse vault originals, recorded source paths and the content-addressed files directory.
 - Inputs are capped at 128 MB each / 200 MB per run, 64 files, 5,000 pages, 500 outputs and 32 MB per rendered JPEG. Encrypted PDFs are rejected and no OCR or model runtime is used.
 
-**Exit criteria:** sources are unchanged; no path crosses the IPC boundary; every output uses a native dialog; automated converter, handle and no-network checks pass.
+**Exit criteria:** sources are unchanged; library inputs cross IPC as IDs only; every output uses a native dialog; automated converter, handle and no-network checks pass. **Status:** met (see `docs/DOCTOOLS.md`).
 
-### Phase 5 — Library editing and notes *(v0.3)*
+### Phase 5 — Library editing and notes *(v0.3, thin slice shipped)*
 
 **Goal:** make Hippocodex a place to write and mark up as well as read, without turning disk originals into editable documents.
 
 - Editing is a library-only capability. Created notes are Markdown-only from the moment of creation; imported text records can also be edited. Opened disk originals are never edited in place.
 - The library creates notes, opens text records in a bounded editor/preview, and saves each change as a new immutable version through native commands by library ID. The webview sends only IDs and bounded text, never a path.
 - Open documents show a toolbar for the capabilities they actually have: text/code/CSV records get a Reading/Editing mode control with Save/Cancel in Editing mode; Markdown also gets an independent Reading/Source view control; library PDFs get colour and highlight/underline/strikeout/note tools; other records get no edit controls.
-- Notes gets a dedicated two-pane workspace: a searchable note list with create, sort and view menus beside separate Reading/Source view and Reading/Editing mode controls. The default is Reading view with Editing mode for library notes; unimported disk notes stay read-only until imported.
+- Notes gets a dedicated two-pane workspace: a searchable note list beside Source/Preview modes. As built (thin slice): list-pane toggle, Source editor + sanitised Preview, default mode from editor settings (`NotesSettings.defaultMode`); sort/view menus, imported-text editing, and disk-note import remain pending.
 - PDF marks stay in app-private, page-scoped overlays with normalised page coordinates. They are not flattened into exported PDFs or written into vault originals; soon-to-come study tools can anchor provenance to them later.
 - Each library row gains an **Export** action in its three-dot menu. The native side reads the record by ID and writes it through a save dialog using a safe filename; this is the current filesystem escape hatch for notes and other library documents.
 - Notes **Export as PDF** appears in the row menu and the editor's **More note actions** menu.
 - Canvas/freeform notes are deliberately deferred until text versions and PDF overlays have stable IDs, provenance and export round-trips.
 
-**Exit criteria:** create → edit → reopen → export works for new `.md` notes, while existing `.txt` library files remain editable; imported originals and stored blobs remain immutable; text and annotation records stay within native bounds; no network call is added.
+**Exit criteria:** create → edit → reopen → export works for new `.md` notes, while existing `.txt` library files remain editable; imported originals and stored blobs remain immutable; text and annotation records stay within native bounds; no network call is added. **Status:** thin slice shipped — created notes are separate versioned records (`notes`/`note_versions`, revision-checked saves, `.md` export) rather than library documents, because document IDs are content hashes; rich-text editing, imported-record editing, per-type PDF mark tools (UI creates highlights only today), and Export-as-PDF remain pending. See `TODO.md` Phase 4.
 
-### Phase 6 — Local spaces and settings *(v0.4)*
+### Phase 6 — Local spaces and settings *(v0.4, mostly shipped)*
 
 **Goal:** give one device several independent libraries without adding an account service or any network flow.
 
-- A dedicated settings panel replaces inline sidebar settings. Its own sidebar has Appearance, Notes, Workspaces, Account and About sections. The account toggle at the top of the main sidebar shows the local profile picture, display name and active workspace; the independent Settings button uses a gear icon, sits beside Shortcuts in the bottom-right corner and opens the panel. A Shortcuts panel lists grouped keycaps like the mature archive. Menus, dialogs and panels take focus while open and restore it when they close.
+- A dedicated settings panel replaces inline sidebar settings. Its own sidebar has Appearance, Editor, Reading, Workspaces, Account and About sections. As built: gear button in the sidebar footer utilities (plus Ctrl+, and a palette entry) opens it; the account/workspace switcher sits at the bottom of the sidebar. A Shortcuts panel is **not** built — shortcuts appear as hints on controls and in the palette. The settings panel takes focus on open; general focus-restore is partial.
 - A local profile is display identity only: a bounded display name and optional small picture stored app-privately outside every library and every backup. No login, password, sync, telemetry or upload is added.
 - The existing vault is adopted as the default **Personal** workspace. Further top-level workspaces (Study, Hobbies, Research, and so on) each own a separate app-private vault and content-addressed blob tree. Ordinary library commands resolve the active workspace natively; the webview sends only IDs and names.
 - Workspaces scope the library only. The home view remains global and greets the saved display name instead of a generic placeholder. Library recents are workspace-scoped so equal numeric IDs in different vaults cannot cross.
 - Export/tool destination guards cover every registered workspace, not just the active one, so a stored original in any library stays immutable. Hippobundles stay v1 and remain local to the active workspace; profile data is never archived.
 - Collections and Tags are flat, local labels on library documents. Native commands canonicalize names, resolve case-insensitively and own every label change; the webview sends only display names and record IDs. A Hippobundle can be scoped to one Collection without exposing any storage path.
 
-**Exit criteria:** default Personal workspace opens existing data; creating and switching workspaces isolates libraries; settings tabs work keyboard-only; display name reaches the home greeting; no network call is added.
+**Exit criteria:** default Personal workspace opens existing data; creating and switching workspaces isolates libraries; settings tabs work keyboard-only; display name reaches the home greeting; no network call is added. **Status:** met except the full keyboard-only audit, per-workspace settings persistence (settings are global localStorage today), and the avatar picture chooser (display supported, chooser not wired).
 
-### Phase 7 — Offline search *(v0.5)*
+### Phase 7 — Offline search *(v0.5, Stage 1 shipped)*
 
 **Goal:** find a passage in the whole vault, fast.
 
 - Structure-aware chunking with page and character provenance; tables kept intact; extraction quality stored per page
-- Tantivy BM25 index treated as disposable and rebuildable; versioned schema; documented rebuild command
-- Search-as-you-type with debounce and cancellation, plus bounded edit-distance-1 typo tolerance through native deletion keys and Rust reranking. Phrase queries, field filters, stemming and offline domain dictionaries remain gated.
+- FTS5 BM25 index inside SQLite (decided over Tantivy — see `docs/SEARCH.md`): disposable and rebuildable from `page_texts`, versioned schema (`user_version`), storage-level rebuild command; Tantivy is revisited only on a measured Stage-3 benchmark deficit
+- Search-as-you-type shipped at library level (350 ms debounce; palette 200 ms) without cancellation yet, plus bounded edit-distance-1 typo tolerance is still pending (trigram tokenizer verified in bundled SQLite). Porter stemming shipped with Stage 1; phrase queries and field filters are Stage 2; offline domain dictionaries remain gated.
 - Snippets with "open at page"; retrieval eval harness (recall@k, MRR, latency)
-- SQLite FTS5 is the fallback if a second index lifecycle proves too costly; the first shipped slice uses it for notes and PDF text layers while the Tantivy decision stays open.
+- Stage 1 shipped FTS5 for PDF text layers behind the unchanged library-search signature (former SQL `LIKE` kept as in-code fallback). Notes are not indexed yet — they need a kind/source column in the FTS schema.
 
-**Exit criteria:** a hit opens the exact page; search stays responsive on a 10k-document vault; index rebuild is deterministic and tested.
+**Exit criteria:** a hit opens the exact page; search stays responsive on a 10k-document vault; index rebuild is deterministic and tested. **Status:** hit→page ✅, deterministic rebuild tested ✅, 10k-doc latency unmeasured (1k-doc worst case measured at 42 ms).
 
 ### Phase 8 — Extractive answers and evidence *(v0.6)*
 
@@ -266,18 +273,21 @@ Living vault/RSS, opt-in allowlisted online search, sync, WASM plugin API, knowl
 | 6 | Rebuild strategy | Port small archive files; do not copy the app shell wholesale | 2026-12-10 |
 | 7 | Name | Hippocodex (working codename) | 2026-12-10 |
 | 8 | DB/search | `rusqlite` and Tantivy are working defaults; confirm in Phases 3–7 | 2026-12-10 |
+| 9 | Search engine | **FTS5 first** behind the storage search API; Tantivy only on a measured Stage-3 deficit (supersedes #8 for search) | 2026-12-12 |
+| 10 | Notes storage | Created notes are separate versioned records (`notes`/`note_versions`), not library documents — content-hash IDs cannot survive edits | 2026-12-12 |
+| 11 | Distribution | Bundle libpdfium via per-platform Tauri resource overlays; Linux `.deb` verified, macOS/Windows unverified | 2026-12-12 |
 
 ---
 
 ## 8. Milestone summary
 
-| Version | Theme | Headline | Requires model? |
-|---|---|---|---|
-| v0.1 | Viewer | Open, read and navigate documents offline | No |
-| v0.2 | Library | Durable imported vault, notes, trash/undo, backup format | No |
-| v0.3 | Editing | Versioned text edits, created notes, PDF annotation overlays | No |
-| v0.4 | Local spaces | Dedicated settings, local profile, independent workspace vaults | No |
-| v0.5 | Search | Offline page-anchored BM25 search | No |
+| Version | Theme | Headline | Requires model? | Status (2026-12-12) |
+|---|---|---|---|---|
+| v0.1 | Viewer | Open, read and navigate documents offline | No | Complete |
+| v0.2 | Library | Durable imported vault, notes, trash/undo, backup format | No | Complete (incl. tools) |
+| v0.3 | Editing | Versioned text edits, created notes, PDF annotation overlays | No | Thin slice shipped |
+| v0.4 | Local spaces | Dedicated settings, local profile, independent workspace vaults | No | Mostly shipped |
+| v0.5 | Search | Offline page-anchored BM25 search | No | Stage 1 shipped |
 | v0.6 | Evidence | Quote-only answers with verified provenance | No |
 | v0.7 | Study | Verified spans, flashcards, spaced repetition, quizzes | No |
 | v0.8 | Android | Offline bundle reader, no network permission | No |

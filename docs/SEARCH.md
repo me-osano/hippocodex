@@ -105,8 +105,8 @@ Responsibilities:
 - **`hippo-search` owns the API and query semantics.** It already hosts
   `DocumentSearch` (in-document today). Library search grows here: parser,
   AST, translation to FTS5 `MATCH` + SQL predicates, reranking, fuzzy
-  scoring. The trait stays the swap point (§3 of ARCHITECTURE.md already
-  frames it this way).
+  scoring. The trait stays the swap point (ARCHITECTURE.md's crate map
+  already frames it this way).
 - **`hippo-storage` owns the index.** FTS5 schema, population, rebuild,
   and the `search_library` implementation move behind the same request/
   response types re-exported from `hippo-search` (storage must not depend
