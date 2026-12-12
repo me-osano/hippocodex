@@ -179,7 +179,9 @@ GIF/BMP/WebP headers), and JPEGs get EXIF via kamadak-exif.
   dedupe by content hash: once the same bytes enter the library, the
   library entry replaces the external one. Removing a recent hides the
   library entry (local hidden-id list) or deletes the external entry;
-  Clear recents does both.
+  Clear recents does both. Display names fall back to the original
+  filename stem when the stored title is null — recents never show the
+  content-hash id.
 - Because identity is content, two *different* documents that happen to
   share bytes are intentionally indistinguishable — there is no
   "same content, different metadata" case in v1.

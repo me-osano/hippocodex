@@ -279,7 +279,7 @@
 
 - [x] Dedicated settings panel (gear in sidebar footer / Ctrl+, / palette) with Appearance, Editor, Reading, Workspaces, Account and About sections; fields pruned to behaviours that exist (no fake reading-width/PDF-surface/encrypted-workspace controls — those return with their features)
 - [ ] Settings persisted per workspace + global (theme, shortcuts, editor preferences) — global localStorage persistence shipped (appearance, notes settings, text scale); per-workspace scoping remains
-- [ ] Keyboard-only navigation; search settings (Ctrl+Shift+,) — Ctrl+, toggles and Esc closes; full keyboard-only audit remains
+- [ ] Keyboard-only navigation; search settings (Ctrl+Shift+,) — Ctrl+, toggles settings, Esc closes panels, `?`/sidebar toggle opens the shortcuts sheet (reference-style modal listing only shortcuts actually wired); full keyboard-only audit remains
 
 ### 5.2 Local profile
 
