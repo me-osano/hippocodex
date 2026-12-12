@@ -46,6 +46,7 @@
 		onToggleDocumentCollection: (documentId: string, collectionId: string, add: boolean) => void;
 		onToggleDocumentTag: (documentId: string, tagId: string, add: boolean) => void;
 		onSearchText: (query: string) => Promise<LibrarySearchHit[]>;
+		onOpenNote: (noteId: string) => void;
 	}
 
 	let {
@@ -77,6 +78,7 @@
 		onToggleDocumentCollection,
 		onToggleDocumentTag,
 		onSearchText,
+		onOpenNote,
 	}: LibraryViewProps = $props();
 
 	const SORT_OPTIONS = [
@@ -189,7 +191,7 @@
 				.catch(() => {
 					textSearching = false;
 				});
-		}, 350);
+		}, 150);
 		return () => clearTimeout(searchTimer);
 	});
 
@@ -311,6 +313,10 @@
 	}
 
 	function openHit(hit: LibrarySearchHit) {
+		if (hit.kind === "note") {
+			onOpenNote(hit.document_id);
+			return;
+		}
 		const doc = documents.find((item) => item.id === hit.document_id);
 		if (!doc) return;
 		if (hit.page !== null) onOpenDocumentAtPage(doc, hit.page);
@@ -318,6 +324,7 @@
 	}
 
 	function hitDocTitle(hit: LibrarySearchHit): string {
+		if (hit.kind === "note") return hit.title ?? "Note";
 		const doc = documents.find((item) => item.id === hit.document_id);
 		return doc ? docTitle(doc) : hit.document_id;
 	}
@@ -713,7 +720,9 @@
 						<button type="button" class="library-hit" onclick={() => openHit(hit)}>
 							<span class="library-hit-top">
 								<span class="library-hit-title">{hitDocTitle(hit)}</span>
-								{#if hit.page !== null}
+								{#if hit.kind === "note"}
+									<span class="library-hit-page">Note</span>
+								{:else if hit.page !== null}
 									<span class="library-hit-page">Page {hit.page + 1}</span>
 								{:else}
 									<span class="library-hit-page">Title match</span>

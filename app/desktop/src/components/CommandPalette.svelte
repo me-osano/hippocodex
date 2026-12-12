@@ -38,7 +38,7 @@
 
 	const DOCUMENT_TEXT_QUERY_MIN = 3;
 	const MAX_DOCUMENT_TEXT_RESULTS = 30;
-	const DOCUMENT_SEARCH_DEBOUNCE_MS = 200;
+	const DOCUMENT_SEARCH_DEBOUNCE_MS = 150;
 
 	function filterPaletteEntries(entries: PaletteEntry[], query: string): PaletteEntry[] {
 		const trimmed = query.trim().toLowerCase();

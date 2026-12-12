@@ -547,6 +547,10 @@ export interface LibrarySearchHit {
   document_id: string;
   page: number | null;
   snippet: string;
+  /** "document" | "note" (created-note hits open the Notes workspace). */
+  kind: string;
+  title: string | null;
+  score: number;
 }
 
 export interface ImportReport {

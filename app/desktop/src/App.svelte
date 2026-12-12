@@ -342,6 +342,12 @@
 	let hippobundleOpen = $state(false);
 	let paletteOpen = $state(false);
 	let shortcutsOpen = $state(false);
+	let pendingNoteFocus = $state<{ id: string; nonce: number } | null>(null);
+
+	function openNoteById(id: string) {
+		pendingNoteFocus = { id, nonce: Date.now() };
+		view = "notes";
+	}
 
 	function toggleShortcuts() {
 		if (shortcutsOpen) {
@@ -941,6 +947,23 @@
 		const byId = new Map(libraryDocs.map((d) => [d.id, d]));
 		const entries: PaletteEntry[] = [];
 		for (const hit of hits) {
+			if (hit.kind === "note") {
+				const passes = tokens.every((token) => {
+					if (token.kind === "tag" || token.kind === "collection") return false;
+					if (token.kind === "has") return token.value === "note";
+					return true;
+				});
+				if (!passes) continue;
+				entries.push({
+					id: `note-${hit.document_id}`,
+					label: hit.title ?? "Note",
+					hint: "Note",
+					group: "Notes",
+					snippet: hit.snippet,
+					run: () => openNoteById(hit.document_id),
+				});
+				continue;
+			}
 			const doc = byId.get(hit.document_id);
 			if (!doc || doc.deleted_at_unix != null) continue;
 			const passes = tokens.every((token) => {
@@ -1462,7 +1485,7 @@
 			{:else if view === "tools"}
 				<ToolsView documents={libraryDocs} onToast={showToast} />
 			{:else if view === "notes"}
-				<NotesView onToast={showToast} {notesSettings} />
+				<NotesView onToast={showToast} {notesSettings} focusNote={pendingNoteFocus} />
 			{:else if view === "library" || view === "trash"}
 				<LibraryView
 					documents={libraryDocs}
@@ -1493,6 +1516,7 @@
 					onToggleDocumentCollection={toggleDocumentCollection}
 					onToggleDocumentTag={toggleDocumentTag}
 					onSearchText={(query) => searchLibrary(query)}
+					onOpenNote={openNoteById}
 				/>
 			{:else}
 				<HomeView

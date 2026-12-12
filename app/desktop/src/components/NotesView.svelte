@@ -26,9 +26,11 @@
 	interface NotesViewProps {
 		onToast: (message: string, tone?: "info" | "error") => void;
 		notesSettings: import("../lib/theme").NotesSettings;
+		/** Search-hit deep link: select this note when it appears. */
+		focusNote?: { id: string; nonce: number } | null;
 	}
 
-	let { onToast, notesSettings }: NotesViewProps = $props();
+	let { onToast, notesSettings, focusNote = null }: NotesViewProps = $props();
 
 	// Thin Phase 4 slice: source editor + sanitised preview, debounced
 	// autosave by ID with optimistic revision checks (native bounds in
@@ -220,6 +222,15 @@
 				toastError(cause);
 			}
 		})();
+	});
+
+	$effect(() => {
+		const focus = focusNote;
+		if (!focus) return;
+		void focus.nonce;
+		if (notes.some((n) => n.id === focus.id) && selectedId !== focus.id) {
+			void selectNote(focus.id);
+		}
 	});
 
 	onDestroy(() => {
