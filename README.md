@@ -31,6 +31,8 @@ deliberate deviations from the original plan.
 - [x] Local document tools (merge/split/rotate/compress/convert — pure Rust)
 - [x] Notes workspace: versioned Markdown notes, revision-checked autosave,
       Settings panel (Ctrl+,), command palette (Ctrl+K)
+- [x] Word (.docx) viewer: guarded native parse to text blocks (heading/list/paragraph),
+      library import + full-text indexing; other ZIP packages rejected with a message
 - [x] Bundled libpdfium + generated app icons (`tauri build` verified)
 
 Roadmap and remaining phases: see `TODO.md` (status snapshot included).
@@ -62,7 +64,7 @@ to bundle (verified: the Linux `.deb` contains
 
 ```bash
 # from repo root
-cargo test --workspace                 # 61 Rust tests (+1 ignored FTS perf spike)
+cargo test --workspace                 # 67 Rust tests (+1 ignored FTS perf spike)
 cargo clippy --workspace --all-targets && cargo fmt --check
 cargo run -p hippo-document --features pdfium --example smoke -- path/to/file.pdf
 
@@ -84,7 +86,7 @@ Manual binary: `cargo build -p hippocodex-desktop && ./target/debug/hippocodex-d
 
 ```
 crates/core        types, traits (DocumentRenderer/Search/Storage), errors — no UI/native deps
-crates/document    PDFium renderer + lopdf text extraction (feature `pdfium`); scheduling: scale bucketing, visible range, LRU, epochs
+crates/document    PDFium renderer + lopdf text extraction (feature `pdfium`); guarded .docx text parser; scheduling: scale bucketing, visible range, LRU, epochs
 crates/storage     SQLite (rusqlite): documents, blobs metadata, reading progress, bookmarks, annotations, labels, page texts, FTS5 index, notes
 crates/search      in-document search over extracted text
 crates/operations  Hippobundle v1 export/import (+ encryption)

@@ -5,7 +5,7 @@
 >
 > **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
 >
-> **Status snapshot (2026-12-12):** Phases 0–3 complete; FTS5 Stage 1 shipped; notes thin slice + settings panel shipped. 61 Rust tests pass (+1 ignored perf spike), clippy/fmt clean, `svelte-check` 0/0. Remaining headline work: hosted CI first run (push), live GUI pass, SEARCH Stage 2, library-wide indexing of unopened docs, rich-text editor decision. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
+> **Status snapshot (2026-12-12):** Phases 0–3 complete; FTS5 Stage 1 shipped; notes thin slice + settings panel shipped; Word (.docx) viewer shipped; document kind stored explicitly (schema v3). 67 Rust tests pass (+1 ignored perf spike), clippy/fmt clean, `svelte-check` 0/0. Remaining headline work: hosted CI first run (push), live GUI pass, SEARCH Stage 2, library-wide indexing of unopened docs, rich-text editor decision. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
 
 **Tagline:** Your sources, remembered and quoted.
 
@@ -63,7 +63,8 @@
 - [x] Markdown viewer (sanitised HTML — marked + DOMPurify, link hardening; GitHub-flavoured tables/code)
 - [x] Text/code viewer with language hints, line numbers, wrap toggle (highlight.js with theme syntax tokens)
 - [x] Image viewer with zoom/fit, EXIF display, format info (dimensions hand-parsed per format; EXIF via kamadak-exif; served over the `hippodoc://` protocol, current approved file only)
-- [x] Content-based format detection (magic bytes win over extensions — hand-rolled sniffers for PDF/PNG/JPEG/GIF/WebP/BMP/SVG; no `filetype` crate needed)
+- [x] Content-based format detection (magic bytes win over extensions — hand-rolled sniffers for PDF/PNG/JPEG/GIF/WebP/BMP/SVG/ZIP; no `filetype` crate needed)
+- [x] Word (.docx) viewer: guarded native ZIP/XML parse to text blocks (heading/list/paragraph), library import + FTS indexing (`docx-v1` page-0 text); legacy OLE `.doc` and XLSX/PPTX unsupported with a clear message
 - [x] Six transplanted themes — Light, Dark, AMOLED, Paper, Darkish, Whitish — CSS custom properties on `<html data-theme>` applied pre-paint, plus Reduce effects (supersedes the earlier four-theme sketch)
 
 ### 1.4 Annotations, bookmarks, and navigation
@@ -316,7 +317,7 @@
 ### 6.1 Indexing pipeline
 
 - [ ] Structure-aware chunking with page and character provenance; tables kept intact; extraction quality stored per page
-- [x] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema (`user_version` 1 for FTS, 2 with notes); rebuild via `Storage::rebuild_search_index` + opportunistic rebuild on open for pre-FTS5 databases — Stage 1 shipped (1k-doc worst-case query 42 ms in the ignored perf test `search_perf_1k_docs`)
+- [x] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema (`user_version` 1 for FTS, 2 with notes, 3 with explicit document kind); rebuild via `Storage::rebuild_search_index` + opportunistic rebuild on open for pre-FTS5 databases — Stage 1 shipped (1k-doc worst-case query 42 ms in the ignored perf test `search_perf_1k_docs`). Word text is indexed as page-0 rows (`docx-v1`)
 - [ ] Incremental indexing on document add/update/delete; background job with progress (job tracking in storage + library detail progress landed; FTS now syncs transactionally with `save_page_texts`/upsert/rename/delete — library-wide indexing of *unopened* documents remains, see LIBRARY.md §11.3)
 - [ ] Per-workspace indexes; global search aggregates with workspace scoring
 

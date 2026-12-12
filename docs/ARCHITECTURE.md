@@ -12,7 +12,7 @@
 | Crate | Role |
 |---|---|
 | `crates/core` | Shared types (`DocumentInfo`, `Note`, `LibrarySearchHit`, …) and traits (`DocumentRenderer`/`DocumentSearch`/`DocumentStorage`). No UI/native deps. |
-| `crates/document` | PDFium renderer + lopdf text extraction (feature `pdfium`), outline/password handling; pure scheduling logic (scale ladder, visible range, LRU, render epochs). |
+| `crates/document` | PDFium renderer + lopdf text extraction (feature `pdfium`), outline/password handling; guarded Word (.docx) text-block parser (`docx.rs`); pure scheduling logic (scale ladder, visible range, LRU, render epochs). |
 | `crates/storage` | SQLite (rusqlite, bundled) behind one mutex-held `Storage`: documents/blobs metadata, reading progress, bookmarks, annotations, labels, `page_texts`, the FTS5 `search_fts` index, background `jobs`, and versioned `notes`/`note_versions`. |
 | `crates/search` | In-document `InMemorySearcher` behind the `DocumentSearch` trait (live indexing path). Library search runs in `hippo-storage` (FTS5 Stage 1; unified query API is SEARCH.md Stage 2). |
 | `crates/operations` | Hippobundle v1 export/import incl. optional passphrase encryption. Pure byte-in/byte-out. |
@@ -50,7 +50,8 @@
   previews served read-only; "Add to library" copies them in.
   Annotation rects are normalized (0..1) coordinates.
 - **Schema versioning (minimal)**: `PRAGMA user_version` (v1 = FTS5
-  `search_fts`, v2 = `notes`/`note_versions`) over idempotent
+  `search_fts`, v2 = `notes`/`note_versions`, v3 = explicit
+  `documents.kind`) over idempotent
   `IF NOT EXISTS` DDL — enough for additive tables/virtual tables, not
   a general migration framework. `search_fts` is disposable and is
   rebuilt opportunistically on open when empty but documents exist.
@@ -68,6 +69,17 @@
   documents — it sends content-hash IDs (documents) or note IDs plus
   bounded text; paths exist only inside native code. Destination
   guards refuse writes into any workspace's storage tree.
+- **Kind is stored explicitly** (`documents.kind`, schema v3), set from
+  sniffing at import/open. Blob-path opens must never overwrite it —
+  `<hash>.bin` names carry no filename information (this was a real bug:
+  opened PDFs flipped to "text" in lists). A startup repair pass
+  re-sniffs non-PDF blobs' headers and restores `kind=pdf` for rows
+  poisoned before v3.
+- **Word documents are parsed natively and rendered as text blocks**
+  (paragraph/heading/list from `word/document.xml` via a guarded ZIP
+  reader in `hippo-document`); no HTML injection, no webview ZIP
+  parsing. Legacy OLE `.doc` and other ZIP packages (`.xlsx`/`.pptx`)
+  are rejected with an explanation.
 - **Notes are a separate record type, not documents**: created notes
   live in `notes`/`note_versions` with revision-checked saves (the
   document identity *is* a content hash, which cannot survive edits).
@@ -115,7 +127,11 @@
   semantics, BM25 ranking, 100-hit cap. No phrase/Boolean/field parser,
   typo tolerance, chunking, or cancellation yet (SEARCH.md Stages 2–3).
   The command palette applies `tag:`/`collection:`/`has:pdf` as
-  client-side metadata filters on top.
+  client-side metadata filters on top. Word text is indexed as a
+  page-0 row (`docx-v1`).
+- **Word viewer is text-only**: no images, tables, footnotes, or
+  run styling (bold/italic) are rendered; document.xml parts over
+  8 MiB inflated are rejected.
 - **Notes are a thin slice**: Markdown source + sanitised preview,
   versioned revision-checked saves, `.md` export. No rich-text editor
   (ProseMirror decision still open), no notes in bundles/FTS, imported
@@ -130,7 +146,7 @@
 
 ## Verification status
 
-- `cargo test --workspace`: 61 passed + 1 ignored (the 1k-doc FTS perf
+- `cargo test --workspace`: 67 passed + 1 ignored (the 1k-doc FTS perf
   spike, 42 ms worst-case query). Clippy clean, `cargo fmt --check` clean.
 - `npm run check` (svelte-check): 0 errors / 0 warnings, SettingsPanel
   included. `npm run build`: clean.

@@ -101,8 +101,8 @@ Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later 
 - No cross-document search yet; search inside the open document is enough
 
 **1.4 Optional formats gate**
-- CSV/TSV as a bounded text-table preview
-- DOCX, XLSX and PPTX as read-only text previews behind a guarded native ZIP boundary
+- CSV/TSV as a bounded text-table preview (not built; CSVs open as plain text)
+- DOCX as a read-only text preview behind a guarded native ZIP boundary ✅ shipped (text blocks; XLSX/PPTX remain gated)
 - Defer the archive's visual PPTX stack, slide show, charts and legacy PPT recovery until there is a concrete reason to carry that weight
 
 **Exit criteria for Phase 1**
@@ -276,6 +276,8 @@ Living vault/RSS, opt-in allowlisted online search, sync, WASM plugin API, knowl
 | 9 | Search engine | **FTS5 first** behind the storage search API; Tantivy only on a measured Stage-3 deficit (supersedes #8 for search) | 2026-12-12 |
 | 10 | Notes storage | Created notes are separate versioned records (`notes`/`note_versions`), not library documents — content-hash IDs cannot survive edits | 2026-12-12 |
 | 11 | Distribution | Bundle libpdfium via per-platform Tauri resource overlays; Linux `.deb` verified, macOS/Windows unverified | 2026-12-12 |
+| 12 | Word support | `.docx` viewer via guarded native ZIP/XML text-block parsing (as in the archive build); legacy OLE `.doc` and XLSX/PPTX remain gated | 2026-12-12 |
+| 13 | Stored kind | Explicit `documents.kind` (schema v3); blob-path opens must never overwrite stored filename/kind | 2026-12-12 |
 
 ---
 

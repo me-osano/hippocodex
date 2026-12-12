@@ -57,13 +57,14 @@ Under the Tauri app-data directory (identifier `app.hippocodex.desktop`):
 
 Created idempotently at open (`IF NOT EXISTS`; `PRAGMA foreign_keys = ON`).
 Schema evolution is minimal and explicit: `PRAGMA user_version` records
-the version (v1 = FTS5 `search_fts`, v2 = `notes`/`note_versions`) and
+the version (v1 = FTS5 `search_fts`, v2 = `notes`/`note_versions`, v3 =
+explicit `documents.kind`) and
 missing tables are created on open; there is still no general migration
 step framework for altering existing tables (§11.8).
 
 | Table | Purpose | Key columns / notes |
 |---|---|---|
-| `documents` | One row per library document | `id` = `content_hash` (UNIQUE, 64-hex); `title`, `author`; `original_name` (display only, never a path); `page_count`; `file_size`; `needs_password`; `deleted_at_unix` (trash marker, NULL = alive); `created_at`, `last_opened_at` (Unix secs) |
+| `documents` | One row per library document | `id` = `content_hash` (UNIQUE, 64-hex); `title`, `author`; `original_name` (display only, never a path); `page_count`; `file_size`; `needs_password`; `kind` (explicit `pdf`/`markdown`/`text`/`code`/`image`/`word`, `''` = derive from extension for pre-v3 rows); `deleted_at_unix` (trash marker, NULL = alive); `created_at`, `last_opened_at` (Unix secs) |
 | `reading_progress` | Resume-where-you-left-off | PK `document_id` (FK cascade); `page`, `zoom`, `scroll_offset` |
 | `bookmarks` | Per-document page bookmarks | `id`, `document_id` (cascade), `page`, `label`, `created_at` |
 | `annotations` | Highlights/notes on pages | `id`, `document_id` (cascade), `page`, `kind`, normalized rect (`x/y/width/height` 0–1), `color`, `text`, timestamps |
@@ -141,16 +142,28 @@ containing `<svg` within the first 512 bytes) are sniffed from a bounded
 head read. Anything else is treated as text, and must then be valid UTF-8
 with no NUL in the first 8 KiB — binary data is rejected with an actionable
 message. Text/code/Markdown distinction and the syntax-highlighting
-language *are* derived from the filename extension, as are kinds shown in
-lists (`kind_for_path`). Open-time bounds: text files ≤ 8 MiB, images
-≤ 32 MiB. Image dimensions are hand-parsed per format (JPEG SOF walk,
-PNG IHDR, GIF/BMP/WebP headers), and JPEGs get EXIF via kamadak-exif.
+language *are* derived from the filename extension at open time, but a
+library row's displayed kind comes from its stored `kind` column (§5).
+Word `.docx` files (PK ZIP packages) are sniffed as an archive and then
+validated by guarded parse; other ZIP packages (incl. `.xlsx`/`.pptx`)
+and legacy OLE `.doc` are rejected with an explanation. Open-time
+bounds: text files ≤ 8 MiB, images ≤ 32 MiB, Word files ≤ 64 MiB (the
+guarded parser additionally caps declared/inflated ZIP sizes). Image
+dimensions are hand-parsed per format (JPEG SOF walk, PNG IHDR,
+GIF/BMP/WebP headers), and JPEGs get EXIF via kamadak-exif.
 
 ## 5. Deduplication and identity semantics
 
 - **One row per byte-content.** Re-importing identical bytes (any name)
   returns the existing row, touches `last_opened_at`, copies nothing
   (the blob shortcut checks the destination size first).
+- **Kind is stored, not derived.** `upsert_document` records the
+  sniffed `info.kind` in `documents.kind` and reads prefer it (falling
+  back to `kind_for_path(original_name)` for pre-v3 rows). Blob-path
+  opens arrive with `original_name = "<hash>.bin"`; such names never
+  overwrite a stored filename/kind. (Before v3 this overwriting flipped
+  opened PDFs to "text" in lists; the v3 backfill plus a startup
+  blob-header sniff repair rows already poisoned.)
 - **Renames stick.** `upsert_document` is `INSERT … ON CONFLICT(content_hash)
   DO UPDATE` with `title = COALESCE(existing.title, incoming.title)`: a
   user rename in the library detail (≤120 chars, trimmed, non-empty) survives
@@ -286,7 +299,9 @@ not part of bundles yet (thin-slice records stay in the workspace DB).
   index in `search_index.rs`): FTS5 (Stage 1 of [SEARCH.md](SEARCH.md)) —
   `MATCH` + BM25 + built-in `snippet()` over `search_fts`, populated in
   the same transaction as `page_texts`, 100-hit cap, trashed documents
-  excluded at query time. One metadata row per document (page `-1`)
+  excluded at query time. Word documents store their extracted text as
+  a single page-0 row (`parser_version = docx-v1`) at import, so they
+  are full-text searchable too. One metadata row per document (page `-1`)
   keeps unindexed documents findable by title/author; page rows carry
   the extracted text. The index is disposable: `rebuild_search_index`
   (+ opportunistic rebuild on open for pre-FTS5 databases) restores it

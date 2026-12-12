@@ -247,8 +247,9 @@ original TODO sketch became a native worker round-trip instead:
 
 **Eligibility note:** library inputs are filtered by kind in the UI
 (PDFs for PDF tools, images for Images→PDF, Markdown for Markdown→PDF).
-Word→PDF eligibility is by `.docx` filename on the library row (a `.docx`
-row's stored kind is `text` — see LIBRARY.md §4.4) or by picking a file.
+Word→PDF accepts library rows with kind `word` (or a `.docx` original
+name on older rows) or by picking a file; Word documents are also
+readable in the viewer (see LIBRARY.md §4.4).
 
 ## 7. Shared layout writer (Markdown/Word → PDF, images → PDF)
 
@@ -356,7 +357,7 @@ including that organized output contains exactly the kept pages),
 compression, the Markdown subset parser (headings, inline stripping, code
 fences) and Markdown→PDF producing `%PDF-` bytes. Desktop-layer guards,
 caps and the PDF→JPG worker path are covered by code inspection and live
-smoke rather than unit tests; the full workspace suite is 61 passed +
+smoke rather than unit tests; the full workspace suite is 67 passed +
 1 ignored (FTS perf spike) and includes the storage/bundle tests these
 tools depend on for library inputs.
 
