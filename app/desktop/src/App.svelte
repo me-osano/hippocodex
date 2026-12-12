@@ -292,6 +292,8 @@
 	// External entries whose hash is now in the library are dropped in
 	// favour of the library entry.
 	let externalRecents = $state<ExternalRecent[]>(loadExternalRecents());
+
+	let libraryDocs = $state<LibraryDocument[]>([]);
 	let visibleRecents = $derived.by<DocumentInfo[]>(() => {
 		const libEntries: DocumentInfo[] = libraryDocs
 			.filter((d) => d.deleted_at_unix == null)
@@ -331,8 +333,6 @@
 			.filter((item) => !hiddenRecentIds.includes(item.id))
 			.slice(0, 10);
 	});
-
-	let libraryDocs = $state<LibraryDocument[]>([]);
 	let collectionsList = $state<Array<{ id: string; name: string }>>([]);
 	let tagsList = $state<Array<{ id: string; name: string }>>([]);
 	let libraryBusy = $state(false);
@@ -454,6 +454,7 @@
 		pageCount: number,
 	) {
 		const hash = documentId.replace(/^external:/, "");
+		unhideRecentIds([hash, documentId]);
 		externalRecents = addExternalRecent(externalRecents, {
 			id: documentId.startsWith("external:") ? documentId : `external:${hash}`,
 			hash,
@@ -463,6 +464,19 @@
 			pageCount,
 			openedAt: Date.now(),
 		});
+	}
+
+	// Reopening a document always brings it back to Recents, even if it
+	// was previously removed/cleared (hidden ids are otherwise sticky).
+	function unhideRecentIds(ids: string[]) {
+		const next = hiddenRecentIds.filter((id) => !ids.includes(id));
+		if (next.length === hiddenRecentIds.length) return;
+		hiddenRecentIds = next;
+		try {
+			window.localStorage.setItem(RECENTS_HIDDEN_KEY, JSON.stringify(next));
+		} catch {
+			/* storage may be unavailable */
+		}
 	}
 
 	function removeRecent(id: string) {
@@ -952,6 +966,7 @@
 	}
 
 	function adoptFile(result: OpenFileResult) {
+		unhideRecentIds([result.document_id, result.document_id.replace(/^external:/, "")]);
 		if (!result.in_library) {
 			recordExternalRecent(
 				result.document_id,
@@ -975,6 +990,7 @@
 	}
 
 	async function adopt(result: OpenResult) {
+		unhideRecentIds([result.info.id, result.info.id.replace(/^external:/, "")]);
 		if (!result.in_library && result.info.source_path) {
 			recordExternalRecent(
 				result.info.id,
@@ -1314,8 +1330,12 @@
 				windowCloseFlushed = true;
 				event.preventDefault();
 				clearTimeout(windowStateTimer);
-				await persistWindowStateNow(win);
-				await win.close().catch(() => undefined);
+				// Flush, but never let a hung IPC keep the window open.
+				await Promise.race([
+					persistWindowStateNow(win),
+					new Promise((resolve) => setTimeout(resolve, 1000)),
+				]).catch(() => undefined);
+				await win.destroy().catch(() => undefined);
 			})
 			.then((unlisten) => cleanups.push(unlisten))
 			.catch(() => undefined);

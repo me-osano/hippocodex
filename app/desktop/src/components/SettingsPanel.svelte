@@ -1207,7 +1207,7 @@
 		display: flex;
 	}
 
-	.theme-option {
+	:global(.theme-option) {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
@@ -1224,12 +1224,12 @@
 		cursor: pointer;
 	}
 
-	.theme-option:hover {
+	:global(.theme-option:hover) {
 		border-color: var(--line-strong);
 		background: var(--surface);
 	}
 
-	.theme-option.is-selected {
+	:global(.theme-option.is-selected) {
 		border-color: var(--accent);
 		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
 	}
