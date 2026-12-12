@@ -30,7 +30,6 @@
 		onWidthChange: (width: number) => void;
 		shortcutsOpen: boolean;
 		onToggleShortcuts: () => void;
-		onThemeCycle: () => void;
 		onActivateWorkspace: (id: string) => void;
 		onCreateWorkspace: (name: string) => void;
 		onDeleteWorkspace: (id: string) => void;
@@ -60,7 +59,6 @@
 		onWidthChange,
 		shortcutsOpen,
 		onToggleShortcuts,
-		onThemeCycle,
 		onActivateWorkspace,
 		onCreateWorkspace,
 		onDeleteWorkspace,
@@ -195,9 +193,6 @@
 			label="Trash"
 		>
 			<Icon name="trash" size={17} />
-		</TooltipButton>
-		<TooltipButton class="sidebar-rail-button" onclick={onThemeCycle} aria-label="Switch theme" label="Switch theme">
-			<Icon name="eye" size={17} />
 		</TooltipButton>
 		<TooltipButton
 			class={`sidebar-rail-button ${shortcutsOpen ? "is-active" : ""}`}
@@ -403,14 +398,6 @@
 				label="Settings (Ctrl+,)"
 			>
 				<Icon name="gear" size={16} />
-			</TooltipButton>
-			<TooltipButton
-				class="sidebar-utility-button"
-				onclick={onThemeCycle}
-				aria-label="Switch theme"
-				label="Switch theme"
-			>
-				<Icon name="eye" size={16} />
 			</TooltipButton>
 		</div>
 	</footer>

@@ -66,6 +66,7 @@
 	import NotesView from "./components/NotesView.svelte";
 	import SettingsPanel from "./components/SettingsPanel.svelte";
 	import ShortcutHelp from "./components/ShortcutHelp.svelte";
+	import { MAX_NOTIFICATIONS, type AppNotification } from "./lib/notifications";
 	import CommandPalette from "./components/CommandPalette.svelte";
 	import type { PaletteEntry } from "./components/CommandPalette.svelte";
 	import {
@@ -376,8 +377,17 @@
 
 	let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
+	let notifications = $state<AppNotification[]>([]);
+	let notificationsOpen = $state(false);
+	let noticeSeq = 0;
+
 	function showToast(message: string, tone: ToastTone = "info") {
 		toast = { message, tone };
+		noticeSeq += 1;
+		notifications = [
+			{ id: noticeSeq, message, tone, at: Date.now() },
+			...notifications,
+		].slice(0, MAX_NOTIFICATIONS);
 		clearTimeout(toastTimer);
 		toastTimer = setTimeout(() => (toast = null), tone === "error" ? 7000 : 4000);
 	}
@@ -1367,16 +1377,19 @@
 		showTabs={appearance.showTabs}
 		{sidebarOpen}
 		{windowMaximized}
-		theme={appearance.theme}
 		onTabClick={handleTabClick}
 		onTabClose={handleTabClose}
 		onNewTab={handleNewTab}
 		onToggleSidebar={toggleSidebar}
-		onThemeCycle={cycleTheme}
 		onCloseWindow={closeWindow}
 		onMinimizeWindow={minimizeWindow}
 		onToggleMaximize={toggleMaximizeWindow}
 		onOpenPalette={() => (paletteOpen = true)}
+		{notifications}
+		{notificationsOpen}
+		onToggleNotifications={() => (notificationsOpen = !notificationsOpen)}
+		onClearNotifications={() => (notifications = [])}
+		onCloseNotifications={() => (notificationsOpen = false)}
 	/>
 
 	<Sidebar
@@ -1406,7 +1419,6 @@
 		onWidthChange={setSidebarWidth}
 		{shortcutsOpen}
 		onToggleShortcuts={toggleShortcuts}
-		onThemeCycle={cycleTheme}
 	/>
 
 	<main class="app-main">
