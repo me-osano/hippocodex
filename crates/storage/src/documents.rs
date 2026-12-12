@@ -1,0 +1,331 @@
+//! Document rows: registration, listing, blob ownership, and trash.
+
+use super::{db_err, now_secs, Storage};
+use hippo_core::*;
+use rusqlite::{params, OptionalExtension};
+use std::collections::HashMap;
+
+impl Storage {
+    /// Insert or refresh a managed document row keyed by content hash;
+    /// returns the document id (which equals the hash). A user-renamed
+    /// title sticks across re-imports (existing title wins).
+    pub fn upsert_document(
+        &mut self,
+        info: &DocumentInfo,
+        content_hash: &str,
+        original_name: &str,
+        byte_size: Option<i64>,
+    ) -> CoreResult<DocumentId> {
+        let now = now_secs();
+        self.conn
+            .execute(
+                "INSERT INTO documents (id, content_hash, title, author, original_name, page_count, file_size, needs_password, created_at, last_opened_at)
+                 VALUES (?1,?1,?2,?3,?4,?5,?6,?7,?8,?8)
+                 ON CONFLICT(content_hash) DO UPDATE SET
+                   title=COALESCE(documents.title, excluded.title),
+                   author=excluded.author,
+                   original_name=excluded.original_name,
+                   page_count=excluded.page_count,
+                   file_size=COALESCE(excluded.file_size, documents.file_size),
+                   needs_password=excluded.needs_password,
+                   last_opened_at=excluded.last_opened_at",
+                params![content_hash, info.title, info.author, original_name, info.page_count as i64, byte_size, info.needs_password as i64, now],
+            )
+            .map_err(db_err)?;
+        Ok(content_hash.to_string())
+    }
+    pub fn touch_last_opened(&mut self, document_id: &str) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "UPDATE documents SET last_opened_at=?1 WHERE id=?2",
+                params![now_secs(), document_id],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+    pub fn list_recent(&self, limit: usize) -> CoreResult<Vec<DocumentInfo>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, original_name, title, author, page_count, needs_password FROM documents WHERE deleted_at_unix IS NULL ORDER BY last_opened_at DESC, rowid DESC LIMIT ?1",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                let original_name: String = r.get(1)?;
+                Ok(DocumentInfo {
+                    id: r.get(0)?,
+                    source_path: None,
+                    kind: kind_for_path(std::path::Path::new(&original_name)),
+                    title: r.get(2)?,
+                    author: r.get(3)?,
+                    page_count: r.get::<_, i64>(4)? as u32,
+                    page_sizes: Vec::new(),
+                    needs_password: r.get::<_, i64>(5)? != 0,
+                })
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+    pub fn list_all_documents(&self) -> CoreResult<Vec<DocumentInfo>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, original_name, title, author, page_count, needs_password FROM documents WHERE deleted_at_unix IS NULL ORDER BY last_opened_at DESC, rowid DESC",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                let original_name: String = r.get(1)?;
+                Ok(DocumentInfo {
+                    id: r.get(0)?,
+                    source_path: None,
+                    kind: kind_for_path(std::path::Path::new(&original_name)),
+                    title: r.get(2)?,
+                    author: r.get(3)?,
+                    page_count: r.get::<_, i64>(4)? as u32,
+                    page_sizes: Vec::new(),
+                    needs_password: r.get::<_, i64>(5)? != 0,
+                })
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+    pub fn get_document(&self, id: &str) -> CoreResult<Option<DocumentInfo>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, original_name, title, author, page_count, needs_password FROM documents WHERE id=?1",
+            )
+            .map_err(db_err)?;
+        stmt.query_row(params![id], |r| {
+            let original_name: String = r.get(1)?;
+            Ok(DocumentInfo {
+                id: r.get(0)?,
+                source_path: None,
+                kind: kind_for_path(std::path::Path::new(&original_name)),
+                title: r.get(2)?,
+                author: r.get(3)?,
+                page_count: r.get::<_, i64>(4)? as u32,
+                page_sizes: Vec::new(),
+                needs_password: r.get::<_, i64>(5)? != 0,
+            })
+        })
+        .optional()
+        .map_err(db_err)
+    }
+
+    /// Look up a managed document by content hash (the import-dedup check:
+    /// "is this file already in the library?").
+    pub fn get_document_by_hash(
+        &self,
+        content_hash: &str,
+    ) -> CoreResult<Option<LibraryDocument>> {
+        let mut doc = {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT id, original_name, title, author, page_count, file_size,
+                            needs_password, created_at, last_opened_at, deleted_at_unix,
+                            (SELECT AVG(quality) FROM page_texts WHERE document_id = documents.id)
+                     FROM documents WHERE content_hash=?1",
+                )
+                .map_err(db_err)?;
+            stmt.query_row(params![content_hash], |r| {
+                let original_name: String = r.get(1)?;
+                Ok(LibraryDocument {
+                    id: r.get(0)?,
+                    kind: kind_for_path(std::path::Path::new(&original_name)),
+                    title: r.get(2)?,
+                    author: r.get(3)?,
+                    original_name,
+                    page_count: r.get::<_, i64>(4)? as u32,
+                    file_size: r.get(5)?,
+                    needs_password: r.get::<_, i64>(6)? != 0,
+                    created_at: r.get(7)?,
+                    last_opened_at: r.get(8)?,
+                    deleted_at_unix: r.get(9)?,
+                    extraction_quality: r.get(10)?,
+                    collections: Vec::new(),
+                    tags: Vec::new(),
+                })
+            })
+            .optional()
+            .map_err(db_err)?
+        };
+        if let Some(doc) = doc.as_mut() {
+            for (sql, into_collections) in [
+                (
+                    "SELECT c.name FROM document_collections dc JOIN collections c
+                     ON c.id = dc.collection_id WHERE dc.document_id=?1 ORDER BY c.name",
+                    true,
+                ),
+                (
+                    "SELECT t.name FROM document_tags dt JOIN tags t
+                     ON t.id = dt.tag_id WHERE dt.document_id=?1 ORDER BY t.name",
+                    false,
+                ),
+            ] {
+                let mut stmt = self.conn.prepare(sql).map_err(db_err)?;
+                let rows = stmt
+                    .query_map(params![doc.id], |r| r.get::<_, String>(0))
+                    .map_err(db_err)?;
+                for row in rows {
+                    let name = row.map_err(db_err)?;
+                    if into_collections {
+                        doc.collections.push(name);
+                    } else {
+                        doc.tags.push(name);
+                    }
+                }
+            }
+        }
+        Ok(doc)
+    }
+
+    /// Rename a library document (user display title; sticks across
+    /// re-imports — see `upsert_document`).
+    pub fn rename_document(&mut self, id: &str, title: &str) -> CoreResult<()> {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::Io("title must not be empty".to_string()));
+        }
+        if trimmed.chars().count() > 120 {
+            return Err(CoreError::Io("title is too long (max 120 characters)".to_string()));
+        }
+        self.conn
+            .execute(
+                "UPDATE documents SET title=?1 WHERE id=?2",
+                params![trimmed, id],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+    pub fn delete_document(&mut self, id: &str) -> CoreResult<()> {
+        self.conn
+            .execute("DELETE FROM documents WHERE id=?1", params![id])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+
+    /// Every document (library + trash) with collection/tag names, newest
+    /// opened first. Callers split on `deleted_at_unix`.
+    pub fn list_library(&self) -> CoreResult<Vec<LibraryDocument>> {
+        let mut docs: Vec<LibraryDocument> = Vec::new();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT id, original_name, title, author, page_count, file_size,
+                            needs_password, created_at, last_opened_at, deleted_at_unix,
+                            (SELECT AVG(quality) FROM page_texts WHERE document_id = documents.id)
+                     FROM documents ORDER BY last_opened_at DESC, rowid DESC",
+                )
+                .map_err(db_err)?;
+            let rows = stmt
+                .query_map([], |r| {
+                    let original_name: String = r.get(1)?;
+                    Ok(LibraryDocument {
+                        id: r.get(0)?,
+                        kind: kind_for_path(std::path::Path::new(&original_name)),
+                        title: r.get(2)?,
+                        author: r.get(3)?,
+                        original_name,
+                        page_count: r.get::<_, i64>(4)? as u32,
+                        file_size: r.get(5)?,
+                        needs_password: r.get::<_, i64>(6)? != 0,
+                        created_at: r.get(7)?,
+                        last_opened_at: r.get(8)?,
+                        deleted_at_unix: r.get(9)?,
+                        extraction_quality: r.get(10)?,
+                        collections: Vec::new(),
+                        tags: Vec::new(),
+                    })
+                })
+                .map_err(db_err)?;
+            for row in rows {
+                let doc = row.map_err(db_err)?;
+                index.insert(doc.id.clone(), docs.len());
+                docs.push(doc);
+            }
+        }
+        let mut add_names = |sql: &str, into_collections: bool| -> CoreResult<()> {
+            let mut stmt = self.conn.prepare(sql).map_err(db_err)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(db_err)?;
+            for row in rows {
+                let (document_id, name) = row.map_err(db_err)?;
+                if let Some(&pos) = index.get(&document_id) {
+                    if into_collections {
+                        docs[pos].collections.push(name);
+                    } else {
+                        docs[pos].tags.push(name);
+                    }
+                }
+            }
+            Ok(())
+        };
+        add_names(
+            "SELECT dc.document_id, c.name FROM document_collections dc
+             JOIN collections c ON c.id = dc.collection_id ORDER BY c.name",
+            true,
+        )?;
+        add_names(
+            "SELECT dt.document_id, t.name FROM document_tags dt
+             JOIN tags t ON t.id = dt.tag_id ORDER BY t.name",
+            false,
+        )?;
+        Ok(docs)
+    }
+    /// Soft-delete: move to trash. Row, labels and blob stay intact.
+    pub fn trash_document(&mut self, id: &str) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "UPDATE documents SET deleted_at_unix=?1 WHERE id=?2 AND deleted_at_unix IS NULL",
+                params![now_secs(), id],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+    pub fn restore_document(&mut self, id: &str) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "UPDATE documents SET deleted_at_unix=NULL WHERE id=?1",
+                params![id],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+    /// Permanently delete every trashed document. Returns the count.
+    pub fn empty_trash(&mut self) -> CoreResult<u64> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM documents WHERE deleted_at_unix IS NOT NULL", [])
+            .map_err(db_err)?;
+        Ok(changed as u64)
+    }
+    /// Permanently delete trashed documents older than the retention.
+    /// Returns the count purged.
+    pub fn purge_expired_trash(&mut self, retention_secs: i64) -> CoreResult<u64> {
+        let cutoff = now_secs() - retention_secs.max(0);
+        let changed = self
+            .conn
+            .execute(
+                "DELETE FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1",
+                params![cutoff],
+            )
+            .map_err(db_err)?;
+        Ok(changed as u64)
+    }
+}

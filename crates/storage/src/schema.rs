@@ -1,0 +1,88 @@
+//! Database schema and shared extraction constants.
+
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS documents (
+    id            TEXT PRIMARY KEY,
+    content_hash  TEXT NOT NULL UNIQUE,
+    title         TEXT,
+    author        TEXT,
+    original_name TEXT NOT NULL DEFAULT '',
+    page_count    INTEGER NOT NULL,
+    file_size     INTEGER,
+    needs_password INTEGER NOT NULL DEFAULT 0,
+    deleted_at_unix INTEGER,
+    created_at    INTEGER NOT NULL,
+    last_opened_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reading_progress (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    page        INTEGER NOT NULL,
+    zoom        REAL NOT NULL,
+    scroll_offset REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS bookmarks (
+    id          TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    page        INTEGER NOT NULL,
+    label       TEXT,
+    created_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS annotations (
+    id          TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    page        INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
+    color TEXT NOT NULL,
+    text    TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS collections (
+    id   TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS document_collections (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    PRIMARY KEY (document_id, collection_id)
+);
+CREATE TABLE IF NOT EXISTS tags (
+    id   TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS document_tags (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (document_id, tag_id)
+);
+CREATE TABLE IF NOT EXISTS page_texts (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    page        INTEGER NOT NULL,
+    text        TEXT NOT NULL,
+    char_count  INTEGER NOT NULL DEFAULT 0,
+    quality     REAL NOT NULL DEFAULT 0,
+    parser_version TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (document_id, page)
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id          TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    pages_done  INTEGER NOT NULL DEFAULT 0,
+    pages_total INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_documents_last_opened ON documents(last_opened_at DESC);
+CREATE INDEX IF NOT EXISTS idx_annotations_doc_page ON annotations(document_id, page);
+CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DESC);
+";
+/// Parser/extractor version recorded with every indexed page text.
+pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
+/// Default trash retention: soft-deleted documents older than this are
+/// purged permanently at startup.
+pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
