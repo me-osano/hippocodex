@@ -1,7 +1,10 @@
 # The library
 
-> **Status:** describes the library **as built** (Phases 1–3); §11 collects
-> proposed features and is clearly marked as not yet implemented.
+> **Status:** describes the library **as built**, including FTS5 Stage 1
+> search, blob reclamation, the thin notes slice, and the settings panel.
+> §11 collects what is still proposed and is marked accordingly.
+> (Phase numbers follow `TODO.md`; `ROADMAP.md` numbers from Phase 4 on
+> differ — see its §4 mapping note.)
 > Companion docs: [SEARCH.md](SEARCH.md) (how library search evolves),
 > [DOCTOOLS.md](DOCTOOLS.md) (converters that read/write library documents),
 > [ARCHITECTURE.md](ARCHITECTURE.md) (shell/threading decisions).
@@ -53,9 +56,10 @@ Under the Tauri app-data directory (identifier `app.hippocodex.desktop`):
 ## 3. Schema (SQLite, one database per workspace)
 
 Created idempotently at open (`IF NOT EXISTS`; `PRAGMA foreign_keys = ON`).
-There is no migration framework yet — the app identifier changed during
-development with a clean-data break, so fresh installs simply create this
-schema (§11.8 proposes versioned migrations).
+Schema evolution is minimal and explicit: `PRAGMA user_version` records
+the version (v1 = FTS5 `search_fts`, v2 = `notes`/`note_versions`) and
+missing tables are created on open; there is still no general migration
+step framework for altering existing tables (§11.8).
 
 | Table | Purpose | Key columns / notes |
 |---|---|---|
@@ -68,13 +72,15 @@ schema (§11.8 proposes versioned migrations).
 | `page_texts` | Extracted text per page — the search corpus | PK `(document_id, page)`; `text`, `char_count`, `quality` (0–1), `parser_version` (`pdfium-lopdf-v1`) |
 | `jobs` | Background job tracking (indexing today) | `id`, `document_id` (cascade), `kind`, `status` (`running`/`done`/`error`), `pages_done/total`, `error`, timestamps |
 | `search_fts` | FTS5 full-text index (disposable, rebuildable from `page_texts`) | Virtual table: `document_id`/`page` UNINDEXED (page `-1` = per-document title/author metadata row), `title`, `author`, `body`; `porter unicode61` |
+| `notes` / `note_versions` | Created Markdown notes (thin Phase 4 slice — *not* documents/blobs) | `notes`: `id` (client-generated), derived `title`, `body`, `revision`, timestamps; `note_versions` PK `(note_id, revision)`, cascade. Body capped at 2 MiB; saves are revision-checked |
 
 Indexes: `documents(last_opened_at DESC)`, `annotations(document_id, page)`,
 `jobs(document_id, created_at DESC)`. All child rows cascade-delete with
-their document. Storage code lives in `crates/storage` (`schema`,
-`documents`, `reading`, `bookmarks`, `annotations`, `labels`, `texts`,
-`jobs` modules behind one `Storage` type), with repository-style methods the
-desktop shell calls under a mutex.
+their document (FTS rows are maintained explicitly — no FK reach).
+Storage code lives in `crates/storage` (`schema`, `documents`, `reading`,
+`bookmarks`, `annotations`, `labels`, `texts`, `search_index`, `notes`,
+`jobs` modules behind one `Storage` type), with repository-style methods
+the desktop shell calls under a mutex.
 
 ## 4. How documents enter the library
 
@@ -256,7 +262,8 @@ as *skipped* on import. Round-trip and wrong-passphrase tests are in
 `crates/operations/src/bundle.rs`.
 
 **Deferred:** importing bundles written by the *old* Hippocodex build needs
-a manifest-translation layer and is not yet implemented (§11.5).
+a manifest-translation layer and is not yet implemented (§11.5). Notes are
+not part of bundles yet (thin-slice records stay in the workspace DB).
 
 ## 8. Indexing, extraction quality, and search (today)
 
@@ -317,9 +324,9 @@ a manifest-translation layer and is not yet implemented (§11.5).
    source path, or the blob store except the atomic copy-in path and
    bundle restore (tools additionally refuse destinations inside library
    storage — see [DOCTOOLS.md](DOCTOOLS.md)).
-3. **Derived data is disposable.** Page renders (disk cache) and, by
-   design in SEARCH.md, future search indexes can be rebuilt from
-   `page_texts`/blobs — the database + blobs are the canonical state.
+3. **Derived data is disposable.** Page renders (disk cache) and the
+   FTS5 `search_fts` index can be rebuilt from `page_texts`/blobs — the
+   database + blobs are the canonical state.
 4. **No network anywhere in these flows** (strict CSP; native dialogs only).
 5. **One document open at a time**; the worker owns the PDF handle, and
    library identity never replaces the worker's internal id (render cache
@@ -335,8 +342,10 @@ Stage 1 has landed (see §8): FTS5 virtual table populated in the same
 transaction as `save_page_texts`, BM25 ranking, prefix terms, built-in
 snippets. Remaining: Stage-2 query parser (phrase/Boolean/field syntax
 `tag:`/`collection:`/`kind:`), reranking boosts, debounce/cancellation,
-then Stage-3 typo tolerance via the verified trigram tokenizer. Full
-design and gates: [SEARCH.md](SEARCH.md).
+then Stage-3 typo tolerance via the verified trigram tokenizer. Note the
+command palette already understands `tag:`/`collection:`/`has:pdf` as
+client-side metadata filters over FTS hits — that is not the Stage-2
+parser. Full design and gates: [SEARCH.md](SEARCH.md).
 
 ### 11.2 Storage hygiene: integrity checks and blob garbage collection
 - ✅ Blob reclamation on permanent delete shipped (see §6).
@@ -347,16 +356,24 @@ design and gates: [SEARCH.md](SEARCH.md).
 
 ### 11.3 Library-scale indexing (Phase 6, §6.1)
 Incremental background indexing of *unopened* documents (today indexing
-happens on open), chunking with page/char provenance, per-workspace
-indexes, priority/backpressure, and a documented deterministic rebuild
-command. OCR for scanned pages stays gated/out of core (Phase 6 notes).
+happens on open; unopened documents are title/author-searchable via the
+FTS metadata row only), chunking with page/char provenance, per-workspace
+indexes (free with DB-per-workspace today), priority/backpressure.
+A deterministic rebuild exists at the storage layer
+(`Storage::rebuild_search_index`, tested) but has no desktop diagnostics
+command yet. OCR for scanned pages stays gated/out of core (Phase 6 notes).
 
-### 11.4 Notes as first-class library documents (Phase 4)
-Created Markdown notes become library rows (kind `markdown`, managed
-blob, same hash identity if contents coincide), editable only in the
-library, with atomic saves by id + revision checks per the Phase 4 design
-in `TODO.md`. Imported originals remain immutable; text/code records get
-Reading/Editing modes. This is the largest planned library change.
+### 11.4 Notes (Phase 4 thin slice ✅ shipped; rich text pending)
+Created notes shipped as their own versioned records — *not* library
+document rows/blobs, because a document id is a content hash and cannot
+survive edits: `notes`/`note_versions` in the workspace DB, client-
+generated ids, revision-checked saves, debounced autosave, two-pane
+Notes workspace (source + sanitised preview), `.md` export, and native
+bounds (2 MiB body). Still open: ProseMirror/Tiptap rich-text editing
+(framework decision in TODO §4.1), editing imported text/code records,
+notes inside Hippobundles and FTS search, and trash integration. Whether
+notes should eventually become document rows is an explicit future
+decision — the separate-record model is the current architecture.
 
 ### 11.5 Old-app bundle compatibility
 A manifest-translation layer so Hippobundles exported by the previous
@@ -379,19 +396,25 @@ Passphrase-protected workspace (SQLCipher or age-encrypted files) covering
 database *and* blobs, with an explicit migration path from today's
 plaintext workspaces. The `encrypted`/`locked` flags in the identity model
 are placeholders for this; bundle encryption (§7.2) is the shipped subset.
-Settings panel sections (Appearance/Editor/Reading/Workspaces/Account/
-About) are Phase 5, partly drafted in the excluded `SettingsPanel.svelte`.
+The Phase 5 settings panel itself has shipped (gear button / Ctrl+, /
+palette; Appearance/Editor/Reading/Workspaces/Account/About) with
+controls pruned to behaviours that exist — encrypted-workspace controls
+were removed rather than stubbed. Avatar display is supported but the
+picture chooser is not wired yet (`canChoosePicture={false}` in App).
 
 ### 11.8 Robustness of the store itself
-- Versioned schema migrations (none today; clean-break was acceptable
-  pre-1.0) and a **documented rebuild/export guarantee** tested in CI
-  (bundle round-trip exists; add FTS rebuild determinism with Stage 1).
-- Scale benchmarks: library queries/indexing on 1k–10k-document fixture
-  vaults (TODO Phase 2 exit criterion, still open), WAL mode evaluation,
-  and blob-store compaction guidance for very large libraries.
-- Multi-document tabs/sessions (Phase 1 deferred it) — library ids and
-  reading state already support it; session restore per workspace would
-  follow.
+- Schema versioning is minimal today: `user_version` (v2) + idempotent
+  DDL + opportunistic FTS rebuild — no step-migration framework for
+  altering existing tables yet. Rebuild/export guarantees are tested:
+  bundle round-trip and FTS rebuild determinism tests exist and run in
+  the workspace suite (a hosted CI run is still pending first push).
+- Scale benchmarks: 1k-doc FTS query measured (42 ms worst-case,
+  `search_perf_1k_docs`); 10k-document vaults, WAL mode evaluation, and
+  blob-store compaction guidance remain open.
+- Multi-document sessions (Phase 1 deferred it): the titlebar tab strip
+  (opt-in) shows Home + the current document only; one document is open
+  at a time. Library ids and reading state already support real
+  multi-doc later; session restore per workspace would follow.
 
 ### 11.9 Explicitly not proposed
 Sync/accounts/telemetry (offline is the product), linked-path documents
@@ -401,7 +424,9 @@ model: bundle import + read/search-only library via the same id boundary.
 
 ---
 
-*Implementation anchors:* storage — `crates/storage/src/`; ingestion,
-blob store, workspaces, import dialog backend — `app/desktop/src-tauri/src/lib.rs`;
+*Implementation anchors:* storage — `crates/storage/src/` (incl.
+`search_index.rs`, `notes.rs`); ingestion, blob store, workspaces, notes
+commands, import dialog backend — `app/desktop/src-tauri/src/lib.rs`;
 bundles/crypto — `crates/operations/src/`; UI — `LibraryView.svelte`,
-`ImportDialog.svelte`, `lib/api.ts`, `lib/identity.ts`.
+`ImportDialog.svelte`, `NotesView.svelte`, `SettingsPanel.svelte`,
+`CommandPalette.svelte`, `lib/api.ts`, `lib/identity.ts`, `lib/theme.ts`.

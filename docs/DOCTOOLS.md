@@ -9,7 +9,8 @@
 
 Document tools are local, offline converters and PDF surgery operations,
 presented in a dedicated **Tools workspace** (sidebar toggle above Trash,
-in both expanded sidebar and collapsed rail). The catalog has a search box
+in both expanded sidebar and collapsed rail; also reachable from the
+Ctrl+K command palette's "Go to Tools" entry). The catalog has a search box
 (substring over title/description/category) and three categories:
 **PDF**, **Convert**, **Text**.
 
@@ -337,9 +338,11 @@ row's stored kind is `text` — see LIBRARY.md §4.4) or by picking a file.
   ingestion) and **batch mode** (folder in → folder out with the same
   destination guards), plus progress + cancellation plumbing matching the
   library `jobs` pattern (LIBRARY.md §8).
-- **Notes → PDF by id** (Phase 4): when the editor lands, Markdown→PDF
-  gains a library-note source resolved natively by id, instead of only
-  picked/library `.md` files (TODO §3.2, still open).
+- **Notes → PDF by id** (Phase 4): the thin notes slice has landed
+  (notes are versioned records, not library documents), but Markdown→PDF
+  still takes picked/library `.md` *documents* only — a note-id source
+  resolved natively would need a tools input kind for notes (TODO §3.2,
+  still open).
 - Print-to-PDF and `.docx` *export* (PDF→Word) remain out of scope unless
   a pure-Rust writer meeting the caps/no-shell-out rules appears; OCR is
   gated with Phase 6 and would arrive as a separate, opt-in engine, not
@@ -353,8 +356,9 @@ including that organized output contains exactly the kept pages),
 compression, the Markdown subset parser (headings, inline stripping, code
 fences) and Markdown→PDF producing `%PDF-` bytes. Desktop-layer guards,
 caps and the PDF→JPG worker path are covered by code inspection and live
-smoke rather than unit tests; the full-app suite (46 tests) includes the
-storage/bundle tests these tools depend on for library inputs.
+smoke rather than unit tests; the full workspace suite is 61 passed +
+1 ignored (FTS perf spike) and includes the storage/bundle tests these
+tools depend on for library inputs.
 
 ---
 

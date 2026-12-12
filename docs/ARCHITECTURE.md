@@ -1,65 +1,143 @@
-# Architecture (Phase 1 as built)
+# Architecture (as built)
 
-Implements the modular plan with a few pragmatic deviations, recorded here so
-future phases don't re-litigate them.
+> **Status:** current architecture after the library/tools/search/notes
+> slices. Companion docs: [LIBRARY.md](LIBRARY.md) (store, bundles,
+> workspaces), [SEARCH.md](SEARCH.md) (FTS5 design and staged plan),
+> [DOCTOOLS.md](DOCTOOLS.md) (converters). `TODO.md` is the checklist;
+> `ROADMAP.md` phase numbers differ from `TODO.md` from Phase 4 on —
+> see the mapping note in `ROADMAP.md` §4.
+
+## Crate map
+
+| Crate | Role |
+|---|---|
+| `crates/core` | Shared types (`DocumentInfo`, `Note`, `LibrarySearchHit`, …) and traits (`DocumentRenderer`/`DocumentSearch`/`DocumentStorage`). No UI/native deps. |
+| `crates/document` | PDFium renderer + lopdf text extraction (feature `pdfium`), outline/password handling; pure scheduling logic (scale ladder, visible range, LRU, render epochs). |
+| `crates/storage` | SQLite (rusqlite, bundled) behind one mutex-held `Storage`: documents/blobs metadata, reading progress, bookmarks, annotations, labels, `page_texts`, the FTS5 `search_fts` index, background `jobs`, and versioned `notes`/`note_versions`. |
+| `crates/search` | In-document `InMemorySearcher` behind the `DocumentSearch` trait (live indexing path). Library search runs in `hippo-storage` (FTS5 Stage 1; unified query API is SEARCH.md Stage 2). |
+| `crates/operations` | Hippobundle v1 export/import incl. optional passphrase encryption. Pure byte-in/byte-out. |
+| `crates/tools` | Eleven pure-Rust converters (lopdf surgery/conversion, own layout writer). No paths, no IO, no shell-outs. |
+| `app/desktop` | Tauri 2 shell + Svelte 5 frontend. `src-tauri` owns the PDFium worker, protocol handlers, commands, import/bundle/tool glue, and workspace roots. |
 
 ## Decisions kept
 
-- **Cargo workspace**, engine separated from the Tauri shell
+- **Cargo workspace with the engine separated from the Tauri shell**
   (`crates/*` are reusable without Tauri; `app/desktop` is a thin adapter).
 - **PDFium in Rust** via `pdfium-render`, behind the `DocumentRenderer`
-  trait in `hippo-core`. PDFium handles are `!Send/!Sync` by design, so the
-  engine lives behind a `Mutex` and the trait requires `Send` only.
-- **Page transport**: rendered PNGs are disk-cached and returned as bytes
-  by the `render_page_bytes` command; the frontend displays them via Blob
-  object URLs. (An earlier custom-protocol design (`pdfpage://`) was
-  replaced after repeated blank-page failures on WebKitGTK — deterministic
-  hash + URL-format bugs — in favour of this boring, robust path. Both
-  reference viewers the user pointed at (previous Hippocodex, Paperwren)
-  likewise keep rendering inside the webview rather than fighting
-  custom-scheme image loading.)
+  trait in `hippo-core`. PDFium handles are `!Send/!Sync` by design, so
+  the engine lives on one dedicated worker thread behind a priority
+  queue (`src-tauri/src/engine.rs`), not a generic mutex.
+- **Page transport**: rendered pages are fetched over the async
+  `pdfpage://` custom protocol (`page_url` command → protocol handler →
+  worker render queue), backed by a 192 MiB in-memory LRU plus a disk
+  cache under the app-cache `pages/` dir. Priorities: 0 control
+  (open/close/epoch), 1 visible pages, 2 overscan/text/outline,
+  3 thumbnails, 4 background text indexing. Render epochs drop stale
+  work when the document, zoom bucket, or rotation changes.
+  (An earlier `render_page_bytes`/Blob-URL design was replaced by this
+  queue+protocol path; the protocol handler is the load-bearing piece,
+  so page URL shapes and cache keys must stay in sync — see
+  `parse_page_path`.)
 - **Virtualized scrolling**: the frontend mounts only pages near the
-  viewport (overscan ±2) inside a full-height spacer; the range math mirrors
-  `hippo_document::visible_page_range` so both sides agree.
-- **Scale bucketing** (`SCALE_LADDER`) on both sides so zooming reuses
-  cached renders instead of re-rendering at every fractional zoom.
-- **SQLite is the source of truth**; PDFs are tracked by path (linked
-  mode) and, on open, also copied into a content-addressed blob store
-  (SHA-256, deduplicated; managed mode). Annotation rects are normalized
-  (0..1) coordinates.
-- **Cancellation**: `RenderScheduler` epochs in `hippo-document`; the current
-  desktop shell renders synchronously per request (dedupe via the disk
-  cache), so epochs become load-bearing when prefetch/background rendering
-  lands.
+  viewport (overscan ±2) inside a full-height spacer; the range math
+  mirrors `hippo_document::visible_page_range` so both sides agree.
+- **Scale bucketing** (`SCALE_LADDER`, mirrored in Rust and Svelte) so
+  zooming reuses cached renders instead of re-rendering per fraction.
+- **SQLite per workspace is the source of truth** (`hippocodex.db` under
+  `workspaces/<id>/`); documents are content-addressed managed copies
+  (`blobs/{hh}/{sha256}.bin`, deduplicated) — originals are only read.
+  Files opened from disk but not yet in the library are external
+  previews served read-only; "Add to library" copies them in.
+  Annotation rects are normalized (0..1) coordinates.
+- **Schema versioning (minimal)**: `PRAGMA user_version` (v1 = FTS5
+  `search_fts`, v2 = `notes`/`note_versions`) over idempotent
+  `IF NOT EXISTS` DDL — enough for additive tables/virtual tables, not
+  a general migration framework. `search_fts` is disposable and is
+  rebuilt opportunistically on open when empty but documents exist.
+- **Bundle libpdfium per platform**: `tauri.<platform>.conf.json`
+  overlays map the fetched library into `bundle.resources`; the
+  resolver order is `$PDFIUM_LIB_PATH` → Tauri resource dir → repo
+  `third_party/pdfium/` (compile-time anchor, dev) → executable
+  ancestors → cwd. Run `scripts/fetch-pdfium.sh` before `tauri build`.
+  The Linux `.deb` build was verified to contain the library; macOS/
+  Windows overlays follow the same pattern but are unverified.
+- **Security boundary**: strict CSP (`default-src 'self'`, plus the
+  `pdfpage:`/`hippodoc:` image schemes and IPC connect-src), minimal
+  Tauri capability set (dialog/window/event only), no network
+  capability. The webview never chooses filesystem paths for managed
+  documents — it sends content-hash IDs (documents) or note IDs plus
+  bounded text; paths exist only inside native code. Destination
+  guards refuse writes into any workspace's storage tree.
+- **Notes are a separate record type, not documents**: created notes
+  live in `notes`/`note_versions` with revision-checked saves (the
+  document identity *is* a content hash, which cannot survive edits).
+  Notes are not yet in Hippobundles or FTS search (see TODO Phase 4).
+- **Display identity/settings are localStorage-only** (global, not
+  per-workspace): identity (name/avatar display/workspace list),
+  appearance, notes settings, text scale, sidebar/window state. No
+  credential, sync, or telemetry anywhere.
 
 ## Deviations from the original plan
 
 | Plan | Built | Why |
 | --- | --- | --- |
-| SQLx | rusqlite (bundled SQLite) | Sync API fits the mutex-held storage; zero native build deps; repository layer is the swap point if async SQLx is ever needed. |
-| Tailwind CSS | Hand-written CSS with theme tokens | Fewer moving parts for Phase 1; utility classes can be adopted incrementally. |
-| Text extraction via PDFium | lopdf | pdfium-render 0.8's text API is awkward to use for full-document extraction; lopdf is pure Rust and adequate for search. Both sit behind `page_text()`. |
-| Multi-document sessions | One open document at a time | Phase 1 scope; `DocumentId` (path) and per-document caches already support multiple later. |
-| Tantivy / OCR / operations crates | Not yet | Phase 3+. `hippo-search` implements in-document search behind the same trait. Library search strategy (FTS5-first): [SEARCH.md](SEARCH.md). |
+| SQLx | rusqlite (bundled SQLite) | Sync API fits the mutex-held storage; zero native build deps; repository modules are the swap point if async SQLx is ever needed. WAL mode is not enabled (never benchmarked as needed). |
+| Tailwind CSS | Hand-written CSS with theme tokens | Fewer moving parts; utility classes can be adopted incrementally. |
+| Text extraction via PDFium | lopdf (+ PDFium char geometry for the text layer) | pdfium-render 0.8's text API is awkward for full-document extraction; lopdf is pure Rust and adequate for search. Both sit behind the document engine. |
+| Tantivy library search | SQLite FTS5 behind the existing `search_library` signature | One storage system, transactional index+texts, no index↔SQLite sync to own. Tantivy stays the benchmark reference; revisit only on a measured Stage-3 deficit ([SEARCH.md](SEARCH.md)). |
+| Operations via external tools | Pure-Rust `hippo-tools` (lopdf + own layout writer) | Keeps the no-shell-out / no-network rules; layout fidelity limits accepted (DOCTOOLS.md §9). |
+| Multi-document sessions | One open document at a time; optional titlebar tab strip shows Home + the current document | Still Phase-1 scope. IDs/reading state support real multi-doc later; it is not built. |
+| OCR | Not present | Scanned PDFs render as images with empty extracted text (quality 0). Gated, opt-in only if ever added. |
 
 ## Threading model
 
-- Tauri async commands → `spawn_blocking` for engine/storage work.
-- One `PdfEngine` behind `Mutex` (serialises all PDFium access).
-- Text extraction for the open document happens once at open (blocking),
-  powering instant in-document search.
+- Tauri async commands → `spawn_blocking` for engine/storage work;
+  storage is one `Mutex<Storage>` per active workspace.
+- One PDFium worker thread owns the engine and serves a priority
+  queue (see above). Text extraction for page texts runs as chunked
+  background index sessions (16 pages/chunk, priority 4, yields to
+  renders): pages stream into the in-memory searcher live for instant
+  in-document search and persist via `save_page_texts` — inside the
+  same transaction that refreshes the FTS5 rows — when complete.
+  Reopening a document with complete stored `page_texts` skips
+  re-extraction. Unopened library documents are title/author-searchable
+  (FTS metadata row) but their body text is indexed only after opening.
 
-## Known Phase 1 limitations
+## Known limitations
 
-- Password-protected PDFs: open fails with a parse error (pdfium-render 0.8
-  has no typed password error); needs-password detection is TODO.
-- libpdfium is resolved from disk, not bundled yet.
-- Icons are placeholders (solid RGBA squares) — regenerate with `tauri icon`.
+- **Password PDFs**: detection (lopdf) + unlock prompt with retry work
+  in the reader; document tools reject encrypted PDFs and PDF→JPG
+  fails to open them. No password-aware tools path yet.
+- **One document open at a time**; the worker owns the PDF handle.
+  Library identity never replaces the worker's internal id (render
+  cache keys depend on keeping those separate).
+- **FTS5 library search is Stage 1**: substring → token/prefix+stem
+  semantics, BM25 ranking, 100-hit cap. No phrase/Boolean/field parser,
+  typo tolerance, chunking, or cancellation yet (SEARCH.md Stages 2–3).
+  The command palette applies `tag:`/`collection:`/`has:pdf` as
+  client-side metadata filters on top.
+- **Notes are a thin slice**: Markdown source + sanitised preview,
+  versioned revision-checked saves, `.md` export. No rich-text editor
+  (ProseMirror decision still open), no notes in bundles/FTS, imported
+  text records are not editable in place.
+- **Icons** are generated from the 512×512 source (`tauri icon`);
+  macOS/Windows installers are unverified (Linux `.deb` verified).
+- **Live GUI verification is incomplete**: flows are unit/type/build
+  verified; malformed-file handling and full click-through of the
+  reader/library/settings panes still need a manual pass (TODO 1.5).
+  No remote is configured yet, so the committed CI workflow
+  (fmt + clippy + test + svelte-check + build) has not had a hosted run.
 
-## Performance notes / test corpus (TODO)
+## Verification status
 
-Build a corpus early (large, scanned, encrypted, complex-font, form-heavy
-PDFs) and measure: open time, time-to-first-page, scroll jank at fit-width,
-memory with a 500-page document. The smoke example
-(`cargo run -p hippo-document --features pdfium --example smoke -- file.pdf`)
-is the current harness for render correctness.
+- `cargo test --workspace`: 61 passed + 1 ignored (the 1k-doc FTS perf
+  spike, 42 ms worst-case query). Clippy clean, `cargo fmt --check` clean.
+- `npm run check` (svelte-check): 0 errors / 0 warnings, SettingsPanel
+  included. `npm run build`: clean.
+- `npm run tauri build --bundles deb`: built; `.deb` contains the
+  bundled `libpdfium.so`.
+- Corpus/perf TODO remains: large/scanned/complex-font/form-heavy PDFs,
+  10k-document search latency, memory with a 500-page document. The
+  smoke example
+  (`cargo run -p hippo-document --features pdfium --example smoke -- file.pdf`)
+  is the render-correctness harness.

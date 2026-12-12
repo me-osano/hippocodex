@@ -1,8 +1,8 @@
 # Search architecture
 
-> **Status:** design authority for all search work (Phase 2 SQL search today;
-> Phase 6 offline search builds on this). `TODO.md` Phase 6 is the checklist;
-> this document is the *why* and the staged plan behind it.
+> **Status:** design authority for all search work. **Stage 1 (FTS5
+> foundation) has shipped** — §1 describes the built system, §§4–11 are
+> the target design for Stages 2–4. `TODO.md` Phase 6 is the checklist.
 > **Decision, in one line:** SQLite **FTS5 first**, behind a Rust wrapper
 > API that borrows Tantivy's feature ideas; Tantivy stays a reference
 > implementation and benchmark competitor, not a dependency — unless a
@@ -15,14 +15,18 @@
 | Extraction | Desktop worker indexes the open PDF in 16-page chunks (priority 4, yields to renders), streams pages into the in-memory searcher live, persists via `save_page_texts` on completion. Reopen reuses stored texts — no re-index. |
 | In-document search | `hippo-search::InMemorySearcher` behind the `DocumentSearch` trait: substring search over the open document's `PageText`s, snippet ±40 chars. No ranking. |
 | Library search | **Stage 1 shipped:** `Storage::search_library` runs FTS5 `MATCH` + `bm25()` + `snippet()` over `search_fts` (one metadata row per document, `page=-1`, plus one row per page), capped at 100 hits, trashed docs excluded. The former SQL `LIKE` implementation remains as an in-code fallback if the FTS query fails. No phrase/Boolean field syntax or typo tolerance yet (Stages 2–3). |
-| Frontend | Library search box debounces 350 ms, then title-filters locally and calls `search_library`; hits open the document at the hit page. Reader search (Ctrl+F) uses the in-memory searcher with hit cycling. |
+| Frontend | Library search box debounces 350 ms, then title-filters locally and calls `search_library`; hits open the document at the hit page. The command palette (Ctrl+K) debounces 200 ms (min 3 chars), strips `tag:`/`collection:`/`has:pdf` tokens into client-side metadata filters over FTS hits, and opens hits the same way. Reader search (Ctrl+F) uses the in-memory searcher with hit cycling. |
 | Storage | `page_texts(document_id, page, text, char_count, parser_version)` — replacement-per-document, one row per page. This is the canonical extracted text every future index must be rebuildable from. |
 | Engine availability | Verified 2026-12-11: the bundled rusqlite SQLite compiles with `ENABLE_FTS5` (and RTREE); FTS5 create/insert/`snippet()` confirmed working. Stage 1 has no dependency risk. |
 
-Limitations that motivate the stages below: `LIKE` is a full scan with no
-relevance ordering, no phrase/Boolean/field semantics, no stemming or typo
-tolerance, and snippet quality is hand-rolled. At 1k documents / 300k pages
-that is the wrong tool; at today's scale it is honestly adequate.
+Limitations that motivate the stages below (post-Stage-1): no
+phrase/Boolean/field query syntax in library search (the palette's three
+metadata tokens are a client-side pre-filter, not a parser), no typo
+tolerance, body text indexed only for documents that have been opened
+(unopened documents match on title/author only), and the index unit is
+the page rather than a provenance chunk. Measured Stage-1 perf: worst-case
+common-term query 42 ms over a synthetic 1k-doc × 5-page vault (ignored
+perf test `search_perf_1k_docs`); 10k-doc latency is unmeasured.
 
 ## 2. Constraints (non-negotiable, from `ROADMAP.md`/`TODO.md`)
 
@@ -35,9 +39,9 @@ that is the wrong tool; at today's scale it is honestly adequate.
    (+ char offsets as chunking lands) — never bare document hits. This is
    the seed of Phase 7's evidence system.
 4. **Indexes are disposable.** Canonical data lives in SQLite rows
-   (`documents`, `page_texts`, future `notes`); every index (FTS5 today,
-   vectors later) must be rebuildable deterministically from the database,
-   and a rebuild test belongs in CI.
+   (`documents`, `page_texts`; `notes` exist as records but are not yet
+   indexed); every index (FTS5 today, vectors later) must be rebuildable
+   deterministically from the database, and a rebuild test belongs in CI.
 5. **One platform boundary.** The frontend speaks a stable search API over
    Tauri commands; it never sees FTS5 `MATCH` syntax or engine internals,
    so the engine can be swapped without touching the UI.
@@ -113,7 +117,7 @@ Responsibilities:
   same transaction (§5), so index and canonical text can never diverge
   half-way through a crash.
 
-### Proposed module layout (when Stage 1 lands)
+### Module layout (Stage 1 as landed; query modules are Stage 2–3)
 
 ```
 crates/storage/src/
@@ -137,9 +141,12 @@ crates/search/src/
   a transaction), obvious rebuild semantics, no trigger drift.
 - **Population**: inside the existing `save_page_texts` transaction —
   delete the document's FTS rows, insert new ones from the same page texts
-  plus the document's title/author (denormalized at index time; title edits
-  reindex the document). Character counts/parser version already stored
-  ride along unused by the index.
+  plus the document's title/author. As built, title/author live on a
+  dedicated metadata row (`page=-1`, empty body) rather than being
+  denormalized onto every page row — so documents are title-searchable
+  before first indexing, and title/author edits refresh just that row
+  (`refresh_metadata_row` on upsert/rename). Character counts/parser
+  version already stored ride along unused by the index.
 - **Rebuild**: `rebuild_search_index(document_id?)` — drop + refill from
   `page_texts`/`documents`. Deterministic: same rows in, same index out;
   covered by a round-trip test like the hippobundle one. Expose as a
@@ -149,8 +156,11 @@ crates/search/src/
   rows stay; queries join/exclude trashed ids — cheap and reversible).
   Hard delete removes rows in the same transaction as the document delete
   (FK cascade does not reach FTS5; do it explicitly).
-- **Notes (Phase 4)** join the same FTS table via a `kind`/source column
-  when the notes schema lands; provenance becomes `(document_id, page|line)`.
+- **Notes (Phase 4 thin slice shipped, not yet indexed)** will join the
+  same FTS table via a `kind`/source column; provenance becomes
+  `(document_id, page|line)`. The current FTS schema has no kind column
+  and library queries join `documents`, so notes need that schema change
+  (a `user_version` bump) before they can appear in results.
 
 ## 6. Query API sketch (Stages 1–2)
 
@@ -211,7 +221,7 @@ reaches SQL text.
 
 | Stage | Deliverables | Exit gate |
 | --- | --- | --- |
-| **0 — today** | `LIKE` library search + in-memory in-document search (§1). | shipped (Phase 2) |
+| **0 — historical** | `LIKE` library search + in-memory in-document search. | shipped (Phase 2), superseded by Stage 1 |
 | **1 — FTS5 foundation** ✅ shipped | `search_fts` in storage, transactional population in `save_page_texts`, `bm25()` + `snippet()` execution behind existing `search_library` signature, rebuild fn + round-trip test, trash/hard-delete maintenance. Trigram tokenizer verified present in bundled SQLite (probe test in `search_index.rs`). One deviation from the sketch above: title/author live on a dedicated metadata row (`page=-1`) instead of being denormalized onto every page row, so documents are title-searchable before first indexing and no page rows are duplicated by title matches. | Tests: index==texts equivalence, rebuild determinism, trash exclusion, delete cleanup. Perf spike: worst-case common-term query 42 ms on 1k docs × 5 pages (ignored test `search_perf_1k_docs`). |
 | **2 — Query surface** | Parser/AST/translation, field queries, filters (kind/collection/tag), column weights + rerank, facet counts endpoint, debounce 150 ms + cancellable queries (rusqlite interrupt / generation token), Library + Reader UI on the unified API. | Golden query tests (phrase/Boolean/field/filter), latency spot-check on a 1k-doc synthetic vault. |
 | **3 — Advanced retrieval** | Chunking (heading/paragraph-bounded chunks with stable chunk ids + char offsets; page_size/chunk provenance), fuzzy via trigram + edit distance, stemming evaluation, related-passage ranking experiments. **Benchmark gate vs a throwaway Tantivy prototype on the same corpus.** | Eval harness numbers (recall@k, MRR, p95 latency <300 ms @10k docs per TODO 6.3). Tantivy adoption revisited *only* on a measured deficit. |
@@ -252,13 +262,16 @@ spike before committing (Phase 9 constraint).
 
 ## 11. Open questions
 
-- Trigram tokenizer present in our bundled SQLite build? (Spike in Stage 1;
-  fallback is a substring `LIKE` path reusing current `snippet_around`.)
+- ~~Trigram tokenizer present in our bundled SQLite build?~~ **Resolved:**
+  verified present (probe test in `search_index.rs`); Stage-3 fuzzy can
+  use a trigram table, with the retained `LIKE` fallback
+  (`search_library_like` + `snippet_around`) as the alternative.
 - Porter stemming quality on medical terminology vs no stemming — measure
   in the Stage 3 harness before locking the tokenizer (`unicode61` tokenize
   args are chosen at table creation; changing them means a full rebuild).
 - Cancellation mechanism for in-flight MATCH queries under the mutex-held
   storage model (rusqlite `interrupt` handle vs generation checks between
   result pages) — design in Stage 2.
-- Per-workspace indexes (Phase 5) are free with DB-per-vault FTS5; confirm
-  no global-search aggregation is needed beyond iterating vault DBs.
+- Per-workspace indexes (Phase 5, shipped) are free with DB-per-vault
+  FTS5; there is no cross-workspace/global search today — confirm whether
+  iterating vault DBs is ever needed beyond the active workspace.
