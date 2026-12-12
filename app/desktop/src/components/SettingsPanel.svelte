@@ -210,50 +210,56 @@
 {#if open}
 	<div class="settings-overlay" role="dialog" aria-modal="true" aria-labelledby="settings-title">
 		<div class="settings-panel" tabindex="-1">
-			<header class="settings-header">
-				<h1 id="settings-title">Settings</h1>
-				<div class="settings-search">
-					<Icon name="search" size={16} />
+			<nav class="settings-nav" aria-label="Settings sections">
+				<span class="settings-nav-title">Settings</span>
+				<label class="settings-search">
+					<Icon name="search" size={14} />
 					<input
 						type="search"
-						placeholder="Search settings…"
+						placeholder="Search settings"
 						value={settingsSearch}
 						oninput={(e) => settingsSearch = (e.target as HTMLInputElement).value}
 						aria-label="Search settings"
 					/>
-				</div>
-				<button
-					bind:this={closeRef}
-					type="button"
-					class="settings-close-btn"
-					onclick={onClose}
-					title="Close settings (Esc)"
-					aria-label="Close settings"
-				>
-					<Icon name="close" size={16} />
-				</button>
-			</header>
-
-			{#if error}
-				<p class="settings-error" role="alert">{error}</p>
-			{/if}
+				</label>
+				{#each visibleTabs as item}
+					<button
+						type="button"
+						id={`settings-tab-${item.id}`}
+						class={tab === item.id ? "is-active" : ""}
+						aria-current={tab === item.id ? "page" : undefined}
+						onclick={() => {
+							tab = item.id;
+							error = null;
+						}}
+					>
+						<Icon name={item.icon} size={15} />
+						{item.label}
+					</button>
+				{/each}
+				{#if visibleTabs.length === 0}
+					<span class="settings-search-empty" role="status">No matching sections</span>
+				{/if}
+			</nav>
 
 			<div class="settings-body">
-				<div class="settings-tabs" role="tablist" aria-label="Settings categories">
-					{#each TABS as item}
-						<button
-							role="tab"
-							aria-selected={tab === item.id}
-							aria-controls={`settings-panel-${item.id}`}
-							id={`settings-tab-${item.id}`}
-							class={`settings-tab ${tab === item.id ? "is-active" : ""}`}
-							onclick={() => tab = item.id}
-						>
-							<Icon name={item.icon} size={16} />
-							<span>{item.label}</span>
-						</button>
-					{/each}
-				</div>
+				<header class="settings-header">
+					<h1 id="settings-title">{TABS.find((item) => item.id === tab)?.label}</h1>
+					<button
+						bind:this={closeRef}
+						type="button"
+						class="settings-close"
+						onclick={onClose}
+						title="Close settings (Esc)"
+						aria-label="Close settings"
+					>
+						<Icon name="close" size={16} />
+					</button>
+				</header>
+
+				{#if error}
+					<p class="settings-error" role="alert">{error}</p>
+				{/if}
 
 				<div class="settings-content" role="tabpanel" id={`settings-panel-${tab}`} aria-labelledby={`settings-tab-${tab}`}>
 					{#if tab === "appearance"}
@@ -315,7 +321,7 @@
 									<span id="settings-text-size">Text size</span>
 									<div class="scale-control" role="group" aria-labelledby="settings-text-size">
 										<button type="button" class="tool-button" onclick={() => onTextScaleStep(-1)}>A−</button>
-										<span class="scale-value" aria-live="polite">{textScale}%</span>
+										<span class="scale-value" aria-live="polite">{Math.round(textScale * 100)}%</span>
 										<button type="button" class="tool-button" onclick={() => onTextScaleStep(1)}>A+</button>
 									</div>
 								</div>
@@ -693,11 +699,11 @@
 	.settings-overlay {
 		position: fixed;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.5);
-		display: flex;
-		align-items: center;
-		justify-content: center;
 		z-index: 1000;
+		display: grid;
+		place-items: center;
+		padding: 24px;
+		background: color-mix(in srgb, var(--bg) 26%, rgb(10 10 12 / 58%));
 		animation: fadeIn 0.15s ease-out;
 	}
 
@@ -707,16 +713,16 @@
 	}
 
 	.settings-panel {
-		background: var(--surface);
-		color: var(--ink);
-		border: 1px solid var(--border);
-		border-radius: 12px;
-		width: min(900px, 95vw);
-		max-height: 90vh;
-		display: flex;
-		flex-direction: column;
+		display: grid;
+		grid-template-columns: 190px minmax(0, 1fr);
+		width: min(780px, 94vw);
+		height: min(640px, 88vh);
 		overflow: hidden;
-		box-shadow: 0 24px 48px rgba(0, 0, 0, 0.3);
+		border: 1px solid var(--line);
+		border-radius: 14px;
+		background: var(--bg-elevated);
+		color: var(--ink);
+		box-shadow: var(--shadow-float);
 		animation: slideUp 0.2s ease-out;
 	}
 
@@ -726,114 +732,148 @@
 	}
 
 	.settings-header {
+		position: sticky;
+		top: -20px;
+		z-index: 2;
 		display: flex;
 		align-items: center;
+		justify-content: space-between;
 		gap: 12px;
-		padding: 16px 20px;
-		border-bottom: 1px solid var(--border);
-		background: var(--surface-elevated);
+		margin: -20px -24px 18px;
+		padding: 20px 24px 12px;
+		background: var(--bg-elevated);
 	}
 
 	.settings-header h1 {
-		font-size: 16px;
-		font-weight: 600;
 		margin: 0;
-		flex: 1;
+		color: var(--ink);
+		font-size: 17px;
+		font-weight: 700;
 	}
 
-	.settings-close-btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
+	.settings-close {
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 28px;
+		border: 1px solid transparent;
+		border-radius: 7px;
 		background: transparent;
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		color: var(--ink);
-		width: 32px;
-		height: 32px;
+		color: var(--ink-faint);
 		cursor: pointer;
 		flex-shrink: 0;
 	}
 
+	.settings-close:hover {
+		border-color: var(--line);
+		background: var(--surface);
+		color: var(--ink);
+	}
+
 	.settings-search {
-		position: relative;
-		flex: 1;
-		max-width: 320px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 34px;
+		margin: 0 2px 6px;
+		padding: 0 9px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--bg-elevated);
+		color: var(--ink-faint);
+	}
+
+	.settings-search:focus-within {
+		border-color: var(--accent);
+		color: var(--accent);
 	}
 
 	.settings-search input {
+		flex: 1;
 		width: 100%;
-		padding: 8px 12px 8px 36px;
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		background: var(--surface);
+		min-width: 0;
+		height: 30px;
+		padding: 0;
+		border: 0;
+		outline: 0;
+		background: transparent;
 		color: var(--ink);
-		font-size: 13px;
-		outline: none;
-		transition: border-color 0.15s, box-shadow 0.15s;
+		font-size: 11.5px;
 	}
 
-	.settings-search input:focus {
-		border-color: var(--accent);
-		box-shadow: 0 0 0 3px var(--accent-alpha);
+	.settings-search input::placeholder {
+		color: var(--ink-faint);
+	}
+
+	.settings-search-empty {
+		padding: 8px;
+		color: var(--ink-faint);
+		font-size: 11px;
 	}
 
 	.settings-error {
-		margin: 12px 20px;
-		padding: 10px 14px;
-		background: var(--danger-bg);
-		color: var(--danger);
-		border: 1px solid var(--danger-border);
+		margin: 0 0 16px;
+		padding: 9px 11px;
+		border: 1px solid rgb(212 102 107 / 40%);
 		border-radius: 8px;
-		font-size: 13px;
+		background: rgb(212 102 107 / 10%);
+		color: var(--ink);
+		font-size: 12px;
 	}
 
 	.settings-body {
-		display: flex;
-		flex: 1;
-		overflow: hidden;
-	}
-
-	.settings-tabs {
-		width: 200px;
-		border-right: 1px solid var(--border);
-		padding: 12px 8px;
+		position: relative;
+		min-width: 0;
 		overflow-y: auto;
-		background: var(--surface-elevated);
-		flex-shrink: 0;
+		padding: 20px 24px 28px;
 	}
 
-	.settings-tab {
+	.settings-nav {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 18px 12px;
+		border-right: 1px solid var(--line);
+		background: var(--surface);
+		overflow-y: auto;
+	}
+
+	.settings-nav-title {
+		padding: 0 8px 12px;
+		color: var(--ink-faint);
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.09em;
+		text-transform: uppercase;
+	}
+
+	.settings-nav button {
 		display: flex;
 		align-items: center;
 		gap: 10px;
 		width: 100%;
-		padding: 10px 12px;
-		border: none;
-		background: transparent;
-		color: var(--ink-muted);
-		font-size: 13px;
-		font-weight: 500;
+		padding: 9px 10px;
+		border: 0;
 		border-radius: 8px;
-		cursor: pointer;
+		background: transparent;
+		color: var(--ink-soft);
+		font-size: 12.5px;
 		text-align: left;
-		transition: background 0.15s, color 0.15s;
+		cursor: pointer;
 	}
 
-	.settings-tab:hover {
-		background: var(--hover);
+	.settings-nav button:hover,
+	.settings-nav button.is-active {
+		background: var(--accent-soft);
 		color: var(--ink);
 	}
 
-	.settings-tab.is-active {
-		background: var(--accent-alpha);
-		color: var(--accent);
+	.settings-nav button.is-active {
+		font-weight: 700;
 	}
 
 	.settings-content {
-		flex: 1;
-		padding: 24px;
-		overflow-y: auto;
+		min-width: 0;
 	}
 
 	.settings-section {
@@ -841,15 +881,17 @@
 	}
 
 	.settings-section h2 {
-		font-size: 18px;
-		font-weight: 600;
-		margin: 0 0 4px;
+		margin: 0 0 6px;
+		color: var(--ink);
+		font-size: 14px;
+		font-weight: 700;
 	}
 
 	.settings-lede {
-		color: var(--ink-muted);
-		font-size: 13px;
-		margin: 0 0 24px;
+		margin: 0 0 20px;
+		color: var(--ink-faint);
+		font-size: 12px;
+		line-height: 1.5;
 	}
 
 	.settings-group {
@@ -1150,81 +1192,129 @@
 
 	.theme-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-		gap: 10px;
-		margin-bottom: 10px;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 7px;
+	}
+
+	.settings-theme-grid {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
 
 	.theme-option {
 		display: flex;
 		flex-direction: column;
-		align-items: center;
-		gap: 8px;
-		padding: 12px;
-		border: 2px solid var(--border);
-		border-radius: 10px;
-		background: var(--surface);
+		align-items: stretch;
+		gap: 6px;
+		min-width: 0;
+		padding: 5px;
+		border: 1px solid var(--line);
+		border-radius: 9px;
+		background: color-mix(in srgb, var(--surface) 70%, transparent);
+		color: var(--ink);
+		font: inherit;
+		text-align: left;
 		cursor: pointer;
-		transition: border-color 0.15s, box-shadow 0.15s;
 	}
 
 	.theme-option:hover {
-		border-color: var(--accent);
+		border-color: var(--line-strong);
+		background: var(--surface);
 	}
 
 	.theme-option.is-selected {
 		border-color: var(--accent);
-		box-shadow: 0 0 0 2px var(--accent-alpha);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
 	}
 
 	.theme-swatch {
-		width: 60px;
-		height: 60px;
-		border-radius: 8px;
-		background: var(--swatch-bg);
 		position: relative;
-		border: 1px solid var(--border);
+		display: block;
+		height: 38px;
+		overflow: hidden;
+		border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+		border-radius: 5px;
+		background: var(--swatch-bg);
+	}
+
+	.theme-swatch::before {
+		position: absolute;
+		inset: 5px 5px 5px 32%;
+		border-radius: 3px;
+		background:
+			linear-gradient(
+				color-mix(in srgb, var(--swatch-ink) 55%, transparent),
+				color-mix(in srgb, var(--swatch-ink) 55%, transparent)
+			)
+				9px 9px / 46% 2px no-repeat,
+			linear-gradient(
+				color-mix(in srgb, var(--swatch-ink) 34%, transparent),
+				color-mix(in srgb, var(--swatch-ink) 34%, transparent)
+			)
+				9px 14px / 30% 2px no-repeat,
+			var(--swatch-surface);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+		content: "";
+	}
+
+	.theme-swatch::after {
+		position: absolute;
+		top: 9px;
+		left: 8px;
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--swatch-accent);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--swatch-accent) 18%, transparent);
+		content: "";
 	}
 
 	.theme-swatch-check {
 		position: absolute;
-		inset: 0;
+		top: 4px;
+		right: 4px;
+		z-index: 1;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		background: rgba(0, 0, 0, 0.3);
-		border-radius: 7px;
-		color: white;
+		width: 15px;
+		height: 15px;
+		border-radius: 50%;
+		background: var(--accent);
+		color: var(--on-accent);
 	}
 
 	.theme-option-name {
-		font-size: 12px;
-		font-weight: 500;
+		padding: 0 1px;
 		color: var(--ink);
-		text-align: center;
+		font-size: 10.5px;
+		font-weight: 600;
+		line-height: 1.25;
 	}
 
 	@media (max-width: 700px) {
-		.settings-body {
-			flex-direction: column;
+		.settings-panel {
+			grid-template-columns: 1fr;
+			grid-template-rows: auto 1fr;
 		}
 
-		.settings-tabs {
-			width: 100%;
+		.settings-nav {
+			flex-direction: row;
+			flex-wrap: wrap;
+			align-items: center;
 			border-right: none;
-			border-bottom: 1px solid var(--border);
-			display: flex;
-			overflow-x: auto;
-			padding: 8px;
+			border-bottom: 1px solid var(--line);
+			padding: 10px;
+			overflow-y: visible;
 		}
 
-		.settings-tab {
+		.settings-nav-title {
+			padding: 0 6px 0 2px;
+		}
+
+		.settings-nav button {
+			width: auto;
 			white-space: nowrap;
-			padding: 8px 12px;
-		}
-
-		.settings-content {
-			padding: 16px;
+			padding: 7px 10px;
 		}
 
 		.settings-field {

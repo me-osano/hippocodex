@@ -28,6 +28,7 @@
 		onCloseWindow: () => void;
 		onMinimizeWindow: () => void;
 		onToggleMaximize: () => void;
+		onOpenPalette: () => void;
 	}
 
 	let {
@@ -44,7 +45,8 @@
 		onThemeCycle,
 		onCloseWindow,
 		onMinimizeWindow,
-		onToggleMaximize
+		onToggleMaximize,
+		onOpenPalette
 	}: TitlebarProps = $props();
 
 	const themeLabel = $derived(
@@ -124,6 +126,17 @@
 		{/if}
 
 		<div class="topbar-actions" data-tauri-drag-region="false">
+			<button
+				type="button"
+				class="topbar-command-trigger"
+				onclick={onOpenPalette}
+				aria-label="Search documents or run a command"
+			>
+				<Icon name="search" size={15} />
+				<span>Search or run a command</span>
+				<kbd>Ctrl K</kbd>
+			</button>
+
 			<TooltipButton
 				class="topbar-theme-toggle"
 				onclick={onThemeCycle}
