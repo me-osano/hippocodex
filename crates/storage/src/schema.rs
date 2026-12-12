@@ -76,10 +76,21 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
 );
+CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+    document_id UNINDEXED,
+    page UNINDEXED,
+    title,
+    author,
+    body,
+    tokenize='porter unicode61'
+);
 CREATE INDEX IF NOT EXISTS idx_documents_last_opened ON documents(last_opened_at DESC);
 CREATE INDEX IF NOT EXISTS idx_annotations_doc_page ON annotations(document_id, page);
 CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DESC);
 ";
+/// Current `PRAGMA user_version`. Version 1 adds the FTS5
+/// `search_fts` index (disposable; rebuilt from `page_texts`).
+pub(crate) const SCHEMA_VERSION: i64 = 1;
 /// Parser/extractor version recorded with every indexed page text.
 pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
 /// Default trash retention: soft-deleted documents older than this are

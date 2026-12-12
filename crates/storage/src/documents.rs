@@ -32,6 +32,10 @@ impl Storage {
                 params![content_hash, info.title, info.author, original_name, info.page_count as i64, byte_size, info.needs_password as i64, now],
             )
             .map_err(db_err)?;
+        // Title/author may have been refreshed: keep the FTS5
+        // metadata row in sync so the document is findable by its
+        // (possibly pre-existing, renamed) title before indexing.
+        super::search_index::refresh_metadata_row(&self.conn, content_hash)?;
         Ok(content_hash.to_string())
     }
     pub fn touch_last_opened(&mut self, document_id: &str) -> CoreResult<()> {
@@ -206,12 +210,18 @@ impl Storage {
                 params![trimmed, id],
             )
             .map_err(db_err)?;
+        super::search_index::refresh_metadata_row(&self.conn, id)?;
         Ok(())
     }
     pub fn delete_document(&mut self, id: &str) -> CoreResult<()> {
-        self.conn
-            .execute("DELETE FROM documents WHERE id=?1", params![id])
+        // FTS5 rows do not cascade with the FK; delete them in the
+        // same transaction (SEARCH.md §5).
+        let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute("DELETE FROM search_fts WHERE document_id=?1", params![id])
             .map_err(db_err)?;
+        tx.execute("DELETE FROM documents WHERE id=?1", params![id])
+            .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
 
@@ -307,26 +317,40 @@ impl Storage {
     }
     /// Permanently delete every trashed document. Returns the count.
     pub fn empty_trash(&mut self) -> CoreResult<u64> {
-        let changed = self
-            .conn
+        let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute(
+            "DELETE FROM search_fts WHERE document_id IN
+             (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL)",
+            [],
+        )
+        .map_err(db_err)?;
+        let changed = tx
             .execute(
                 "DELETE FROM documents WHERE deleted_at_unix IS NOT NULL",
                 [],
             )
             .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
         Ok(changed as u64)
     }
     /// Permanently delete trashed documents older than the retention.
     /// Returns the count purged.
     pub fn purge_expired_trash(&mut self, retention_secs: i64) -> CoreResult<u64> {
         let cutoff = now_secs() - retention_secs.max(0);
-        let changed = self
-            .conn
+        let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute(
+            "DELETE FROM search_fts WHERE document_id IN
+             (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1)",
+            params![cutoff],
+        )
+        .map_err(db_err)?;
+        let changed = tx
             .execute(
                 "DELETE FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1",
                 params![cutoff],
             )
             .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
         Ok(changed as u64)
     }
 }

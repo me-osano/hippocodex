@@ -23,13 +23,13 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
+      - name: Cargo fmt check
+        run: cargo fmt --check
       - name: Cargo test (workspace)
         run: cargo test --workspace
       - name: Cargo clippy (workspace)
         run: cargo clippy --workspace --all-targets
-      # NOTE: no `cargo fmt --check` job yet. The workspace is not fmt-clean;
-      # formatting debt is tracked in TODO.md (Phase 0).
 
   frontend:
     name: Frontend (check + build)

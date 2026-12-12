@@ -52,6 +52,9 @@ impl Storage {
                 .map_err(db_err)?;
             }
         }
+        // Keep the disposable FTS5 index in the same transaction, so
+        // canonical text and index can never diverge (SEARCH.md §5).
+        super::search_index::replace_document_rows(&tx, document_id, pages)?;
         tx.commit().map_err(db_err)?;
         Ok(())
     }
@@ -94,11 +97,70 @@ impl Storage {
     /// Library-wide search over titles/authors and indexed per-page text.
     /// Trashed documents are excluded. Title hits carry no page; text hits
     /// carry a page number and a snippet around the match.
+    ///
+    /// Stage 1 (SEARCH.md): FTS5 BM25 behind this unchanged signature.
+    /// The legacy `LIKE` implementation remains as a fallback if the
+    /// index query itself fails.
     pub fn search_library(&self, query: &str) -> CoreResult<Vec<LibrarySearchHit>> {
         let q = query.trim();
         if q.is_empty() {
             return Ok(Vec::new());
         }
+        match self.search_library_fts(q) {
+            Ok(hits) => Ok(hits),
+            Err(_) => self.search_library_like(q),
+        }
+    }
+
+    fn search_library_fts(&self, q: &str) -> CoreResult<Vec<LibrarySearchHit>> {
+        let Some(match_query) = super::search_index::build_match_query(q) else {
+            return Ok(Vec::new());
+        };
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT f.document_id, f.page, f.title, f.author,
+                        snippet(search_fts, 4, '', '', '…', 16)
+                 FROM search_fts f
+                 JOIN documents d ON d.id = f.document_id
+                 WHERE d.deleted_at_unix IS NULL AND search_fts MATCH ?1
+                 ORDER BY bm25(search_fts, 0.0, 0.0, 5.0, 2.0, 1.0), d.last_opened_at DESC
+                 LIMIT 100",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![match_query], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(db_err)?;
+        let mut hits = Vec::new();
+        for row in rows {
+            let (document_id, page, title, author, snippet) = row.map_err(db_err)?;
+            if page < 0 {
+                hits.push(LibrarySearchHit {
+                    snippet: if !title.is_empty() { title } else { author },
+                    document_id,
+                    page: None,
+                });
+            } else {
+                hits.push(LibrarySearchHit {
+                    snippet,
+                    document_id,
+                    page: Some(page as u32),
+                });
+            }
+        }
+        Ok(hits)
+    }
+
+    fn search_library_like(&self, query: &str) -> CoreResult<Vec<LibrarySearchHit>> {
+        let q = query.trim();
         let pattern = format!("%{}%", escape_like(&q.to_lowercase()));
         let mut hits: Vec<LibrarySearchHit> = Vec::new();
         {

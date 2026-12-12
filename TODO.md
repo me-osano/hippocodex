@@ -114,7 +114,7 @@
 
 - [x] Background prefetch rendering using `RenderScheduler` epochs + LRU cache eviction (priority worker queue, overscan prefetch, epoch drops stale work, L1 LRU)
 - [ ] Tantivy library-wide full-text index (rebuildable from SQLite+text; versioned schema) — deferred; SQL search over `page_texts` ships for v0.2 (strategy: [docs/SEARCH.md](docs/SEARCH.md))
-- [ ] SQLite FTS5 fallback for notes and PDF text layers (zero-config) — now the primary plan, not the fallback (see [docs/SEARCH.md](docs/SEARCH.md) Stage 1)
+- [x] SQLite FTS5 library search (Stage 1 shipped: `search_fts` populated transactionally in `save_page_texts`, BM25 + `snippet()` behind the unchanged `search_library` signature, disposable/rebuildable via `rebuild_search_index`, trigram tokenizer verified present; see [docs/SEARCH.md](docs/SEARCH.md) Stage 1)
 - [ ] OCR (Tesseract) for scanned documents; extraction job tracking with progress UI — deferred
 
 ### 2.4 PDF operations
@@ -312,8 +312,8 @@
 ### 6.1 Indexing pipeline
 
 - [ ] Structure-aware chunking with page and character provenance; tables kept intact; extraction quality stored per page
-- [ ] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema; documented rebuild command — Stage 1 in [docs/SEARCH.md](docs/SEARCH.md)
-- [ ] Incremental indexing on document add/update/delete; background job with progress (job tracking in storage + library detail progress landed; FTS sync arrives with SEARCH.md Stage 1)
+- [x] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema (`user_version` 1); rebuild via `Storage::rebuild_search_index` + opportunistic rebuild on open for pre-FTS5 databases — Stage 1 shipped (1k-doc worst-case query 42 ms in the ignored perf test `search_perf_1k_docs`)
+- [ ] Incremental indexing on document add/update/delete; background job with progress (job tracking in storage + library detail progress landed; FTS now syncs transactionally with `save_page_texts`/upsert/rename/delete — library-wide indexing of *unopened* documents remains, see LIBRARY.md §11.3)
 - [ ] Per-workspace indexes; global search aggregates with workspace scoring
 
 ### 6.2 Query features

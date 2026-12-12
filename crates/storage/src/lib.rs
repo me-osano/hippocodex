@@ -13,6 +13,7 @@ mod jobs;
 mod labels;
 mod reading;
 mod schema;
+mod search_index;
 mod texts;
 
 use hippo_core::*;
@@ -54,7 +55,20 @@ impl Storage {
         conn.execute_batch("PRAGMA foreign_keys = ON;")
             .map_err(db_err)?;
         conn.execute_batch(schema::SCHEMA).map_err(db_err)?;
-        Ok(Self { conn })
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(db_err)?;
+        if version < schema::SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "PRAGMA user_version = {};",
+                schema::SCHEMA_VERSION
+            ))
+            .map_err(db_err)?;
+        }
+        let mut storage = Self { conn };
+        // Pre-FTS5 databases have texts but no index rows yet.
+        storage.rebuild_search_index_if_empty()?;
+        Ok(storage)
     }
 }
 

@@ -67,6 +67,7 @@ schema (§11.8 proposes versioned migrations).
 | `tags` / `document_tags` | Flat topic labels | Same shape as collections |
 | `page_texts` | Extracted text per page — the search corpus | PK `(document_id, page)`; `text`, `char_count`, `quality` (0–1), `parser_version` (`pdfium-lopdf-v1`) |
 | `jobs` | Background job tracking (indexing today) | `id`, `document_id` (cascade), `kind`, `status` (`running`/`done`/`error`), `pages_done/total`, `error`, timestamps |
+| `search_fts` | FTS5 full-text index (disposable, rebuildable from `page_texts`) | Virtual table: `document_id`/`page` UNINDEXED (page `-1` = per-document title/author metadata row), `title`, `author`, `body`; `porter unicode61` |
 
 Indexes: `documents(last_opened_at DESC)`, `annotations(document_id, page)`,
 `jobs(document_id, created_at DESC)`. All child rows cascade-delete with
@@ -271,13 +272,17 @@ a manifest-translation layer and is not yet implemented (§11.5).
   rows. It is a proxy for "has a text layer", surfaced as stars + %; it is
   not an OCR or correctness judgement. `parser_version` is recorded so
   future extractors can be told apart and re-indexed selectively.
-- **Library search today** (`search_library` in storage `texts.rs`): SQL
-  `LIKE` (wildcards escaped) over title/author (≤50 hits, no page), then
-  over `page_texts` with a Rust-built ±60-char snippet (100 hits total
-  cap); trashed documents excluded. Text hits open the document at the hit
-  page. This is the interim engine — FTS5 with ranking/phrase/fuzzy
-  semantics is designed in [SEARCH.md](SEARCH.md) (Stage 1) and tracked in
-  `TODO.md` Phase 6.
+- **Library search today** (`search_library` in storage `texts.rs`,
+  index in `search_index.rs`): FTS5 (Stage 1 of [SEARCH.md](SEARCH.md)) —
+  `MATCH` + BM25 + built-in `snippet()` over `search_fts`, populated in
+  the same transaction as `page_texts`, 100-hit cap, trashed documents
+  excluded at query time. One metadata row per document (page `-1`)
+  keeps unindexed documents findable by title/author; page rows carry
+  the extracted text. The index is disposable: `rebuild_search_index`
+  (+ opportunistic rebuild on open for pre-FTS5 databases) restores it
+  deterministically from `documents` + `page_texts`. The former SQL
+  `LIKE` search remains as an in-code fallback. Phrase/Boolean field
+  syntax, filters, and typo tolerance are Stages 2–3.
 
 ## 9. Workspaces and the local profile
 
@@ -322,11 +327,13 @@ a manifest-translation layer and is not yet implemented (§11.5).
 Ordered roughly by the roadmap (`TODO.md`) they belong to. Nothing here is
 shipped; §3's schema is the v2 baseline these would extend.
 
-### 11.1 FTS5 library search (Phase 6, Stage 1 — designed, next up)
-Replace the `LIKE` scan with an FTS5 virtual table populated in the same
-transaction as `save_page_texts`: BM25 ranking, phrase/Boolean/prefix
-queries, built-in snippets, field filters (`tag:`, `collection:`), then
-Stage-3 typo tolerance. Full design and gates: [SEARCH.md](SEARCH.md).
+### 11.1 FTS5 library search (Phase 6, Stage 1 ✅ shipped)
+Stage 1 has landed (see §8): FTS5 virtual table populated in the same
+transaction as `save_page_texts`, BM25 ranking, prefix terms, built-in
+snippets. Remaining: Stage-2 query parser (phrase/Boolean/field syntax
+`tag:`/`collection:`/`kind:`), reranking boosts, debounce/cancellation,
+then Stage-3 typo tolerance via the verified trigram tokenizer. Full
+design and gates: [SEARCH.md](SEARCH.md).
 
 ### 11.2 Storage hygiene: integrity checks and blob garbage collection
 - A verifier that re-hashes every blob against its row id, reports
