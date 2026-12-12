@@ -117,6 +117,21 @@ pub fn blob_path(blobs_dir: &Path, hash: &str) -> PathBuf {
     blobs_dir.join(shard).join(format!("{hash}.bin"))
 }
 
+/// Reclaim blob files for permanently deleted documents. Document ids
+/// are content hashes with exactly one row per hash, so once the row
+/// is gone no library entry can reference the blob. Best-effort: a
+/// missing/unremovable file is left for the next sweep, never fatal.
+fn remove_blob_files(blobs_dir: &Path, ids: &[String]) {
+    for id in ids {
+        let path = blob_path(blobs_dir, id);
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("[storage] could not reclaim blob {}: {e}", path.display());
+        }
+    }
+}
+
 fn hex_lower(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -1201,8 +1216,9 @@ async fn switch_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result
         let (db_path, blobs) = workspace_paths(&state.data_dir, &id);
         std::fs::create_dir_all(&blobs).map_err(|e| e.to_string())?;
         let mut storage = Storage::open(&db_path).map_err(err_string)?;
-        if let Err(e) = storage.purge_expired_trash(hippo_storage::TRASH_RETENTION_SECS) {
-            eprintln!("[workspace] trash purge failed: {e}");
+        match storage.purge_expired_trash_ids(hippo_storage::TRASH_RETENTION_SECS) {
+            Ok(ids) => remove_blob_files(&blobs, &ids),
+            Err(e) => eprintln!("[workspace] trash purge failed: {e}"),
         }
         *state.searcher.lock().unwrap() = InMemorySearcher::default();
         *state.info.lock().unwrap() = None;
@@ -1832,12 +1848,16 @@ fn list_all_documents(state: State<'_, Arc<AppState>>) -> Result<Vec<DocumentInf
 
 #[tauri::command]
 fn delete_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    state
-        .storage
-        .lock()
-        .unwrap()
-        .delete_document(&id)
-        .map_err(err_string)
+    {
+        state
+            .storage
+            .lock()
+            .unwrap()
+            .delete_document(&id)
+            .map_err(err_string)?;
+    }
+    remove_blob_files(&blobs_dir_of(&state), &[id]);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1872,12 +1892,17 @@ fn restore_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), S
 
 #[tauri::command]
 fn empty_trash(state: State<'_, Arc<AppState>>) -> Result<u64, String> {
-    state
-        .storage
-        .lock()
-        .unwrap()
-        .empty_trash()
-        .map_err(err_string)
+    let ids = {
+        state
+            .storage
+            .lock()
+            .unwrap()
+            .empty_trash_ids()
+            .map_err(err_string)?
+    };
+    let count = ids.len() as u64;
+    remove_blob_files(&blobs_dir_of(&state), &ids);
+    Ok(count)
 }
 
 #[tauri::command]
@@ -2195,9 +2220,13 @@ pub fn run() {
             std::fs::create_dir_all(&blobs_dir)?;
             let mut storage = Storage::open(&db_path).map_err(|e| e.to_string())?;
             // Permanently purge trash past the retention window at startup.
-            match storage.purge_expired_trash(hippo_storage::TRASH_RETENTION_SECS) {
-                Ok(0) => {}
-                Ok(count) => eprintln!("[startup] purged {count} expired trashed documents"),
+            match storage.purge_expired_trash_ids(hippo_storage::TRASH_RETENTION_SECS) {
+                Ok(ids) => {
+                    if !ids.is_empty() {
+                        eprintln!("[startup] purged {} expired trashed documents", ids.len());
+                    }
+                    remove_blob_files(&blobs_dir, &ids);
+                }
                 Err(e) => eprintln!("[startup] trash purge failed: {e}"),
             }
             let mut pdf_engine = PdfEngine::new();
@@ -2375,6 +2404,21 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blob_gc_reclaims_files_and_tolerates_missing() {
+        let dir = std::env::temp_dir().join("hippo-blob-gc-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let hash = "ab".repeat(32);
+        let blob = blob_path(&dir, &hash);
+        std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        std::fs::write(&blob, b"bytes").unwrap();
+        remove_blob_files(&dir, &[hash.clone()]);
+        assert!(!blob.exists());
+        // Missing blob: silent no-op, not an error.
+        remove_blob_files(&dir, &[hash]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn resolver_finds_repo_libpdfium_regardless_of_cwd() {

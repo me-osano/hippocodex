@@ -247,6 +247,18 @@ mod tests {
     }
 
     #[test]
+    fn empty_trash_ids_returns_deleted_hashes_for_blob_gc() {
+        let mut db = Storage::in_memory().unwrap();
+        let id = upsert_sample(&mut db);
+        db.trash_document(&id).unwrap();
+        assert_eq!(db.empty_trash_ids().unwrap(), vec![id.clone()]);
+        assert!(db.list_library().unwrap().is_empty());
+        // Nothing left to purge the second time.
+        assert!(db.empty_trash_ids().unwrap().is_empty());
+        assert!(db.purge_expired_trash_ids(0).unwrap().is_empty());
+    }
+
+    #[test]
     fn purge_expired_trash_only_removes_old() {
         let mut db = Storage::in_memory().unwrap();
         let id = upsert_sample(&mut db);

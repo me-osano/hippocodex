@@ -317,40 +317,74 @@ impl Storage {
     }
     /// Permanently delete every trashed document. Returns the count.
     pub fn empty_trash(&mut self) -> CoreResult<u64> {
+        Ok(self.empty_trash_ids()?.len() as u64)
+    }
+    /// Empty the trash and return the deleted document ids (== content
+    /// hashes), so callers can reclaim the corresponding blob files.
+    pub fn empty_trash_ids(&mut self) -> CoreResult<Vec<String>> {
         let tx = self.conn.transaction().map_err(db_err)?;
+        let ids = collect_ids(
+            &tx,
+            "SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL",
+            [],
+        )?;
         tx.execute(
             "DELETE FROM search_fts WHERE document_id IN
              (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL)",
             [],
         )
         .map_err(db_err)?;
-        let changed = tx
-            .execute(
-                "DELETE FROM documents WHERE deleted_at_unix IS NOT NULL",
-                [],
-            )
-            .map_err(db_err)?;
+        tx.execute(
+            "DELETE FROM documents WHERE deleted_at_unix IS NOT NULL",
+            [],
+        )
+        .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
-        Ok(changed as u64)
+        Ok(ids)
     }
     /// Permanently delete trashed documents older than the retention.
     /// Returns the count purged.
     pub fn purge_expired_trash(&mut self, retention_secs: i64) -> CoreResult<u64> {
+        Ok(self.purge_expired_trash_ids(retention_secs)?.len() as u64)
+    }
+    /// Purge expired trash and return the deleted document ids (==
+    /// content hashes), so callers can reclaim the blob files.
+    pub fn purge_expired_trash_ids(&mut self, retention_secs: i64) -> CoreResult<Vec<String>> {
         let cutoff = now_secs() - retention_secs.max(0);
         let tx = self.conn.transaction().map_err(db_err)?;
+        let ids = collect_ids(
+            &tx,
+            "SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1",
+            params![cutoff],
+        )?;
         tx.execute(
             "DELETE FROM search_fts WHERE document_id IN
              (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1)",
             params![cutoff],
         )
         .map_err(db_err)?;
-        let changed = tx
-            .execute(
-                "DELETE FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1",
-                params![cutoff],
-            )
-            .map_err(db_err)?;
+        tx.execute(
+            "DELETE FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1",
+            params![cutoff],
+        )
+        .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
-        Ok(changed as u64)
+        Ok(ids)
     }
+}
+
+fn collect_ids(
+    tx: &rusqlite::Transaction<'_>,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> CoreResult<Vec<String>> {
+    let mut stmt = tx.prepare(sql).map_err(db_err)?;
+    let rows = stmt
+        .query_map(params, |r| r.get::<_, String>(0))
+        .map_err(db_err)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(db_err)?);
+    }
+    Ok(out)
 }
