@@ -77,7 +77,6 @@
 	} from "./lib/identity";
 	import {
 		applyAppearance,
-		nextTheme,
 		persistAppearance,
 		persistNotesSettings,
 		readAppearance,
@@ -418,12 +417,6 @@
 				: "home",
 	);
 	const accountName = $derived(identity.account.username);
-
-	function cycleTheme() {
-		appearance = { ...appearance, theme: nextTheme(appearance.theme) };
-		persistAppearance(appearance);
-		showToast(`${appearance.theme[0].toUpperCase()}${appearance.theme.slice(1)} theme.`);
-	}
 
 	function setSidebarOpen(value: boolean) {
 		sidebarOpen = value;
@@ -910,7 +903,6 @@
 		{ id: "go-trash", label: "Go to Trash", hint: "", group: "Navigate", run: () => (view = "trash") },
 		{ id: "import-files", label: "Import files into library…", hint: "", group: "Actions", run: () => openImportDialog() },
 		{ id: "hippobundle", label: "Hippobundle export / import…", hint: "", group: "Actions", run: () => (hippobundleOpen = true) },
-		{ id: "cycle-theme", label: "Cycle theme", hint: "", group: "Actions", run: () => cycleTheme() },
 		{ id: "toggle-sidebar", label: "Toggle sidebar", hint: "", group: "Actions", run: () => toggleSidebar() },
 		{ id: "fullscreen", label: "Toggle fullscreen", hint: "F11", group: "Actions", run: () => void toggleFullscreen() },
 		{ id: "open-settings", label: "Open settings", hint: "Ctrl ,", group: "Actions", run: () => (settingsOpen = true) },
