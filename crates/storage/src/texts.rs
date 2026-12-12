@@ -132,7 +132,7 @@ impl Storage {
             .conn
             .prepare(
                 "SELECT f.document_id, f.page, f.title, f.author,
-                        snippet(search_fts, 4, '', '', '…', 16)
+                        snippet(search_fts, 4, '\u{E000}', '\u{E001}', '…', 16)
                  FROM search_fts f
                  JOIN documents d ON d.id = f.document_id
                  WHERE d.deleted_at_unix IS NULL AND search_fts MATCH ?1

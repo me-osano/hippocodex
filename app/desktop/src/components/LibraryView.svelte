@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
 	import FileTypeIcon from "./FileTypeIcon.svelte";
+	import SearchSnippet from "./SearchSnippet.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
 	import type { IndexJob, LibraryDocument, LibrarySearchHit } from "../lib/api";
 	import { formatBytes, formatRelativeDate } from "../lib/format";
@@ -719,7 +720,7 @@
 								{/if}
 							</span>
 							{#if hit.snippet}
-								<span class="library-hit-snippet">{hit.snippet}</span>
+								<span class="library-hit-snippet"><SearchSnippet text={hit.snippet} /></span>
 							{/if}
 						</button>
 					{/each}

@@ -493,6 +493,13 @@
   line-height: 1.45;
 }
 
+.library-hit-snippet mark {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 700;
+}
+
 .library-list {
   display: flex;
   flex-direction: column;
