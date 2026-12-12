@@ -234,25 +234,38 @@
   border-bottom: 1px solid var(--line);
 }
 
-.library-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  min-width: 0;
+/* Title block (reference build's library heading): eyebrow, serif
+   display heading, and a one-line explainer above the toolbar. */
+.library-titleblock {
+  padding: 20px 22px 2px;
 }
 
-.library-heading h1 {
-  margin: 0;
+.library-title-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-faint);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.library-titleblock h1 {
+  margin: 6px 0 6px;
   font-family: var(--font-serif);
-  font-size: 23px;
+  font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  color: var(--ink);
 }
 
-.library-heading span {
-  color: var(--ink-faint);
-  font-size: 11px;
-  white-space: nowrap;
+.library-titleblock p {
+  margin: 0;
+  max-width: 640px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .library-search-field {

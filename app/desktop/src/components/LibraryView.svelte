@@ -534,11 +534,21 @@
 	</aside>
 
 	<div class="library-main">
+		<div class="library-titleblock">
+			<span class="library-title-eyebrow">
+				<Icon name={view === "trash" ? "trash" : "book"} size={14} />
+				{view === "trash" ? "Trash" : "Local library"} · {scoped.length}
+				{scoped.length === 1 ? "document" : "documents"}
+			</span>
+			<h1>{view === "trash" ? "Trash" : "Your library, organised."}</h1>
+			<p>
+				{view === "trash"
+					? "Removed records stay here until you restore them. Trashing keeps originals; permanent deletion removes the record and any stored copy no longer used by this workspace."
+					: "Imported originals are stored once by content hash on this device. Nothing is uploaded."}
+			</p>
+		</div>
+
 		<header class="library-toolbar">
-			<div class="library-heading">
-				<h1>{view === "trash" ? "Trash" : "Library"}</h1>
-				<span>{scoped.length} {scoped.length === 1 ? "document" : "documents"}</span>
-			</div>
 
 			<label class="library-search-field">
 				<Icon name="search" size={15} />
