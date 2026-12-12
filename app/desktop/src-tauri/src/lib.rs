@@ -5,11 +5,13 @@
 //! served to the webview over the async `pdfpage://` custom protocol from
 //! an in-memory LRU + disk cache (no base64 over IPC).
 
+mod bundle;
 mod engine;
+mod tools;
 
 use engine::{CacheKey, SharedL1, WorkerHandle};
 use hippo_core::*;
-use hippo_pdf_engine::PdfEngine;
+use hippo_document::PdfEngine;
 use hippo_search::{InMemorySearcher, PageText};
 use hippo_storage::Storage;
 use serde::Serialize;
@@ -25,6 +27,13 @@ pub struct AppState {
     storage: Mutex<Storage>,
     searcher: Mutex<InMemorySearcher>,
     cache_pages_dir: PathBuf,
+    data_dir: PathBuf,
+    blobs_dir: Mutex<PathBuf>,
+    workspace_id: Mutex<String>,
+    /// The one non-PDF file the `hippodoc://` protocol may serve: set only
+    /// by `open_any` after validation (canonical path + sniffed MIME).
+    /// The protocol handler ignores the requested URL path entirely.
+    current_file: Mutex<Option<(PathBuf, String)>>,
     open_document_id: Mutex<Option<DocumentId>>,
     info: Mutex<Option<DocumentInfo>>,
     epoch: AtomicU64,
@@ -34,6 +43,31 @@ pub struct AppState {
 pub struct OpenResult {
     pub info: DocumentInfo,
     pub position: Option<ReadingPosition>,
+    /// True when the document lives in the library (managed copy);
+    /// false for external previews not yet imported.
+    pub in_library: bool,
+}
+
+fn blobs_dir_of(state: &AppState) -> PathBuf {
+    state.blobs_dir.lock().unwrap().clone()
+}
+
+/// SHA-256 hex of a file's bytes (streamed). The library identity of a
+/// document is this hash; `None` on any IO error.
+pub fn hash_of_file(source: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(source).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Some(hex_lower(&hasher.finalize()))
 }
 
 #[derive(Serialize)]
@@ -46,6 +80,1192 @@ pub struct EngineStatus {
 
 fn err_string(e: CoreError) -> String {
     e.to_string()
+}
+
+/// Content-addressed blob store: stream-hash `source` (SHA-256) and copy it
+/// to `blobs_dir/{hh}/{hash}.pdf` unless that copy already exists. Returns
+/// the hex hash. The source file is only ever read, never modified.
+/// Best-effort: any IO failure returns None and the document simply stays
+/// in linked mode.
+pub fn ensure_blob(blobs_dir: &Path, source: &Path) -> Option<String> {
+    let source_len = std::fs::metadata(source).ok()?.len();
+    let hash = hash_of_file(source)?;
+    let dest = blob_path(blobs_dir, &hash);
+    let dest_ok = std::fs::metadata(&dest).map(|m| m.len() == source_len).unwrap_or(false);
+    if dest_ok {
+        return Some(hash);
+    }
+    let shard = dest.parent()?;
+    std::fs::create_dir_all(shard).ok()?;
+    let temp = shard.join(format!("{hash}.bin.part"));
+    let copied = std::fs::copy(source, &temp).ok()?;
+    if copied != source_len {
+        let _ = std::fs::remove_file(&temp);
+        return None;
+    }
+    std::fs::rename(&temp, &dest).ok()?;
+    Some(hash)
+}
+
+/// `blobs_dir/{hash[0..2]}/{hash}.bin` for a 64-char hex hash. The
+/// extension is content-agnostic: blobs may hold any document kind, and
+/// the kind is recovered by magic-byte sniffing at open time.
+pub fn blob_path(blobs_dir: &Path, hash: &str) -> PathBuf {
+    let shard = hash.get(..2).unwrap_or("zz");
+    blobs_dir.join(shard).join(format!("{hash}.bin"))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Non-PDF documents (Phase 1.3): magic-byte sniffing wins over extensions.
+// Reads are bounded, paths must canonicalise to a regular file, and the
+// `hippodoc://` protocol only ever serves the one file `open_any` approved.
+// ---------------------------------------------------------------------------
+
+pub const MAX_TEXT_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+
+#[derive(Clone, Serialize)]
+pub struct ExifInfo {
+    pub date_time: Option<String>,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub software: Option<String>,
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct OpenFileResult {
+    pub kind: DocumentKind,
+    /// Canonical source path for external previews; the opaque library
+    /// document id (content hash) for managed documents.
+    pub path: String,
+    pub document_id: String,
+    pub in_library: bool,
+    pub title: Option<String>,
+    pub language: Option<String>,
+    pub text: Option<String>,
+    pub format: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub file_size: u64,
+    pub exif: Option<ExifInfo>,
+}
+
+enum Sniffed {
+    Pdf,
+    Image { mime: &'static str, format: &'static str },
+    Svg,
+    Text,
+}
+
+fn sniff_kind(head: &[u8]) -> Sniffed {
+    if head.starts_with(b"%PDF-") {
+        return Sniffed::Pdf;
+    }
+    if head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Sniffed::Image { mime: "image/png", format: "PNG" };
+    }
+    if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Sniffed::Image { mime: "image/jpeg", format: "JPEG" };
+    }
+    if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        return Sniffed::Image { mime: "image/gif", format: "GIF" };
+    }
+    if head.len() >= 12 && &head[0..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        return Sniffed::Image { mime: "image/webp", format: "WebP" };
+    }
+    if head.len() >= 18
+        && head.starts_with(b"BM")
+        && matches!(u32_le(head, 14), Some(12 | 40 | 56 | 108 | 124))
+    {
+        return Sniffed::Image { mime: "image/bmp", format: "BMP" };
+    }
+    // SVG is textual XML; only a leading prolog/root counts as an image.
+    let start = if head.starts_with(&[0xEF, 0xBB, 0xBF]) { 3 } else { 0 };
+    let rest = &head[start..];
+    let trimmed: &[u8] = {
+        let mut s = 0;
+        while s < rest.len() && matches!(rest[s], b' ' | b'\t' | b'\r' | b'\n') {
+            s += 1;
+        }
+        &rest[s..]
+    };
+    let window_end = trimmed.len().min(512);
+    let window = String::from_utf8_lossy(&trimmed[..window_end]).to_ascii_lowercase();
+    if window.starts_with("<svg")
+        || (window.starts_with("<?xml") && window.contains("<svg"))
+    {
+        return Sniffed::Svg;
+    }
+    Sniffed::Text
+}
+
+fn u16_be(b: &[u8], o: usize) -> Option<u16> {
+    Some(u16::from_be_bytes([*b.get(o)?, *b.get(o + 1)?]))
+}
+fn u16_le(b: &[u8], o: usize) -> Option<u16> {
+    Some(u16::from_le_bytes([*b.get(o)?, *b.get(o + 1)?]))
+}
+fn u32_be(b: &[u8], o: usize) -> Option<u32> {
+    Some(u32::from_be_bytes([
+        *b.get(o)?,
+        *b.get(o + 1)?,
+        *b.get(o + 2)?,
+        *b.get(o + 3)?,
+    ]))
+}
+fn u32_le(b: &[u8], o: usize) -> Option<u32> {
+    Some(u32::from_le_bytes([
+        *b.get(o)?,
+        *b.get(o + 1)?,
+        *b.get(o + 2)?,
+        *b.get(o + 3)?,
+    ]))
+}
+fn i32_le(b: &[u8], o: usize) -> Option<i32> {
+    Some(i32::from_le_bytes([
+        *b.get(o)?,
+        *b.get(o + 1)?,
+        *b.get(o + 2)?,
+        *b.get(o + 3)?,
+    ]))
+}
+
+fn png_dimensions(head: &[u8]) -> Option<(u32, u32)> {
+    let (w, h) = (u32_be(head, 16)?, u32_be(head, 20)?);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+fn gif_dimensions(head: &[u8]) -> Option<(u32, u32)> {
+    let (w, h) = (u16_le(head, 6)? as u32, u16_le(head, 8)? as u32);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+fn bmp_dimensions(head: &[u8]) -> Option<(u32, u32)> {
+    let dib = u32_le(head, 14)?;
+    if dib == 12 {
+        let (w, h) = (u16_le(head, 18)? as u32, u16_le(head, 20)? as u32);
+        (w > 0 && h > 0).then_some((w, h))
+    } else if dib >= 40 {
+        let w = i32_le(head, 18)?.unsigned_abs();
+        let h = i32_le(head, 22)?.unsigned_abs();
+        (w > 0 && h > 0).then_some((w, h))
+    } else {
+        None
+    }
+}
+
+fn webp_dimensions(head: &[u8]) -> Option<(u32, u32)> {
+    match head.get(12..16)? {
+        b"VP8X" => {
+            let w = (*head.get(24)? as u32)
+                | ((*head.get(25)? as u32) << 8)
+                | ((*head.get(26)? as u32) << 16);
+            let h = (*head.get(27)? as u32)
+                | ((*head.get(28)? as u32) << 8)
+                | ((*head.get(29)? as u32) << 16);
+            Some((w + 1, h + 1))
+        }
+        b"VP8L" => {
+            if *head.get(20)? != 0x2F {
+                return None;
+            }
+            let v = u32_le(head, 21)?;
+            Some(((v & 0x3FFF) + 1, ((v >> 14) & 0x3FFF) + 1))
+        }
+        b"VP8 " => {
+            if head.get(23..26)? != [0x9D, 0x01, 0x2A] {
+                return None;
+            }
+            let w = (u16_le(head, 26)? & 0x3FFF) as u32;
+            let h = (u16_le(head, 28)? & 0x3FFF) as u32;
+            (w > 0 && h > 0).then_some((w, h))
+        }
+        _ => None,
+    }
+}
+
+fn jpeg_dimensions(head: &[u8]) -> Option<(u32, u32)> {
+    // Walk markers to the first start-of-frame segment.
+    let mut pos = 2usize; // skip SOI (FF D8)
+    while pos + 1 < head.len() {
+        if head[pos] != 0xFF {
+            pos += 1;
+            continue;
+        }
+        let marker = head[pos + 1];
+        if marker == 0xFF {
+            pos += 1; // padding byte
+            continue;
+        }
+        if marker == 0xD9 {
+            return None; // EOI before any frame
+        }
+        let standalone = marker == 0xD8 || marker == 0x01 || (0xD0..=0xD7).contains(&marker);
+        if standalone {
+            pos += 2;
+            continue;
+        }
+        let len = u16_be(head, pos + 2)? as usize;
+        if len < 2 {
+            return None;
+        }
+        let is_sof = (0xC0..=0xCF).contains(&marker)
+            && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
+        if is_sof {
+            let h = u16_be(head, pos + 5)? as u32;
+            let w = u16_be(head, pos + 7)? as u32;
+            return (w > 0 && h > 0).then_some((w, h));
+        }
+        pos += 2 + len;
+    }
+    None
+}
+
+fn image_dimensions(format: &str, head: &[u8]) -> Option<(u32, u32)> {
+    match format {
+        "PNG" => png_dimensions(head),
+        "GIF" => gif_dimensions(head),
+        "BMP" => bmp_dimensions(head),
+        "WebP" => webp_dimensions(head),
+        "JPEG" => jpeg_dimensions(head),
+        _ => None,
+    }
+}
+
+fn language_for_path(path: &Path) -> Option<&'static str> {
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        match name.to_ascii_lowercase().as_str() {
+            "makefile" => return Some("makefile"),
+            "dockerfile" => return Some("dockerfile"),
+            _ => {}
+        }
+    }
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "rs" => "rust",
+        "js" | "mjs" | "cjs" | "jsx" => "javascript",
+        "ts" | "tsx" => "typescript",
+        "py" => "python",
+        "rb" => "ruby",
+        "java" => "java",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" => "cpp",
+        "cs" => "csharp",
+        "go" => "go",
+        "php" => "php",
+        "sh" | "bash" | "zsh" => "bash",
+        "pl" | "pm" => "perl",
+        "lua" => "lua",
+        "r" => "r",
+        "sql" => "sql",
+        "swift" => "swift",
+        "kt" | "kts" => "kotlin",
+        "scala" => "scala",
+        "hs" | "lhs" => "haskell",
+        "ex" | "exs" => "elixir",
+        "erl" => "erlang",
+        "clj" => "clojure",
+        "css" => "css",
+        "scss" => "scss",
+        "less" => "less",
+        "html" | "htm" | "xml" | "xsl" | "vue" | "svelte" => "xml",
+        "json" => "json",
+        "yaml" | "yml" => "yaml",
+        "toml" | "ini" | "cfg" => "ini",
+        "dart" => "dart",
+        "groovy" | "gradle" => "groovy",
+        "vim" => "vim",
+        "el" | "lisp" => "lisp",
+        "ml" => "ocaml",
+        "fs" => "fsharp",
+        "fish" => "fish",
+        _ => return None,
+    })
+}
+
+fn read_exif(path: &Path) -> Option<ExifInfo> {
+    use exif::{In, Tag, Value};
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::new(file);
+    let parsed = exif::Reader::new().read_from_container(&mut reader).ok()?;
+    let field = |tag: Tag| -> Option<String> {
+        let f = parsed.get_field(tag, In::PRIMARY)?;
+        match &f.value {
+            Value::Ascii(parts) => {
+                let joined = parts
+                    .iter()
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let cleaned = joined.trim().trim_matches('\0').trim().to_string();
+                (!cleaned.is_empty()).then_some(cleaned)
+            }
+            _ => None,
+        }
+    };
+    Some(ExifInfo {
+        date_time: field(Tag::DateTime),
+        make: field(Tag::Make),
+        model: field(Tag::Model),
+        software: field(Tag::Software),
+        description: field(Tag::ImageDescription),
+    })
+}
+
+fn file_title(path: &Path) -> Option<String> {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string())
+}
+
+/// Open any supported non-PDF document (or report `kind: Pdf` so the
+/// caller routes through the PDF engine). `canonical` must already be
+/// canonicalised by the caller.
+fn open_any_blocking(
+    state: &Arc<AppState>,
+    canonical: &Path,
+) -> Result<OpenFileResult, String> {
+    use std::io::Read;
+    let metadata = std::fs::metadata(canonical)
+        .map_err(|e| format!("cannot access file: {e}"))?;
+    if !metadata.is_file() {
+        return Err("not a file".to_string());
+    }
+    let file_size = metadata.len();
+    let path_string = canonical.to_string_lossy().into_owned();
+    let title = file_title(canonical);
+
+    let mut head = Vec::new();
+    {
+        let file = std::fs::File::open(canonical)
+            .map_err(|e| format!("cannot open file: {e}"))?;
+        let _ = file.take(256 * 1024).read_to_end(&mut head);
+    }
+
+    // Library identity is the content hash: found => read the managed copy;
+    // not found => external preview from the original, unregistered.
+    let hash = hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?;
+    let in_library = {
+        let storage = state.storage.lock().unwrap();
+        storage
+            .get_document_by_hash(&hash)
+            .map(|doc| doc.is_some())
+            .unwrap_or(false)
+    };
+    let document_id = if in_library {
+        hash.clone()
+    } else {
+        format!("external:{hash}")
+    };
+    let result_path = if in_library {
+        document_id.clone()
+    } else {
+        path_string.clone()
+    };
+    let blobs = blobs_dir_of(state);
+    let blob_hash = if in_library {
+        ensure_blob(&blobs, canonical)
+    } else {
+        None
+    };
+    let working = match &blob_hash {
+        Some(h) => blob_path(&blobs, h),
+        None => canonical.to_path_buf(),
+    };
+    if in_library && let Ok(mut storage) = state.storage.lock() {
+        let _ = storage.touch_last_opened(&hash);
+    }
+    let base = |kind: DocumentKind| OpenFileResult {
+        kind,
+        path: result_path.clone(),
+        document_id: document_id.clone(),
+        in_library,
+        title: title.clone(),
+        language: None,
+        text: None,
+        format: None,
+        width: None,
+        height: None,
+        file_size,
+        exif: None,
+    };
+
+    match sniff_kind(&head) {
+        Sniffed::Pdf => Ok(base(DocumentKind::Pdf)),
+        Sniffed::Svg => {
+            if file_size > MAX_IMAGE_BYTES {
+                return Err(format!(
+                    "image is too large ({file_size} bytes, max {MAX_IMAGE_BYTES})"
+                ));
+            }
+            *state.current_file.lock().unwrap() =
+                Some((working, "image/svg+xml".to_string()));
+            let mut result = base(DocumentKind::Image);
+            result.format = Some("SVG".to_string());
+            Ok(result)
+        }
+        Sniffed::Image { mime, format } => {
+            if file_size > MAX_IMAGE_BYTES {
+                return Err(format!(
+                    "image is too large ({file_size} bytes, max {MAX_IMAGE_BYTES})"
+                ));
+            }
+            let dims = image_dimensions(format, &head);
+            let exif = if format == "JPEG" {
+                read_exif(&working)
+            } else {
+                None
+            };
+            *state.current_file.lock().unwrap() = Some((working, mime.to_string()));
+            let mut result = base(DocumentKind::Image);
+            result.format = Some(format.to_string());
+            result.width = dims.map(|d| d.0);
+            result.height = dims.map(|d| d.1);
+            result.exif = exif;
+            Ok(result)
+        }
+        Sniffed::Text => {
+            if file_size > MAX_TEXT_BYTES {
+                return Err(format!(
+                    "text file is too large ({file_size} bytes, max {MAX_TEXT_BYTES})"
+                ));
+            }
+            let mut bytes = Vec::new();
+            {
+                let file = std::fs::File::open(&working)
+                    .map_err(|e| format!("cannot open file: {e}"))?;
+                file.take(MAX_TEXT_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| format!("cannot read file: {e}"))?;
+            }
+            if bytes.len() as u64 > MAX_TEXT_BYTES {
+                return Err("text file is too large".to_string());
+            }
+            let probe_end = bytes.len().min(8192);
+            if bytes[..probe_end].contains(&0) {
+                return Err(
+                    "this file contains binary data, not text — it cannot be opened as a document"
+                        .to_string(),
+                );
+            }
+            let text = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                String::from_utf8(bytes[3..].to_vec())
+            } else {
+                String::from_utf8(bytes)
+            }
+            .map_err(|_| "this file is not valid UTF-8 text".to_string())?;
+            let path_kind = kind_for_path(canonical);
+            let (kind, language) = match path_kind {
+                DocumentKind::Markdown => (DocumentKind::Markdown, None),
+                DocumentKind::Code => (DocumentKind::Code, language_for_path(canonical)),
+                _ => (DocumentKind::Text, None),
+            };
+            *state.current_file.lock().unwrap() = None;
+            let mut result = base(kind);
+            result.language = language.map(str::to_string);
+            result.text = Some(text);
+            Ok(result)
+        }
+    }
+}
+
+#[tauri::command]
+async fn open_any_document(
+    path: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<OpenFileResult, String> {
+    let canonical = PathBuf::from(&path)
+        .canonicalize()
+        .map_err(|e| format!("cannot access file: {e}"))?;
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || open_any_blocking(&state, &canonical))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(Clone, Serialize)]
+pub struct LibraryOpenResult {
+    pub kind: DocumentKind,
+    pub pdf: Option<OpenResult>,
+    pub file: Option<OpenFileResult>,
+}
+
+/// Import a local file into the library: copy its bytes into the managed
+/// blob store, register it under its content hash, and open the managed
+/// copy. Returns the opened document (PDF engine or file viewer payload).
+#[tauri::command]
+async fn import_document(
+    path: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<LibraryOpenResult, String> {
+    let canonical = PathBuf::from(&path)
+        .canonicalize()
+        .map_err(|e| format!("cannot access file: {e}"))?;
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
+        let mut head = Vec::new();
+        if let Ok(file) = std::fs::File::open(&canonical) {
+            let _ = file.take(512).read_to_end(&mut head);
+        }
+        if matches!(sniff_kind(&head), Sniffed::Pdf) {
+            let result = open_document_blocking(&state, &canonical, None, true)?;
+            return Ok(LibraryOpenResult {
+                kind: DocumentKind::Pdf,
+                pdf: Some(result),
+                file: None,
+            });
+        }
+        let hash = hash_of_file(&canonical)
+            .ok_or_else(|| "cannot access file".to_string())?;
+        let blobs = blobs_dir_of(&state);
+        ensure_blob(&blobs, &canonical)
+            .ok_or_else(|| "could not copy the file into the library".to_string())?;
+        let mut result = open_any_blocking(&state, &canonical)?;
+        let original_name = canonical
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("document")
+            .to_string();
+        let byte_size = Some(result.file_size as i64);
+        let page_sizes = match (result.width, result.height) {
+            (Some(w), Some(h)) => vec![PageSize {
+                width: w as f32,
+                height: h as f32,
+            }],
+            _ => Vec::new(),
+        };
+        let info = DocumentInfo {
+            id: hash.clone(),
+            title: result.title.clone(),
+            author: None,
+            page_count: 1,
+            page_sizes,
+            needs_password: false,
+            source_path: None,
+            kind: result.kind,
+        };
+        {
+            let mut storage = state.storage.lock().unwrap();
+            storage
+                .upsert_document(&info, &hash, &original_name, byte_size)
+                .map_err(err_string)?;
+        }
+        // Point the image protocol at the owned copy and report managed.
+        if result.kind == DocumentKind::Image {
+            let blob = blob_path(&blobs, &hash);
+            let mime = {
+                let current = state.current_file.lock().unwrap();
+                current
+                    .as_ref()
+                    .map(|(_, m)| m.clone())
+                    .unwrap_or_else(|| "application/octet-stream".to_string())
+            };
+            *state.current_file.lock().unwrap() = Some((blob, mime));
+        }
+        result.document_id = hash.clone();
+        result.in_library = true;
+        result.path = hash;
+        let kind = result.kind;
+        Ok(LibraryOpenResult {
+            kind,
+            pdf: None,
+            file: Some(result),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Open a library document by its content-hash id (ID-only boundary: no
+/// filesystem path crosses to the frontend for managed documents).
+#[tauri::command]
+async fn open_library_document(
+    id: String,
+    password: Option<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<LibraryOpenResult, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let blobs = blobs_dir_of(&state);
+        let row = {
+            let storage = state.storage.lock().unwrap();
+            storage
+                .get_document_by_hash(&id)
+                .map_err(err_string)?
+                .ok_or_else(|| "document not found in the library".to_string())?
+        };
+        let blob = blob_path(&blobs, &row.id);
+        if !blob.exists() {
+            return Err("the library copy of this document is missing".to_string());
+        }
+        match row.kind {
+            DocumentKind::Pdf => {
+                let result =
+                    open_document_blocking(&state, &blob, password.as_deref(), true)?;
+                Ok(LibraryOpenResult {
+                    kind: DocumentKind::Pdf,
+                    pdf: Some(result),
+                    file: None,
+                })
+            }
+            kind => {
+                let file = open_any_blocking(&state, &blob)?;
+                Ok(LibraryOpenResult {
+                    kind,
+                    pdf: None,
+                    file: Some(file),
+                })
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Clone, Serialize)]
+pub struct ImportPreviewItem {
+    pub path: String,
+    pub original_name: String,
+    pub kind: Option<DocumentKind>,
+    pub size: Option<u64>,
+    /// "new" | "exists" | "unsupported" | "error"
+    pub status: String,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ImportFilesReport {
+    pub imported: usize,
+    pub existing: usize,
+    pub failed: usize,
+    /// Ids of newly inserted documents, in input order (existing/failed
+    /// paths excluded) — lets the import dialog assign a collection.
+    pub imported_ids: Vec<String>,
+}
+
+/// Title/author/page-count for import registration, read with lopdf only
+/// (no engine disturbance: importing must not replace the open document).
+fn pdf_import_metadata(path: &Path) -> (Option<String>, Option<String>, u32, bool) {
+    let Ok(doc) = lopdf::Document::load(path) else {
+        return (None, None, 0, false);
+    };
+    let encrypted = doc.is_encrypted();
+    let pages = if encrypted {
+        0
+    } else {
+        doc.get_pages().len() as u32
+    };
+    let text = |key: &[u8]| -> Option<String> {
+        let info_ref = doc.trailer.get(b"Info").ok()?.as_reference().ok()?;
+        let dict = doc.get_dictionary(info_ref).ok()?;
+        let obj = dict.get(key).ok()?;
+        let bytes = obj.as_str().ok()?;
+        let decoded = String::from_utf8_lossy(bytes).into_owned();
+        let cleaned = decoded.trim().trim_matches('\0').trim().to_string();
+        (!cleaned.is_empty() && !cleaned.contains('\u{fffd}')).then_some(cleaned)
+    };
+    (text(b"Title"), text(b"Author"), pages, encrypted)
+}
+
+fn read_head(path: &Path, limit: u64) -> Vec<u8> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    if let Ok(file) = std::fs::File::open(path) {
+        let _ = file.take(limit).read_to_end(&mut head);
+    }
+    head
+}
+
+/// Copy a file into the library (managed blob + row) without opening it.
+/// Returns (document id, inserted_new).
+fn import_to_library(
+    state: &Arc<AppState>,
+    canonical: &Path,
+) -> Result<(String, bool), String> {
+    let metadata = std::fs::metadata(canonical)
+        .map_err(|e| format!("cannot access file: {e}"))?;
+    if !metadata.is_file() {
+        return Err("not a file".to_string());
+    }
+    let head = read_head(canonical, 256 * 1024);
+    let sniffed = sniff_kind(&head);
+    if matches!(sniffed, Sniffed::Text) && head[..head.len().min(8192)].contains(&0) {
+        return Err(
+            "this file contains binary data, not text — it cannot be imported as a document"
+                .to_string(),
+        );
+    }
+    let hash =
+        hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?;
+    {
+        let mut storage = state.storage.lock().unwrap();
+        if let Some(existing) = storage.get_document_by_hash(&hash).map_err(err_string)? {
+            let _ = storage.touch_last_opened(&existing.id);
+            return Ok((existing.id, false));
+        }
+    }
+    let blobs = blobs_dir_of(state);
+    ensure_blob(&blobs, canonical)
+        .ok_or_else(|| "could not copy the file into the library".to_string())?;
+    let original_name = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("document")
+        .to_string();
+    let (kind, title, author, page_count, page_sizes, needs_password) = match &sniffed {
+        Sniffed::Pdf => {
+            let (t, a, pages, enc) = pdf_import_metadata(canonical);
+            (
+                DocumentKind::Pdf,
+                t.or_else(|| file_title(canonical)),
+                a,
+                pages,
+                Vec::new(),
+                enc,
+            )
+        }
+        Sniffed::Svg => (
+            DocumentKind::Image,
+            file_title(canonical),
+            None,
+            1,
+            Vec::new(),
+            false,
+        ),
+        Sniffed::Image { format, .. } => {
+            let dims = image_dimensions(format, &head);
+            (
+                DocumentKind::Image,
+                file_title(canonical),
+                None,
+                1,
+                dims.map(|(w, h)| PageSize {
+                    width: w as f32,
+                    height: h as f32,
+                })
+                .into_iter()
+                .collect(),
+                false,
+            )
+        }
+        Sniffed::Text => {
+            let k = kind_for_path(canonical);
+            let kind = match k {
+                DocumentKind::Markdown => DocumentKind::Markdown,
+                DocumentKind::Code => DocumentKind::Code,
+                _ => DocumentKind::Text,
+            };
+            (kind, file_title(canonical), None, 1, Vec::new(), false)
+        }
+    };
+    let info = DocumentInfo {
+        id: hash.clone(),
+        title,
+        author,
+        page_count,
+        page_sizes,
+        needs_password,
+        source_path: None,
+        kind,
+    };
+    let mut storage = state.storage.lock().unwrap();
+    let id = storage
+        .upsert_document(&info, &hash, &original_name, Some(metadata.len() as i64))
+        .map_err(err_string)?;
+    Ok((id, true))
+}
+
+fn preview_one(state: &Arc<AppState>, raw_path: &str) -> ImportPreviewItem {
+    let original_name = Path::new(raw_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("document")
+        .to_string();
+    let base = |status: &str, message: Option<String>| ImportPreviewItem {
+        path: raw_path.to_string(),
+        original_name: original_name.clone(),
+        kind: None,
+        size: None,
+        status: status.to_string(),
+        message,
+    };
+    let canonical = match Path::new(raw_path).canonicalize() {
+        Ok(p) => p,
+        Err(e) => {
+            return base(
+                "error",
+                Some(format!("cannot access file: {e}")),
+            )
+        }
+    };
+    let Ok(metadata) = std::fs::metadata(&canonical) else {
+        return base("error", Some("cannot access file".to_string()));
+    };
+    if !metadata.is_file() {
+        return base("error", Some("not a file".to_string()));
+    }
+    let head = read_head(&canonical, 256 * 1024);
+    let kind = match sniff_kind(&head) {
+        Sniffed::Pdf => DocumentKind::Pdf,
+        Sniffed::Svg => DocumentKind::Image,
+        Sniffed::Image { .. } => DocumentKind::Image,
+        Sniffed::Text => {
+            if head[..head.len().min(8192)].contains(&0) {
+                return ImportPreviewItem {
+                    kind: None,
+                    size: Some(metadata.len()),
+                    status: "unsupported".to_string(),
+                    message: Some("binary data, not a document".to_string()),
+                    ..base("unsupported", None)
+                };
+            }
+            match kind_for_path(&canonical) {
+                DocumentKind::Markdown => DocumentKind::Markdown,
+                DocumentKind::Code => DocumentKind::Code,
+                _ => DocumentKind::Text,
+            }
+        }
+    };
+    let Some(hash) = hash_of_file(&canonical) else {
+        return base("error", Some("cannot access file".to_string()));
+    };
+    let exists = {
+        let storage = state.storage.lock().unwrap();
+        storage
+            .get_document_by_hash(&hash)
+            .map(|doc| doc.is_some())
+            .unwrap_or(false)
+    };
+    ImportPreviewItem {
+        path: canonical.to_string_lossy().into_owned(),
+        original_name,
+        kind: Some(kind),
+        size: Some(metadata.len()),
+        status: if exists { "exists" } else { "new" }.to_string(),
+        message: None,
+    }
+}
+
+#[tauri::command]
+async fn preview_import(
+    paths: Vec<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<ImportPreviewItem>, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(paths.iter().map(|p| preview_one(&state, p)).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn import_files(
+    paths: Vec<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ImportFilesReport, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut report = ImportFilesReport {
+            imported: 0,
+            existing: 0,
+            failed: 0,
+            imported_ids: Vec::new(),
+        };
+        for raw in &paths {
+            let canonical = match Path::new(raw).canonicalize() {
+                Ok(p) => p,
+                Err(_) => {
+                    report.failed += 1;
+                    continue;
+                }
+            };
+            match import_to_library(&state, &canonical) {
+                Ok((id, true)) => {
+                    report.imported += 1;
+                    report.imported_ids.push(id);
+                }
+                Ok((_, false)) => report.existing += 1,
+                Err(_) => report.failed += 1,
+            }
+        }
+        Ok(report)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Extensions the import folder scan collects (mirrors the picker filters
+/// in `lib/api.ts`: everything the open/import paths can actually read).
+const IMPORT_SCAN_EXTENSIONS: &[&str] = &[
+    "pdf",
+    "md", "markdown", "mkd", "txt", "text", "log", "csv",
+    "rs", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp",
+    "cc", "cxx", "hpp", "cs", "go", "php", "sh", "bash", "zsh", "pl", "lua", "r", "sql",
+    "swift", "kt", "scala", "hs", "css", "scss", "less", "html", "xml", "json", "yaml",
+    "yml", "toml", "ini",
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg",
+];
+const MAX_IMPORT_FOLDER_FILES: usize = 512;
+const MAX_IMPORT_FOLDER_ENTRIES: usize = 10_000;
+
+/// Recursively collect supported documents under a user-picked folder for
+/// the import dialog. Only regular files whose canonical path stays inside
+/// the canonical root are returned (symlinked dirs/files are skipped, as
+/// are unsupported extensions), sorted by path. Returns canonical paths —
+/// the dialog then previews/confirms them like any picked files.
+fn collect_import_folder(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let root = folder
+        .canonicalize()
+        .map_err(|e| format!("could not open the selected folder: {e}"))?;
+    if !root.is_dir() {
+        return Err("select a folder to import".to_string());
+    }
+    let mut pending = vec![root.clone()];
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut visited = 0usize;
+    while let Some(directory) = pending.pop() {
+        let entries = std::fs::read_dir(&directory)
+            .map_err(|e| format!("could not scan the selected folder: {e}"))?;
+        for entry in entries {
+            visited += 1;
+            if visited > MAX_IMPORT_FOLDER_ENTRIES {
+                return Err("the selected folder has too many entries to import safely".to_string());
+            }
+            let entry =
+                entry.map_err(|e| format!("could not scan the selected folder: {e}"))?;
+            let kind = entry
+                .file_type()
+                .map_err(|e| format!("could not inspect a selected file: {e}"))?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let extension = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !IMPORT_SCAN_EXTENSIONS.contains(&extension.as_str()) {
+                continue;
+            }
+            let canonical = path
+                .canonicalize()
+                .map_err(|e| format!("could not inspect a selected file: {e}"))?;
+            if !canonical.starts_with(&root) || !canonical.is_file() {
+                continue;
+            }
+            files.push(canonical);
+            if files.len() > MAX_IMPORT_FOLDER_FILES {
+                return Err(format!(
+                    "import a folder with at most {MAX_IMPORT_FOLDER_FILES} supported documents"
+                ));
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[tauri::command]
+async fn scan_import_folder(dir: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = collect_import_folder(Path::new(&dir))?;
+        Ok(paths
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Copy one managed document's bytes to a user-chosen destination.
+#[tauri::command]
+async fn export_document(
+    id: String,
+    dest: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let exists = {
+            let storage = state.storage.lock().unwrap();
+            storage
+                .get_document_by_hash(&id)
+                .map(|d| d.is_some())
+                .unwrap_or(false)
+        };
+        if !exists {
+            return Err("document not found in the library".to_string());
+        }
+        let blob = blob_path(&blobs_dir_of(&state), &id);
+        if !blob.exists() {
+            return Err("the library copy of this document is missing".to_string());
+        }
+        let dest = PathBuf::from(&dest);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(&blob, &dest).map_err(|e| format!("cannot write file: {e}"))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn rename_document(
+    id: String,
+    title: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .rename_document(&id, &title)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn list_jobs(
+    document_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<hippo_core::IndexJob>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .list_jobs_for_document(&document_id, 5)
+        .map_err(err_string)
+}
+
+fn valid_workspace_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn workspace_paths(data_dir: &Path, id: &str) -> (PathBuf, PathBuf) {
+    let root = data_dir.join("workspaces").join(id);
+    (root.join("hippocodex.db"), root.join("blobs"))
+}
+
+/// Create a workspace's database + blob store (idempotent).
+#[tauri::command]
+async fn ensure_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    if !valid_workspace_id(&id) {
+        return Err("invalid workspace id".to_string());
+    }
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (db_path, blobs) = workspace_paths(&state.data_dir, &id);
+        std::fs::create_dir_all(&blobs).map_err(|e| e.to_string())?;
+        let _ = Storage::open(&db_path).map_err(err_string)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Switch the active workspace: close the open document, then swap the
+/// storage/blobs roots. Workspaces are separate libraries (own DB + blobs).
+#[tauri::command]
+async fn switch_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    if !valid_workspace_id(&id) {
+        return Err("invalid workspace id".to_string());
+    }
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        {
+            let rx = state.worker.submit_close();
+            let _ = rx.recv();
+        }
+        let (db_path, blobs) = workspace_paths(&state.data_dir, &id);
+        std::fs::create_dir_all(&blobs).map_err(|e| e.to_string())?;
+        let mut storage = Storage::open(&db_path).map_err(err_string)?;
+        if let Err(e) = storage.purge_expired_trash(hippo_storage::TRASH_RETENTION_SECS) {
+            eprintln!("[workspace] trash purge failed: {e}");
+        }
+        *state.searcher.lock().unwrap() = InMemorySearcher::default();
+        *state.info.lock().unwrap() = None;
+        *state.open_document_id.lock().unwrap() = None;
+        *state.current_file.lock().unwrap() = None;
+        *state.storage.lock().unwrap() = storage;
+        *state.blobs_dir.lock().unwrap() = blobs;
+        *state.workspace_id.lock().unwrap() = id;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Delete a workspace's database and blob copies. Refuses the active
+/// workspace (switch away first) — the caller owns that ordering.
+#[tauri::command]
+async fn delete_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    if !valid_workspace_id(&id) {
+        return Err("invalid workspace id".to_string());
+    }
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if state.workspace_id.lock().unwrap().as_str() == id {
+            return Err("switch to another workspace before deleting this one".to_string());
+        }
+        let root = state.data_dir.join("workspaces").join(&id);
+        if root.exists() {
+            std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+enum OpenAnyOutcome {
+    Pdf(OpenResult),
+    File(OpenFileResult),
+}
+
+/// Startup-hook open path: PDFs keep the engine flow (and its
+/// `hippo:document-opened` event); everything else goes through
+/// `open_any_blocking` (`hippo:file-opened`).
+fn open_any_path_blocking(
+    state: &Arc<AppState>,
+    path: &str,
+) -> Result<OpenAnyOutcome, String> {
+    use std::io::Read;
+    let canonical = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|e| format!("cannot access file: {e}"))?;
+    let mut head = Vec::new();
+    if let Ok(file) = std::fs::File::open(&canonical) {
+        let _ = file.take(512).read_to_end(&mut head);
+    }
+    if matches!(sniff_kind(&head), Sniffed::Pdf) {
+        Ok(OpenAnyOutcome::Pdf(open_document_blocking(
+            state, &canonical, None, false,
+        )?))
+    } else {
+        Ok(OpenAnyOutcome::File(open_any_blocking(state, &canonical)?))
+    }
 }
 
 /// Deterministic FNV-1a 64-bit hash. NOT DefaultHasher: std's SipHasher
@@ -130,24 +1350,27 @@ async fn open_document(
     password: Option<String>,
     state: State<'_, Arc<AppState>>,
 ) -> Result<OpenResult, String> {
-    // Validate before touching the privileged engine: must be an existing
-    // .pdf file. Canonicalise so the id is stable across symlinks.
-    let raw = PathBuf::from(&path);
-    if raw
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("pdf"))
-        != Some(true)
-    {
-        return Err("only .pdf files can be opened".into());
-    }
-    let canonical = raw
+    // Validate before touching the privileged engine: canonicalise so the
+    // id is stable across symlinks, then require PDF magic bytes (content
+    // wins over extension, so managed blobs named *.bin reopen fine).
+    let canonical = PathBuf::from(&path)
         .canonicalize()
         .map_err(|e| format!("cannot access file: {e}"))?;
+    {
+        use std::io::Read;
+        let mut head = [0u8; 5];
+        let is_pdf = std::fs::File::open(&canonical)
+            .and_then(|mut f| f.read_exact(&mut head))
+            .map(|()| &head == b"%PDF-")
+            .unwrap_or(false);
+        if !is_pdf {
+            return Err("only PDF documents can be opened with this command".into());
+        }
+    }
 
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
-        open_document_blocking(&state, &canonical, password.as_deref())
+        open_document_blocking(&state, &canonical, password.as_deref(), false)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -162,23 +1385,81 @@ fn open_document_blocking(
     state: &Arc<AppState>,
     canonical: &Path,
     password: Option<&str>,
+    import: bool,
 ) -> Result<OpenResult, String> {
-    let rx = state
-        .worker
-        .submit_open(canonical.to_path_buf(), password.map(str::to_string));
-    let outcome = rx
-        .recv()
-        .map_err(|_| "render worker unavailable".to_string())??;
+    // Library identity is the content hash. If the file is already in the
+    // library (or `import` asks us to put it there), the managed blob copy
+    // is the working copy; otherwise this is an external preview read
+    // from the original and nothing is registered.
+    let hash = hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?;
+    let blobs = blobs_dir_of(state);
+    let in_library = {
+        let storage = state.storage.lock().unwrap();
+        storage
+            .get_document_by_hash(&hash)
+            .map(|doc| doc.is_some())
+            .unwrap_or(false)
+    };
+    let managed = in_library || import;
+    let blob_hash = if managed {
+        ensure_blob(&blobs, canonical)
+    } else {
+        None
+    };
+    let try_open = |path: &Path| -> Result<engine::OpenOutcome, String> {
+        let rx = state
+            .worker
+            .submit_open(path.to_path_buf(), password.map(str::to_string));
+        match rx.recv() {
+            Ok(result) => result,
+            Err(_) => Err("render worker unavailable".to_string()),
+        }
+    };
+    let mut outcome = match &blob_hash {
+        Some(h) => {
+            let blob = blob_path(&blobs, h);
+            match try_open(&blob) {
+                Ok(outcome) => outcome,
+                Err(_) => try_open(canonical)?,
+            }
+        }
+        None => try_open(canonical)?,
+    };
+    // The worker keys renders by the engine's own path id; keep that as the
+    // internal open id so page_url hashes match, while the UI-facing
+    // DocumentInfo carries the library/external identity.
+    let engine_id = outcome.info.id.clone();
+    outcome.info.id = if managed {
+        hash.clone()
+    } else {
+        format!("external:{hash}")
+    };
+    outcome.info.source_path = if managed {
+        None
+    } else {
+        Some(canonical.to_path_buf())
+    };
+    outcome.info.kind = DocumentKind::Pdf;
     let page_count = outcome.info.page_count;
-    let (id, position, stored_texts) = {
+    let (id, position, stored_texts) = if managed {
+        let original_name = canonical
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("document")
+            .to_string();
+        let byte_size = std::fs::metadata(canonical).map(|m| m.len() as i64).ok();
         let mut storage = state.storage.lock().unwrap();
-        let id = storage.upsert_document(&outcome.info).map_err(err_string)?;
+        let id = storage
+            .upsert_document(&outcome.info, &hash, &original_name, byte_size)
+            .map_err(err_string)?;
         let position = storage.get_reading_position(&id).map_err(err_string)?;
         let stored = storage.get_page_texts(&id).unwrap_or_default();
         (id, position, stored)
+    } else {
+        (outcome.info.id.clone(), None, Vec::new())
     };
     *state.info.lock().unwrap() = Some(outcome.info.clone());
-    *state.open_document_id.lock().unwrap() = Some(id.clone());
+    *state.open_document_id.lock().unwrap() = Some(engine_id.clone());
     if stored_texts.len() as u32 == page_count && page_count > 0 {
         if debug_enabled() {
             eprintln!("[timing] using stored texts for {} pp.", page_count);
@@ -191,21 +1472,44 @@ fn open_document_blocking(
         );
     } else {
         *state.searcher.lock().unwrap() = InMemorySearcher::default();
-        spawn_indexer(state.clone(), id, page_count);
+        spawn_indexer(
+            state.clone(),
+            engine_id,
+            if managed { Some(id.clone()) } else { None },
+            page_count,
+            outcome.info.page_sizes.clone(),
+        );
     }
     Ok(OpenResult {
         info: outcome.info,
         position,
+        in_library: managed,
     })
 }
 
-/// Drain a worker indexing session into the searcher (live, per chunk)
-/// and persist the full text to SQLite on completion. Aborts quietly if
-/// the user opened a different document meanwhile.
-fn spawn_indexer(state: Arc<AppState>, doc_id: DocumentId, page_count: u32) {
+fn spawn_indexer(
+    state: Arc<AppState>,
+    doc_id: DocumentId,
+    storage_id: Option<DocumentId>,
+    page_count: u32,
+    page_sizes: Vec<PageSize>,
+) {
     if debug_enabled() {
         eprintln!("[timing] indexing {} pages in background", page_count);
     }
+    let job_id = {
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let short: String = doc_id.chars().take(8).collect();
+        let candidate = format!("index-{short}-{millis}");
+        let mut storage = state.storage.lock().unwrap();
+        match storage_id.as_ref().map(|sid| storage.create_job(&candidate, sid, "index", page_count)) {
+            Some(Ok(())) => Some(candidate),
+            _ => None, // external previews have no library row to track
+        }
+    };
     let rx = state.worker.submit_index(page_count);
     std::thread::spawn(move || {
         let still_current = |state: &Arc<AppState>| {
@@ -216,46 +1520,79 @@ fn spawn_indexer(state: Arc<AppState>, doc_id: DocumentId, page_count: u32) {
                 .as_deref()
                 .is_some_and(|cur| cur == doc_id.as_str())
         };
+        let finish = |state: &Arc<AppState>, status: &str, error: Option<&str>| {
+            if let Some(job) = &job_id {
+                let _ = state
+                    .storage
+                    .lock()
+                    .unwrap()
+                    .finish_job(job, status, error);
+            }
+        };
         let mut acc: Vec<(u32, String)> = Vec::new();
         for msg in rx {
             match msg {
                 engine::IndexMsg::Pages { pages } => {
                     if !still_current(&state) {
+                        finish(&state, "error", Some("superseded"));
                         return;
                     }
+                    let done_count = acc.len() + pages.len();
                     acc.extend(pages.iter().map(|p| (p.page, p.text.clone())));
                     state.searcher.lock().unwrap().add_pages(pages);
+                    if let Some(job) = &job_id {
+                        let _ = state
+                            .storage
+                            .lock()
+                            .unwrap()
+                            .update_job_progress(job, done_count as u32);
+                    }
                 }
                 engine::IndexMsg::Done => {
-                    if still_current(&state)
-                        && let Err(e) =
-                            state.storage.lock().unwrap().save_page_texts(&doc_id, &acc)
-                    {
-                        eprintln!("[index] persisting texts failed: {e}");
+                    if still_current(&state) {
+                        let qualities: Vec<(u32, f64)> = acc
+                            .iter()
+                            .map(|(page, text)| {
+                                let size = page_sizes.get(*page as usize);
+                                (
+                                    *page,
+                                    hippo_storage::extraction_quality(
+                                        text.chars().count(),
+                                        size.map(|s| s.width).unwrap_or(612.0),
+                                        size.map(|s| s.height).unwrap_or(792.0),
+                                    ),
+                                )
+                            })
+                            .collect();
+                        let persist = match &storage_id {
+                            Some(sid) => state
+                                .storage
+                                .lock()
+                                .unwrap()
+                                .save_page_texts(sid, &acc, &qualities),
+                            None => Ok(()),
+                        };
+                        match persist {
+                            Ok(()) => finish(&state, "done", None),
+                            Err(e) => {
+                                eprintln!("[index] persisting texts failed: {e}");
+                                finish(&state, "error", Some("persist failed"));
+                            }
+                        }
+                    } else {
+                        finish(&state, "error", Some("superseded"));
                     }
                     return;
                 }
             }
         }
+        // Channel closed without Done (worker stopping): mark interrupted.
+        finish(&state, "error", Some("interrupted"));
     });
 }
 
 /// Validate + open a path (used by the startup hook on a plain thread).
-fn open_path_blocking(state: &Arc<AppState>, path: &str) -> Result<OpenResult, String> {
-    let raw = PathBuf::from(path);
-    if raw
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("pdf"))
-        != Some(true)
-    {
-        return Err("only .pdf files can be opened".into());
-    }
-    let canonical = raw
-        .canonicalize()
-        .map_err(|e| format!("cannot access file: {e}"))?;
-    open_document_blocking(state, &canonical, None)
-}
+
 
 #[tauri::command]
 async fn close_document(state: State<'_, Arc<AppState>>) -> Result<(), String> {
@@ -266,6 +1603,7 @@ async fn close_document(state: State<'_, Arc<AppState>>) -> Result<(), String> {
         *state.searcher.lock().unwrap() = InMemorySearcher::default();
         *state.info.lock().unwrap() = None;
         *state.open_document_id.lock().unwrap() = None;
+        *state.current_file.lock().unwrap() = None;
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -299,7 +1637,7 @@ fn page_url(
         .unwrap()
         .clone()
         .ok_or("no document open")?;
-    let bucket = hippo_viewer::bucket_scale(scale);
+    let bucket = hippo_document::bucket_scale(scale);
     let epoch = state.epoch.load(AtomicOrdering::Relaxed);
     let file = format!(
         "{page}@{}r{}.png",
@@ -487,6 +1825,237 @@ fn delete_bookmark(id: String, state: State<'_, Arc<AppState>>) -> Result<(), St
         .map_err(err_string)
 }
 
+#[tauri::command]
+fn list_all_documents(state: State<'_, Arc<AppState>>) -> Result<Vec<DocumentInfo>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .list_all_documents()
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn delete_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .delete_document(&id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn list_library(state: State<'_, Arc<AppState>>) -> Result<Vec<LibraryDocument>, String> {
+    state.storage.lock().unwrap().list_library().map_err(err_string)
+}
+
+#[tauri::command]
+fn trash_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .trash_document(&id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn restore_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .restore_document(&id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn empty_trash(state: State<'_, Arc<AppState>>) -> Result<u64, String> {
+    state.storage.lock().unwrap().empty_trash().map_err(err_string)
+}
+
+#[tauri::command]
+fn rename_collection(id: String, name: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .rename_collection(&id, &name)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn rename_tag(id: String, name: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .rename_tag(&id, &name)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn search_library(query: String, state: State<'_, Arc<AppState>>) -> Result<Vec<LibrarySearchHit>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .search_library(&query)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+async fn export_bundle(
+    dest: String,
+    passphrase: Option<String>,
+    collection: Option<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<bundle::ExportReport, String> {
+    let state: Arc<AppState> = (*state).clone();
+    let dest = PathBuf::from(dest);
+    tauri::async_runtime::spawn_blocking(move || {
+        bundle::export_bundle(&state, &dest, passphrase.as_deref(), collection.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn import_bundle(
+    path: String,
+    passphrase: Option<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<bundle::ImportReport, String> {
+    let state: Arc<AppState> = (*state).clone();
+    let path = PathBuf::from(path);
+    tauri::async_runtime::spawn_blocking(move || {
+        bundle::import_bundle(&state, &path, passphrase.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn create_collection(id: String, name: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .create_collection(&id, &name)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn list_collections(state: State<'_, Arc<AppState>>) -> Result<Vec<(String, String)>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .list_collections()
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn delete_collection(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .delete_collection(&id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn add_document_to_collection(document_id: String, collection_id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .add_document_to_collection(&document_id, &collection_id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn remove_document_from_collection(document_id: String, collection_id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .remove_document_from_collection(&document_id, &collection_id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn list_document_collections(document_id: String, state: State<'_, Arc<AppState>>) -> Result<Vec<String>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .list_document_collections(&document_id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn create_tag(id: String, name: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .create_tag(&id, &name)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn list_tags(state: State<'_, Arc<AppState>>) -> Result<Vec<(String, String)>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .list_tags()
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn delete_tag(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .delete_tag(&id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn add_tag_to_document(document_id: String, tag_id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .add_tag_to_document(&document_id, &tag_id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn remove_tag_from_document(document_id: String, tag_id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .remove_tag_from_document(&document_id, &tag_id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn list_document_tags(document_id: String, state: State<'_, Arc<AppState>>) -> Result<Vec<String>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .list_document_tags(&document_id)
+        .map_err(err_string)
+}
+
 fn debug_enabled() -> bool {
     std::env::var_os("HIPPO_DEBUG_LOG").is_some()
 }
@@ -583,13 +2152,21 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let pages_dir = cache_dir.join("pages");
             std::fs::create_dir_all(&pages_dir)?;
-            let storage =
-                Storage::open(&data_dir.join("hippocodex.db")).map_err(|e| e.to_string())?;
+            // Per-workspace storage: workspaces/<id>/{hippocodex.db,blobs}.
+            let (db_path, blobs_dir) = workspace_paths(&data_dir, "default");
+            std::fs::create_dir_all(&blobs_dir)?;
+            let mut storage = Storage::open(&db_path).map_err(|e| e.to_string())?;
+            // Permanently purge trash past the retention window at startup.
+            match storage.purge_expired_trash(hippo_storage::TRASH_RETENTION_SECS) {
+                Ok(0) => {}
+                Ok(count) => eprintln!("[startup] purged {count} expired trashed documents"),
+                Err(e) => eprintln!("[startup] trash purge failed: {e}"),
+            }
             let mut pdf_engine = PdfEngine::new();
             if let Some(lib) = resolve_pdfium_path() {
                 pdf_engine = pdf_engine.with_library(lib);
             }
-            let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_viewer::LruCache::new(
+            let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
                 engine::L1_BUDGET_BYTES,
             )));
             let worker = engine::spawn_worker(pdf_engine, l1.clone(), pages_dir.clone());
@@ -599,19 +2176,23 @@ pub fn run() {
                 storage: Mutex::new(storage),
                 searcher: Mutex::new(InMemorySearcher::default()),
                 cache_pages_dir: pages_dir,
+                data_dir: data_dir.clone(),
+                blobs_dir: Mutex::new(blobs_dir),
+                workspace_id: Mutex::new("default".to_string()),
+                current_file: Mutex::new(None),
                 open_document_id: Mutex::new(None),
                 info: Mutex::new(None),
                 epoch: AtomicU64::new(0),
             }));
             // Diagnostic / file-association hook: HIPPO_OPEN_ON_START=<path>
-            // opens a PDF on launch and notifies the frontend.
+            // opens a document on launch and notifies the frontend.
             if let Ok(path) = std::env::var("HIPPO_OPEN_ON_START") {
                 use tauri::Emitter;
                 let handle = handle.clone();
                 std::thread::spawn(move || {
                     let state: Arc<AppState> = (*handle.state::<Arc<AppState>>()).clone();
-                    match open_path_blocking(&state, &path) {
-                        Ok(result) => {
+                    match open_any_path_blocking(&state, &path) {
+                        Ok(OpenAnyOutcome::Pdf(result)) => {
                             // Tauri events are not replayed: the webview may
                             // not have registered its listener yet. Re-emit
                             // a few times; the frontend dedupes by doc id.
@@ -621,9 +2202,21 @@ pub fn run() {
                                 std::thread::sleep(std::time::Duration::from_millis(400));
                             }
                         }
+                        Ok(OpenAnyOutcome::File(result)) => {
+                            for _ in 0..12 {
+                                let _ =
+                                    handle.emit_to("main", "hippo:file-opened", &result);
+                                std::thread::sleep(std::time::Duration::from_millis(400));
+                            }
+                        }
                         Err(e) => eprintln!("[startup] HIPPO_OPEN_ON_START failed: {e}"),
                     }
                 });
+            }
+            // The window is created hidden so the borderless shell never paints
+            // an unstyled frame. Show it once the initial state is ready.
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
             }
             Ok(())
         })
@@ -637,9 +2230,68 @@ pub fn run() {
                 responder.respond(response);
             });
         })
+        .register_asynchronous_uri_scheme_protocol("hippodoc", |ctx, _request, responder| {
+            // Security: the requested URL path is ignored entirely — this
+            // protocol only ever serves the single file `open_any` approved
+            // and recorded in `current_file`, with its sniffed MIME type.
+            let state = ctx.app_handle().state::<Arc<AppState>>();
+            let shared: Arc<AppState> = (*state).clone();
+            std::thread::spawn(move || {
+                let current = shared.current_file.lock().unwrap().clone();
+                let response = match current {
+                    Some((path, mime)) => {
+                        let too_big = std::fs::metadata(&path)
+                            .map(|m| m.len() > MAX_IMAGE_BYTES)
+                            .unwrap_or(true);
+                        if too_big {
+                            Response::builder()
+                                .status(StatusCode::PAYLOAD_TOO_LARGE)
+                                .body(Vec::new())
+                                .unwrap()
+                        } else {
+                            match std::fs::read(&path) {
+                                Ok(bytes) => Response::builder()
+                                    .status(StatusCode::OK)
+                                    .header(header::CONTENT_TYPE, mime)
+                                    .header(header::CACHE_CONTROL, "no-store")
+                                    .body(bytes)
+                                    .unwrap(),
+                                Err(_) => page_not_found(),
+                            }
+                        }
+                    }
+                    None => page_not_found(),
+                };
+                responder.respond(response);
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             engine_status,
             open_document,
+            open_any_document,
+            import_document,
+            open_library_document,
+            rename_document,
+            list_jobs,
+            preview_import,
+            import_files,
+            scan_import_folder,
+            export_document,
+            tools::tool_merge,
+            tools::tool_split,
+            tools::tool_organize,
+            tools::tool_rotate,
+            tools::tool_compress,
+            tools::tool_pdf_to_text,
+            tools::tool_pdf_to_markdown,
+            tools::tool_markdown_to_pdf,
+            tools::tool_word_to_pdf,
+            tools::tool_images_to_pdf,
+            tools::tool_pdf_to_jpg,
+            tools::tool_pdf_page_count,
+            ensure_workspace,
+            switch_workspace,
+            delete_workspace,
             close_document,
             get_document_info,
             page_url,
@@ -656,6 +2308,29 @@ pub fn run() {
             list_bookmarks,
             add_bookmark,
             delete_bookmark,
+            list_all_documents,
+            delete_document,
+            list_library,
+            trash_document,
+            restore_document,
+            empty_trash,
+            rename_collection,
+            rename_tag,
+            search_library,
+            export_bundle,
+            import_bundle,
+            create_collection,
+            list_collections,
+            delete_collection,
+            add_document_to_collection,
+            remove_document_from_collection,
+            list_document_collections,
+            create_tag,
+            list_tags,
+            delete_tag,
+            add_tag_to_document,
+            remove_tag_from_document,
+            list_document_tags,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hippocodex");
@@ -709,5 +2384,208 @@ mod hash_tests {
         let thread_hash = std::thread::spawn(|| doc_hash(id)).join().unwrap();
         assert_eq!(main_hash, thread_hash);
         assert_eq!(main_hash.len(), 16);
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn sniff_magic_wins_over_extension() {
+        assert!(matches!(sniff_kind(b"%PDF-1.7 rest"), Sniffed::Pdf));
+        assert!(matches!(
+            sniff_kind(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+            Sniffed::Image { format: "PNG", .. }
+        ));
+        assert!(matches!(
+            sniff_kind(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Sniffed::Image { format: "JPEG", .. }
+        ));
+        assert!(matches!(
+            sniff_kind(b"GIF89a...."),
+            Sniffed::Image { format: "GIF", .. }
+        ));
+        assert!(matches!(
+            sniff_kind(b"RIFF\x24\x00\x00\x00WEBPVP8 "),
+            Sniffed::Image { format: "WebP", .. }
+        ));
+        assert!(matches!(sniff_kind(b"<?xml version=\"1.0\"?><svg xmlns=\"x\"/>"), Sniffed::Svg));
+        assert!(matches!(sniff_kind(b"  <svg viewBox=\"0 0 1 1\"/>"), Sniffed::Svg));
+        assert!(matches!(sniff_kind(b"plain text here"), Sniffed::Text));
+        // A text file merely starting with the letters BM is not a BMP:
+        // the DIB header size field must be plausible.
+        assert!(matches!(sniff_kind(b"BM this is just text, honest"), Sniffed::Text));
+    }
+
+    #[test]
+    fn png_gif_bmp_dimensions() {
+        let mut png = vec![0u8; 24];
+        png[0..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&800u32.to_be_bytes());
+        png[20..24].copy_from_slice(&600u32.to_be_bytes());
+        assert_eq!(png_dimensions(&png), Some((800, 600)));
+
+        let mut gif = vec![0u8; 10];
+        gif[0..6].copy_from_slice(b"GIF89a");
+        gif[6..8].copy_from_slice(&320u16.to_le_bytes());
+        gif[8..10].copy_from_slice(&200u16.to_le_bytes());
+        assert_eq!(gif_dimensions(&gif), Some((320, 200)));
+
+        let mut bmp = vec![0u8; 54];
+        bmp[0..2].copy_from_slice(b"BM");
+        bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        bmp[18..22].copy_from_slice(&1024i32.to_le_bytes());
+        bmp[22..26].copy_from_slice(&(-768i32).to_le_bytes());
+        assert_eq!(bmp_dimensions(&bmp), Some((1024, 768)));
+    }
+
+    #[test]
+    fn webp_dimensions_variants() {
+        // VP8X: 24-bit LE (value-1) canvas size at offset 24.
+        let mut x = vec![0u8; 30];
+        x[0..4].copy_from_slice(b"RIFF");
+        x[8..12].copy_from_slice(b"WEBP");
+        x[12..16].copy_from_slice(b"VP8X");
+        x[24] = 99; // width-1 = 99 -> 100
+        x[27] = 49; // height-1 = 49 -> 50
+        assert_eq!(webp_dimensions(&x), Some((100, 50)));
+
+        // VP8L: 0x2F signature then 14-bit fields.
+        let mut l = vec![0u8; 25];
+        l[12..16].copy_from_slice(b"VP8L");
+        l[20] = 0x2F;
+        let v: u32 = 63 | (41 << 14);
+        l[21..25].copy_from_slice(&v.to_le_bytes());
+        assert_eq!(webp_dimensions(&l), Some((64, 42)));
+
+        // VP8 (lossy): start code then 14-bit dimensions.
+        let mut y = vec![0u8; 30];
+        y[12..16].copy_from_slice(b"VP8 ");
+        y[23..26].copy_from_slice(&[0x9D, 0x01, 0x2A]);
+        y[26..28].copy_from_slice(&640u16.to_le_bytes());
+        y[28..30].copy_from_slice(&480u16.to_le_bytes());
+        assert_eq!(webp_dimensions(&y), Some((640, 480)));
+    }
+
+    #[test]
+    fn jpeg_dimensions_skip_segments() {
+        // SOI, APP0 segment, then SOF0 (640x480).
+        let mut jpg = vec![0xFF, 0xD8];
+        jpg.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x10]); // APP0, len 16
+        jpg.extend_from_slice(&[0u8; 14]);
+        jpg.extend_from_slice(&[0xFF, 0xC0]); // SOF0
+        jpg.extend_from_slice(&[0x00, 0x11, 0x08]); // len, precision
+        jpg.extend_from_slice(&480u16.to_be_bytes());
+        jpg.extend_from_slice(&640u16.to_be_bytes());
+        assert_eq!(jpeg_dimensions(&jpg), Some((640, 480)));
+        assert_eq!(jpeg_dimensions(&[0xFF, 0xD8, 0xFF, 0xD9]), None);
+    }
+
+    #[test]
+    fn language_mapping() {
+        assert_eq!(language_for_path(Path::new("main.rs")), Some("rust"));
+        assert_eq!(language_for_path(Path::new("app.tsx")), Some("typescript"));
+        assert_eq!(language_for_path(Path::new("notes.md")), None);
+        assert_eq!(language_for_path(Path::new("Makefile")), Some("makefile"));
+    }
+
+    #[test]
+    fn collect_import_folder_recurses_and_filters() {
+        let root = std::env::temp_dir().join(format!(
+            "hippo-folder-scan-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let nested = root.join("sub").join("deep");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("a.pdf"), b"%PDF-").unwrap();
+        std::fs::write(root.join("b.exe"), b"MZ").unwrap();
+        std::fs::write(root.join("sub").join("c.md"), b"# hi").unwrap();
+        std::fs::write(nested.join("d.PNG"), b"png").unwrap();
+        std::fs::write(nested.join("e.txt"), b"text").unwrap();
+
+        let found = collect_import_folder(&root).unwrap();
+        let names: Vec<String> = found
+            .iter()
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+            .collect();
+        assert_eq!(names, vec!["a.pdf", "c.md", "d.PNG", "e.txt"]);
+        assert!(collect_import_folder(&root.join("a.pdf")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn test_state(root: &Path) -> Arc<AppState> {
+        let blobs = root.join("blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        let cache = root.join("pages");
+        std::fs::create_dir_all(&cache).unwrap();
+        let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
+            engine::L1_BUDGET_BYTES,
+        )));
+        let worker = engine::spawn_worker(
+            hippo_document::PdfEngine::new(),
+            l1.clone(),
+            cache.clone(),
+        );
+        Arc::new(AppState {
+            worker,
+            l1,
+            storage: Mutex::new(hippo_storage::Storage::in_memory().unwrap()),
+            searcher: Mutex::new(InMemorySearcher::default()),
+            cache_pages_dir: cache,
+            data_dir: root.to_path_buf(),
+            blobs_dir: Mutex::new(blobs),
+            workspace_id: Mutex::new("default".to_string()),
+            current_file: Mutex::new(None),
+            open_document_id: Mutex::new(None),
+            info: Mutex::new(None),
+            epoch: AtomicU64::new(0),
+        })
+    }
+
+    #[test]
+    fn image_preview_and_import_dedupes_by_hash() {
+        let root = std::env::temp_dir().join(format!(
+            "hippo-import-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // Minimal PNG: signature + IHDR (2x2) header bytes are all the
+        // sniffer/dimension parser need.
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&[0, 0, 0, 13]);
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&2u32.to_be_bytes());
+        png.extend_from_slice(&2u32.to_be_bytes());
+        png.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        let path = root.join("tiny.png");
+        std::fs::write(&path, &png).unwrap();
+
+        let state = test_state(&root);
+        let preview = preview_one(&state, path.to_str().unwrap());
+        assert_eq!(preview.status, "new");
+        assert_eq!(preview.kind, Some(DocumentKind::Image));
+
+        let (id, inserted) = import_to_library(&state, &path).unwrap();
+        assert!(inserted);
+        let row = state
+            .storage
+            .lock()
+            .unwrap()
+            .get_document_by_hash(&id)
+            .unwrap()
+            .expect("row exists after import");
+        assert_eq!(row.original_name, "tiny.png");
+        assert!(blob_path(&blobs_dir_of(&state), &id).exists());
+
+        let preview2 = preview_one(&state, path.to_str().unwrap());
+        assert_eq!(preview2.status, "exists");
+        let (id2, inserted2) = import_to_library(&state, &path).unwrap();
+        assert_eq!(id2, id);
+        assert!(!inserted2);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

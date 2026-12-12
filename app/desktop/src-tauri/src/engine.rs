@@ -20,9 +20,9 @@
 //! Completed bitmaps go to a shared in-memory LRU and the on-disk cache.
 
 use hippo_core::*;
-use hippo_pdf_engine::PdfEngine;
+use hippo_document::PdfEngine;
 use hippo_search::PageText;
-use hippo_viewer::LruCache;
+use hippo_document::LruCache;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};

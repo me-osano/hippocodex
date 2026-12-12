@@ -13,16 +13,21 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 hippo-core = { path = "../../../crates/core" }
-hippo-pdf-engine = { path = "../../../crates/pdf-engine" }
-hippo-viewer = { path = "../../../crates/viewer" }
+hippo-document = { path = "../../../crates/document" }
+hippo-operations = { path = "../../../crates/operations" }
+hippo-tools = { path = "../../../crates/tools" }
 hippo-storage = { path = "../../../crates/storage" }
 hippo-search = { path = "../../../crates/search" }
 tauri = { version = "2", features = ["custom-protocol"] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
+kamadak-exif = "0.6"
+lopdf = "0.34"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 tokio = { version = "1", features = ["sync", "rt-multi-thread"] }
 
 [features]
 default = ["pdfium"]
-pdfium = ["hippo-pdf-engine/pdfium"]
+pdfium = ["hippo-document/pdfium"]
