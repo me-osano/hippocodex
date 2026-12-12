@@ -148,7 +148,7 @@
   - PDF to Markdown (heuristic headings/bullets from the text layer)
   - Markdown to PDF (subset parser + own layout writer — no comrak dependency)
 - [x] Searchable catalog, category filters, explicit local workflow
-- [x] Tools toggle in bottom sidebar section above Trash (expanded sidebar and collapsed rail); command palette action still pending (palette itself is a later slice)
+- [x] Tools toggle in bottom sidebar section above Trash (expanded sidebar and collapsed rail); command palette wired (Ctrl/Cmd+K: actions, recents, FTS document search with `tag:`/`collection:`/`has:pdf` metadata filters)
 - [x] Native pickers and library IDs as opaque handles (library inputs are content-hash ids; external files are approved paths used only to read bytes at pick time)
 
 ### 3.2 Converter architecture

@@ -64,6 +64,8 @@
 	import HippobundleDialog from "./components/HippobundleDialog.svelte";
 	import type { HippobundleExportResult } from "./components/HippobundleDialog.svelte";
 	import ToolsView from "./components/ToolsView.svelte";
+	import CommandPalette from "./components/CommandPalette.svelte";
+	import type { PaletteEntry } from "./components/CommandPalette.svelte";
 	import {
 		activeWorkspace as resolveActiveWorkspace,
 		persistIdentity,
@@ -252,6 +254,7 @@
 	let importItems = $state<ImportPreviewItem[]>([]);
 	let importProgress = $state<ImportProgress | null>(null);
 	let hippobundleOpen = $state(false);
+	let paletteOpen = $state(false);
 	// Bundle awaiting its passphrase (encrypted-import retry without
 	// re-picking the file).
 	let pendingBundlePath = $state<string | null>(null);
@@ -766,6 +769,65 @@
 		openLibraryDocument(document);
 	}
 
+	// Command palette (Ctrl/Cmd+K): local actions + FTS document search.
+	// Filter tokens (`tag:`, `collection:`, `has:pdf`) are stripped
+	// before the FTS query and applied to hit metadata here; full
+	// query syntax arrives with SEARCH.md Stage 2.
+	const paletteEntries = $derived.by<PaletteEntry[]>(() => [
+		{ id: "open-file", label: "Open file…", hint: "Ctrl O", group: "Actions", run: () => void pickAndOpen() },
+		{ id: "go-home", label: "Go to Home", hint: "", group: "Navigate", run: () => (view = "home") },
+		{ id: "go-library", label: "Go to Library", hint: "", group: "Navigate", run: () => (view = "library") },
+		{ id: "go-tools", label: "Go to Tools", hint: "", group: "Navigate", run: () => (view = "tools") },
+		{ id: "go-trash", label: "Go to Trash", hint: "", group: "Navigate", run: () => (view = "trash") },
+		{ id: "import-files", label: "Import files into library…", hint: "", group: "Actions", run: () => openImportDialog() },
+		{ id: "hippobundle", label: "Hippobundle export / import…", hint: "", group: "Actions", run: () => (hippobundleOpen = true) },
+		{ id: "cycle-theme", label: "Cycle theme", hint: "", group: "Actions", run: () => cycleTheme() },
+		{ id: "toggle-sidebar", label: "Toggle sidebar", hint: "", group: "Actions", run: () => toggleSidebar() },
+		{ id: "fullscreen", label: "Toggle fullscreen", hint: "F11", group: "Actions", run: () => void toggleFullscreen() },
+		...visibleRecents.map((recent) => ({
+			id: `recent-${recent.id}`,
+			label: recent.title ?? recent.id,
+			hint: "Recent",
+			group: "Recent documents",
+			run: () => openRecent(recent),
+		})),
+	]);
+
+	async function searchPaletteText(query: string): Promise<PaletteEntry[]> {
+		const tokens = [...query.matchAll(/(tag|collection|has):(\S+)/gi)].map((m) => ({
+			kind: m[1].toLowerCase(),
+			value: m[2].toLowerCase(),
+		}));
+		const textQuery = query.replace(/(tag|collection|has):\S+/gi, " ").trim();
+		if (!textQuery) return [];
+		const hits = await searchLibrary(textQuery);
+		const byId = new Map(libraryDocs.map((d) => [d.id, d]));
+		const entries: PaletteEntry[] = [];
+		for (const hit of hits) {
+			const doc = byId.get(hit.document_id);
+			if (!doc || doc.deleted_at_unix != null) continue;
+			const passes = tokens.every((token) => {
+				if (token.kind === "tag") return doc.tags.some((t) => t.toLowerCase() === token.value);
+				if (token.kind === "collection") return doc.collections.some((c) => c.toLowerCase() === token.value);
+				if (token.kind === "has") return token.value === "pdf" ? doc.kind === "pdf" : false;
+				return true;
+			});
+			if (!passes) continue;
+			entries.push({
+				id: `doc-${hit.document_id}-${hit.page ?? "title"}`,
+				label: doc.title ?? doc.original_name,
+				hint: hit.page != null ? `Page ${hit.page + 1}` : "Title match",
+				group: "Documents",
+				snippet: hit.snippet,
+				run: () => {
+					if (hit.page != null) openLibraryDocumentAtPage(doc, hit.page);
+					else openLibraryDocument(doc);
+				},
+			});
+		}
+		return entries;
+	}
+
 	function adoptFile(result: OpenFileResult) {
 		fileDoc = result;
 		doc = null;
@@ -992,6 +1054,10 @@
 		if (mod && event.key.toLowerCase() === "o") {
 			event.preventDefault();
 			void pickAndOpen();
+		}
+		if (mod && event.key.toLowerCase() === "k") {
+			event.preventDefault();
+			paletteOpen = !paletteOpen;
 		}
 		if (event.key === "Escape" && (passwordPath || passwordLibraryId)) {
 			passwordPath = null;
@@ -1247,6 +1313,13 @@
 			onConfirm={(collectionId) => void confirmImport(collectionId)}
 		/>
 	{/if}
+
+	<CommandPalette
+		open={paletteOpen}
+		entries={paletteEntries}
+		onClose={() => (paletteOpen = false)}
+		searchDocumentText={searchPaletteText}
+	/>
 
 	{#if hippobundleOpen}
 		<HippobundleDialog
