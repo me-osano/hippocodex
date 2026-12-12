@@ -1,0 +1,398 @@
+# The library
+
+> **Status:** describes the library **as built** (Phases 1–3); §11 collects
+> proposed features and is clearly marked as not yet implemented.
+> Companion docs: [SEARCH.md](SEARCH.md) (how library search evolves),
+> [DOCTOOLS.md](DOCTOOLS.md) (converters that read/write library documents),
+> [ARCHITECTURE.md](ARCHITECTURE.md) (shell/threading decisions).
+
+## 1. What the library is
+
+The library is Hippocodex's persistent store of documents. It is deliberately
+not a folder browser: documents are **managed copies** owned by the app,
+identified by what they contain (a SHA-256 content hash), and organized by
+metadata in SQLite. Three rules shape everything below:
+
+1. **Content-addressed identity.** A document's library id *is* the SHA-256
+   hash of its bytes. The same bytes adopted twice — from any filename, any
+   folder, any number of times — are one document.
+2. **No paths in the library.** The database stores no filesystem paths, and
+   no path crosses to the frontend for a managed document. The UI holds
+   hash ids plus display metadata only.
+3. **Originals are never modified.** Copies are made on import; the source
+   file is only ever read (hashing, sniffing, copying). Managed documents
+   are read back from the app's own blob store, so moving/renaming/deleting
+   the original cannot break the library copy.
+
+Related stores that are *not* the library: the rendered-page image cache
+(app-cache `pages/`, disposable) and the per-workspace identity metadata
+(localStorage, see §9).
+
+## 2. On-disk layout
+
+Under the Tauri app-data directory (identifier `app.hippocodex.desktop`):
+
+```
+<app-data>/workspaces/<workspace-id>/
+├── hippocodex.db        SQLite database (one per workspace)
+└── blobs/
+    └── <hh>/<hash>.bin  managed copies, sharded by first 2 hex chars of the hash
+```
+
+- `blobs/{hh}/{hash}.bin` is content-agnostic: the extension is always
+  `.bin`; the kind (PDF/image/text…) is recovered by magic-byte sniffing at
+  open time, which is also why blobs with a "wrong" suffix reopen fine.
+- Copies are written atomically: bytes stream to `<hash>.bin.part` in the
+  shard directory, the byte count is verified against the source, then the
+  temp file is renamed into place. A crash mid-copy leaves a `.part` file,
+  never a truncated blob under the real name.
+- **Workspace isolation is physical:** each workspace owns its own database
+  and blob tree. Switching workspaces swaps both roots (§9); there is no
+  cross-workspace search or sharing today.
+
+## 3. Schema (SQLite, one database per workspace)
+
+Created idempotently at open (`IF NOT EXISTS`; `PRAGMA foreign_keys = ON`).
+There is no migration framework yet — the app identifier changed during
+development with a clean-data break, so fresh installs simply create this
+schema (§11.8 proposes versioned migrations).
+
+| Table | Purpose | Key columns / notes |
+|---|---|---|
+| `documents` | One row per library document | `id` = `content_hash` (UNIQUE, 64-hex); `title`, `author`; `original_name` (display only, never a path); `page_count`; `file_size`; `needs_password`; `deleted_at_unix` (trash marker, NULL = alive); `created_at`, `last_opened_at` (Unix secs) |
+| `reading_progress` | Resume-where-you-left-off | PK `document_id` (FK cascade); `page`, `zoom`, `scroll_offset` |
+| `bookmarks` | Per-document page bookmarks | `id`, `document_id` (cascade), `page`, `label`, `created_at` |
+| `annotations` | Highlights/notes on pages | `id`, `document_id` (cascade), `page`, `kind`, normalized rect (`x/y/width/height` 0–1), `color`, `text`, timestamps |
+| `collections` / `document_collections` | Virtual folders (labels) | `collections.name` UNIQUE; join table PK `(document_id, collection_id)`, both cascade |
+| `tags` / `document_tags` | Flat topic labels | Same shape as collections |
+| `page_texts` | Extracted text per page — the search corpus | PK `(document_id, page)`; `text`, `char_count`, `quality` (0–1), `parser_version` (`pdfium-lopdf-v1`) |
+| `jobs` | Background job tracking (indexing today) | `id`, `document_id` (cascade), `kind`, `status` (`running`/`done`/`error`), `pages_done/total`, `error`, timestamps |
+
+Indexes: `documents(last_opened_at DESC)`, `annotations(document_id, page)`,
+`jobs(document_id, created_at DESC)`. All child rows cascade-delete with
+their document. Storage code lives in `crates/storage` (`schema`,
+`documents`, `reading`, `bookmarks`, `annotations`, `labels`, `texts`,
+`jobs` modules behind one `Storage` type), with repository-style methods the
+desktop shell calls under a mutex.
+
+## 4. How documents enter the library
+
+There are four ingestion paths, all converging on the same
+copy-hash-register routine (`ensure_blob` + `upsert_document`):
+
+### 4.1 Opening a file from disk (picker, drag-and-drop, file association)
+
+Opening never registers anything silently. Every open hashes the file
+(streamed SHA-256) and looks the hash up:
+
+- **Already in the library →** the managed blob is opened (for PDFs, the
+  blob is tried first with a one-shot fallback to the original if the blob
+  open fails; for other kinds the same idea via `ensure_blob`). The reader
+  shows it as a library document; library-only affordances (rename via
+  library detail, annotations/bookmarks persistence, tools input by id)
+  apply.
+- **Not in the library →** an *external preview*: the original is read
+  directly, nothing is copied or registered, and the reader offers an
+  **"Add to library"** toggle. Toggling it copies the bytes in and flips
+  the open document to its managed copy (non-PDF blobs re-point the
+  `hippodoc://` protocol at the owned copy). Until then, library-only
+  tools are hidden/disabled for that document.
+
+This is the "open anything, import deliberately" model: reading a file to
+peek at it never grows the library — or duplicates storage.
+
+### 4.2 Library → Import (unified import dialog)
+
+The Library view's **Import file** button opens a unified import dialog
+(ported from the previous Hippocodex build, `ImportDialog.svelte`): pick
+files and/or a folder in rounds, review the accumulated list, optionally
+assign a collection to everything newly imported, then confirm. Each
+picked path is previewed (canonicalized, sniffed, hashed — no copying) and
+reported as `new`, `exists` (hash already registered), `unsupported`
+(binary data posing as text), or `error`, with kind/size and a remove
+button; only `new` entries are imported. Folder picks go through the
+native `scan_import_folder` command (recursive, extension-filtered,
+canonical paths confined to the picked root; ≤512 files / ≤10,000 entries).
+Import runs in batches of 8 with dialog progress; partial failures stop
+with a message saying how many completed. Dragging multiple files onto
+the window opens the same dialog pre-filled. Import registration reads
+PDF metadata with lopdf only (title/author/page count/`needs_password`
+from the Info dict), which deliberately does not disturb the currently
+open document in the PDFium worker.
+
+### 4.3 Hippobundle import (whole-library restore)
+
+See §7. Bundles restore blobs + rows (metadata, labels, bookmarks,
+annotations, reading progress, page texts/qualities) into the active
+workspace, replacing any existing document with the same content hash.
+
+### 4.4 What identifies a document (kind detection)
+
+At open/import time, **magic bytes win over extensions**: `%PDF-`, PNG,
+JPEG, GIF, WebP, BMP signatures, and SVG (leading `<svg` or an XML prolog
+containing `<svg` within the first 512 bytes) are sniffed from a bounded
+head read. Anything else is treated as text, and must then be valid UTF-8
+with no NUL in the first 8 KiB — binary data is rejected with an actionable
+message. Text/code/Markdown distinction and the syntax-highlighting
+language *are* derived from the filename extension, as are kinds shown in
+lists (`kind_for_path`). Open-time bounds: text files ≤ 8 MiB, images
+≤ 32 MiB. Image dimensions are hand-parsed per format (JPEG SOF walk,
+PNG IHDR, GIF/BMP/WebP headers), and JPEGs get EXIF via kamadak-exif.
+
+## 5. Deduplication and identity semantics
+
+- **One row per byte-content.** Re-importing identical bytes (any name)
+  returns the existing row, touches `last_opened_at`, copies nothing
+  (the blob shortcut checks the destination size first).
+- **Renames stick.** `upsert_document` is `INSERT … ON CONFLICT(content_hash)
+  DO UPDATE` with `title = COALESCE(existing.title, incoming.title)`: a
+  user rename in the library detail (≤120 chars, trimmed, non-empty) survives
+  every later re-import/open of the same bytes. Author, original name and
+  page count refresh from the newest sighting; `file_size` keeps the first
+  non-null value.
+- **Recents** are simply documents ordered by `last_opened_at DESC`
+  (non-trashed); opening/importing an existing document touches the
+  timestamp.
+- Because identity is content, two *different* documents that happen to
+  share bytes are intentionally indistinguishable — there is no
+  "same content, different metadata" case in v1.
+
+## 6. The Library view (what you can do with it)
+
+`LibraryView.svelte` over the `list_library` query (all rows incl. trash,
+with collection/tag names and mean extraction quality attached):
+
+- **Browse:** list or grid layout; rows/cards show kind icon, title
+  (renamed title or original name), kind + pages (PDFs) + size + author
+  meta, relative last-opened time, up to 2 collection/tag chips, and a
+  🔒 badge for `needs_password` PDFs. Single-click selects (opens the
+  detail pane); double-click (list) opens.
+- **Search & filter:** the search box title/author/original-name filters
+  locally *and* triggers debounced (350 ms) full-text search (§8 below).
+  Collection and tag filters are independent toggles (AND across the two
+  kinds shown in the sidebar with counts). Sort: recently opened, title,
+  most pages, largest.
+- **Detail pane:** rename title; metadata rows (pages, size, author,
+  extraction quality as ★/% , original name, added/last-opened); the
+  latest indexing job live (§8); collection/tag toggle chips; actions —
+  Open, **Export a copy…** (copies the managed blob's bytes to a
+  user-chosen path via the save dialog; parent folders are created),
+  trash/restore/delete.
+- **Bulk actions:** checkboxes + a bulk bar (trash selected in Library;
+  restore / delete-forever with inline confirmation in Trash).
+- **Label management (sidebar):** create collections/tags (≤60 chars in
+  the UI), rename inline (trimmed, non-empty, uniqueness enforced by the
+  schema with a friendly duplicate message), delete with inline
+  confirmation (memberships cascade; documents are untouched).
+- **Trash:** soft-deleted documents keep their row, labels, children and
+  blob. Restore clears the marker; delete-forever (per document, bulk, or
+  Empty trash) removes the row and cascades children. Trash older than
+  **30 days is purged permanently at startup** (and on workspace switch).
+
+**Known limitation:** permanent delete removes database rows but does not
+reclaim the blob file (§11.2 proposes garbage collection). Orphaned blobs
+are unreachable from the UI and are silently reused if the same bytes are
+ever re-imported; workspace deletion *does* remove the whole tree.
+
+## 7. Portable bundles (Hippobundle v1) and encryption
+
+Whole-library backup/restore lives in `crates/operations`
+(`bundle.rs` + `crypto.rs`); the desktop exposes thin commands
+(`export_bundle`, `import_bundle`). The Library toolbar's single
+**Hippobundle** button opens one dialog (`HippobundleDialog.svelte`,
+ported from the previous build) with Export and Import sections:
+workspace scope note, optional collection-scoped export, optional
+encryption (checkbox + passphrase/confirm, forced when the workspace
+metadata says encrypted), inline errors/progress, and report grids
+(export: saved name, documents, annotations, pages, stored bytes;
+import: imported, deduplicated, skipped, annotations, pages, labels
+linked). An encrypted import that first lacks a passphrase keeps the
+picked file, so retrying after typing it doesn't re-open the picker.
+Desktop wrappers are in `app/desktop/src-tauri/src/bundle.rs`.
+
+### 7.1 Container
+
+A `.hippobundle` is a ZIP. **Plain:** `manifest.json` + `blobs/<hash>` per
+document. **Encrypted:** `envelope.json` + `manifest.enc` +
+`blobs/<opaque-id>` per document (manifest written last).
+The manifest (`format: hippocodex-bundle, version: 1, exported_at`) carries,
+per document: title, author, page count, file size, needs-password flag,
+kind, original name, blob hash, collection/tag *names*, bookmarks,
+annotations, reading position, page texts and per-page qualities. Trashed
+documents are excluded. Export can be scoped to one collection (documents
+carrying that label, case-insensitive) or cover the whole library.
+
+### 7.2 Cryptography (encrypted bundles)
+
+Mirrors the reference build's mature design:
+
+- A random 256-bit data key is wrapped by an Argon2id-derived key
+  (64 MiB, 3 iterations, 1 lane; 16-byte salt) under XChaCha20-Poly1305
+  with AAD `hippocodex-vault-key:v1` (`VaultKeyEnvelope`; new passphrases
+  must be ≥12 chars, ≤1024 bytes).
+- Per-blob keys derive via HKDF-SHA256 (context salt `hippobundle`);
+  blobs are `HCBL`-framed XChaCha20-Poly1305 ciphertexts whose AAD binds
+  context + content hash. Archive names are keyed HMAC ids
+  (`opaque_blob_id`) — neither plaintext hashes nor names leak.
+- Wrong passphrase and damaged envelope deliberately produce the same
+  error. Keys are held in `Zeroizing` buffers.
+
+### 7.3 Import safety and limits
+
+Import is **validate-everything-before-writing-rows**: entry set must be
+exactly the expected files (unexpected entries are rejected by name),
+manifest format/version checked, then a blob phase (decrypt if needed,
+verify SHA-256 against the manifest hash, store deduplicated) runs before
+any rows are touched — a corrupt archive restores nothing. Row phase then
+replaces by hash (existing row deleted, children re-inserted strictly,
+labels found-or-created case-insensitively by name). Caps: 512 documents,
+1024 entries, 8 MiB manifest, 200 MiB per blob, 1 GiB total. Documents
+whose blob file was missing at export are recorded without one and counted
+as *skipped* on import. Round-trip and wrong-passphrase tests are in
+`crates/operations/src/bundle.rs`.
+
+**Deferred:** importing bundles written by the *old* Hippocodex build needs
+a manifest-translation layer and is not yet implemented (§11.5).
+
+## 8. Indexing, extraction quality, and search (today)
+
+- **On open (PDFs):** if stored `page_texts` cover the page count, they are
+  reused instantly; otherwise a background indexing session runs on the
+  worker (yields to renders), streaming pages into the in-memory searcher
+  live and persisting them transactionally at the end. Each session is a
+  `jobs` row (`index-{short}-{millis}`): progress updates per chunk, final
+  status `done`/`error` (e.g. `superseded` when you switch documents);
+  the Library detail pane polls the latest job every 1.5 s while open.
+  External previews index in memory only — no job row (there is no library
+  row to attach it to).
+- **Extraction quality** is a per-page density heuristic —
+  chars per 10k pt² relative to ~60 (a full A4 text page ≈ 1.0; a scanned
+  page 0.0) — stored per page and averaged over the document in library
+  rows. It is a proxy for "has a text layer", surfaced as stars + %; it is
+  not an OCR or correctness judgement. `parser_version` is recorded so
+  future extractors can be told apart and re-indexed selectively.
+- **Library search today** (`search_library` in storage `texts.rs`): SQL
+  `LIKE` (wildcards escaped) over title/author (≤50 hits, no page), then
+  over `page_texts` with a Rust-built ±60-char snippet (100 hits total
+  cap); trashed documents excluded. Text hits open the document at the hit
+  page. This is the interim engine — FTS5 with ranking/phrase/fuzzy
+  semantics is designed in [SEARCH.md](SEARCH.md) (Stage 1) and tracked in
+  `TODO.md` Phase 6.
+
+## 9. Workspaces and the local profile
+
+- **Workspaces** are separate libraries on one device: own `hippocodex.db`
+  + own `blobs/` under `workspaces/<id>/`. The desktop supports
+  ensure (create), switch (close open doc, purge expired trash, swap
+  storage/blob roots, reset the in-memory searcher), and delete (refuses
+  the active workspace; removes the whole directory tree). Workspace ids
+  are validated (`[A-Za-z0-9_-]{1,64}`) so they are safe path components.
+- **Identity metadata** (username ≤40 chars collapsed, optional
+  PNG/JPEG/WebP avatar ≤512 KiB as a data URL, workspace names/flags,
+  active workspace) lives in webview localStorage
+  (`hippocodex.identity.v1`) — it is display identity, not authentication:
+  no credential, no sync, nothing leaves the device. The frontend model
+  already carries `encrypted`/`locked` workspace flags (normalized
+  fail-closed), but **workspaces themselves are not encrypted today** —
+  only bundles are (§7). Encrypted workspaces are Phase 11 work (§11.7).
+- Startup: the `default` workspace ("Personal") is opened and its expired
+  trash purged before the window shows.
+
+## 10. Invariants the rest of the app relies on
+
+1. **ID-only boundary.** Library ids (content hashes) are the only handles
+   the frontend/tools ever receive for managed documents; paths exist only
+   inside native code (pickers, blob store, protocol handlers) and are
+   canonicalized before use. The `hippodoc://` protocol ignores its URL
+   path and serves only the single approved `current_file`.
+2. **Sources are immutable.** Nothing writes to an original, a recorded
+   source path, or the blob store except the atomic copy-in path and
+   bundle restore (tools additionally refuse destinations inside library
+   storage — see [DOCTOOLS.md](DOCTOOLS.md)).
+3. **Derived data is disposable.** Page renders (disk cache) and, by
+   design in SEARCH.md, future search indexes can be rebuilt from
+   `page_texts`/blobs — the database + blobs are the canonical state.
+4. **No network anywhere in these flows** (strict CSP; native dialogs only).
+5. **One document open at a time**; the worker owns the PDF handle, and
+   library identity never replaces the worker's internal id (render cache
+   keys depend on keeping those separate).
+
+## 11. Proposed features (not yet implemented)
+
+Ordered roughly by the roadmap (`TODO.md`) they belong to. Nothing here is
+shipped; §3's schema is the v2 baseline these would extend.
+
+### 11.1 FTS5 library search (Phase 6, Stage 1 — designed, next up)
+Replace the `LIKE` scan with an FTS5 virtual table populated in the same
+transaction as `save_page_texts`: BM25 ranking, phrase/Boolean/prefix
+queries, built-in snippets, field filters (`tag:`, `collection:`), then
+Stage-3 typo tolerance. Full design and gates: [SEARCH.md](SEARCH.md).
+
+### 11.2 Storage hygiene: integrity checks and blob garbage collection
+- A verifier that re-hashes every blob against its row id, reports
+  missing/corrupt/orphaned files, and can repair from bundles (§7);
+  currently a missing blob surfaces only as an error at open/export time.
+- Reclaim blob files on permanent trash deletion and purge (rows are
+  deleted today; files are not — see §6), plus a storage-usage view per
+  workspace (documents vs blobs vs cache).
+
+### 11.3 Library-scale indexing (Phase 6, §6.1)
+Incremental background indexing of *unopened* documents (today indexing
+happens on open), chunking with page/char provenance, per-workspace
+indexes, priority/backpressure, and a documented deterministic rebuild
+command. OCR for scanned pages stays gated/out of core (Phase 6 notes).
+
+### 11.4 Notes as first-class library documents (Phase 4)
+Created Markdown notes become library rows (kind `markdown`, managed
+blob, same hash identity if contents coincide), editable only in the
+library, with atomic saves by id + revision checks per the Phase 4 design
+in `TODO.md`. Imported originals remain immutable; text/code records get
+Reading/Editing modes. This is the largest planned library change.
+
+### 11.5 Old-app bundle compatibility
+A manifest-translation layer so Hippobundles exported by the previous
+Hippocodex build restore into this one (`crates/operations/src/lib.rs`
+flags this as the missing piece; the container/crypto already mirror it).
+
+### 11.6 Organization depth
+- Saved searches / virtual folders beyond single collection+tag toggles
+  (`TODO.md` §2.2 lists them; today: AND of one collection, one tag, and
+  the text query).
+- Batch metadata editing (labels applied to bulk selections), label
+  merge/cleanup, and duplicate-*content* reporting (trivial by hash —
+  surfacing near-duplicates needs fuzzy hashing, deliberately not core).
+- Folder watching / auto-import of a chosen directory, reconciling the
+  managed-copy model with on-disk changes (hash re-check on open already
+  detects changed originals; watching would make it proactive).
+
+### 11.7 Encrypted workspaces (Phase 11)
+Passphrase-protected workspace (SQLCipher or age-encrypted files) covering
+database *and* blobs, with an explicit migration path from today's
+plaintext workspaces. The `encrypted`/`locked` flags in the identity model
+are placeholders for this; bundle encryption (§7.2) is the shipped subset.
+Settings panel sections (Appearance/Editor/Reading/Workspaces/Account/
+About) are Phase 5, partly drafted in the excluded `SettingsPanel.svelte`.
+
+### 11.8 Robustness of the store itself
+- Versioned schema migrations (none today; clean-break was acceptable
+  pre-1.0) and a **documented rebuild/export guarantee** tested in CI
+  (bundle round-trip exists; add FTS rebuild determinism with Stage 1).
+- Scale benchmarks: library queries/indexing on 1k–10k-document fixture
+  vaults (TODO Phase 2 exit criterion, still open), WAL mode evaluation,
+  and blob-store compaction guidance for very large libraries.
+- Multi-document tabs/sessions (Phase 1 deferred it) — library ids and
+  reading state already support it; session restore per workspace would
+  follow.
+
+### 11.9 Explicitly not proposed
+Sync/accounts/telemetry (offline is the product), linked-path documents
+(the managed-copy model replaced them), and embeddings/vector search
+before the post-v1 gate in SEARCH.md. Android (Phase 9) reuses this exact
+model: bundle import + read/search-only library via the same id boundary.
+
+---
+
+*Implementation anchors:* storage — `crates/storage/src/`; ingestion,
+blob store, workspaces, import dialog backend — `app/desktop/src-tauri/src/lib.rs`;
+bundles/crypto — `crates/operations/src/`; UI — `LibraryView.svelte`,
+`ImportDialog.svelte`, `lib/api.ts`, `lib/identity.ts`.

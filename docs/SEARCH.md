@@ -1,0 +1,264 @@
+# Search architecture
+
+> **Status:** design authority for all search work (Phase 2 SQL search today;
+> Phase 6 offline search builds on this). `TODO.md` Phase 6 is the checklist;
+> this document is the *why* and the staged plan behind it.
+> **Decision, in one line:** SQLite **FTS5 first**, behind a Rust wrapper
+> API that borrows Tantivy's feature ideas; Tantivy stays a reference
+> implementation and benchmark competitor, not a dependency — unless a
+> measured deficit (see Stage 3 exit gate) says otherwise.
+
+## 1. Where we are today (as built)
+
+| Piece | State |
+| --- | --- |
+| Extraction | Desktop worker indexes the open PDF in 16-page chunks (priority 4, yields to renders), streams pages into the in-memory searcher live, persists via `save_page_texts` on completion. Reopen reuses stored texts — no re-index. |
+| In-document search | `hippo-search::InMemorySearcher` behind the `DocumentSearch` trait: substring search over the open document's `PageText`s, snippet ±40 chars. No ranking. |
+| Library search | `Storage::search_library` (storage `texts` module): SQL `LIKE` over title/author (≤50 hits) plus `LIKE` over `page_texts` with a Rust-built ±60-char snippet (≤100 hits total). Trashed docs excluded. No BM25, no phrase/Boolean semantics, no typo tolerance. |
+| Frontend | Library search box debounces 350 ms, then title-filters locally and calls `search_library`; hits open the document at the hit page. Reader search (Ctrl+F) uses the in-memory searcher with hit cycling. |
+| Storage | `page_texts(document_id, page, text, char_count, parser_version)` — replacement-per-document, one row per page. This is the canonical extracted text every future index must be rebuildable from. |
+| Engine availability | Verified 2026-12-11: the bundled rusqlite SQLite compiles with `ENABLE_FTS5` (and RTREE); FTS5 create/insert/`snippet()` confirmed working. Stage 1 has no dependency risk. |
+
+Limitations that motivate the stages below: `LIKE` is a full scan with no
+relevance ordering, no phrase/Boolean/field semantics, no stemming or typo
+tolerance, and snippet quality is hand-rolled. At 1k documents / 300k pages
+that is the wrong tool; at today's scale it is honestly adequate.
+
+## 2. Constraints (non-negotiable, from `ROADMAP.md`/`TODO.md`)
+
+1. **Offline is the product.** No network calls in core flows (zero-budget:
+   no paid APIs, keys, or hosted services). Any future semantic stage must
+   run a local model or not run at all.
+2. **No model through v1.** No embeddings/vector index before the post-1.0
+   decision gate. Semantic search is designed-for but *gated* (Stage 4).
+3. **Provenance from day one.** Results are quotes with `document_id` + page
+   (+ char offsets as chunking lands) — never bare document hits. This is
+   the seed of Phase 7's evidence system.
+4. **Indexes are disposable.** Canonical data lives in SQLite rows
+   (`documents`, `page_texts`, future `notes`); every index (FTS5 today,
+   vectors later) must be rebuildable deterministically from the database,
+   and a rebuild test belongs in CI.
+5. **One platform boundary.** The frontend speaks a stable search API over
+   Tauri commands; it never sees FTS5 `MATCH` syntax or engine internals,
+   so the engine can be swapped without touching the UI.
+6. **Per-workspace isolation (Phase 5).** Workspaces are separate vaults/DBs,
+   so a database-resident index scopes for free; a sidecar index would need
+   per-workspace lifecycle management.
+
+## 3. FTS5 vs Tantivy — the comparison that drove the decision
+
+| Capability | Tantivy | SQLite FTS5 |
+| --- | --- | --- |
+| Full-text search + BM25 | Excellent | Excellent |
+| Phrase / Boolean / prefix | Yes | Yes (native `MATCH` syntax) |
+| Fuzzy search | Query support via edit-distance terms | Not native — trigram candidates + Rust rerank (Stage 3) |
+| Stemming | Extensive tokenizer support | Built-in Porter (English-oriented `porter unicode61`) |
+| Custom tokenizers | Yes | Extension API / preprocessing |
+| Snippets & highlighting | Custom implementation | Built-in `snippet()` / `highlight()` |
+| Faceted search | Built-in | SQL `GROUP BY` over metadata columns |
+| Indexing | Segment-based, multithreaded pipeline | Incremental, inside SQLite writes |
+| Storage | Separate index directory to sync with SQLite | Inside the existing database |
+| Rust integration | Native library | Via rusqlite (already our storage layer) |
+
+The architectural difference matters more than the feature table: FTS5 is a
+database feature (one storage system, transactional with the documents it
+indexes, no sync problem on update/delete/crash), while Tantivy is a
+dedicated engine (better ceiling for faceting/ranking/query control, but we
+would own index↔SQLite synchronization forever: updates, deletions,
+migrations, rebuilds, per-workspace index dirs).
+
+**Decision:** start with FTS5. Study Tantivy as the feature/benchmark
+reference and reproduce the *useful* capabilities in our wrapper (below).
+Revisit Tantivy only if the Stage 3 benchmark gate (§8) shows a concrete,
+measured deficit that FTS5 cannot close — not on speculation. Never run
+both engines in production simultaneously.
+
+## 4. Target architecture
+
+```
+Svelte (Library + Reader)
+        │  Tauri commands: search_library(request), search_in_document(...)
+        ▼
+hippo-search (crate)                      ← unified, engine-agnostic API
+  traits + types: SearchRequest/Response, SearchFilters, boosts
+  query parser → AST → validation         (never raw FTS5 syntax from UI)
+  reranking (BM25 inversion + title/phrase/recency boosts)
+  fuzzy candidate scoring (edit distance)  [Stage 3]
+        │
+        ├── lexical engine (FTS5 wrapper) ──► hippo-storage
+        └── (gated, post-v1) vector engine ─► sqlite-vec tables
+  fusion (RRF) only when both engines exist [Stage 4]
+        │
+hippo-storage (SQLite per workspace/vault)
+  documents · page_texts (+ future chunks/notes)   ← canonical, rebuildable
+  search_fts (FTS5) · chunk_embeddings (vec0)      ← disposable indexes
+        ▲
+desktop worker: extraction/indexing pipeline (already chunked, priority 4)
+```
+
+Responsibilities:
+
+- **`hippo-search` owns the API and query semantics.** It already hosts
+  `DocumentSearch` (in-document today). Library search grows here: parser,
+  AST, translation to FTS5 `MATCH` + SQL predicates, reranking, fuzzy
+  scoring. The trait stays the swap point (§3 of ARCHITECTURE.md already
+  frames it this way).
+- **`hippo-storage` owns the index.** FTS5 schema, population, rebuild,
+  and the `search_library` implementation move behind the same request/
+  response types re-exported from `hippo-search` (storage must not depend
+  on search; define request/response types in `hippo-core` if a cycle
+  threatens — `LibrarySearchHit` already lives there).
+- **Desktop orchestrates.** Commands stay thin; ingestion already streams
+  chunks from the worker — FTS population joins `save_page_texts` in the
+  same transaction (§5), so index and canonical text can never diverge
+  half-way through a crash.
+
+### Proposed module layout (when Stage 1 lands)
+
+```
+crates/storage/src/
+  texts.rs          (existing: page_texts + search SQL — gains FTS population)
+  search_index.rs   (new: FTS5 schema, rebuild, MATCH query execution)
+crates/search/src/
+  lib.rs            (existing in-document searcher)
+  query.rs          (parser + AST + validation)        [Stage 2]
+  ranking.rs        (bm25 inversion, boosts, rerank)   [Stage 2]
+  fuzzy.rs          (trigram candidates, edit distance)[Stage 3]
+```
+
+## 5. Index design (Stage 1)
+
+- **Standalone FTS5 table** (not external-content), keyed by provenance:
+  `search_fts(document_id UNINDEXED, page UNINDEXED, title, author, body)`
+  with `tokenize='porter unicode61'` (stemming from day one; trigram is a
+  Stage-3 addition via a second table or tokenizer swap — decide by spike).
+  Standalone + transactional population beats external-content+triggers
+  here: one write path (`save_page_texts` already replaces per document in
+  a transaction), obvious rebuild semantics, no trigger drift.
+- **Population**: inside the existing `save_page_texts` transaction —
+  delete the document's FTS rows, insert new ones from the same page texts
+  plus the document's title/author (denormalized at index time; title edits
+  reindex the document). Character counts/parser version already stored
+  ride along unused by the index.
+- **Rebuild**: `rebuild_search_index(document_id?)` — drop + refill from
+  `page_texts`/`documents`. Deterministic: same rows in, same index out;
+  covered by a round-trip test like the hippobundle one. Expose as a
+  diagnostics action later; run opportunistically if the index is empty
+  but texts exist.
+- **Updates/deletes**: trash is a visibility filter at query time (index
+  rows stay; queries join/exclude trashed ids — cheap and reversible).
+  Hard delete removes rows in the same transaction as the document delete
+  (FK cascade does not reach FTS5; do it explicitly).
+- **Notes (Phase 4)** join the same FTS table via a `kind`/source column
+  when the notes schema lands; provenance becomes `(document_id, page|line)`.
+
+## 6. Query API sketch (Stages 1–2)
+
+The frontend sends a *request*, never FTS5 syntax:
+
+```rust
+pub struct SearchRequest {
+    pub query: String,              // user syntax, §7
+    pub scope: SearchScope,         // Library | Document(DocumentId)
+    pub filters: SearchFilters,     // kinds, collections, tags, trashed=false
+    pub limit: usize,
+    pub offset: usize,
+}
+
+pub struct SearchHitOut {
+    pub document_id: DocumentId,
+    pub page: Option<u32>,          // exact open-at target
+    pub title: Option<String>,
+    pub snippet: String,            // ±100 chars, highlight markup stripped to markers
+    pub score: f64,                 // post-rerank, higher is better
+}
+
+pub trait SearchEngine {
+    fn search(&self, request: &SearchRequest) -> CoreResult<Vec<SearchHitOut>>;
+}
+```
+
+`LibrarySearchHit` (current) is the Stage-0 subset of `SearchHitOut`;
+migrate it rather than inventing a parallel type. In-document search
+converges onto the same API with `scope = Document(id)` executed against
+the FTS index (the in-memory searcher remains the live-indexing path until
+persistence catches up — worker streams pages into both).
+
+## 7. Borrowing from Tantivy (wrapper roadmap)
+
+| Tantivy capability | Our FTS5-wrapper strategy | Stage |
+| --- | --- | --- |
+| Query parser | Rust parser → AST → validated FTS5 `MATCH` + SQL predicates. Syntax: `"exact phrase"`, `AND/OR/NOT`, `title:…`, `author:…`, `tag:…`, `collection:…`, `kind:pdf`. Unknown fields are errors, never passed through. | 2 |
+| BM25 ranking | FTS5 `bm25(search_fts, weights…)` — **note it returns lower-is-better**; invert/normalize before combining with positive boosts. | 2 |
+| Field boosting | FTS5 column weights (title ≫ body) + app rerank: `score = f(bm25) + title_hit + exact_phrase + recency`. | 2 |
+| Snippets/highlighting | Native `snippet()`/`highlight()`; one wrapper shape for every result kind. | 1 |
+| Faceted search | `GROUP BY` over indexed metadata columns (kind, collection, tag, author, year when present). | 2–3 |
+| Prefix search | Native FTS5 prefix terms (`term*`), as-you-type. | 1 |
+| Fuzzy search | Trigram-tokenized candidate table → Rust edit-distance (bounded ≤1–2 by length) → rerank. Short queries (<4 chars) skip fuzzy. | 3 |
+| Stemming | `porter unicode61` at index time; multilingual/custom later only with eval evidence. | 1 (porter) |
+| Fast fields | Ordinary indexed SQLite columns + SQL. | as needed |
+| Range/aggregation queries | SQL predicates/aggregates. | as needed |
+| Multithreaded indexing | Parallel *extraction* (worker chunks today), serialized SQLite writes (single-writer model already). | existing |
+| Segment management / index compression / native fast-field storage | **Do not reproduce.** FTS5's internals are not our problem to reimplement. | — |
+| Collectors | Implement only the collectors the UI needs (top-k, facet counts, per-document counts). | as needed |
+
+Query parsing safety: the AST is the security boundary. Translation builds
+`MATCH` strings only from parser-produced terms (escaped, quoted where
+needed) and binds metadata predicates as parameters. Raw user input never
+reaches SQL text.
+
+## 8. Stages and exit gates
+
+| Stage | Deliverables | Exit gate |
+| --- | --- | --- |
+| **0 — today** | `LIKE` library search + in-memory in-document search (§1). | shipped (Phase 2) |
+| **1 — FTS5 foundation** | `search_fts` in storage, transactional population in `save_page_texts`, `bm25()` + `snippet()` execution behind existing `search_library` signature, rebuild fn + round-trip test, trash/hard-delete maintenance. Verify trigram tokenizer availability in bundled SQLite during this stage. | Tests: index==texts equivalence, rebuild determinism, trash exclusion, delete cleanup. |
+| **2 — Query surface** | Parser/AST/translation, field queries, filters (kind/collection/tag), column weights + rerank, facet counts endpoint, debounce 150 ms + cancellable queries (rusqlite interrupt / generation token), Library + Reader UI on the unified API. | Golden query tests (phrase/Boolean/field/filter), latency spot-check on a 1k-doc synthetic vault. |
+| **3 — Advanced retrieval** | Chunking (heading/paragraph-bounded chunks with stable chunk ids + char offsets; page_size/chunk provenance), fuzzy via trigram + edit distance, stemming evaluation, related-passage ranking experiments. **Benchmark gate vs a throwaway Tantivy prototype on the same corpus.** | Eval harness numbers (recall@k, MRR, p95 latency <300 ms @10k docs per TODO 6.3). Tantivy adoption revisited *only* on a measured deficit. |
+| **4 — Semantic (post-v1 gate)** | Embedding provider interface (separate subsystem; search stores/searches vectors, never generates them), `chunk_embeddings` + `embedding_models` tables, sqlite-vec KNN, RRF fusion with lexical. | Blocked until the ROADMAP no-model gate lifts; Android packaging spike for sqlite-vec required before committing. |
+
+Chunking note (Stage 3): today's unit is the page. Chunks (bounded passages
+with `(document_id, page, chunk_index, char_start, char_end)`) are the
+provenance unit Phase 7 quotes need; FTS rows then key by chunk, and
+`page_texts` remains the canonical store chunks are derived from.
+
+## 9. Indexing pipeline (target)
+
+```
+ingest (open/import/bundle)
+  → extraction (worker chunks, priority 4 — exists)
+  → canonical texts in SQLite (page_texts; chunks derived)   [rebuildable source]
+  → FTS5 rows (same transaction)                            [Stage 1]
+  → (post-v1) embeddings → sqlite-vec rows                  [Stage 4]
+```
+
+Incremental by construction: re-extraction of a document replaces its rows
+in one transaction (the pattern `save_page_texts` already uses). Background
+job progress (TODO 6.1) surfaces through the existing indexer channel when
+the Library grows a status affordance — search correctness must not depend
+on it.
+
+## 10. sqlite-vec placement (Stage 4, gated)
+
+When the no-model gate lifts: `sqlite-vec` lives **alongside** FTS5 inside
+the storage/search boundary as a separate vector engine module — not inside
+the FTS5 wrapper. Embedding *generation* is a separate provider subsystem
+(local model behind an interface; model id + dimensions versioned in an
+`embedding_models` table; re-embed on model change). Hybrid results fuse
+via Reciprocal Rank Fusion (rank-based, k≈60) rather than mixing BM25 and
+cosine scales. Treat sqlite-vec as experimental: verify maintenance status,
+SQLite version fit, filtering support, and Android packaging with an early
+spike before committing (Phase 9 constraint).
+
+## 11. Open questions
+
+- Trigram tokenizer present in our bundled SQLite build? (Spike in Stage 1;
+  fallback is a substring `LIKE` path reusing current `snippet_around`.)
+- Porter stemming quality on medical terminology vs no stemming — measure
+  in the Stage 3 harness before locking the tokenizer (`unicode61` tokenize
+  args are chosen at table creation; changing them means a full rebuild).
+- Cancellation mechanism for in-flight MATCH queries under the mutex-held
+  storage model (rusqlite `interrupt` handle vs generation checks between
+  result pages) — design in Stage 2.
+- Per-workspace indexes (Phase 5) are free with DB-per-vault FTS5; confirm
+  no global-search aggregation is needed beyond iterating vault DBs.

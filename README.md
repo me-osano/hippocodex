@@ -5,24 +5,25 @@ so it can grow into a library / annotation / search / study application without
 an architectural rewrite. See `docs/ARCHITECTURE.md` for the design and the
 deliberate deviations from the original plan.
 
-## Status: Phase 2 — complete reading experience (mostly done)
+## Status: Phase 2 — complete reading experience ✅ (done)
 
 - [x] Cargo workspace: `core`, `pdf-engine`, `viewer`, `storage`, `search`
 - [x] PDFium rendering via `pdfium-render` (native lib fetched by script)
 - [x] Open/close PDFs, page rendering over a `pdfpage://` custom protocol
       (disk cache, no base64-over-JSON)
 - [x] Virtualized continuous scrolling (only nearby pages mounted),
-      scale bucketing, LRU-cache + render-scheduler logic in `hippo-viewer`
+      scale bucketing, LRU-cache + render-scheduler logic in `hippo-document`
 - [x] Zoom in/out, fit width, fit page, page navigation, thumbnails sidebar
 - [x] In-document search (extracted text, jump-to-hit)
 - [x] Reading position persistence (SQLite), recent documents, drag & drop
 - [x] Light / dark / sepia themes, keyboard shortcuts
-- [ ] Text selection/copy (needs char geometry text layer — remaining Phase 2 item)
+- [x] Text selection/copy (char geometry text layer via PDFium)
 - [x] Highlight annotations (drag-to-create with note, overlay, Notes tab, delete)
 - [x] Bookmarks (Ctrl+D, panel, delete)
 - [x] Table of contents from the PDF outline (sidebar Outline tab)
 - [x] Two-page book-spread view, rotation 0–270°, fullscreen (F11)
 - [x] Password-protected PDFs: detection + unlock prompt
+- [x] Search result highlighting overlay on pages (text layer)
 
 Roadmap and remaining phases: see `TODO.md`. Sidebar has Pages / Outline /
 Bookmarks / Notes tabs; enable 🖍 Highlight and drag on a page to annotate.
@@ -47,7 +48,7 @@ executable, then the system library. A production build should bundle it
 ```bash
 # from repo root
 cargo test --workspace                 # Rust tests (engine compiles with pdfium via the desktop crate's default feature)
-cargo run -p hippo-pdf-engine --features pdfium --example smoke -- path/to/file.pdf
+cargo run -p hippo-document --features pdfium --example smoke -- path/to/file.pdf
 
 # desktop (dev):
 npm --prefix app/desktop install

@@ -1,0 +1,363 @@
+# Document tools
+
+> **Status:** describes the eleven tools **as built** (Phase 3, `TODO.md`
+> §3). §10 collects proposed additions and known fidelity limits.
+> Companion docs: [LIBRARY.md](LIBRARY.md) (where inputs/outputs live),
+> [ARCHITECTURE.md](ARCHITECTURE.md) (shell/threading).
+
+## 1. Overview
+
+Document tools are local, offline converters and PDF surgery operations,
+presented in a dedicated **Tools workspace** (sidebar toggle above Trash,
+in both expanded sidebar and collapsed rail). The catalog has a search box
+(substring over title/description/category) and three categories:
+**PDF**, **Convert**, **Text**.
+
+| # | Tool | Input → Output | Kind |
+|---|---|---|---|
+| 1 | Merge PDFs | many PDFs → 1 PDF | PDF surgery |
+| 2 | Organize pages | 1 PDF → 1 PDF (reordered/trimmed/rotated) | PDF surgery |
+| 3 | Split PDF | 1 PDF + ranges → many PDFs (folder) | PDF surgery |
+| 4 | Rotate pages | 1 PDF, 90°/180°/270° → 1 PDF | PDF surgery |
+| 5 | Compress PDF | 1 PDF → 1 PDF (recompressed, lossless) | PDF surgery |
+| 6 | PDF → JPG | 1 PDF → 1 JPG per page (folder) | Rendered conversion |
+| 7 | Images → PDF | many images → 1 PDF (1 image/page) | Conversion |
+| 8 | Word → PDF | 1 `.docx` → 1 PDF | Conversion |
+| 9 | Markdown → PDF | 1 `.md` → 1 PDF | Conversion |
+| 10 | PDF → Text | 1 PDF → `.txt` | Extraction |
+| 11 | PDF → Markdown | 1 PDF → `.md` (heuristic) | Extraction |
+
+Default output names (overridable in the save dialog): `merged.pdf`,
+`images.pdf`, `<stem>-organized.pdf`, `<stem>-rotated.pdf`,
+`<stem>-compressed.pdf`, `<stem>.pdf` (Word/Markdown), `<stem>.txt`,
+`<stem>.md`; split writes `<stem>-part-<n>.pdf`, PDF→JPG writes
+`<stem>-p<n>.jpg` (both 1-based) into the chosen folder.
+
+## 2. Architecture: pure converters, guarded shell
+
+The design rule (from `TODO.md` Phase 3) is a strict split:
+
+```
+ToolsView.svelte ── ToolSource ──► desktop tools.rs ──► hippo-tools (pure)
+(library ids /      resolve+cap    bytes → bytes      lopdf / image / zip
+ picked files)      guard dest     no paths, no IO)   + quick-xml / flate2
+        │                │
+        └── native save/folder dialogs ◄── destination guards (§3)
+```
+
+- **`crates/tools` (`hippo-tools`)** is pure byte-in/byte-out Rust: every
+  public function takes `&[u8]`/`&[Vec<u8>]` plus parameters and returns
+  new bytes or text. It reads no paths, writes no files, touches no
+  network, and shells out to nothing — no LibreOffice, Ghostscript, qpdf
+  or comrak processes (a deliberate deviation from the TODO sketch,
+  §9). Dependencies: `lopdf 0.34`, `image` (png/jpeg/gif/webp/bmp),
+  `zip` (deflate), `flate2`, `quick-xml`.
+- **`app/desktop/src-tauri/src/tools.rs`** owns everything side-effectful:
+  resolving sources, enforcing caps, guarding destinations, running the
+  converter on a blocking thread, and writing outputs. PDF→JPG is the one
+  tool that needs the PDFium renderer; it goes through the single worker
+  (§6) rather than the webview.
+- **`ToolsView.svelte`** owns selection and parameters only. Inputs cross
+  IPC as `ToolSource`: `{kind:"library", id}` (content-hash id — no path,
+  per LIBRARY.md §10) or `{kind:"file", path}` (a picker-approved path,
+  used only to read bytes at run time). Commands return
+  `ToolReport { outputs, message }`; results surface as toasts, errors as
+  actionable strings (e.g. "range 4-9 is outside the document (1-3)").
+
+### 2.1 Module map
+
+| File | Contents |
+|---|---|
+| `crates/tools/src/lib.rs` | Limits (§4) + public re-exports |
+| `crates/tools/src/pdf.rs` | lopdf surgery: copier, merge/split/organize/compress, text extraction, Markdown heuristics |
+| `crates/tools/src/convert.rs` | Markdown subset parser, DOCX parser, images→PDF, PNG→JPEG |
+| `crates/tools/src/layout.rs` | Shared PDF assembler (`build_pdf`) + paragraph layout (`paras_to_pdf`) |
+| `app/desktop/src-tauri/src/tools.rs` | Source resolution, destination guards, 12 commands (11 tools + `tool_pdf_page_count`) |
+| `app/desktop/src/components/ToolsView.svelte`, `styles/tools.css` | Catalog, input pickers, per-tool parameters, organize editor |
+| `app/desktop/src/lib/api.ts` | `ToolSource`/`ToolReport` types + one wrapper per command |
+
+## 3. Safety model
+
+Sources are immutable and outputs can only land where the user explicitly
+chose. Concretely, in `tools.rs`:
+
+- **Sources are read-only.** Library inputs are read from their blob;
+  picked files are canonicalized and read. Neither is ever written.
+  Tools never add their output to the library by themselves (§10).
+- **Destination guards (enforced in code, not just UI):**
+  `guard_dest` canonicalizes the destination's parent and refuses (a) any
+  path inside `<app-data>/workspaces/` — i.e. inside *any* workspace's
+  library storage, including inactive workspaces — and (b) any destination
+  equal to a source's guard path (blob path for library inputs, canonical
+  picked path for files). `guard_dir` applies the same storage check to
+  folder outputs (split/PDF→JPG), and those commands additionally
+  re-check each generated filename against the source.
+- **Native dialogs only.** File outputs go through the save dialog; split
+  and PDF→JPG through a folder picker. Cancelling aborts before any work.
+- **Encrypted PDFs are rejected** by every lopdf-based tool up front
+  (`could not parse PDF` / "encrypted PDFs are not supported by document
+  tools"). PDF→JPG opens with no password through the worker, so an
+  encrypted source fails that open instead of prompting (§6) — unlock in
+  the reader first if needed by decrypting/saving an unprotected copy
+  outside the tools (§10 proposes first-class support).
+- **Single-flight UI:** the run button disables while busy; each command
+  runs on `spawn_blocking`, so the webview never blocks.
+
+## 4. Limits (enforced at both layers)
+
+Constants in `crates/tools/src/lib.rs`, mirrored by the desktop resolver:
+
+| Limit | Value |
+|---|---|
+| Per input file | 128 MiB |
+| Combined inputs per run | 200 MiB |
+| Files per run (merge/images) | 64 |
+| Pages in a document operation | 5,000 |
+| Outputs per run (split ranges, JPG pages) | 500 |
+| Per rendered JPEG | 32 MiB |
+
+The desktop layer additionally counts total bytes across mixed
+library+file sources before reading everything into memory. Violations
+fail before conversion with a message naming the cap.
+
+## 5. Tool-by-tool behavior
+
+### 5.1 Merge PDFs (`merge_pdfs`)
+
+Each input is parsed with lopdf; pages are copied into a fresh document by
+an object copier that remaps references, descending into dictionaries,
+arrays and stream dictionaries. Inheritable page attributes (`Resources`,
+`MediaBox`, `CropBox`, `Rotate`) are materialized onto each copied page
+because the new flat page tree has no ancestors to inherit from. Each
+source gets a fresh copier, so resources shared *between* source PDFs are
+duplicated once per source (correct, occasionally larger than a
+deduplicating merge). Catalog-level features of the sources — outlines,
+Info metadata, named destinations, AcroForm — are **not** carried over.
+Order = selection order. Combined page count is capped (§4).
+
+### 5.2 Organize pages (`organize_pdf`) + Rotate pages
+
+Organize takes the kept pages as an explicit sequence of original 1-based
+page numbers plus per-page clockwise quarter-turn deltas; duplicates,
+out-of-range pages, and rotations referring to removed pages are rejected.
+Rotation adds to the page's existing `/Rotate` (mod 360). The UI is a
+numeric page list: *Load pages* (via `tool_pdf_page_count`), then per-page
+move up/down, rotate-cycle (↻), and remove — removed pages are simply
+excluded from the output copy; the source is untouched. **Rotate pages**
+is the same engine with identity order and one delta for all pages
+(90°/180°/270° select). There are no thumbnails in v1 (§10).
+
+### 5.3 Split PDF (`split_pdf`)
+
+The UI range spec (`1-3, 5, 7-9`) is parsed desktop-side (each range
+validated, 1–500 ranges), then each range is built as its own document by
+the same page-copier as merge. Outputs `<stem>-part-<n>.pdf` in the chosen
+folder. Overlapping ranges are allowed (pages may repeat across parts).
+
+### 5.4 Compress PDF (`compress_pdf`)
+
+Lossless only: lopdf's `compress()` recompresses streams and
+`prune_objects()` drops unreferenced objects. It does **not** downsample
+or re-encode images, strip metadata, or linearize — gains depend entirely
+on how the source producer stored its streams, and the result can be the
+same size or (rarely) larger; the report says so honestly
+(`Compressed X → Y bytes` vs `Already compressed (Y bytes)`). The output
+is still written either way.
+
+### 5.5 PDF → Text (`pdf_to_text`)
+
+lopdf `extract_text` per page, trimmed, pages joined by a blank line. No
+page markers, no OCR: scanned/image-only PDFs produce empty (or near-empty)
+text — check extraction quality in the library (LIBRARY.md §8) before
+expecting output.
+
+### 5.6 PDF → Markdown (`pdf_to_markdown` / `text_to_markdown`)
+
+Heuristic structure recovery over extracted page texts: lines become
+paragraphs (joined with spaces, blank lines flush), bullets (`-`, `*`,
+`•`, `·`) normalize to `- `, and short lines (3–90 chars, not ending in
+`.,;:`) are promoted to headings when >70% of letters are uppercase
+(`#`) or ≥80% of words are capitalized (`##`). This is a reading aid, not
+a faithful export: multi-column layouts, tables and code blocks degrade
+to running text.
+
+### 5.7 Markdown → PDF (`markdown_to_pdf`)
+
+A deliberate subset parser feeds the shared layout writer (§7):
+
+- **Supported:** ATX headings `#`–`######` (rendered at levels 1–3 sizes),
+  paragraphs, `-`/`*`/`+` and `1.` lists (indented; no bullet glyph is
+  emitted), blockquotes (italic, indented), fenced code blocks (mono),
+  `---`/`***`/`___` rules (rendered as vertical space).
+- **Inline:** links keep their label, images keep alt text, emphasis/code
+  markers (`**`, `__`, backtick, `~`, `*`) are stripped to plain text —
+  note a literal `*` or `~` in prose is removed too.
+- **Not supported:** tables (rows degrade to running text), HTML, footnotes,
+  nested lists, images themselves, bold/italic runs.
+- Input is decoded lossily as UTF-8.
+
+### 5.8 Word → PDF (`docx_to_pdf`)
+
+The `.docx` ZIP's `word/document.xml` is streamed with quick-xml:
+paragraphs (`w:p`) collect `w:t` runs; `Title`/`Heading1–3` paragraph
+styles become headings; `w:numPr` paragraphs become `• `-prefixed indented
+items; tabs/breaks become spaces. Runs' bold/italic, tables, images,
+headers/footers, footnotes and text boxes are not read — a document with
+no extractable paragraph text is rejected ("the Word document contains no
+text"). There is no LibreOffice dependency; fidelity limits are in §9.
+
+### 5.9 Images → PDF (`images_to_pdf`)
+
+One image per page, fitted (and centered) into a 500×700 pt box on a
+Letter page. Formats are sniffed by magic bytes: JPEG, PNG, GIF, WebP,
+BMP (not SVG/HEIC/TIFF).
+
+- **JPEG** is embedded byte-for-byte as a `DCTDecode` image XObject —
+  no re-encode, no quality loss.
+- **PNG/GIF/WebP/BMP** are decoded with the `image` crate (GIF: first
+  frame), converted to RGB8 (alpha dropped), zlib-deflated and embedded as
+  `FlateDecode`. Pixel dimensions are preserved; small images are scaled
+  up to the box in placement (the XObject keeps native pixels, viewers
+  interpolate). Landscape images sit on portrait Letter pages.
+
+### 5.10 PDF → JPG (`png_to_jpeg` + worker) — see §6.
+
+## 6. PDF → JPG rendering path
+
+This is the only tool that needs PDFium, and PDFium handles may only be
+owned by the single worker thread — so the webview-render step from the
+original TODO sketch became a native worker round-trip instead:
+
+1. The desktop resolves the source bytes and writes them to a temp file
+   under the page-cache dir (`tool-input/input-<millis>.pdf`).
+2. It submits an open (no password) to the worker, then renders each page
+   through the normal render queue at the requested scale
+   (UI: 1×/1.5×/2×/3×; backend clamps to ≤4×, defaults 1.5×; the round-up
+   scale ladder applies, and effective scale is capped so no dimension
+   exceeds 8192 px).
+3. Each rendered PNG is re-encoded to JPEG (RGB8, quality **88**, fixed)
+   by `png_to_jpeg`; >500 pages or a >32 MiB JPEG aborts with a message.
+   Files are written incrementally as `<stem>-p<n>.jpg` — if page *k*
+   fails, pages 1..*k*−1 already written stay on disk (no rollback).
+4. The temp input is deleted and, best-effort, the previously open
+   document is reopened (managed copy via its blob, external preview via
+   its remembered source path) so the reader is undisturbed. Multi-page
+   state such as exact scroll position is not guaranteed across the swap.
+
+**Eligibility note:** library inputs are filtered by kind in the UI
+(PDFs for PDF tools, images for Images→PDF, Markdown for Markdown→PDF).
+Word→PDF eligibility is by `.docx` filename on the library row (a `.docx`
+row's stored kind is `text` — see LIBRARY.md §4.4) or by picking a file.
+
+## 7. Shared layout writer (Markdown/Word → PDF, images → PDF)
+
+`layout.rs` builds minimal valid PDFs without any font files:
+
+- **Pages:** US Letter (612×792 pt), 56 pt margins, new page when the
+  cursor passes the bottom margin.
+- **Fonts:** standard Type1 base-14 — Helvetica, Helvetica-Bold,
+  Helvetica-Oblique, Courier — registered as F1–F4 on every page, with
+  `WinAnsiEncoding` declared. In practice `escape_pdf_text` keeps only
+  printable ASCII (0x20–0x7E); every other character (accents, CJK,
+  emoji — including the `•` DOCX bullet prefix, which renders as `?`)
+  becomes `?`. This is the main known fidelity limit (§9).
+- **Layout:** approximate char-width metrics (mono 0.60×, bold 0.54×,
+  regular 0.52× of font size), word wrap with hard-splitting of overlong
+  words, line height 1.45× size, heading sizes 24/19/15.5 pt, body 11 pt,
+  code 9.5 pt. No hyphenation, justification, kerning or real font metrics.
+- `build_pdf` assembles content streams, fonts, per-page resources
+  (image XObjects must be indirect objects — §5.9) and the catalog/pages
+  tree; outputs open correctly in the app's own reader and standard tools.
+
+## 8. UI behavior (ToolsView)
+
+- **Catalog:** searchable, grouped PDF / Convert / Text; selecting a tool
+  swaps the panel (tool-specific state — organize order/rotations — resets,
+  but *selections persist* across tools within the session).
+- **Inputs:** a library list filtered to the tool's eligible kinds
+  (click to select; multi tools append in click order, single tools
+  replace and clear external picks), plus *Choose files…* (multi picker;
+  external picks append for multi tools, replace for single tools, shown
+  as removable chips). Run order for multi tools is: library picks (click
+  order) followed by external picks (picker order) — interleaving between
+  the two groups is not preserved.
+- **Per-tool parameters:** split range spec (default `1-3, 5`), rotate
+  angle, JPG scale, and the organize page editor (§5.2).
+- **Run:** opens the save/folder dialog *before* converting; cancelling
+  is a no-op. Success/failure arrives as a toast from the command's
+  `ToolReport`/error string; the safety note under the button states the
+  destination guarantees (§3).
+
+## 9. Known limitations (v1)
+
+- **Layout-engine fidelity:** Word/Markdown→PDF is plain-text layout with
+  approximate metrics and ASCII-only glyphs (`?` substitution) — no
+  embedded fonts, no Unicode shaping, no tables/images/runs styling.
+- **PDF surgery drops document-level features:** merge/split/organize
+  rebuild a fresh catalog; outlines, Info metadata, forms, JavaScript and
+  attachments in sources do not carry over. Page content, resources and
+  annotations reachable from pages are copied.
+- **Compress is stream-only** (§5.4): already-optimized files won't shrink;
+  image-heavy files need an image-aware recompressor (not proposed as a
+  shell-out — see §10).
+- **Text extraction is lopdf-only:** complex encodings, ligature-heavy or
+  multi-column PDFs can extract out of order or not at all; no OCR exists
+  anywhere in the app (scanned PDFs yield empty text/JPGs still render).
+- **Organize is numeric** (no thumbnails/preview), and merge duplicates
+  shared resources per source (§5.1).
+- **No progress/cancellation** for long conversions (single busy state);
+  batch/watch-folder operation and "add output to library" don't exist yet.
+- **PDF→JPG side effects:** temp file in the cache dir during the run,
+  previously open document reopened afterwards (§6), partial outputs on
+  mid-run failure.
+- **Encrypted PDFs** are rejected (lopdf tools) or fail to open (JPG).
+
+## 10. Proposed features (not yet implemented)
+
+- **Organize with thumbnails** and drag-to-reorder; duplicate-page support
+  in organize (today: each page at most once).
+- **Preserve document-level features** in surgery where feasible (Info
+  dictionary, outlines) and a *metadata editor* tool (title/author/subject
+  written into the PDF Info dict) — pure lopdf, no new dependencies.
+- **Image-aware compression** as a pure-Rust option (decode + re-encode
+  DCTDecode images at bounded quality) — explicitly *not* a Ghostscript
+  shell-out, to keep the no-external-binaries rule; gated behind the same
+  caps and labelled lossy in the UI.
+- **PDF→PNG** alongside JPG (choice of format + JPEG quality), and
+  page-range selection for JPG export (today: all pages, ≤500).
+- **Richer layout engine:** embedded subset fonts / proper Unicode
+  (e.g. a fontdue-free shaping path or embedded DejaVu-class TTF subset),
+  A4 page size option, DOCX tables and run bold/italic, Markdown tables
+  as ruled text — all still inside `layout.rs`'s no-shell-out constraint.
+- **Password-aware tools:** accept the reader's already-unlocked document
+  (open by library id with the session password) or a tools-local password
+  prompt, decrypting in memory via lopdf/pdfium instead of rejecting.
+- **"Add output to library"** checkbox after a successful run (native
+  dialog still governs the file; the copy-in would reuse LIBRARY.md §4
+  ingestion) and **batch mode** (folder in → folder out with the same
+  destination guards), plus progress + cancellation plumbing matching the
+  library `jobs` pattern (LIBRARY.md §8).
+- **Notes → PDF by id** (Phase 4): when the editor lands, Markdown→PDF
+  gains a library-note source resolved natively by id, instead of only
+  picked/library `.md` files (TODO §3.2, still open).
+- Print-to-PDF and `.docx` *export* (PDF→Word) remain out of scope unless
+  a pure-Rust writer meeting the caps/no-shell-out rules appears; OCR is
+  gated with Phase 6 and would arrive as a separate, opt-in engine, not
+  inside these tools.
+
+## 11. Testing
+
+`cargo test -p hippo-tools` (5 tests): synthetic lopdf PDFs exercise
+merge/split/organize round-trips (page counts and per-page text assertions,
+including that organized output contains exactly the kept pages),
+compression, the Markdown subset parser (headings, inline stripping, code
+fences) and Markdown→PDF producing `%PDF-` bytes. Desktop-layer guards,
+caps and the PDF→JPG worker path are covered by code inspection and live
+smoke rather than unit tests; the full-app suite (46 tests) includes the
+storage/bundle tests these tools depend on for library inputs.
+
+---
+
+*Implementation anchors:* `crates/tools/src/{lib,pdf,convert,layout}.rs`;
+`app/desktop/src-tauri/src/tools.rs`; `app/desktop/src/components/ToolsView.svelte`;
+types/wrappers in `app/desktop/src/lib/api.ts`.

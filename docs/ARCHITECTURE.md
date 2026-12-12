@@ -20,12 +20,14 @@ future phases don't re-litigate them.
   custom-scheme image loading.)
 - **Virtualized scrolling**: the frontend mounts only pages near the
   viewport (overscan ±2) inside a full-height spacer; the range math mirrors
-  `hippo_viewer::visible_page_range` so both sides agree.
+  `hippo_document::visible_page_range` so both sides agree.
 - **Scale bucketing** (`SCALE_LADDER`) on both sides so zooming reuses
   cached renders instead of re-rendering at every fractional zoom.
-- **SQLite is the source of truth**; PDFs are referenced, not copied
-  (linked mode). Annotation rects are normalized (0..1) coordinates.
-- **Cancellation**: `RenderScheduler` epochs in `hippo-viewer`; the current
+- **SQLite is the source of truth**; PDFs are tracked by path (linked
+  mode) and, on open, also copied into a content-addressed blob store
+  (SHA-256, deduplicated; managed mode). Annotation rects are normalized
+  (0..1) coordinates.
+- **Cancellation**: `RenderScheduler` epochs in `hippo-document`; the current
   desktop shell renders synchronously per request (dedupe via the disk
   cache), so epochs become load-bearing when prefetch/background rendering
   lands.
@@ -38,7 +40,7 @@ future phases don't re-litigate them.
 | Tailwind CSS | Hand-written CSS with theme tokens | Fewer moving parts for Phase 1; utility classes can be adopted incrementally. |
 | Text extraction via PDFium | lopdf | pdfium-render 0.8's text API is awkward to use for full-document extraction; lopdf is pure Rust and adequate for search. Both sit behind `page_text()`. |
 | Multi-document sessions | One open document at a time | Phase 1 scope; `DocumentId` (path) and per-document caches already support multiple later. |
-| Tantivy / OCR / operations crates | Not yet | Phase 3+. `hippo-search` implements in-document search behind the same trait. |
+| Tantivy / OCR / operations crates | Not yet | Phase 3+. `hippo-search` implements in-document search behind the same trait. Library search strategy (FTS5-first): [SEARCH.md](SEARCH.md). |
 
 ## Threading model
 
@@ -49,8 +51,6 @@ future phases don't re-litigate them.
 
 ## Known Phase 1 limitations
 
-- No text selection/copy (rendered-page images only) — Phase 2 text layer.
-- No annotations UI yet (schema + commands + types exist).
 - Password-protected PDFs: open fails with a parse error (pdfium-render 0.8
   has no typed password error); needs-password detection is TODO.
 - libpdfium is resolved from disk, not bundled yet.
@@ -61,5 +61,5 @@ future phases don't re-litigate them.
 Build a corpus early (large, scanned, encrypted, complex-font, form-heavy
 PDFs) and measure: open time, time-to-first-page, scroll jank at fit-width,
 memory with a 500-page document. The smoke example
-(`cargo run -p hippo-pdf-engine --features pdfium --example smoke -- file.pdf`)
+(`cargo run -p hippo-document --features pdfium --example smoke -- file.pdf`)
 is the current harness for render correctness.

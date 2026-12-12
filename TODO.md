@@ -1,57 +1,545 @@
 # Hippocodex roadmap
 
-## Phase 1 — Core viewer ✅ (done)
+> **Status:** authoritative plan for the rebuilt project.
+> **Reference:** The mature project at `~/Projects/hippocodex` is a read-only parts bin. Its `ROADMAP.md`, `TODO.md`, `REVIEW.md`, `ARCHITECTURE.md` and `FILELIBRARY.md` explain how the previous build worked and why decisions were made. They are not the plan for this rebuild, but inform the phase breakdown below.
+>
+> **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
 
-- [x] Tauri 2 + Svelte 5 frontend
+**Tagline:** Your sources, remembered and quoted.
+
+## Constraints that shape the plan
+
+1. **Offline is the product.** No account, no telemetry, no required downloads, no network calls in core flows.
+2. **Zero budget.** No paid APIs, hosted servers or project-owned keys. Free CI and open-source tooling only.
+3. **No model through v1.** No LLM, embeddings, vector index, learned reranker or online AI in the core.
+4. **Evidence first, eventually.** A result is a quote with provenance. The "answer" is a layout of quotes.
+5. **Port, do not rewrite.** The archive contains tested code for the viewer. Copy the small pieces; rebuild the shell surface rather than porting a 4,700-line command file.
+6. **Small surface.** Every format is a parser attack surface. Core viewer formats ship first; Office/CSV/PPTX are gated additions.
+7. **Boring underneath, calm on top.** A thin Rust shell, one platform boundary, pure TypeScript/Svelte domain logic with unit tests, restrained theming, honest empty and error states.
+
+---
+
+## Phase 0 — Foundations ✅ (done)
+
+**Target:** v0.0 — Build, run, and verify the toolchain
+
+- [x] Cargo workspace: `core`, `pdf-engine`, `viewer`, `storage`, `search`
+- [x] Tauri 2 + Svelte 5 frontend scaffold with Vite, TypeScript, strict CSP
 - [x] Rust PDFium integration (`pdfium-render`, feature-gated, fetch script)
-- [x] Open and close PDFs (+ drag & drop, recent documents)
-- [x] Page rendering via `pdfpage://` custom protocol + disk cache
-- [x] Zoom and navigation (fit width / fit page / custom, page input)
-- [x] Virtual scrolling (viewport ± overscan pages only)
-- [x] Page thumbnails (lazy, IntersectionObserver)
-- [x] Reading position persistence (SQLite; page + zoom + scroll offset)
-- [x] In-document search with jump-to-hit
-- [x] Light / dark / sepia themes, keyboard shortcuts
+- [x] Strict CSP; no network capability; native picker/dialogs only
+- [ ] `rustfmt.toml`, `clippy.toml` still to do (workspace is not yet fmt-clean). 
+- [ ] CI workflow added (`.github/workflows/ci.yml`: cargo test + clippy, frontend type-check + build); first green run pending first push
+- [ ] Pre-commit hooks, dependabot, release automation skeleton
 
-## Phase 2 — Complete reading experience (mostly done)
+**Exit criteria:** `cargo build && npm run build && npm run tauri build` succeeds on Linux/macOS/Windows CI; type checks pass; no CSP violations.
 
-- [ ] Text selection + copy (text layer positioned over rendered pages; use
-      PDFium char geometry — remaining Phase 2 item)
-- [x] Highlights/notes UI: drag on page → highlight with optional note,
-      overlay rendering, Notes sidebar tab with delete
-- [x] Bookmarks UI (commands + panel, Ctrl+D / 🔖 button, delete)
-- [x] Table of contents (PDFium outline → sidebar Outline tab, indent by level)
+---
+
+## Phase 1 — The document viewer (v0.1)
+
+**Goal:** A viewer that is genuinely pleasant and dependable for everyday reading, with annotations, bookmarks, and navigation that make it a study tool.
+
+**Core formats:** **PDF, Markdown, plain text/code, images**.
+
+### 1.1 Shell and boundary
+
+- [x] Native file picker and OS drag-and-drop; one platform boundary: approved paths only
+- [x] Recents with local persistence (SQLite); clear read-only indication for files opened from disk but not stored
+- [x] Single document at a time (multiple-document tabs deferred to Phase 2)
+- [x] Window state persistence (size, position, maximized) — debounced save to localStorage, restored on launch clamped to the current monitor
+
+### 1.2 PDF first
+
+- [x] PDFium rendering via `pdfium-render` (native lib); lazy page rendering via `pdfpage://` custom protocol + disk cache
+- [x] Zoom in/out, fit-width, fit-page, continuous scroll, page navigation and jump-to-page (Ctrl+G)
+- [x] Text layer, text selection, in-document search with hit highlighting, document outline (PDFium outline → sidebar)
+- [x] Keyboard shortcuts (Vim-like + standard), loading and failure states, password-protected PDF detection + unlock prompt (lopdf)
+- [x] Two-page book-spread view, rotation (0/90/180/270), fullscreen (F11)
+
+### 1.3 Light formats and reading comfort
+
+- [x] Markdown viewer (sanitised HTML — marked + DOMPurify, link hardening; GitHub-flavoured tables/code)
+- [x] Text/code viewer with language hints, line numbers, wrap toggle (highlight.js with theme syntax tokens)
+- [x] Image viewer with zoom/fit, EXIF display, format info (dimensions hand-parsed per format; EXIF via kamadak-exif; served over the `hippodoc://` protocol, current approved file only)
+- [x] Content-based format detection (magic bytes win over extensions — hand-rolled sniffers for PDF/PNG/JPEG/GIF/WebP/BMP/SVG; no `filetype` crate needed)
+- [x] Six transplanted themes — Light, Dark, AMOLED, Paper, Darkish, Whitish — CSS custom properties on `<html data-theme>` applied pre-paint, plus Reduce effects (supersedes the earlier four-theme sketch)
+
+### 1.4 Annotations, bookmarks, and navigation
+
+- [x] Text selection + copy (text layer positioned over rendered pages; PDFium char geometry via `page_text_lines`)
+- [x] Highlight annotations (drag-to-create with note, overlay, Notes sidebar tab, delete; page-scoped coordinates)
+- [x] Bookmarks UI (commands + panel, Ctrl+D / 🔖 button, delete; persistent per-document)
+- [x] Table of contents (PDFium outline → sidebar Outline tab, indent by level, click to jump)
 - [x] Two-page layout (book spreads), rotation (0/90/180/270), fullscreen (F11/⛶)
-- [x] Password-protected PDF detection (lopdf) + unlock prompt (verified with
-      a Ghostscript-encrypted test PDF: no/wrong/correct password)
-- [ ] Search result highlighting overlay on pages (positions need char geometry)
+- [x] Password-protected PDF detection (lopdf) + unlock prompt with retry
+- [x] Search result highlighting overlay on pages (char geometry positions via text layer `<mark>` elements)
+- [x] Reading progress persisted (page, zoom, scroll) per document
 
-## Phase 3 — Document management
+### 1.5 Exit criteria for Phase 1
 
-- [ ] Library view (grid/list from SQLite), collections/tags UI
-- [ ] Import modes: managed copy vs linked reference
-- [ ] Background prefetch rendering using `RenderScheduler` epochs + LRU
-- [ ] Tantivy library-wide full-text index (rebuildable from SQLite+text)
-- [ ] OCR (Tesseract) for scanned documents; extraction job tracking
-- [ ] PDF operations crate: merge/split/extract/rotate pages, print
-- [ ] Bundle libpdfium with the app (Tauri resources) + real icons
+- [x] Open any core-format file from picker or drag-and-drop (PDF, Markdown, text/code, images — magic-byte routed, verified live per kind)
+- [x] PDF jump-to-page works; in-document search finds hits; outline navigates
+- [x] Recents persist; themes and keyboard shortcuts work; core flows usable keyboard-only
+- [ ] Malformed, empty, textless and wrong-extension files produce useful messages, not crashes (error toasts + password retry implemented; malformed-file live pass still pending)
+- [ ] Annotations persist across reopens; bookmarks navigate; outline works; search highlights visible on pages (code-complete incl. SQLite persistence; final live click-through pending)
+- [ ] Automated tests cover detection, page jump, error states and no-network behaviour; CI green (21 Rust tests + clippy + `svelte-check` green locally; CI workflow added, first hosted run pending)
 
-## Phase 4 — Advanced
+> **Slice verification note (2026-12-11):** shell/Home/Recents/PDF-reader slice audited end-to-end — `npm run check` 0 errors/0 warnings, `cargo test --workspace` 21 passed, clippy clean, production build clean, all shipped controls wired to real commands/state, no undefined CSS variables in shipped code. Live GUI click-through of search-outline-highlight panes is still pending: the compositor requires interactive consent for synthetic input, so those flows are code-verified but not yet click-verified in-session.
 
-- [ ] Document comparison (side-by-side, synced scroll)
-- [ ] Study mode: notes/flashcards from annotations
-- [ ] Optional local/cloud RAG assistant with page-cited answers
-- [ ] Vault export/import, cross-device sync
+---
 
-## Phase 5 — Ecosystem
+## Phase 2 — Library and storage (v0.2)
 
-- [ ] Android target reusing `crates/*` (native PDFium packaging investigation)
-- [ ] CLI front-end over `hippo-pdf-engine`
+**Goal:** Imported sources become durable, inspectable records with content-addressed storage.
 
-## Cross-cutting
+### 2.1 SQLite schema and content-addressed storage
 
-- [ ] Test corpus: large/scanned/encrypted/complex-font/form PDFs + perf budgets
-- [ ] Retina rendering: multiply render scale by devicePixelRatio (partially
-      wired — frontend already requests `zoom * dpr`)
-- [ ] Tile-based rendering for high zoom (`hippo_viewer::visible_tiles`)
-- [ ] CI: cargo test/clippy + frontend build on push
+- [x] SQLite schema: `documents`, `reading_progress`, `bookmarks`, `annotations`, `collections`, `tags`, `page_texts`, `document_collections`, `document_tags`
+- [x] Content-addressed immutable copies of original bytes (SHA-256); content-hash deduplication (library-owned working copies in `blobs/{hh}/{hash}.bin`, size-verified on copy; every open imports the file, hash-checks the original, then reads the owned copy; linked fallback only if the copy fails)
+- [x] Soft delete with trash and undo (30-day auto-expiry configurable — purge runs at startup)
+- [x] Per-page extraction quality, character counts and parser version stored as bounded native records (density heuristic per page; mean quality shown in library)
+- [x] Versioned portable hippobundle export/import with native pickers and round-trip restore (v1 ZIP format in `crates/operations`; optional passphrase encryption mirroring the reference build — Argon2id-wrapped key envelope, HCBL blobs, keyed opaque ids; round-trip + wrong-passphrase tests)
+
+### 2.2 Library view and organization
+
+- [x] Library view (grid/list from SQLite), collections/tags UI (sidebar filters)
+- [x] Import modes: managed copy (into content-addressed store) vs linked reference (external path tracked) — both coexist: originals tracked by path, managed blob copy created on open; bundle imports land as managed blobs
+- [x] Virtual folders/tags filtering in library view (saved searches) — collections/tags filters + sort + title/author/full-text search in the Library view
+- [x] Trash with restore and permanent delete (bulk actions)
+- [x] Hippobundle v1 format defined and round-trip tested (schema versioned)
+- [x] Import review (multi-file preview with dedup-by-hash decisions before copying into the library)
+- [x] Per-document export (copy a managed document out to a user-chosen path)
+
+### 2.3 Background rendering and indexing
+
+- [x] Background prefetch rendering using `RenderScheduler` epochs + LRU cache eviction (priority worker queue, overscan prefetch, epoch drops stale work, L1 LRU)
+- [ ] Tantivy library-wide full-text index (rebuildable from SQLite+text; versioned schema) — deferred; SQL search over `page_texts` ships for v0.2 (strategy: [docs/SEARCH.md](docs/SEARCH.md))
+- [ ] SQLite FTS5 fallback for notes and PDF text layers (zero-config) — now the primary plan, not the fallback (see [docs/SEARCH.md](docs/SEARCH.md) Stage 1)
+- [ ] OCR (Tesseract) for scanned documents; extraction job tracking with progress UI — deferred
+
+### 2.4 PDF operations
+
+- [ ] PDF operations crate: merge/split/extract/rotate pages, print to PDF — deferred to the tools phase
+- [ ] Bundle libpdfium with the app (Tauri resources) + real icons (app icons per platform) — icons present; pdfium still resolved from dev locations, bundling pending
+
+### 2.5 Exit criteria for Phase 2
+
+- [x] Import → reopen → trash → undo works; originals are never modified (storage tests cover trash/restore/purge; CAS copies are read-only w.r.t. originals; final live click-through pending)
+- [x] Restore from an export works on clean install (bundle round-trip test: fresh storage + empty blob dir → byte-identical restore)
+- [x] No network calls anywhere (strict CSP `default-src 'self'`; audit found no fetch/XHR/WebSocket/URL use in shipped frontend code)
+- [ ] Library search and filtering responsive (<200ms on 1k docs) — implemented with bounded SQL queries; not yet benchmarked at 1k docs
+
+> **Phase 2 slice note (2026-12-11):** Library view wired into the shell (sidebar Library/Trash, grid/list, search incl. full-text hits that open at page, collections/tags CRUD + per-document toggles, bulk trash/restore/delete, bundle export/import). Verified: `cargo test` 28 passed (incl. storage trash/search/migration and bundle round-trip), `svelte-check` 0/0, production build clean. Deferred with intent: Tantivy/FTS5 (SQL search ships), OCR, PDF-ops crate, pdfium bundling, extraction-quality heuristic.
+
+---
+
+## Phase 3 — Local document tools (v0.2)
+
+**Goal:** Keep common PDF, image and Word conversions on-device without weakening the library's immutability or no-network rules.
+
+### 3.1 Tools workspace
+
+- [x] Tools workspace with eleven local converters (`crates/tools`, pure byte-in/byte-out Rust):
+  - PDF: merge, organize (reorder/delete/rotate), split, rotate (lopdf object surgery)
+  - PDF ↔ JPG: PDF to JPG (worker-rendered, JPEG re-encoded), JPG to PDF (JPEG passthrough; other formats decoded + FlateDecode)
+  - Word to PDF (docx zip/XML parse + own layout writer — no LibreOffice shell-out)
+  - PDF to text (lopdf extraction)
+  - Compress PDF (lopdf stream recompression + pruning — no Ghostscript/qpdf shell-out)
+  - PDF to Markdown (heuristic headings/bullets from the text layer)
+  - Markdown to PDF (subset parser + own layout writer — no comrak dependency)
+- [x] Searchable catalog, category filters, explicit local workflow
+- [x] Tools toggle in bottom sidebar section above Trash (expanded sidebar and collapsed rail); command palette action still pending (palette itself is a later slice)
+- [x] Native pickers and library IDs as opaque handles (library inputs are content-hash ids; external files are approved paths used only to read bytes at pick time)
+
+### 3.2 Converter architecture
+
+- [x] Pure Rust converters read no paths and write no files; PDF-to-JPG renders through the single PDFium worker (the previous document is reopened afterwards) and returns JPEG bytes to native code
+- [ ] Markdown to PDF reads the current saved note text by ID inside native code (notes land in Phase 4; today it reads picked/library Markdown files)
+- [x] Outputs written through native save/folder dialogs; writes refuse vault originals, recorded source paths and content-addressed files directory
+- [x] Inputs capped at 128 MB each / 200 MB per run, 64 files, 5,000 pages, 500 outputs, 32 MB per rendered JPEG; encrypted PDFs rejected; no OCR or model runtime
+
+### 3.3 Exit criteria for Phase 3
+
+- [x] Sources unchanged; every output uses a native dialog (destination guards enforce it in code)
+- [x] Automated converter checks pass (lopdf merge/split/organize/compress round-trips + Markdown subset tests)
+- [x] All converters complete within resource limits; errors produce actionable messages
+
+> Known v1 limits: Word/Markdown→PDF use a simple layout engine (standard
+> fonts, approximate metrics, non-WinAnsi glyphs become `?`); organize is a
+> numeric page list (no thumbnails); compress gains depend on the source
+> producer's stream filters.
+
+---
+
+## Phase 4 — ProseMirror Markdown editor (v0.3)
+
+**Goal:** Make Hippocodex a place to write and mark up Markdown notes with a polished rich-text editor, without turning disk originals into editable documents.
+
+### 4.1 Architecture decisions (settle before implementation)
+
+- [ ] **Editor framework:** Tiptap on ProseMirror (recommended) — faster development, customizable, direct ProseMirror API access
+- [ ] **Primary document format:** Markdown files (.md) as canonical storage, ProseMirror JSON as in-memory editing model
+- [ ] **Editing experience:** Hybrid — rich-text editing with Markdown import/export; source view available
+- [ ] **Markdown dialect:** GitHub-flavored + custom extensions (callouts, wikilinks, frontmatter, math, Mermaid)
+- [ ] **Round-trip strategy:** Explicit handling of unsupported syntax, frontmatter preservation, dirty-state tracker
+
+### 4.2 Editor layer (TypeScript/ProseMirror)
+
+- [ ] ProseMirror schema design:
+  - Nodes: `doc`, `paragraph`, `heading` (1-6), `blockquote`, `bulletList`, `orderedList`, `listItem`, `codeBlock`, `horizontalRule`, `image`, `table`/`tableRow`/`tableCell`, `taskItem`, `callout`, `mathBlock`
+  - Marks: `bold`, `italic`, `underline`, `strike`, `inlineCode`, `link`, `highlight`, `subscript`, `superscript`
+- [ ] Tiptap extensions for custom nodes:
+  - `callout` (attrs: `kind`: note|tip|warning|danger, `title`)
+  - `wikilink` (internal document linking)
+  - `image` (with drag-drop, attachment handling)
+  - `math` (KaTeX, block + inline)
+  - `mermaid` (diagram rendering)
+  - `frontmatter` (YAML block at document start)
+- [ ] Editor toolbar: formatting, headings, lists, code blocks, tables, callouts, math, Mermaid, insert image
+- [ ] Slash commands (`/`) and bubble menu for inline formatting
+- [ ] Keyboard shortcuts for all common actions (configurable)
+- [ ] Undo/redo via prosemirror-history (with configurable depth)
+- [ ] Multiple document tabs with independent editor instances (persisted per workspace)
+
+### 4.3 Markdown adapter (import/export subsystem)
+
+- [ ] Markdown importer: parse .md → ProseMirror JSON (prosemirror-markdown / @tiptap/markdown / markdown-it with custom plugins)
+- [ ] Markdown serializer: ProseMirror JSON → .md string (schema-aware, preserves frontmatter, stable ordering)
+- [ ] Round-trip tests for all supported nodes/marks (property-based testing)
+- [ ] Unsupported syntax handling: preserve as raw HTML comments or custom metadata in ProseMirror JSON
+- [ ] Frontmatter preservation (YAML) through import/export cycle
+
+### 4.4 Document lifecycle and autosave
+
+- [ ] Editor owns live state; Rust never receives keystrokes
+- [ ] Dirty-state manager marks document dirty on transactions
+- [ ] Debounced autosave scheduler (~700ms after typing stops)
+- [ ] Serializer converts current doc to Markdown → Tauri IPC → Rust atomic file write
+- [ ] Per-document write serialization to prevent out-of-order saves
+- [ ] Revision numbers to reject stale save completions
+- [ ] Crash recovery: periodic recovery snapshots (localStorage), restore on restart
+- [ ] External change detection via `notify`; content hash comparison before overwrite
+
+### 4.5 Library integration
+
+- [ ] Editing is library-only: created notes are Markdown from creation; imported text records editable
+- [ ] Opened disk originals never edited in place (immutable blobs)
+- [ ] Notes workspace: searchable note list (left pane) + editor (right pane) with Reading/Source/Editing modes
+- [ ] Toolbar adapts to document type:
+  - Text/code get Reading/Editing toggle
+  - Markdown adds Reading/Source toggle
+  - Library PDFs get colour and highlight/underline/strikeout/note tools
+  - Other records get no edit controls
+- [ ] Each library row gets Export action (native save dialog, safe filename)
+- [ ] Notes: "Export as PDF" in row menu and editor More menu
+
+### 4.6 Advanced editor features (Phase 4.2+)
+
+- [ ] Drag-and-drop images → saved as attachments, referenced in Markdown (relative paths)
+- [ ] Mermaid diagram rendering (lazy, outside typing path, cached SVG)
+- [ ] KaTeX math rendering (block and inline, server-side compatible)
+- [ ] Callout/admonition editing with kind selector (note, tip, warning, danger)
+- [ ] Document outline sidebar (from headings, click to jump)
+- [ ] Word/character count, reading time (status bar)
+- [ ] Focus mode (dim everything but current paragraph)
+- [ ] Export to PDF and HTML (via Rust backend or webview print)
+
+### 4.7 Rust backend commands
+
+- [ ] `create_note` — creates new .md file in library, returns ID
+- [ ] `read_note` — reads .md file, returns content + metadata (frontmatter, mtime, word count)
+- [ ] `save_note` — atomic write of Markdown string by library ID (with revision check)
+- [ ] `export_note_pdf` — Markdown → PDF via Rust (comrak + pdfium or headless chromium)
+- [ ] `list_notes` — for note list pane (paginated, filterable)
+- [ ] `delete_note` — soft delete to trash (by ID)
+
+### 4.8 Exit criteria for Phase 4
+
+- [ ] Create → edit → reopen → export works for new `.md` notes
+- [ ] Existing `.txt` library files remain editable
+- [ ] Imported originals and stored blobs remain immutable
+- [ ] Text and annotation records stay within native bounds (ID + bounded text only)
+- [ ] No network call is added
+- [ ] Round-trip Markdown fidelity passes test suite (100% node/mark coverage)
+- [ ] Autosave recovers unsaved edits after crash
+- [ ] Editor responsive: no IPC on keystrokes, debounced saves only (<16ms frame budget)
+
+---
+
+## Phase 5 — Local spaces and settings (v0.4)
+
+**Goal:** Give one device several independent libraries without adding an account service or any network flow.
+
+### 5.1 Settings panel
+
+- [ ] Dedicated settings panel replaces inline sidebar settings. Its own sidebar has Appearance, Editor, Reading, Workspaces, Account and About sections.
+- [ ] Settings persisted per workspace + global (theme, shortcuts, editor preferences)
+- [ ] Keyboard-only navigation; search settings (Ctrl+Shift+,)
+
+### 5.2 Local profile
+
+- [ ] A local profile is display identity only: a bounded display name (≤40 chars) and optional small picture (≤256KB) stored app-privately outside every library and every backup. No login, password, sync, telemetry or upload.
+
+### 5.3 Workspaces
+
+- [ ] The existing vault is adopted as the default **Personal** workspace. Further top-level workspaces (Study, Hobbies, Research, etc.) each own a separate app-private vault and content-addressed blob tree.
+- [ ] Workspace creation: name, optional passphrase (encrypted workspace), location picker
+- [ ] Workspace switching: instant, preserves UI state per workspace
+- [ ] Workspaces scope the library only. The home view remains global and greets the saved display name.
+- [ ] Export/tool destination guards cover every registered workspace, not just the active one.
+
+### 5.4 Collections and Tags
+
+- [ ] Collections and Tags are flat, local labels on library documents. Native commands canonicalize names (lowercase, trim), resolve case-insensitively and own every label change (rename propagates).
+
+### 5.5 Exit criteria for Phase 5
+
+- [ ] Default Personal workspace opens existing data
+- [ ] Creating and switching workspaces isolates libraries completely
+- [ ] Settings tabs work keyboard-only; changes persist
+- [ ] Display name reaches the home greeting
+- [ ] No network call is added
+
+---
+
+## Phase 6 — Offline search (v0.5)
+
+**Goal:** Find a passage in the whole vault, fast.
+
+> **Design authority:** [docs/SEARCH.md](docs/SEARCH.md) — FTS5-first wrapper
+> (Tantivy as reference/benchmark), staged plan, and the post-v1 semantic gate.
+
+### 6.1 Indexing pipeline
+
+- [ ] Structure-aware chunking with page and character provenance; tables kept intact; extraction quality stored per page
+- [ ] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema; documented rebuild command — Stage 1 in [docs/SEARCH.md](docs/SEARCH.md)
+- [ ] Incremental indexing on document add/update/delete; background job with progress (job tracking in storage + library detail progress landed; FTS sync arrives with SEARCH.md Stage 1)
+- [ ] Per-workspace indexes; global search aggregates with workspace scoring
+
+### 6.2 Query features
+
+- [ ] Search-as-you-type with debounce (150ms) and cancellation, plus bounded edit-distance-1 typo tolerance through native deletion keys and Rust reranking
+- [ ] Phrase queries ("exact phrase"), field filters (`tag:work`, `collection:research`, `has:pdf`), stemming
+- [ ] Offline domain dictionaries remain gated (Phase 10)
+- [ ] Snippets with "open at page" (highlighted context ±100 chars)
+
+### 6.3 Evaluation and fallback
+
+- [ ] Retrieval eval harness (recall@k, MRR, latency) with fixture corpus
+- [ ] Revisit Tantivy only if the Stage 3 benchmark gate shows a measured deficit FTS5 cannot close (see [docs/SEARCH.md](docs/SEARCH.md) §8)
+- [ ] Search latency budget: p95 <300ms on 10k documents
+
+### 6.4 Exit criteria for Phase 6
+
+- [ ] A hit opens the exact page (PDF) or line (text/Markdown)
+- [ ] Search stays responsive on a 10k-document vault (<200ms typical)
+- [ ] Index rebuild is deterministic and tested (reproducible from SQLite)
+
+---
+
+## Phase 7 — Extractive answers and evidence (v0.6)
+
+**Goal:** Feel like an answer engine without generating a word.
+
+### 7.1 Answer construction
+
+- [ ] Rule-based query classification and passage scoring; answer templates that arrange verbatim sentences only
+- [ ] Quote records with document, page, exact offsets, slot, support label and rule version; verifier fails closed on drift, empty or cross-page spans
+- [ ] Evidence panel with support labels: **supported** / **partial** / **contradicted** / **not found**
+
+### 7.2 Transparency
+
+- [ ] Explicit "Not found in your sources" path when no passages meet threshold
+- [ ] Visible source scope on every answer (which workspaces, date ranges, collections)
+- [ ] "Show retrieved but unused passages" for auditability
+
+### 7.3 Evaluation
+
+- [ ] Gold set with refusal, false-premise and conflicting-source cases
+- [ ] Support precision ≥95%, refusal rate ≥90% on gold set
+
+### 7.4 Exit criteria for Phase 7
+
+- [ ] 100% of displayed answer text resolves to stored source text
+- [ ] Zero fabricated citations
+- [ ] Support precision and refusal targets met on the gold set
+
+---
+
+## Phase 8 — Study tools (v0.7)
+
+**Goal:** Turn verified passages into active recall material.
+
+- [ ] Verified page/character spans that connect Phase 1 annotations to study passages; no new mark storage is needed
+- [ ] Quote-only flashcards; spaced repetition (SM-2); cloze deletion; quiz mode
+- [ ] Anki import/export (`.apkg`), Markdown export, citation export (BibTeX/RIS/CSL-JSON)
+- [ ] Weak-topic tracking (by tag/collection; spaced repetition intervals)
+
+### 8.1 Exit criteria for Phase 8
+
+- [ ] Flashcard creation from highlights/annotations works end-to-end
+- [ ] Spaced repetition scheduling persists; review sessions work offline
+- [ ] Anki export imports cleanly into Anki desktop/mobile
+- [ ] No network calls
+
+---
+
+## Phase 9 — Android companion (v0.8)
+
+**Goal:** Read and search a desktop-built vault offline on a phone without turning Android into a second full library manager.
+
+**Approach:** Tauri 2 Android. Reuse the Svelte UI, TypeScript domain logic and Rust store behind the existing ID-only boundary. Add a thin Android capability layer for Storage Access Framework import, share/export and app-private storage. Do not start a Kotlin or React Native rewrite, add Tantivy, or enable OCR/models on the phone.
+
+### 9.1 Build and permissions
+
+- [ ] Ship a signed 64-bit AAB/APK with the mobile capability schema, release CSP and no dev-server origin. Audit the manifest and Tauri config so the offline build has no network permission or network capability.
+
+### 9.2 Data transfer
+
+- [ ] Import desktop Hippobundles through the local picker or USB file transfer. Rust validates entries, hashes and caps, copies bytes into app-private storage, and deduplicates by content hash; the webview never sees a desktop path.
+
+### 9.3 Storage and search
+
+- [ ] Reuse SQLite, content-addressed originals, versioned notes/annotations and the FTS5 prefix/fuzzy index. No second mobile database, vector index or prebuilt search index until a measured benchmark justifies it.
+
+### 9.4 Mobile UI
+
+- [ ] Provide a touch-first Library / Notes / Search / Settings shell with larger targets, compact rows and a Performance mode that lowers PDF canvas DPR and lazy-rendering work.
+- [ ] First-release readers: PDF with page jump, Markdown, text/code and images. Keep Office/ZIP parsing, local converters, OCR and heavy tools desktop-only or hidden.
+- [ ] Keep note editing behind the same ID + bounded text + revision rule if enabled; test stale revisions explicitly on device.
+
+### 9.5 Exit criteria for Phase 9
+
+- [ ] Import → open → page jump → full-text search → fuzzy query → note open → share/export works on an emulator and a low-end physical device with network disabled
+- [ ] 10k-chunk search latency, cold start and memory ceilings recorded with hardware/version details
+- [ ] No `INTERNET` permission, network capability or localhost release CSP
+- [ ] No OCR, model runtime or heavy parser present in the Android build
+
+---
+
+## Phase 10 — Domain packs (v0.9)
+
+**Goal:** Curated, declarative domain knowledge that improves answer quality without code execution.
+
+- [ ] Medicine pack as declarative data: sources (open-access), section rules, synonyms, evidence labels, disclaimers, eval set
+- [ ] Law pack: jurisdiction/as-of dates, statute/case chunking, guardrails
+- [ ] No plugin API; packs never execute code — they are data consumed by the Phase 7 pipeline
+
+### 10.1 Exit criteria for Phase 10
+
+- [ ] Domain packs install via Hippobundle; no code execution
+- [ ] Answer quality improves measurably on domain eval sets
+- [ ] Pack versioning and compatibility matrix documented
+
+---
+
+## Phase 11 — Trust and distribution (v1.0)
+
+**Goal:** Production-ready, auditable, distributable application.
+
+- [ ] Passphrase-protected encrypted vaults and encrypted backup/restore, with an explicit offline migration path for existing plaintext vaults
+- [ ] Full accessibility pass (WCAG 2.1 AA): focus, labels, keyboard access, contrast, text scaling, reduced motion
+- [ ] Installers for Windows (MSIX/NSIS), macOS (DMG, notarized), Linux (AppImage, .deb, .rpm, Flatpak)
+- [ ] Signed optional updates off by default (Tauri updater with signature verification)
+- [ ] Dependency audits (cargo-audit, npm audit), parser fuzzing (cargo-fuzz), and an updated threat model
+- [ ] Encryption must cover SQLite, content blobs and their versions (SQLCipher or age-encrypted files)
+- [ ] SBOM generation; reproducible builds
+
+### 11.1 Exit criteria for Phase 11
+
+- [ ] All installers pass platform verification (Windows SmartScreen, macOS Gatekeeper, Linux distro review)
+- [ ] Encrypted vault round-trip tested; migration from plaintext documented and tested
+- [ ] Accessibility audit passes automated + manual testing
+- [ ] Update mechanism verified with signed/unsigned payloads
+- [ ] Threat model and `SECURITY.md` published
+
+---
+
+## Cross-cutting commitments
+
+- **Provenance from day one.** Stable IDs, page numbers and character offsets even in the viewer phase; they are the seed of later quote verification.
+- **Encryption boundary early.** Decide schema and key handling before real user data exists. An encrypted vault must never silently open as plaintext.
+- **Backup is not sync.** A portable, inspectable export is a trust feature; sync is a later, opt-in experiment.
+- **Version the pipeline.** Record parser, chunker, index schema, rule and pack versions with derived data so answers can be reproduced or invalidated.
+- **Security at boundaries.** Guarded ZIP inflation, HTML sanitisation, bounded reads, strict CSP, fuzz targets for parsers, and a `SECURITY.md` that names residual risks instead of claiming zero risk.
+- **Honest evaluation.** State the fixture set, hardware, versions, failures and what was not tested. The headline metric is support precision, not citation validity.
+- **Accessibility from Phase 1.** Focus, labels, keyboard access, contrast, text scaling, reduced motion.
+
+---
+
+## Budgets (goals, not guarantees)
+
+| Area | Target |
+|---|---|
+| Cold start, desktop | Window usable in about 1–2 s |
+| Search-as-you-type | Under about 200 ms on typical vaults |
+| Search at 10k documents | p95 under about 300 ms |
+| First answer card, once shipped | Under about 1 s |
+| Import | Background, bounded, never freezes the UI |
+| Network | Zero calls in core flows |
+| Install size | Small; no bundled models, ever |
+| Frame budget (editor) | <16ms per frame (60fps) typing |
+
+---
+
+## Current focus: Phase 2 — Library and storage
+
+**Next steps (in order):**
+
+1. **Content-addressed immutable copies with dedup (SHA-256)** — ✓ done: copy on open, hash, store in `blobs/{hash[0..2]}/{hash}.pdf`; SQLite stores `blob_hash` reference
+2. **Soft delete with trash and undo** — ✓ done: `deleted_at_unix` timestamp, trash UI, 30-day expiry purge at startup, restore command
+3. **Background prefetch rendering using RenderScheduler epochs + LRU** — ✓ done: epoch-based priority, visible pages first, LRU eviction at memory budget
+4. **Tantivy library-wide full-text index** — schema versioned, incremental updates, rebuild command (deferred; SQL search over `page_texts` ships; strategy in [docs/SEARCH.md](docs/SEARCH.md))
+5. **SQLite FTS5 search index** — virtual table on `page_texts` + `notes`, populated transactionally with extraction (primary plan per [docs/SEARCH.md](docs/SEARCH.md) Stage 1, not a fallback)
+6. **PDF operations crate** — merge/split/extract/rotate as pure Rust functions (no IPC paths)
+7. **Bundle libpdfium with the app (Tauri resources) + real icons** — platform-specific bundles, app icon set
+
+---
+
+## Architecture reference (for implementers)
+
+### Layered architecture
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Presentation — Svelte 5                                    │
+│  Workspace · Sidebar · Toolbar · Tabs · Settings · Palette  │
+├─────────────────────────────────────────────────────────────┤
+│  Editor — TypeScript                                        │
+│  ProseMirror / Tiptap  │  Schema · State · Transactions    │
+│  Document model (JSON) │  Markdown adapter (Import/Export)  │
+├─────────────────────────────────────────────────────────────┤
+│  Tauri IPC — Typed commands · Events · Validation           │
+├─────────────────────────────────────────────────────────────┤
+│  Rust backend                                               │
+│  Document manager · Workspace manager · Persistence engine  │
+│  File watcher · Search/indexer · Export engine              │
+├─────────────────────────────────────────────────────────────┤
+│  Filesystem (.md, images, attachments)    SQLite (metadata) │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### Key architectural invariants
+
+1. **Editor owns live state** — Rust never receives keystrokes; IPC only on save/load/export
+2. **ID-only boundary** — Webview sends/receives library IDs and bounded text; never filesystem paths
+3. **Immutable originals** — Imported bytes never modified; edits create new versions in library
+4. **Content-addressed storage** — SHA-256 of original bytes = blob address; deduplication automatic
+5. **Single SQLite per workspace** — WAL mode; FTS5 for search; migrations versioned
+6. **No network in core** — Tauri `allowlist` empty; CSP `default-src 'self'`
+
+### Recommended Rust dependencies (phased)
+
+| Phase | Crates |
+|-------|--------|
+| 0–1 | `tauri`, `pdfium-render`, `lopdf`, `serde`, `serde_json`, `tokio`, `rusqlite`/`sqlx`, `notify`, `blake3`, `uuid`, `thiserror`, `tracing` |
+| 2 | `tantivy`, `walkdir`, `tempfile`, `zip` (guarded) |
+| 3 | `pdfium-render` (JPG), `docx-rs`/`calamine`, `comrak`, `qpdf`/`ghostscript` (system) |
+| 4 | (same as 0–1; editor is TypeScript) |
+| 6 | `tantivy` (full), `fst` (dictionaries, gated) |
+| 9 | `tauri-plugin-android`, `jni` (minimal) |
+| 11 | `sqlcipher`/`rusqlite` (encryption), `age`, `cargo-audit`, `cargo-fuzz` |
+
+---
+
+*Last updated: 2026-12-10 — Phase 2 in progress*
