@@ -274,33 +274,33 @@
 
 ### 5.1 Settings panel
 
-- [ ] Dedicated settings panel replaces inline sidebar settings. Its own sidebar has Appearance, Editor, Reading, Workspaces, Account and About sections.
-- [ ] Settings persisted per workspace + global (theme, shortcuts, editor preferences)
-- [ ] Keyboard-only navigation; search settings (Ctrl+Shift+,)
+- [x] Dedicated settings panel (gear in sidebar footer / Ctrl+, / palette) with Appearance, Editor, Reading, Workspaces, Account and About sections; fields pruned to behaviours that exist (no fake reading-width/PDF-surface/encrypted-workspace controls — those return with their features)
+- [ ] Settings persisted per workspace + global (theme, shortcuts, editor preferences) — global localStorage persistence shipped (appearance, notes settings, text scale); per-workspace scoping remains
+- [ ] Keyboard-only navigation; search settings (Ctrl+Shift+,) — Ctrl+, toggles and Esc closes; full keyboard-only audit remains
 
 ### 5.2 Local profile
 
-- [ ] A local profile is display identity only: a bounded display name (≤40 chars) and optional small picture (≤256KB) stored app-privately outside every library and every backup. No login, password, sync, telemetry or upload.
+- [ ] A local profile is display identity only: a bounded display name (≤40 chars) and optional small picture (≤256KB) stored app-privately outside every library and every backup. No login, password, sync, telemetry or upload. — display name shipped and reaches the home greeting; avatar picture is display-supported (`avatarDataUrl`) but the chooser is not yet wired (`canChoosePicture={false}`)
 
 ### 5.3 Workspaces
 
-- [ ] The existing vault is adopted as the default **Personal** workspace. Further top-level workspaces (Study, Hobbies, Research, etc.) each own a separate app-private vault and content-addressed blob tree.
-- [ ] Workspace creation: name, optional passphrase (encrypted workspace), location picker
-- [ ] Workspace switching: instant, preserves UI state per workspace
-- [ ] Workspaces scope the library only. The home view remains global and greets the saved display name.
-- [ ] Export/tool destination guards cover every registered workspace, not just the active one.
+- [x] The existing vault is adopted as the default **Personal** workspace. Further top-level workspaces (Study, Hobbies, Research, etc.) each own a separate app-private vault and content-addressed blob tree.
+- [x] Workspace creation by name (sidebar menu + Settings → Workspaces); optional passphrase (encrypted workspace) is Phase 11, location picker not offered (app-private roots only)
+- [ ] Workspace switching: instant, preserves UI state per workspace — switching shipped (storage/blob roots swap, expired trash purged); per-workspace UI-state preservation remains
+- [x] Workspaces scope the library only. The home view remains global and greets the saved display name.
+- [x] Export/tool destination guards cover every registered workspace (destinations under the whole `workspaces/` root are refused), not just the active one.
 
 ### 5.4 Collections and Tags
 
-- [ ] Collections and Tags are flat, local labels on library documents. Native commands canonicalize names (lowercase, trim), resolve case-insensitively and own every label change (rename propagates).
+- [x] Collections and Tags are flat, local labels on library documents. Native commands canonicalize names (lowercase, trim), resolve case-insensitively and own every label change (rename propagates). (Shipped Phase 2)
 
 ### 5.5 Exit criteria for Phase 5
 
-- [ ] Default Personal workspace opens existing data
-- [ ] Creating and switching workspaces isolates libraries completely
-- [ ] Settings tabs work keyboard-only; changes persist
-- [ ] Display name reaches the home greeting
-- [ ] No network call is added
+- [x] Default Personal workspace opens existing data
+- [x] Creating and switching workspaces isolates libraries completely
+- [ ] Settings tabs work keyboard-only; changes persist — changes persist (global); full keyboard-only pass remains
+- [x] Display name reaches the home greeting
+- [x] No network call is added
 
 ---
 

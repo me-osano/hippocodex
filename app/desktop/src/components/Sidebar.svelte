@@ -21,6 +21,7 @@
 		onGoTrash: () => void;
 		onGoTools: () => void;
 		onGoNotes: () => void;
+		onOpenSettings: () => void;
 		libraryCount: number;
 		trashCount: number;
 		onOpenRecent: (document: DocumentInfo) => void;
@@ -49,6 +50,7 @@
 		onGoTrash,
 		onGoTools,
 		onGoNotes,
+		onOpenSettings,
 		libraryCount,
 		trashCount,
 		onOpenRecent,
@@ -369,6 +371,14 @@
 					</div>
 				{/if}
 			</div>
+			<TooltipButton
+				class="sidebar-utility-button"
+				onclick={onOpenSettings}
+				aria-label="Settings"
+				label="Settings (Ctrl+,)"
+			>
+				<Icon name="gear" size={16} />
+			</TooltipButton>
 			<TooltipButton
 				class="sidebar-utility-button"
 				onclick={onThemeCycle}

@@ -65,6 +65,7 @@
 	import type { HippobundleExportResult } from "./components/HippobundleDialog.svelte";
 	import ToolsView from "./components/ToolsView.svelte";
 	import NotesView from "./components/NotesView.svelte";
+	import SettingsPanel from "./components/SettingsPanel.svelte";
 	import CommandPalette from "./components/CommandPalette.svelte";
 	import type { PaletteEntry } from "./components/CommandPalette.svelte";
 	import {
@@ -77,7 +78,11 @@
 		applyAppearance,
 		nextTheme,
 		persistAppearance,
+		persistNotesSettings,
 		readAppearance,
+		readNotesSettings,
+		type Appearance,
+		type NotesSettings,
 	} from "./lib/theme";
 	import { clamp } from "./lib/format";
 
@@ -235,6 +240,36 @@
 	}
 
 	let appearance = $state(readAppearance());
+	let notesSettings = $state<NotesSettings>(readNotesSettings());
+	let settingsOpen = $state(false);
+	function readInitialTextScale(): number {
+		try {
+			const v = Number(localStorage.getItem("hippocodex.text-scale.v1"));
+			return Number.isFinite(v) && v >= 80 && v <= 150 ? v : 100;
+		} catch {
+			return 100;
+		}
+	}
+	let textScale = $state(readInitialTextScale());
+
+	function changeAppearance(next: Appearance) {
+		appearance = next;
+		persistAppearance(next);
+	}
+
+	function changeNotesSettings(next: NotesSettings) {
+		notesSettings = next;
+		persistNotesSettings(next);
+	}
+
+	function stepTextScale(direction: 1 | -1) {
+		textScale = clamp(textScale + direction * 10, 80, 150);
+		try {
+			localStorage.setItem("hippocodex.text-scale.v1", String(textScale));
+		} catch {
+			// Storage may be unavailable; the in-memory choice still applies.
+		}
+	}
 	let identity = $state<LocalIdentity>(readIdentity());
 	let activeWorkspace = $derived(resolveActiveWorkspace(identity));
 
@@ -786,6 +821,7 @@
 		{ id: "cycle-theme", label: "Cycle theme", hint: "", group: "Actions", run: () => cycleTheme() },
 		{ id: "toggle-sidebar", label: "Toggle sidebar", hint: "", group: "Actions", run: () => toggleSidebar() },
 		{ id: "fullscreen", label: "Toggle fullscreen", hint: "F11", group: "Actions", run: () => void toggleFullscreen() },
+		{ id: "open-settings", label: "Open settings", hint: "Ctrl ,", group: "Actions", run: () => (settingsOpen = true) },
 		...visibleRecents.map((recent) => ({
 			id: `recent-${recent.id}`,
 			label: recent.title ?? recent.id,
@@ -856,7 +892,9 @@
 			};
 			pendingGotoPage = null;
 		} else {
-			position = result.position;
+			// Settings → Reading: when resume is off, opens start at
+			// the first page instead of the stored position.
+			position = appearance.resumeReading ? result.position : null;
 		}
 		passwordPath = null;
 		passwordInput = "";
@@ -1061,6 +1099,13 @@
 			event.preventDefault();
 			paletteOpen = !paletteOpen;
 		}
+		if (mod && event.key === ",") {
+			event.preventDefault();
+			settingsOpen = !settingsOpen;
+		}
+		if (event.key === "Escape" && settingsOpen) {
+			settingsOpen = false;
+		}
 		if (event.key === "Escape" && (passwordPath || passwordLibraryId)) {
 			passwordPath = null;
 			passwordLibraryId = null;
@@ -1169,7 +1214,7 @@
 <div
 	class={`app-shell ${sidebarOpen ? "is-sidebar-open" : ""} ${dropActive ? "is-drop-target" : ""}`}
 	data-platform="desktop"
-	style={`--sidebar-width: ${sidebarWidth}px;`}
+	style={`--sidebar-width: ${sidebarWidth}px; zoom: ${textScale / 100};`}
 >
 	<Titlebar
 		{tabs}
@@ -1201,6 +1246,7 @@
 		onGoTrash={() => (view = "trash")}
 		onGoTools={() => (view = "tools")}
 		onGoNotes={() => (view = "notes")}
+		onOpenSettings={() => (settingsOpen = true)}
 		onActivateWorkspace={(id) => void activateWorkspace(id)}
 		onCreateWorkspace={(name) => void createWorkspace(name)}
 		onDeleteWorkspace={(id) => void deleteWorkspace(id)}
@@ -1245,7 +1291,7 @@
 			{:else if view === "tools"}
 				<ToolsView documents={libraryDocs} onToast={showToast} />
 			{:else if view === "notes"}
-				<NotesView onToast={showToast} />
+				<NotesView onToast={showToast} {notesSettings} />
 			{:else if view === "library" || view === "trash"}
 				<LibraryView
 					documents={libraryDocs}
@@ -1324,6 +1370,35 @@
 		entries={paletteEntries}
 		onClose={() => (paletteOpen = false)}
 		searchDocumentText={searchPaletteText}
+	/>
+
+	<SettingsPanel
+		open={settingsOpen}
+		{identity}
+		{appearance}
+		{notesSettings}
+		{textScale}
+		onClose={() => (settingsOpen = false)}
+		onAppearanceChange={changeAppearance}
+		onTextScaleStep={stepTextScale}
+		onDocumentTabsChange={(enabled) => changeAppearance({ ...appearance, showTabs: enabled })}
+		onNotesSettingsChange={changeNotesSettings}
+		onUsernameSave={async (name) => renameUser(name)}
+		canChoosePicture={false}
+		onChoosePicture={async () => {}}
+		onClearPicture={async () => {}}
+		onCreateWorkspace={async (name) => {
+			await createWorkspace(name);
+		}}
+		onWorkspaceRename={async (id, name) => {
+			renameWorkspace(id, name);
+		}}
+		onWorkspaceDelete={async (id) => {
+			await deleteWorkspace(id);
+		}}
+		onWorkspaceActivate={async (id) => {
+			await activateWorkspace(id);
+		}}
 	/>
 
 	{#if hippobundleOpen}

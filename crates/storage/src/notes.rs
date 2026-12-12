@@ -137,7 +137,15 @@ impl Storage {
     /// Save a new revision. `expected_revision` must match the stored
     /// revision (stale editors are rejected, never overwritten). An
     /// unchanged body is a no-op that returns the current note.
-    pub fn save_note(&mut self, id: &str, body: &str, expected_revision: u32) -> CoreResult<Note> {
+    /// `max_versions > 0` prunes older version rows to the newest N
+    /// (the current text is always kept); 0 means unlimited.
+    pub fn save_note(
+        &mut self,
+        id: &str,
+        body: &str,
+        expected_revision: u32,
+        max_versions: u32,
+    ) -> CoreResult<Note> {
         check_id(id)?;
         check_body(body)?;
         let now = now_secs();
@@ -176,6 +184,14 @@ impl Storage {
             params![id, revision as i64, body, now],
         )
         .map_err(db_err)?;
+        if max_versions > 0 {
+            let prune_through = revision.saturating_sub(max_versions);
+            tx.execute(
+                "DELETE FROM note_versions WHERE note_id=?1 AND revision<=?2",
+                params![id, prune_through as i64],
+            )
+            .map_err(db_err)?;
+        }
         tx.commit().map_err(db_err)?;
         Ok(Note {
             id: id.to_string(),
@@ -213,16 +229,16 @@ mod tests {
         assert_eq!(got.revision, 1);
 
         // Unchanged body: no-op, no new revision.
-        let same = db.save_note("n1", "# Groceries\n\n- milk\n", 1).unwrap();
+        let same = db.save_note("n1", "# Groceries\n\n- milk\n", 1, 0).unwrap();
         assert_eq!(same.revision, 1);
 
         let saved = db
-            .save_note("n1", "# Groceries\n\n- milk\n- eggs\n", 1)
+            .save_note("n1", "# Groceries\n\n- milk\n- eggs\n", 1, 0)
             .unwrap();
         assert_eq!(saved.revision, 2);
 
         // Stale writer rejected; its text is not stored.
-        assert!(db.save_note("n1", "stale overwrite", 1).is_err());
+        assert!(db.save_note("n1", "stale overwrite", 1, 0).is_err());
         assert_eq!(
             db.get_note("n1").unwrap().unwrap().body,
             "# Groceries\n\n- milk\n- eggs\n"
@@ -243,6 +259,21 @@ mod tests {
     }
 
     #[test]
+    fn note_max_versions_prunes_old_revisions() {
+        let mut db = Storage::in_memory().unwrap();
+        db.create_note("n1", "v1").unwrap();
+        db.save_note("n1", "v2", 1, 2).unwrap();
+        let saved = db.save_note("n1", "v3", 2, 2).unwrap();
+        assert_eq!(saved.revision, 3);
+        let count: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM note_versions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 2); // newest two kept: v2, v3
+        assert_eq!(db.get_note("n1").unwrap().unwrap().body, "v3");
+    }
+
+    #[test]
     fn note_bounds_and_title_derivation() {
         assert_eq!(derive_note_title(""), "Untitled");
         assert_eq!(
@@ -254,6 +285,6 @@ mod tests {
         let too_big = "x".repeat(MAX_NOTE_BODY_BYTES + 1);
         assert!(db.create_note("big", &too_big).is_err());
         assert!(db.create_note("", "body").is_err());
-        assert!(db.save_note("missing", "body", 1).is_err());
+        assert!(db.save_note("missing", "body", 1, 0).is_err());
     }
 }

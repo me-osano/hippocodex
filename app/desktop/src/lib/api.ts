@@ -400,8 +400,13 @@ export function listNotes(): Promise<NoteSummary[]> {
   return invoke<NoteSummary[]>("list_notes");
 }
 
-export function saveNote(id: string, body: string, revision: number): Promise<Note> {
-  return invoke<Note>("save_note", { id, body, revision });
+export function saveNote(
+  id: string,
+  body: string,
+  revision: number,
+  maxVersions: number,
+): Promise<Note> {
+  return invoke<Note>("save_note", { id, body, revision, maxVersions });
 }
 
 export function deleteNote(id: string): Promise<void> {

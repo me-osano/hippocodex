@@ -79,6 +79,7 @@ export interface Appearance {
   tabSession: TabSessionMode;
   tabContainers: TabContainerMode;
   tabBorders: TabBorderMode;
+  resumeReading: boolean;
 }
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -88,7 +89,78 @@ export const DEFAULT_APPEARANCE: Appearance = {
   tabSession: "clear",
   tabContainers: "individual",
   tabBorders: "focused",
+  resumeReading: true,
 };
+
+/** Editor defaults for created notes (Settings → Editor). Consumed by
+ * the Notes workspace; persisted locally like Appearance. */
+export type NoteFontFamily = "system" | "serif" | "sans" | "mono";
+export type NoteDefaultMode = "editing" | "reading";
+
+export interface NotesSettings {
+  showNoteListByDefault: boolean;
+  autosave: boolean;
+  maxVersions: number;
+  fontFamily: NoteFontFamily;
+  fontSize: number;
+  lineHeight: number;
+  defaultMode: NoteDefaultMode;
+  tabSize: number;
+}
+
+export const NOTES_SETTINGS_STORAGE_KEY = "hippocodex.notes-settings.v1";
+
+export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
+  showNoteListByDefault: true,
+  autosave: true,
+  maxVersions: 25,
+  fontFamily: "system",
+  fontSize: 13,
+  lineHeight: 1.6,
+  defaultMode: "editing",
+  tabSize: 2,
+};
+
+function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+export function readNotesSettings(): NotesSettings {
+  try {
+    const raw = window.localStorage.getItem(NOTES_SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_NOTES_SETTINGS };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return { ...DEFAULT_NOTES_SETTINGS };
+    const value = parsed as Partial<NotesSettings>;
+    const families: NoteFontFamily[] = ["system", "serif", "sans", "mono"];
+    const modes: NoteDefaultMode[] = ["editing", "reading"];
+    return {
+      showNoteListByDefault: value.showNoteListByDefault !== false,
+      autosave: value.autosave !== false,
+      maxVersions: Math.round(clampNumber(value.maxVersions, DEFAULT_NOTES_SETTINGS.maxVersions, 1, 100)),
+      fontFamily: families.includes(value.fontFamily as NoteFontFamily)
+        ? (value.fontFamily as NoteFontFamily)
+        : DEFAULT_NOTES_SETTINGS.fontFamily,
+      fontSize: clampNumber(value.fontSize, DEFAULT_NOTES_SETTINGS.fontSize, 10, 24),
+      lineHeight: clampNumber(value.lineHeight, DEFAULT_NOTES_SETTINGS.lineHeight, 1, 2.5),
+      defaultMode: modes.includes(value.defaultMode as NoteDefaultMode)
+        ? (value.defaultMode as NoteDefaultMode)
+        : DEFAULT_NOTES_SETTINGS.defaultMode,
+      tabSize: Math.round(clampNumber(value.tabSize, DEFAULT_NOTES_SETTINGS.tabSize, 2, 8)),
+    };
+  } catch {
+    return { ...DEFAULT_NOTES_SETTINGS };
+  }
+}
+
+export function persistNotesSettings(settings: NotesSettings): void {
+  try {
+    window.localStorage.setItem(NOTES_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Storage may be unavailable; the in-memory choice still applies.
+  }
+}
 
 export function isThemeId(value: unknown): value is ThemeId {
   return typeof value === "string" && THEME_OPTIONS.some((option) => option.id === value);
@@ -121,6 +193,7 @@ export function readAppearance(): Appearance {
       tabSession: value.tabSession === "restore" ? "restore" : "clear",
       tabContainers: value.tabContainers === "grouped" ? "grouped" : "individual",
       tabBorders: value.tabBorders === "all" ? "all" : "focused",
+      resumeReading: value.resumeReading !== false,
     };
   } catch {
     return { ...DEFAULT_APPEARANCE };

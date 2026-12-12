@@ -3,12 +3,18 @@
 	import Icon from "./Icons.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
-	import type { Appearance, LocalIdentity, Workspace, ThemeOption } from "../lib/theme";
-	import type { LocalIdentity as Identity } from "../lib/identity";
+	import { THEME_OPTIONS } from "../lib/theme";
+	import type { Appearance, NotesSettings } from "../lib/theme";
+	import type { LocalIdentity, Workspace } from "../lib/identity";
 
 	type SettingsTab = "appearance" | "editor" | "reading" | "workspaces" | "account" | "about";
 
-	const TABS: Array<{ id: SettingsTab; label: string; icon: string; keywords: string }> = [
+	const TABS: Array<{
+		id: SettingsTab;
+		label: string;
+		icon: "gear" | "pencil" | "book" | "vault" | "user";
+		keywords: string;
+	}> = [
 		{
 			id: "appearance",
 			label: "Appearance",
@@ -47,12 +53,6 @@
 		}
 	];
 
-	const THEME_OPTIONS: ThemeOption[] = [
-		{ id: "light", label: "Light", description: "Clean light theme for daytime reading", swatch: { bg: "#ffffff", surface: "#f5f5f5", ink: "#1a1a1a", accent: "#3b5bdb" } },
-		{ id: "dark", label: "Dark", description: "Easy on the eyes in low light", swatch: { bg: "#18181b", surface: "#1f1f23", ink: "#fafafa", accent: "#7c9cff" } },
-		{ id: "amoled", label: "AMOLED", description: "True black for OLED screens", swatch: { bg: "#000000", surface: "#111111", ink: "#fafafa", accent: "#7c9cff" } },
-		{ id: "sepia", label: "Sepia", description: "Warm paper tone for long reading sessions", swatch: { bg: "#f4ecd8", surface: "#ebe3d0", ink: "#3d3629", accent: "#8b6d3a" } }
-	];
 
 	const TAB_SESSION_OPTIONS = [
 		{ value: "clear", label: "Clear tabs" },
@@ -69,11 +69,6 @@
 		{ value: "all", label: "All tabs" }
 	] as const;
 
-	const READING_WIDTH_OPTIONS = [
-		{ value: "comfortable", label: "Comfortable (720px)" },
-		{ value: "wide", label: "Wide (960px)" },
-		{ value: "full", label: "Full width" }
-	] as const;
 
 	const NOTE_FONT_OPTIONS = [
 		{ value: "system", label: "System UI" },
@@ -101,10 +96,6 @@
 		{ value: "8", label: "8 spaces" }
 	] as const;
 
-	const DOCUMENT_SURFACE_OPTIONS = [
-		{ value: "light", label: "Light" },
-		{ value: "dark", label: "Dark" }
-	] as const;
 
 	const VERSION_LIMIT_OPTIONS = [
 		{ value: "10", label: "10 versions" },
@@ -129,13 +120,9 @@
 		onChoosePicture: () => Promise<void>;
 		onClearPicture: () => Promise<void>;
 		onCreateWorkspace: (name: string) => void | Promise<void>;
-		onCreateEncryptedWorkspace: (name: string, passphrase: string) => void | Promise<void>;
-		onRequestAddWorkspace?: () => void;
 		onWorkspaceRename: (id: string, name: string) => Promise<void>;
 		onWorkspaceDelete: (id: string) => Promise<void>;
 		onWorkspaceActivate: (id: string) => Promise<void>;
-		onWorkspaceLock: (id: string) => Promise<void>;
-		onWorkspaceChangePassphrase: (id: string, oldPassphrase: string, newPassphrase: string) => Promise<void>;
 	}
 
 	let {
@@ -154,13 +141,9 @@
 		onChoosePicture,
 		onClearPicture,
 		onCreateWorkspace,
-		onCreateEncryptedWorkspace,
-		onRequestAddWorkspace,
 		onWorkspaceRename,
 		onWorkspaceDelete,
 		onWorkspaceActivate,
-		onWorkspaceLock,
-		onWorkspaceChangePassphrase
 	}: SettingsPanelProps = $props();
 
 	let tab = $state<SettingsTab>("appearance");
@@ -170,12 +153,9 @@
 	let usernameDraft = $derived(identity.account.username);
 	let renamingId = $state<string | null>(null);
 	let renameDraft = $state("");
-	let passphraseAction = $state<{ kind: "change"; id: string; name: string } | null>(null);
 	let closeRef: HTMLButtonElement | null = $state(null);
 	let skipRenameBlur = false;
 	let workspaceMenuId = $state<string | null>(null);
-	let updateStatus = $state<string | null>(null);
-	let checkingUpdate = $state(false);
 
 	function activeWorkspace(identity: LocalIdentity): Workspace {
 		return identity.workspaces.find((w) => w.id === identity.activeWorkspaceId) ?? identity.workspaces[0];
@@ -242,14 +222,16 @@
 						aria-label="Search settings"
 					/>
 				</div>
-				<TooltipButton
+				<button
 					bind:this={closeRef}
+					type="button"
+					class="settings-close-btn"
 					onclick={onClose}
-					label="Close settings (Esc)"
+					title="Close settings (Esc)"
 					aria-label="Close settings"
 				>
 					<Icon name="close" size={16} />
-				</TooltipButton>
+				</button>
 			</header>
 
 			{#if error}
@@ -291,7 +273,6 @@
 									>
 										{#each THEME_OPTIONS as option}
 											<TooltipButton
-												key={option.id}
 												class={`theme-option ${option.id === appearance.theme ? "is-selected" : ""}`}
 												style={`--swatch-bg: ${option.swatch.bg}; --swatch-surface: ${option.swatch.surface}; --swatch-ink: ${option.swatch.ink}; --swatch-accent: ${option.swatch.accent}`}
 												aria-pressed={option.id === appearance.theme}
@@ -356,10 +337,10 @@
 											id="settings-document-tabs"
 											type="button"
 											role="switch"
-											aria-checked={appearance.documentTabs}
+											aria-checked={appearance.showTabs}
 											aria-labelledby="settings-document-tabs-label"
-											class={`settings-switch ${appearance.documentTabs ? "is-on" : ""}`}
-											onclick={() => onDocumentTabsChange(!appearance.documentTabs)}
+											class={`settings-switch ${appearance.showTabs ? "is-on" : ""}`}
+											onclick={() => onDocumentTabsChange(!appearance.showTabs)}
 										>
 											<span class="settings-switch-thumb"></span>
 										</button>
@@ -380,9 +361,9 @@
 								<div class="settings-field">
 									<span id="settings-tab-container">Tab container</span>
 									<MenuSelect
-										value={appearance.tabContainer}
+										value={appearance.tabContainers}
 										options={TAB_CONTAINER_OPTIONS}
-										onChange={(value) => onAppearanceChange({ ...appearance, tabContainer: value as typeof appearance.tabContainer })}
+										onChange={(value) => onAppearanceChange({ ...appearance, tabContainers: value as typeof appearance.tabContainers })}
 										label="Tab container"
 										align="right"
 									/>
@@ -391,9 +372,9 @@
 								<div class="settings-field">
 									<span id="settings-tab-border">Tab border</span>
 									<MenuSelect
-										value={appearance.tabBorder}
+										value={appearance.tabBorders}
 										options={TAB_BORDER_OPTIONS}
-										onChange={(value) => onAppearanceChange({ ...appearance, tabBorder: value as typeof appearance.tabBorder })}
+										onChange={(value) => onAppearanceChange({ ...appearance, tabBorders: value as typeof appearance.tabBorders })}
 										label="Tab border"
 										align="right"
 									/>
@@ -538,27 +519,7 @@
 							<h2 id="settings-reading-heading">Reading</h2>
 							<p class="settings-lede">Reading view and PDF defaults.</p>
 
-							<div class="settings-field">
-								<span id="settings-reading-width">Reading width</span>
-								<MenuSelect
-									value={appearance.readingWidth}
-									options={READING_WIDTH_OPTIONS}
-									onChange={(value) => onAppearanceChange({ ...appearance, readingWidth: value as typeof appearance.readingWidth })}
-									label="Reading width"
-									align="right"
-								/>
-							</div>
 
-							<div class="settings-field">
-								<span id="settings-pdf-surface">PDF surface</span>
-								<MenuSelect
-									value={appearance.documentSurface}
-									options={DOCUMENT_SURFACE_OPTIONS}
-									onChange={(value) => onAppearanceChange({ ...appearance, documentSurface: value as typeof appearance.documentSurface })}
-									label="PDF surface"
-									align="right"
-								/>
-							</div>
 
 							<div class="settings-toggle-row">
 								<div class="settings-toggle-copy">
@@ -580,25 +541,6 @@
 								</button>
 							</div>
 
-							<div class="settings-toggle-row">
-								<div class="settings-toggle-copy">
-									<label id="settings-pdf-dark-mode-label" class="settings-row-label" for="settings-pdf-dark-mode">
-										Force dark mode for PDFs
-									</label>
-									<p class="settings-help">Applies dark theme to PDF content regardless of app theme.</p>
-								</div>
-								<button
-									id="settings-pdf-dark-mode"
-									type="button"
-									role="switch"
-									aria-checked={appearance.pdfDarkMode}
-									aria-labelledby="settings-pdf-dark-mode-label"
-									class={`settings-switch ${appearance.pdfDarkMode ? "is-on" : ""}`}
-									onclick={() => onAppearanceChange({ ...appearance, pdfDarkMode: !appearance.pdfDarkMode })}
-								>
-									<span class="settings-switch-thumb"></span>
-								</button>
-							</div>
 						</section>
 					{:else if tab === "workspaces"}
 						<section class="settings-section" aria-labelledby="settings-workspaces-heading">
@@ -651,15 +593,6 @@
 											>
 												<Icon name="pencil" size={14} />
 											</TooltipButton>
-											{#if !ws.encrypted}
-												<TooltipButton
-													label="Encrypt workspace"
-													aria-label="Encrypt workspace"
-													onclick={() => { passphraseAction = { kind: "change", id: ws.id, name: ws.name }; }}
-												>
-													<Icon name="lock" size={14} />
-												</TooltipButton>
-											{/if}
 											<TooltipButton
 												label="Delete workspace"
 												aria-label="Delete workspace"
@@ -680,13 +613,6 @@
 									onclick={() => { const name = prompt("New workspace name:"); if (name) onCreateWorkspace(name); }}
 								>
 									<Icon name="plus" size={14} /> New workspace
-								</button>
-								<button
-									type="button"
-									class="tool-button"
-									onclick={() => { const name = prompt("New encrypted workspace name:"); const pass = prompt("Passphrase:"); if (name && pass) onCreateEncryptedWorkspace(name, pass); }}
-								>
-									<Icon name="lock" size={14} /> New encrypted workspace
 								</button>
 							</div>
 						</section>
@@ -813,6 +739,20 @@
 		font-weight: 600;
 		margin: 0;
 		flex: 1;
+	}
+
+	.settings-close-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		background: transparent;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		color: var(--ink);
+		width: 32px;
+		height: 32px;
+		cursor: pointer;
+		flex-shrink: 0;
 	}
 
 	.settings-search {

@@ -25,9 +25,10 @@
 
 	interface NotesViewProps {
 		onToast: (message: string, tone?: "info" | "error") => void;
+		notesSettings: import("../lib/theme").NotesSettings;
 	}
 
-	let { onToast }: NotesViewProps = $props();
+	let { onToast, notesSettings }: NotesViewProps = $props();
 
 	// Thin Phase 4 slice: source editor + sanitised preview, debounced
 	// autosave by ID with optimistic revision checks (native bounds in
@@ -43,7 +44,37 @@
 	let search = $state("");
 	let saving = $state(false);
 	let confirmDelete = $state(false);
+	// svelte-ignore state_referenced_locally -- the setting is the initial visibility only; the toggle owns it afterwards
+	const initialListVisible = notesSettings.showNoteListByDefault;
+	let listVisible = $state(initialListVisible);
 	let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const FONT_FAMILIES: Record<string, string> = {
+		system: "var(--font-ui)",
+		serif: "var(--font-serif)",
+		sans: "var(--font-ui)",
+		mono: "var(--font-mono)",
+	};
+	const editorStyle = $derived(
+		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}`,
+	);
+	const previewStyle = $derived(
+		`font-size: ${notesSettings.fontSize + 1}px; line-height: ${notesSettings.lineHeight}`,
+	);
+
+	function handleTabKey(event: KeyboardEvent) {
+		if (event.key !== "Tab") return;
+		event.preventDefault();
+		const target = event.currentTarget as HTMLTextAreaElement;
+		const spaces = " ".repeat(notesSettings.tabSize);
+		const start = target.selectionStart;
+		const end = target.selectionEnd;
+		draft = draft.slice(0, start) + spaces + draft.slice(end);
+		requestAnimationFrame(() => {
+			target.selectionStart = target.selectionEnd = start + spaces.length;
+		});
+		scheduleAutosave();
+	}
 
 	const dirty = $derived(selectedId !== null && draft !== savedBody);
 	const visibleNotes = $derived.by(() => {
@@ -70,7 +101,7 @@
 		if (saving) return false;
 		saving = true;
 		try {
-			const saved = await saveNote(selectedId, draft, revision);
+			const saved = await saveNote(selectedId, draft, revision, notesSettings.maxVersions);
 			revision = saved.revision;
 			savedBody = saved.body;
 			notes = notes.map((n) =>
@@ -90,6 +121,7 @@
 	}
 
 	function scheduleAutosave() {
+		if (!notesSettings.autosave) return;
 		if (saveTimer) clearTimeout(saveTimer);
 		saveTimer = setTimeout(() => void persist(), AUTOSAVE_MS);
 	}
@@ -108,6 +140,7 @@
 		savedBody = note.body;
 		revision = note.revision;
 		confirmDelete = false;
+		mode = notesSettings.defaultMode === "reading" ? "preview" : "source";
 	}
 
 	async function selectNote(id: string) {
@@ -194,7 +227,7 @@
 	});
 </script>
 
-<div class="notes-workspace">
+<div class="notes-workspace {listVisible ? '' : 'is-list-hidden'}">
 	<aside class="notes-list-pane" aria-label="Notes">
 		<div class="notes-list-head">
 			<input
@@ -235,7 +268,20 @@
 	<section class="notes-editor-pane" aria-label="Note editor">
 		{#if selectedId}
 			<header class="notes-editor-head">
+				<button
+					type="button"
+					class="notes-action-button"
+					aria-pressed={listVisible}
+					onclick={() => (listVisible = !listVisible)}
+				>
+					Notes list
+				</button>
 				<span class="notes-editor-title" title={selectedTitle}>{selectedTitle}</span>
+				{#if dirty}
+					<button type="button" class="notes-action-button" disabled={saving} onclick={() => void persist()}>
+						Save
+					</button>
+				{/if}
 				<span class="notes-save-state" role="status">
 					{#if saving}
 						Saving…
@@ -283,16 +329,23 @@
 			{#if mode === "source"}
 				<textarea
 					class="notes-source"
+					style={editorStyle}
 					aria-label="Note source (Markdown)"
 					bind:value={draft}
 					oninput={scheduleAutosave}
+					onkeydown={handleTabKey}
 					spellcheck="true"
 				></textarea>
 			{:else}
-				<div class="notes-preview doc-markdown">{@html previewHtml}</div>
+				<div class="notes-preview doc-markdown" style={previewStyle}>{@html previewHtml}</div>
 			{/if}
 		{:else}
 			<div class="notes-welcome">
+				{#if !listVisible}
+					<button type="button" class="notes-action-button" onclick={() => (listVisible = true)}>
+						Show notes list
+					</button>
+				{/if}
 				<p>No note selected.</p>
 				<button type="button" class="notes-new-button" onclick={() => void createNew()}>
 					<Icon name="plus" size={14} /> Create a note

@@ -1898,13 +1898,14 @@ fn save_note(
     id: String,
     body: String,
     revision: u32,
+    max_versions: u32,
     state: State<'_, Arc<AppState>>,
 ) -> Result<Note, String> {
     state
         .storage
         .lock()
         .unwrap()
-        .save_note(&id, &body, revision)
+        .save_note(&id, &body, revision, max_versions)
         .map_err(err_string)
 }
 

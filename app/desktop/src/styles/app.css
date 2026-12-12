@@ -5,6 +5,24 @@
    surfaces share one token vocabulary.
 --------------------------------------------------------------------------- */
 
+/* Aliases for component styles ported from the reference build, whose
+   token vocabulary differs from this shell's. */
+:root {
+  --border: var(--line);
+  --surface-elevated: var(--bg-elevated);
+  --ink-muted: var(--ink-soft);
+  --accent-alpha: var(--accent-soft);
+  --accent-ink: var(--on-accent);
+  --danger-bg: var(--danger-soft);
+  --danger-border: var(--danger);
+  --hover: var(--bg-elevated);
+  --bg-panel: var(--surface);
+  --bg-button: var(--bg-elevated);
+  --bg-input: var(--bg-elevated);
+  --text: var(--ink);
+  --text-muted: var(--ink-soft);
+}
+
 :root,
 :root[data-theme="light"] {
   --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, "Helvetica Neue", sans-serif;

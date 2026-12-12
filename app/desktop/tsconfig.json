@@ -9,11 +9,5 @@
     "isolatedModules": true,
     "types": ["svelte", "vite/client"]
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "vite.config.ts"],
-  // Draft for the settings slice. It is not imported by the shipped shell
-  // yet and is written against a NotesSettings contract that slice will
-  // define. Excluded so `npm run check` gates the code that actually ships.
-  "exclude": [
-    "src/components/SettingsPanel.svelte"
-  ]
+  "include": ["src/**/*.ts", "src/**/*.svelte", "vite.config.ts"]
 }

@@ -6,6 +6,14 @@
 	min-height: 0;
 }
 
+.notes-workspace.is-list-hidden {
+	grid-template-columns: 1fr;
+}
+
+.notes-workspace.is-list-hidden .notes-list-pane {
+	display: none;
+}
+
 .notes-list-pane {
 	border-right: 1px solid var(--line);
 	display: flex;
