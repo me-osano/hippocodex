@@ -6,6 +6,8 @@
     type TextLine,
   } from "../lib/api";
 
+  import "../styles/viewer.css";
+
   interface Props {
     page: number;
     /** Display zoom; the rendered image is re-requested when it changes. */
@@ -302,120 +304,3 @@
     </div>
   {/if}
 </div>
-
-<style>
-  .page {
-    position: absolute;
-    background: #fff;
-    box-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
-    border-radius: 2px;
-    overflow: hidden;
-    user-select: none;
-  }
-  .page.annotating {
-    cursor: crosshair;
-    touch-action: none;
-  }
-  .page img {
-    width: 100%;
-    height: 100%;
-    display: block;
-    pointer-events: none;
-  }
-  .page img.hi {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    transition: opacity 120ms ease-out;
-  }
-  .page img.hi.ready {
-    opacity: 1;
-  }
-  .text-layer {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-  .text-layer.off {
-    display: none;
-  }
-  .tline {
-    position: absolute;
-    color: transparent;
-    pointer-events: auto;
-    user-select: text;
-    white-space: nowrap;
-    overflow: hidden;
-    line-height: 1.05;
-    padding: 0;
-    margin: 0;
-  }
-  .tline ::selection {
-    background: rgba(38, 132, 255, 0.45);
-  }
-  .tline mark {
-    color: transparent;
-    background: rgba(255, 183, 0, 0.5);
-    border-radius: 2px;
-  }
-  .page-placeholder {
-    height: 100%;
-    display: grid;
-    place-items: center;
-    color: #888;
-    font-size: 14px;
-    background: #fafafa;
-  }
-  .page-error {
-    height: 100%;
-    display: grid;
-    place-items: center;
-    color: #b3261e;
-    padding: 16px;
-    text-align: center;
-    font-size: 14px;
-  }
-  .ann {
-    position: absolute;
-    border: 1px solid transparent;
-    pointer-events: none;
-  }
-  .ann.draft {
-    background: rgba(245, 215, 110, 0.45);
-    border-color: rgba(180, 140, 20, 0.9);
-  }
-  .kind-underline {
-    border-bottom: 3px solid;
-    background: transparent !important;
-  }
-  .kind-strikethrough {
-    border-top: 3px solid;
-    background: transparent !important;
-  }
-  .ann-editor {
-    position: absolute;
-    display: flex;
-    gap: 6px;
-    background: #fff;
-    border: 1px solid #ccc;
-    border-radius: 8px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-    padding: 8px;
-    z-index: 5;
-    pointer-events: auto;
-  }
-  .ann-editor input {
-    border: 1px solid #ccc;
-    border-radius: 6px;
-    padding: 5px 8px;
-    width: 180px;
-  }
-  .ann-editor button {
-    border: 1px solid #ccc;
-    background: #f4f4f6;
-    border-radius: 6px;
-    padding: 5px 10px;
-    cursor: pointer;
-  }
-</style>

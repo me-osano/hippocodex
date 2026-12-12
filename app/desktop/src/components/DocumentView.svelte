@@ -1,0 +1,267 @@
+<script lang="ts">
+	import { marked } from "marked";
+	import DOMPurify from "dompurify";
+	import hljs from "highlight.js/lib/common";
+	import Icon from "./Icons.svelte";
+	import TooltipButton from "./TooltipButton.svelte";
+	import { docFileUrl, type OpenFileResult } from "../lib/api";
+	import { formatBytes } from "../lib/format";
+
+	import "../styles/document.css";
+
+	// External links in rendered Markdown open in the system browser with
+	// rel protection, never in a new app window.
+	DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+		if (node.tagName === "A") {
+			node.setAttribute("target", "_blank");
+			node.setAttribute("rel", "noopener noreferrer");
+		}
+	});
+
+	interface DocumentViewProps {
+		result: OpenFileResult;
+		onAddToLibrary?: () => void;
+		onClose: () => void;
+	}
+
+	let { result, onAddToLibrary, onClose }: DocumentViewProps = $props();
+
+	const KIND_LABELS: Record<string, string> = {
+		markdown: "Markdown",
+		text: "Text",
+		code: "Code",
+		image: "Image",
+	};
+
+	const title = $derived(result.title ?? result.path.split("/").pop() ?? "Document");
+	const lineCount = $derived(result.text ? result.text.split("\n").length : 0);
+
+	// Sanitised Markdown HTML. marked renders; DOMPurify is the security
+	// boundary between untrusted documents and the webview.
+	const markdownHtml = $derived.by(() => {
+		if (result.kind !== "markdown" || result.text === null) return "";
+		const rendered = marked.parse(result.text, { async: false }) as string;
+		return DOMPurify.sanitize(rendered);
+	});
+
+	// Highlighted code HTML (hljs escapes the source; DOMPurify is a second
+	// pass so the {@html} sink only ever receives sanitised markup).
+	const highlightedHtml = $derived.by(() => {
+		if ((result.kind !== "code" && result.kind !== "text") || result.text === null) {
+			return null;
+		}
+		const language = result.language;
+		if (language && hljs.getLanguage(language)) {
+			return DOMPurify.sanitize(hljs.highlight(result.text, { language }).value);
+		}
+		return null;
+	});
+
+	let wrap = $state(false);
+	let showNumbers = $state(true);
+	const lineNumbers = $derived(
+		Array.from({ length: lineCount }, (_, index) => index + 1),
+	);
+
+	// Image zoom state.
+	type ImageFit = "fit-width" | "fit-page" | "custom";
+	let imageFit = $state<ImageFit>("fit-width");
+	let imageZoom = $state(1);
+	let stageW = $state(0);
+	let stageH = $state(0);
+	let naturalW = $state(0);
+	let naturalH = $state(0);
+	const imageW = $derived(result.width ?? naturalW);
+	const imageH = $derived(result.height ?? naturalH);
+	const imageStyle = $derived.by(() => {
+		if (imageW <= 0 || imageH <= 0) return "width:100%;height:auto";
+		if (imageFit === "fit-width") {
+			return `width:${Math.max(50, stageW - 40)}px;height:auto`;
+		}
+		if (imageFit === "fit-page") {
+			const scale = Math.min((stageW - 40) / imageW, (stageH - 40) / imageH);
+			return `width:${Math.max(50, imageW * scale)}px;height:auto`;
+		}
+		return `width:${Math.max(50, imageW * imageZoom)}px;height:auto`;
+	});
+	const imageZoomPercent = $derived.by(() => {
+		if (imageW <= 0 || stageW === 0) return Math.round(imageZoom * 100);
+		if (imageFit === "fit-width") return Math.round(((stageW - 40) / imageW) * 100);
+		if (imageFit === "fit-page" && stageH > 0) {
+			return Math.round(Math.min((stageW - 40) / imageW, (stageH - 40) / imageH) * 100);
+		}
+		return Math.round(imageZoom * 100);
+	});
+
+	function stepImageZoom(factor: number) {
+		const base = imageFit === "custom" ? imageZoom : imageZoomPercent / 100;
+		imageFit = "custom";
+		imageZoom = Math.min(8, Math.max(0.05, base * factor));
+	}
+
+	function handleKeys(event: KeyboardEvent) {
+		if (event.key === "Escape") onClose();
+	}
+</script>
+
+<svelte:window onkeydown={handleKeys} />
+
+<div class="doc-viewer">
+	<header class="doc-toolbar">
+		<div class="doc-toolbar-title">
+			<h1 title={result.path}>{title}</h1>
+			<span class="doc-kind-chip">{KIND_LABELS[result.kind] ?? result.kind}</span>
+			{#if result.kind === "code" && result.language}
+				<span class="doc-toolbar-meta">{result.language}</span>
+			{:else if result.kind === "image" && result.format}
+				<span class="doc-toolbar-meta">
+					{result.format}{imageW > 0 ? ` · ${imageW}×${imageH}` : ""} · {formatBytes(result.file_size)}
+				</span>
+			{:else if result.text !== null}
+				<span class="doc-toolbar-meta">
+					{lineCount} lines · {formatBytes(result.file_size)}
+				</span>
+			{/if}
+		</div>
+
+		<div class="doc-toolbar-actions">
+			{#if result.kind === "markdown"}
+				<!-- Markdown reading layout is fixed; nothing to toggle. -->
+			{:else if result.kind === "image"}
+				<button
+					type="button"
+					class={`doc-tool-button ${imageFit === "fit-width" ? "is-active" : ""}`}
+					aria-pressed={imageFit === "fit-width"}
+					onclick={() => (imageFit = "fit-width")}
+				>
+					Fit width
+				</button>
+				<button
+					type="button"
+					class={`doc-tool-button ${imageFit === "fit-page" ? "is-active" : ""}`}
+					aria-pressed={imageFit === "fit-page"}
+					onclick={() => (imageFit = "fit-page")}
+				>
+					Fit page
+				</button>
+				<button
+					type="button"
+					class={`doc-tool-button ${imageFit === "custom" ? "is-active" : ""}`}
+					aria-pressed={imageFit === "custom"}
+					onclick={() => {
+						imageFit = "custom";
+						imageZoom = 1;
+					}}
+				>
+					Actual size
+				</button>
+				<TooltipButton
+					class="doc-tool-button"
+					onclick={() => stepImageZoom(1 / 1.25)}
+					aria-label="Zoom image out"
+					label="Zoom out"
+				>
+					<Icon name="zoom-out" size={15} />
+				</TooltipButton>
+				<span class="doc-zoom-label">{imageZoomPercent}%</span>
+				<TooltipButton
+					class="doc-tool-button"
+					onclick={() => stepImageZoom(1.25)}
+					aria-label="Zoom image in"
+					label="Zoom in"
+				>
+					<Icon name="zoom-in" size={15} />
+				</TooltipButton>
+			{:else}
+				<button
+					type="button"
+					class={`doc-tool-button ${showNumbers ? "is-active" : ""}`}
+					aria-pressed={showNumbers}
+					onclick={() => (showNumbers = !showNumbers)}
+				>
+					Lines
+				</button>
+				<button
+					type="button"
+					class={`doc-tool-button ${wrap ? "is-active" : ""}`}
+					aria-pressed={wrap}
+					onclick={() => (wrap = !wrap)}
+				>
+					Wrap
+				</button>
+			{/if}
+			{#if !result.in_library}
+				<TooltipButton
+					class="doc-tool-button"
+					onclick={() => onAddToLibrary?.()}
+					aria-label="Add this document to your library"
+					label="Copy into the library"
+				>
+					<Icon name="plus" size={14} /> Add to library
+				</TooltipButton>
+			{/if}
+			<TooltipButton
+				class="doc-tool-button"
+				onclick={onClose}
+				aria-label="Close document"
+				label="Close document"
+			>
+				<Icon name="close" size={15} />
+			</TooltipButton>
+		</div>
+	</header>
+
+	{#if result.kind === "markdown"}
+		<div class="doc-scroll">
+			<article class="doc-markdown">
+				{@html markdownHtml}
+			</article>
+		</div>
+	{:else if result.kind === "image"}
+		<div class="doc-image-stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+			<img
+				src={docFileUrl()}
+				alt={title}
+				style={imageStyle}
+				draggable="false"
+				onload={(event) => {
+					const img = event.currentTarget as HTMLImageElement;
+					naturalW = img.naturalWidth;
+					naturalH = img.naturalHeight;
+				}}
+			/>
+		</div>
+		{#if result.exif}
+			<dl class="doc-meta-bar">
+				{#if result.exif.date_time}
+					<div><dt>Taken</dt><dd>{result.exif.date_time}</dd></div>
+				{/if}
+				{#if result.exif.make || result.exif.model}
+					<div>
+						<dt>Camera</dt>
+						<dd>{[result.exif.make, result.exif.model].filter(Boolean).join(" ")}</dd>
+					</div>
+				{/if}
+				{#if result.exif.software}
+					<div><dt>Software</dt><dd>{result.exif.software}</dd></div>
+				{/if}
+				{#if result.exif.description}
+					<div><dt>Description</dt><dd>{result.exif.description}</dd></div>
+				{/if}
+			</dl>
+		{/if}
+	{:else}
+		<div class="doc-code-scroll">
+			<div class="doc-code-row">
+				{#if showNumbers && !wrap && lineCount > 1}
+					<div class="doc-code-gutter" aria-hidden="true">
+						{#each lineNumbers as n (n)}
+							<span>{n}</span>
+						{/each}
+					</div>
+				{/if}
+				<pre class={`doc-code ${wrap ? "is-wrap" : ""}`}><code>{#if highlightedHtml}{@html highlightedHtml}{:else}{result.text}{/if}</code></pre>
+			</div>
+		</div>
+	{/if}
+</div>

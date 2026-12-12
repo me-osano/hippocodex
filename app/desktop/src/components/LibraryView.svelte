@@ -1,0 +1,1031 @@
+<script lang="ts">
+	import Icon from "./Icons.svelte";
+	import FileTypeIcon from "./FileTypeIcon.svelte";
+	import MenuSelect from "./MenuSelect.svelte";
+	import type { IndexJob, LibraryDocument, LibrarySearchHit } from "../lib/api";
+	import { formatBytes, formatRelativeDate } from "../lib/format";
+
+	import "../styles/library.css";
+
+	type LibraryScope = "library" | "trash";
+	type SortId = "recent" | "title" | "pages" | "size";
+	type LabelKind = "collection" | "tag";
+
+	interface LabelRef {
+		id: string;
+		name: string;
+	}
+
+	interface LibraryViewProps {
+		documents: LibraryDocument[];
+		view: LibraryScope;
+		collections: LabelRef[];
+		tags: LabelRef[];
+		busy: boolean;
+		onOpenDocument: (document: LibraryDocument) => void;
+		onOpenDocumentAtPage: (document: LibraryDocument, page: number) => void;
+		onImportFile: () => void;
+		onHippobundle: () => void;
+		onTrashDocument: (id: string) => void;
+		onRestoreDocument: (id: string) => void;
+		onDeleteForever: (id: string) => void;
+		onEmptyTrash: () => void;
+		onBulkTrash: (ids: string[]) => void;
+		onBulkRestore: (ids: string[]) => void;
+		onBulkDeleteForever: (ids: string[]) => void;
+		onCreateCollection: (name: string) => void;
+		onRenameCollection: (id: string, name: string) => void;
+		onDeleteCollection: (id: string) => void;
+		onCreateTag: (name: string) => void;
+		onRenameTag: (id: string, name: string) => void;
+		onDeleteTag: (id: string) => void;
+		onRenameDocument: (id: string, title: string) => void;
+		onExportDocument: (document: LibraryDocument) => void;
+		onListJobs: (documentId: string) => Promise<IndexJob[]>;
+		onToggleDocumentCollection: (documentId: string, collectionId: string, add: boolean) => void;
+		onToggleDocumentTag: (documentId: string, tagId: string, add: boolean) => void;
+		onSearchText: (query: string) => Promise<LibrarySearchHit[]>;
+	}
+
+	let {
+		documents,
+		view,
+		collections,
+		tags,
+		busy,
+		onOpenDocument,
+		onOpenDocumentAtPage,
+		onImportFile,
+		onHippobundle,
+		onTrashDocument,
+		onRestoreDocument,
+		onDeleteForever,
+		onEmptyTrash,
+		onBulkTrash,
+		onBulkRestore,
+		onBulkDeleteForever,
+		onCreateCollection,
+		onRenameCollection,
+		onDeleteCollection,
+		onCreateTag,
+		onRenameTag,
+		onDeleteTag,
+		onRenameDocument,
+		onExportDocument,
+		onListJobs,
+		onToggleDocumentCollection,
+		onToggleDocumentTag,
+		onSearchText,
+	}: LibraryViewProps = $props();
+
+	const SORT_OPTIONS = [
+		{ value: "recent", label: "Recently opened" },
+		{ value: "title", label: "Title" },
+		{ value: "pages", label: "Most pages" },
+		{ value: "size", label: "Largest" },
+	] as const;
+
+	let query = $state("");
+	let sort = $state<SortId>("recent");
+	let layout = $state<"list" | "grid">("list");
+	let collectionFilter = $state<string | null>(null);
+	let tagFilter = $state<string | null>(null);
+	let selectedId = $state<string | null>(null);
+	let checkedIds = $state<Set<string>>(new Set());
+	let textHits = $state<LibrarySearchHit[]>([]);
+	let textSearching = $state(false);
+
+	let newCollectionName = $state("");
+	let newTagName = $state("");
+	let renamingKey = $state<string | null>(null);
+	let renameDraft = $state("");
+	let renameInputEl: HTMLInputElement | null = $state(null);
+	let confirmDeleteId = $state<string | null>(null);
+	let confirmEmptyTrash = $state(false);
+	let confirmBulkDelete = $state(false);
+	let confirmLabelKey = $state<string | null>(null);
+	let docRenameDraft = $state("");
+
+	$effect(() => {
+		docRenameDraft = selectedDoc ? docTitle(selectedDoc) : "";
+	});
+
+	const scoped = $derived(
+		view === "trash"
+			? documents.filter((doc) => doc.deleted_at_unix !== null)
+			: documents.filter((doc) => doc.deleted_at_unix === null),
+	);
+	const activeCount = $derived(
+		documents.filter((doc) => doc.deleted_at_unix === null).length,
+	);
+	const trashCount = $derived(documents.length - activeCount);
+
+	const filtered = $derived.by(() => {
+		const needle = query.trim().toLowerCase();
+		let result = scoped.filter((doc) => {
+			if (collectionFilter && !doc.collections.includes(collectionFilter)) return false;
+			if (tagFilter && !doc.tags.includes(tagFilter)) return false;
+			if (!needle) return true;
+			const haystack = `${doc.title ?? ""}\n${doc.author ?? ""}\n${doc.original_name}`.toLowerCase();
+			return haystack.includes(needle);
+		});
+		result = [...result];
+		switch (sort) {
+			case "title":
+				result.sort((a, b) => docTitle(a).localeCompare(docTitle(b)));
+				break;
+			case "pages":
+				result.sort((a, b) => b.page_count - a.page_count);
+				break;
+			case "size":
+				result.sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0));
+				break;
+			default:
+				result.sort((a, b) => b.last_opened_at - a.last_opened_at);
+		}
+		return result;
+	});
+
+	const selectedDoc = $derived(
+		scoped.find((doc) => doc.id === selectedId) ?? null,
+	);
+	const checkedCount = $derived(checkedIds.size);
+
+	const collectionCounts = $derived.by(() => {
+		const counts = new Map<string, number>();
+		for (const doc of scoped) {
+			for (const name of doc.collections) counts.set(name, (counts.get(name) ?? 0) + 1);
+		}
+		return counts;
+	});
+	const tagCounts = $derived.by(() => {
+		const counts = new Map<string, number>();
+		for (const doc of scoped) {
+			for (const name of doc.tags) counts.set(name, (counts.get(name) ?? 0) + 1);
+		}
+		return counts;
+	});
+
+	// Debounced full-text search over page texts (plus title/author hits).
+	let searchTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const value = query.trim();
+		clearTimeout(searchTimer);
+		if (!value) {
+			textHits = [];
+			textSearching = false;
+			return;
+		}
+		textSearching = true;
+		searchTimer = setTimeout(() => {
+			void onSearchText(value)
+				.then((hits) => {
+					if (query.trim() === value) {
+						textHits = hits;
+						textSearching = false;
+					}
+				})
+				.catch(() => {
+					textSearching = false;
+				});
+		}, 350);
+		return () => clearTimeout(searchTimer);
+	});
+
+	$effect(() => {
+		if (renamingKey) {
+			renameInputEl?.focus();
+			renameInputEl?.select();
+		}
+	});
+
+	$effect(() => {
+		// Selections/confirms belong to one scope; reset when it changes.
+		void view;
+		selectedId = null;
+		checkedIds = new Set();
+		confirmDeleteId = null;
+		confirmEmptyTrash = false;
+		confirmBulkDelete = false;
+		confirmLabelKey = null;
+	});
+
+	function docTitle(doc: LibraryDocument): string {
+		return doc.title ?? doc.original_name;
+	}
+
+	const KIND_LABELS: Record<string, string> = {
+		pdf: "PDF",
+		markdown: "Markdown",
+		text: "Text",
+		code: "Code",
+		image: "Image",
+	};
+
+	function docMeta(doc: LibraryDocument): string {
+		const parts = [KIND_LABELS[doc.kind] ?? "Document"];
+		if (doc.kind === "pdf") {
+			parts.push(`${doc.page_count} ${doc.page_count === 1 ? "page" : "pages"}`);
+		}
+		if (doc.file_size !== null) parts.push(formatBytes(doc.file_size));
+		if (doc.author) parts.push(doc.author);
+		return parts.join(" · ");
+	}
+
+	function relTime(secs: number): string {
+		return formatRelativeDate(secs * 1000);
+	}
+
+	function extractionLabel(quality: number): string {
+		const stars = quality >= 0.8 ? 5 : quality >= 0.6 ? 4 : quality >= 0.4 ? 3 : quality >= 0.2 ? 2 : 1;
+		return `${"★".repeat(stars)}${"☆".repeat(5 - stars)} ${Math.round(quality * 100)}%`;
+	}
+
+	// Latest indexing job for the selected document, polled while visible.
+	let jobs = $state<IndexJob[]>([]);
+	$effect(() => {
+		const docId = selectedDoc?.id ?? null;
+		jobs = [];
+		if (!docId) return;
+		let cancelled = false;
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const load = async () => {
+			try {
+				const list = await onListJobs(docId);
+				if (cancelled) return;
+				jobs = list;
+				if (list[0] && list[0].status !== "running" && timer) {
+					clearInterval(timer);
+					timer = undefined;
+				}
+			} catch {
+				/* keep last known state */
+			}
+		};
+		void load();
+		timer = setInterval(() => void load(), 1500);
+		return () => {
+			cancelled = true;
+			clearInterval(timer);
+		};
+	});
+	const latestJob = $derived(jobs[0] ?? null);
+
+	function selectDoc(id: string) {
+		selectedId = id;
+		confirmDeleteId = null;
+	}
+
+	function toggleChecked(id: string, checked: boolean) {
+		const next = new Set(checkedIds);
+		if (checked) next.add(id);
+		else next.delete(id);
+		checkedIds = next;
+	}
+
+	function submitNewLabel(kind: LabelKind) {
+		const name = (kind === "collection" ? newCollectionName : newTagName).trim();
+		if (!name) return;
+		if (kind === "collection") {
+			onCreateCollection(name);
+			newCollectionName = "";
+		} else {
+			onCreateTag(name);
+			newTagName = "";
+		}
+	}
+
+	function startRename(kind: LabelKind, label: LabelRef) {
+		renamingKey = `${kind}:${label.id}`;
+		renameDraft = label.name;
+	}
+
+	function commitRename(kind: LabelKind, id: string) {
+		const name = renameDraft.trim();
+		renamingKey = null;
+		if (!name) return;
+		if (kind === "collection") onRenameCollection(id, name);
+		else onRenameTag(id, name);
+	}
+
+	function openHit(hit: LibrarySearchHit) {
+		const doc = documents.find((item) => item.id === hit.document_id);
+		if (!doc) return;
+		if (hit.page !== null) onOpenDocumentAtPage(doc, hit.page);
+		else onOpenDocument(doc);
+	}
+
+	function hitDocTitle(hit: LibrarySearchHit): string {
+		const doc = documents.find((item) => item.id === hit.document_id);
+		return doc ? docTitle(doc) : hit.document_id;
+	}
+</script>
+
+<div class="library-view">
+	<aside class="library-section" aria-label="Library filters">
+		<p class="library-eyebrow">{view === "trash" ? "Trash" : "Library"}</p>
+
+		<button
+			type="button"
+			class={`library-scope-button ${collectionFilter === null && tagFilter === null ? "is-active" : ""}`}
+			onclick={() => {
+				collectionFilter = null;
+				tagFilter = null;
+			}}
+			aria-pressed={collectionFilter === null && tagFilter === null}
+		>
+			<Icon name="book" size={15} />
+			<span>{view === "trash" ? "All trashed" : "All documents"}</span>
+			<span class="library-scope-count">{scoped.length}</span>
+		</button>
+
+		<h3 class="library-filter-heading">Collections</h3>
+		{#if collections.length === 0}
+			<p class="library-label-empty">No collections yet. Create one below to group papers.</p>
+		{:else}
+			<ul class="library-label-list">
+				{#each collections as label (label.id)}
+					<li class="library-label-row">
+						{#if renamingKey === `collection:${label.id}`}
+							<span class="library-label-rename">
+								<input
+									bind:this={renameInputEl}
+									bind:value={renameDraft}
+									aria-label="Collection name"
+									maxlength={60}
+									onkeydown={(event) => {
+										if (event.key === "Enter") commitRename("collection", label.id);
+										if (event.key === "Escape") renamingKey = null;
+									}}
+								/>
+								<button
+									type="button"
+									class="library-label-icon-button is-confirm"
+									style="opacity:1"
+									aria-label="Save collection name"
+									onclick={() => commitRename("collection", label.id)}
+								>
+									<Icon name="check" size={13} />
+								</button>
+							</span>
+						{:else}
+							<button
+								type="button"
+								class={`library-label-main ${collectionFilter === label.name ? "is-active" : ""}`}
+								aria-pressed={collectionFilter === label.name}
+								onclick={() =>
+									(collectionFilter = collectionFilter === label.name ? null : label.name)}
+							>
+								<span class="library-label-name">{label.name}</span>
+								<span class="library-scope-count">{collectionCounts.get(label.name) ?? 0}</span>
+							</button>
+							<button
+								type="button"
+								class="library-label-icon-button"
+								aria-label={`Rename ${label.name}`}
+								title="Rename"
+								onclick={() => startRename("collection", label)}
+							>
+								<Icon name="pencil" size={13} />
+							</button>
+							{#if confirmLabelKey === `collection:${label.id}`}
+								<button
+									type="button"
+									class="library-label-icon-button is-confirm"
+									aria-label={`Confirm delete collection ${label.name}`}
+									onclick={() => {
+										confirmLabelKey = null;
+										if (collectionFilter === label.name) collectionFilter = null;
+										onDeleteCollection(label.id);
+									}}
+								>
+									Sure?
+								</button>
+							{:else}
+								<button
+									type="button"
+									class="library-label-icon-button"
+									aria-label={`Delete collection ${label.name}`}
+									title="Delete collection"
+									onclick={() => (confirmLabelKey = `collection:${label.id}`)}
+								>
+									<Icon name="trash" size={13} />
+								</button>
+							{/if}
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<form
+			class="library-label-form"
+			onsubmit={(event) => {
+				event.preventDefault();
+				submitNewLabel("collection");
+			}}
+		>
+			<input
+				bind:value={newCollectionName}
+				aria-label="New collection name"
+				placeholder="New collection"
+				maxlength={60}
+			/>
+			<button type="submit" class="library-action" disabled={!newCollectionName.trim() || busy}>
+				Add
+			</button>
+		</form>
+
+		<h3 class="library-filter-heading">Tags</h3>
+		{#if tags.length === 0}
+			<p class="library-label-empty">No tags yet. Tags mark topics across collections.</p>
+		{:else}
+			<ul class="library-label-list">
+				{#each tags as label (label.id)}
+					<li class="library-label-row">
+						{#if renamingKey === `tag:${label.id}`}
+							<span class="library-label-rename">
+								<input
+									bind:this={renameInputEl}
+									bind:value={renameDraft}
+									aria-label="Tag name"
+									maxlength={60}
+									onkeydown={(event) => {
+										if (event.key === "Enter") commitRename("tag", label.id);
+										if (event.key === "Escape") renamingKey = null;
+									}}
+								/>
+								<button
+									type="button"
+									class="library-label-icon-button is-confirm"
+									style="opacity:1"
+									aria-label="Save tag name"
+									onclick={() => commitRename("tag", label.id)}
+								>
+									<Icon name="check" size={13} />
+								</button>
+							</span>
+						{:else}
+							<button
+								type="button"
+								class={`library-label-main ${tagFilter === label.name ? "is-active" : ""}`}
+								aria-pressed={tagFilter === label.name}
+								onclick={() => (tagFilter = tagFilter === label.name ? null : label.name)}
+							>
+								<span class="library-label-name">{label.name}</span>
+								<span class="library-scope-count">{tagCounts.get(label.name) ?? 0}</span>
+							</button>
+							<button
+								type="button"
+								class="library-label-icon-button"
+								aria-label={`Rename ${label.name}`}
+								title="Rename"
+								onclick={() => startRename("tag", label)}
+							>
+								<Icon name="pencil" size={13} />
+							</button>
+							{#if confirmLabelKey === `tag:${label.id}`}
+								<button
+									type="button"
+									class="library-label-icon-button is-confirm"
+									aria-label={`Confirm delete tag ${label.name}`}
+									onclick={() => {
+										confirmLabelKey = null;
+										if (tagFilter === label.name) tagFilter = null;
+										onDeleteTag(label.id);
+									}}
+								>
+									Sure?
+								</button>
+							{:else}
+								<button
+									type="button"
+									class="library-label-icon-button"
+									aria-label={`Delete tag ${label.name}`}
+									title="Delete tag"
+									onclick={() => (confirmLabelKey = `tag:${label.id}`)}
+								>
+									<Icon name="trash" size={13} />
+								</button>
+							{/if}
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<form
+			class="library-label-form"
+			onsubmit={(event) => {
+				event.preventDefault();
+				submitNewLabel("tag");
+			}}
+		>
+			<input bind:value={newTagName} aria-label="New tag name" placeholder="New tag" maxlength={60} />
+			<button type="submit" class="library-action" disabled={!newTagName.trim() || busy}>Add</button>
+		</form>
+
+		<div class="library-section-foot">
+			<p class="library-label-empty">
+				{view === "trash"
+					? `${trashCount} in trash · kept 30 days, then deleted for good.`
+					: `${activeCount} documents on this device.`}
+			</p>
+		</div>
+	</aside>
+
+	<div class="library-main">
+		<header class="library-toolbar">
+			<div class="library-heading">
+				<h1>{view === "trash" ? "Trash" : "Library"}</h1>
+				<span>{scoped.length} {scoped.length === 1 ? "document" : "documents"}</span>
+			</div>
+
+			<label class="library-search-field">
+				<Icon name="search" size={15} />
+				<input
+					bind:value={query}
+					type="search"
+					placeholder="Search titles, authors, and full text"
+					aria-label="Search library"
+				/>
+				{#if query}
+					<button
+						type="button"
+						class="library-search-clear"
+						aria-label="Clear search"
+						onclick={() => (query = "")}
+					>
+						<Icon name="close" size={12} />
+					</button>
+				{/if}
+			</label>
+
+			<MenuSelect
+				value={sort}
+				options={SORT_OPTIONS}
+				onChange={(value) => (sort = value as SortId)}
+				label="Sort library documents"
+			/>
+
+			<div class="library-layout" role="group" aria-label="Layout">
+				<button
+					type="button"
+					class={layout === "list" ? "is-active" : ""}
+					aria-label="List layout"
+					aria-pressed={layout === "list"}
+					onclick={() => (layout = "list")}
+				>
+					<Icon name="list" size={15} />
+				</button>
+				<button
+					type="button"
+					class={layout === "grid" ? "is-active" : ""}
+					aria-label="Grid layout"
+					aria-pressed={layout === "grid"}
+					onclick={() => (layout = "grid")}
+				>
+					<Icon name="grid" size={15} />
+				</button>
+			</div>
+
+			<div class="library-toolbar-actions">
+				{#if view === "library"}
+					<button type="button" class="library-action" disabled={busy} onclick={onImportFile}>
+						<Icon name="open" size={14} /> Import file
+					</button>
+					<button type="button" class="library-action" disabled={busy} onclick={onHippobundle}>
+						<Icon name="vault" size={14} /> Hippobundle
+					</button>
+				{:else if confirmEmptyTrash}
+					<button
+						type="button"
+						class="library-action is-danger"
+						disabled={busy}
+						onclick={() => {
+							confirmEmptyTrash = false;
+							onEmptyTrash();
+						}}
+					>
+						Delete all trashed forever?
+					</button>
+					<button
+						type="button"
+						class="library-action"
+						onclick={() => (confirmEmptyTrash = false)}
+					>
+						Cancel
+					</button>
+				{:else}
+					<button
+						type="button"
+						class="library-action is-danger"
+						disabled={busy || scoped.length === 0}
+						onclick={() => (confirmEmptyTrash = true)}
+					>
+						<Icon name="trash" size={14} /> Empty trash
+					</button>
+				{/if}
+			</div>
+		</header>
+
+		{#if checkedCount > 0}
+			<div class="bulk-bar" role="status">
+				<span class="bulk-bar-count">{checkedCount} selected</span>
+				{#if view === "library"}
+					<button
+						type="button"
+						class="library-action"
+						disabled={busy}
+						onclick={() => {
+							onBulkTrash([...checkedIds]);
+							checkedIds = new Set();
+						}}
+					>
+						<Icon name="trash" size={13} /> Trash selected
+					</button>
+				{:else}
+					<button
+						type="button"
+						class="library-action"
+						disabled={busy}
+						onclick={() => {
+							onBulkRestore([...checkedIds]);
+							checkedIds = new Set();
+						}}
+					>
+						Restore selected
+					</button>
+					{#if confirmBulkDelete}
+						<button
+							type="button"
+							class="library-action is-danger"
+							disabled={busy}
+							onclick={() => {
+								onBulkDeleteForever([...checkedIds]);
+								checkedIds = new Set();
+								confirmBulkDelete = false;
+							}}
+						>
+							Delete forever?
+						</button>
+						<button
+							type="button"
+							class="library-action"
+							onclick={() => (confirmBulkDelete = false)}
+						>
+							Cancel
+						</button>
+					{:else}
+						<button
+							type="button"
+							class="library-action is-danger"
+							disabled={busy}
+							onclick={() => (confirmBulkDelete = true)}
+						>
+							<Icon name="trash" size={13} /> Delete forever
+						</button>
+					{/if}
+				{/if}
+				<button type="button" class="library-action" onclick={() => (checkedIds = new Set())}>
+					Clear selection
+				</button>
+			</div>
+		{/if}
+
+		<div class="library-body">
+			{#if query.trim() && (textSearching || textHits.length > 0)}
+				<section class="library-search-results" aria-label="Text matches">
+					<h2 class="library-result-heading">
+						Text matches{textSearching ? "…" : ` (${textHits.length})`}
+					</h2>
+					{#each textHits as hit, index (`${hit.document_id}-${hit.page}-${index}`)}
+						<button type="button" class="library-hit" onclick={() => openHit(hit)}>
+							<span class="library-hit-top">
+								<span class="library-hit-title">{hitDocTitle(hit)}</span>
+								{#if hit.page !== null}
+									<span class="library-hit-page">Page {hit.page + 1}</span>
+								{:else}
+									<span class="library-hit-page">Title match</span>
+								{/if}
+							</span>
+							{#if hit.snippet}
+								<span class="library-hit-snippet">{hit.snippet}</span>
+							{/if}
+						</button>
+					{/each}
+				</section>
+			{/if}
+
+			{#if filtered.length === 0}
+				<div class="library-empty">
+					<span class="library-empty-icon">
+						<Icon name="book" size={26} />
+					</span>
+					{#if view === "trash"}
+						<h2>Trash is empty</h2>
+						<p>Nothing here. Documents you trash stay recoverable for 30 days.</p>
+					{:else if documents.length === 0}
+						<h2>No documents yet</h2>
+						<p>
+							Open a PDF and it joins your library here — with a content-addressed copy on this
+							device. Your originals are never modified.
+						</p>
+						<button type="button" class="library-action" disabled={busy} onclick={onImportFile}>
+							<Icon name="open" size={14} /> Import a PDF
+						</button>
+					{:else}
+						<h2>Nothing matches</h2>
+						<p>No documents match the current search and filters.</p>
+					{/if}
+				</div>
+			{:else if layout === "list"}
+				<ul class="library-list">
+					{#each filtered as doc (doc.id)}
+						<li class={`library-row ${selectedId === doc.id ? "is-selected" : ""}`}>
+							<input
+								type="checkbox"
+								class="library-row-select"
+								aria-label={`Select ${docTitle(doc)}`}
+								checked={checkedIds.has(doc.id)}
+								onchange={(event) => toggleChecked(doc.id, event.currentTarget.checked)}
+							/>
+							<button
+								type="button"
+								class="library-row-main"
+								onclick={() => selectDoc(doc.id)}
+								ondblclick={() => onOpenDocument(doc)}
+								aria-label={`Select ${docTitle(doc)}`}
+							>
+								<span class="library-doc-icon">
+									<FileTypeIcon kind={doc.kind} size={19} />
+								</span>
+								<span class="library-doc-copy">
+									<span class="library-doc-title">{docTitle(doc)}</span>
+									<span class="library-doc-meta">
+										{docMeta(doc)} · opened {relTime(doc.last_opened_at)}
+									</span>
+								</span>
+								<span class="library-doc-chips">
+									{#if doc.needs_password}
+										<span class="library-doc-badge"><Icon name="lock" size={11} /> Locked</span>
+									{/if}
+									{#each doc.collections.slice(0, 2) as name (name)}
+										<span class="library-label-chip">{name}</span>
+									{/each}
+									{#each doc.tags.slice(0, 2) as name (name)}
+										<span class="library-label-chip">{name}</span>
+									{/each}
+								</span>
+							</button>
+							{#if view === "library"}
+								<button
+									type="button"
+									class="library-row-action"
+									aria-label={`Move ${docTitle(doc)} to trash`}
+									title="Move to trash"
+									disabled={busy}
+									onclick={() => onTrashDocument(doc.id)}
+								>
+									<Icon name="trash" size={15} />
+								</button>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<div class="library-grid">
+					{#each filtered as doc (doc.id)}
+						<article class={`library-card ${selectedId === doc.id ? "is-selected" : ""}`}>
+							<input
+								type="checkbox"
+								class="library-card-select"
+								aria-label={`Select ${docTitle(doc)}`}
+								checked={checkedIds.has(doc.id)}
+								onchange={(event) => toggleChecked(doc.id, event.currentTarget.checked)}
+							/>
+							<button
+								type="button"
+								class="library-card-main"
+								onclick={() => selectDoc(doc.id)}
+								aria-label={`Select ${docTitle(doc)}`}
+							>
+								<span class="library-card-title">{docTitle(doc)}</span>
+								<span class="library-card-meta">
+									{docMeta(doc)}<br />opened {relTime(doc.last_opened_at)}
+								</span>
+								{#if doc.collections.length > 0 || doc.tags.length > 0}
+									<span class="library-doc-chips" style="justify-content:flex-start">
+										{#each [...doc.collections, ...doc.tags].slice(0, 3) as name (name)}
+											<span class="library-label-chip">{name}</span>
+										{/each}
+									</span>
+								{/if}
+							</button>
+						</article>
+					{/each}
+				</div>
+			{/if}
+		</div>
+	</div>
+
+	{#if selectedDoc}
+		{@const doc = selectedDoc}
+		<aside class="library-detail" aria-label="Document details">
+			<div class="library-detail-head">
+				<h2>{docTitle(doc)}</h2>
+				<button
+					type="button"
+					class="library-detail-close"
+					aria-label="Close details"
+					onclick={() => selectDoc("")}
+				>
+					<Icon name="close" size={15} />
+				</button>
+			</div>
+
+			<form
+				class="library-rename-form"
+				onsubmit={(event) => {
+					event.preventDefault();
+					const next = docRenameDraft.trim();
+					if (next && next !== docTitle(doc)) onRenameDocument(doc.id, next);
+				}}
+			>
+				<input
+					bind:value={docRenameDraft}
+					aria-label="Document title"
+					maxlength={120}
+					placeholder="Title"
+				/>
+				<button
+					type="submit"
+					class="library-action"
+					disabled={busy || !docRenameDraft.trim() || docRenameDraft.trim() === docTitle(doc)}
+				>
+					Rename
+				</button>
+			</form>
+
+			<dl class="library-detail-rows">
+				{#if doc.kind === "pdf"}
+					<div class="library-detail-row">
+						<dt>Pages</dt>
+						<dd>{doc.page_count}</dd>
+					</div>
+				{/if}
+				{#if doc.file_size !== null}
+					<div class="library-detail-row">
+						<dt>Size</dt>
+						<dd>{formatBytes(doc.file_size)}</dd>
+					</div>
+				{/if}
+				{#if doc.author}
+					<div class="library-detail-row">
+						<dt>Author</dt>
+						<dd>{doc.author}</dd>
+					</div>
+				{/if}
+				{#if doc.extraction_quality !== null}
+					<div class="library-detail-row">
+						<dt>Extraction</dt>
+						<dd title="Mean per-page text-extraction quality">
+							{extractionLabel(doc.extraction_quality)}
+						</dd>
+					</div>
+				{/if}
+				{#if latestJob}
+					<div class="library-detail-row">
+						<dt>Indexing</dt>
+						<dd>
+							{#if latestJob.status === "running"}
+								{latestJob.pages_done}/{latestJob.pages_total} pages…
+							{:else if latestJob.status === "done"}
+								Indexed {latestJob.pages_total} pages · {relTime(latestJob.updated_at)}
+							{:else}
+								Failed{latestJob.error ? `: ${latestJob.error}` : ""}
+							{/if}
+						</dd>
+					</div>
+				{/if}
+				<div class="library-detail-row">
+					<dt>Original name</dt>
+					<dd title={doc.original_name}>{doc.original_name}</dd>
+				</div>
+				<div class="library-detail-row">
+					<dt>Added</dt>
+					<dd>{relTime(doc.created_at)}</dd>
+				</div>
+				<div class="library-detail-row">
+					<dt>Last opened</dt>
+					<dd>{relTime(doc.last_opened_at)}</dd>
+				</div>
+			</dl>
+
+			<h3>Collections</h3>
+			{#if collections.length === 0}
+				<p class="library-label-empty" style="margin-left:0">No collections yet.</p>
+			{:else}
+				<div class="library-label-toggles">
+					{#each collections as label (label.id)}
+						{@const on = doc.collections.includes(label.name)}
+						<button
+							type="button"
+							class={`library-label-toggle ${on ? "is-on" : ""}`}
+							aria-pressed={on}
+							disabled={busy}
+							onclick={() => onToggleDocumentCollection(doc.id, label.id, !on)}
+						>
+							{label.name}
+						</button>
+					{/each}
+				</div>
+			{/if}
+
+			<h3>Tags</h3>
+			{#if tags.length === 0}
+				<p class="library-label-empty" style="margin-left:0">No tags yet.</p>
+			{:else}
+				<div class="library-label-toggles">
+					{#each tags as label (label.id)}
+						{@const on = doc.tags.includes(label.name)}
+						<button
+							type="button"
+							class={`library-label-toggle ${on ? "is-on" : ""}`}
+							aria-pressed={on}
+							disabled={busy}
+							onclick={() => onToggleDocumentTag(doc.id, label.id, !on)}
+						>
+							{label.name}
+						</button>
+					{/each}
+				</div>
+			{/if}
+
+			<div class="library-detail-actions">
+				<button
+					type="button"
+					class="library-action library-action-primary"
+					disabled={busy}
+					onclick={() => onOpenDocument(doc)}
+				>
+					<Icon name="book" size={15} /> Open document
+				</button>
+				<button
+					type="button"
+					class="library-action"
+					disabled={busy}
+					onclick={() => onExportDocument(doc)}
+				>
+					<Icon name="save" size={14} /> Export a copy…
+				</button>
+				{#if view === "library"}
+					<button
+						type="button"
+						class="library-action"
+						disabled={busy}
+						onclick={() => onTrashDocument(doc.id)}
+					>
+						<Icon name="trash" size={14} /> Move to trash
+					</button>
+				{:else}
+					<button
+						type="button"
+						class="library-action"
+						disabled={busy}
+						onclick={() => onRestoreDocument(doc.id)}
+					>
+						<Icon name="restore" size={14} /> Restore to library
+					</button>
+					{#if confirmDeleteId === doc.id}
+						<button
+							type="button"
+							class="library-action is-danger"
+							disabled={busy}
+							onclick={() => {
+								confirmDeleteId = null;
+								onDeleteForever(doc.id);
+							}}
+						>
+							Delete forever — are you sure?
+						</button>
+						<button
+							type="button"
+							class="library-action"
+							onclick={() => (confirmDeleteId = null)}
+						>
+							Keep it
+						</button>
+					{:else}
+						<button
+							type="button"
+							class="library-action is-danger"
+							disabled={busy}
+							onclick={() => (confirmDeleteId = doc.id)}
+						>
+							<Icon name="trash" size={14} /> Delete forever
+						</button>
+					{/if}
+				{/if}
+			</div>
+		</aside>
+	{/if}
+</div>

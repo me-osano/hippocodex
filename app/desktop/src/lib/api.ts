@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 
 // Mirrors of the Rust DTOs in crates/core (serde rename = field names).
@@ -8,6 +8,8 @@ export interface PageSize {
   height: number;
 }
 
+export type DocumentKind = "pdf" | "markdown" | "text" | "code" | "image";
+
 export interface DocumentInfo {
   id: string;
   title: string | null;
@@ -16,6 +18,32 @@ export interface DocumentInfo {
   page_sizes: PageSize[];
   needs_password: boolean;
   source_path: string | null;
+  kind: DocumentKind;
+}
+
+export interface ExifInfo {
+  date_time: string | null;
+  make: string | null;
+  model: string | null;
+  software: string | null;
+  description: string | null;
+}
+
+export interface OpenFileResult {
+  kind: DocumentKind;
+  /** Canonical path for external previews; opaque library id (content
+   *  hash) for managed documents. */
+  path: string;
+  document_id: string;
+  in_library: boolean;
+  title: string | null;
+  language: string | null;
+  text: string | null;
+  format: string | null;
+  width: number | null;
+  height: number | null;
+  file_size: number;
+  exif: ExifInfo | null;
 }
 
 export interface ReadingPosition {
@@ -84,14 +112,212 @@ export interface EngineStatus {
 export interface OpenResult {
   info: DocumentInfo;
   position: ReadingPosition | null;
+  in_library: boolean;
 }
+
+export interface LibraryOpenResult {
+  kind: DocumentKind;
+  pdf: OpenResult | null;
+  file: OpenFileResult | null;
+}
+
+const CODE_EXTENSIONS = [
+  "rs", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp",
+  "cc", "cxx", "hpp", "cs", "go", "php", "sh", "bash", "zsh", "pl", "lua", "r", "sql",
+  "swift", "kt", "scala", "hs", "css", "scss", "less", "html", "xml", "json", "yaml",
+  "yml", "toml", "ini",
+];
+
+// The combined group MUST come first: GTK file choosers default to the
+// first filter, which previously hid every non-PDF file behind a group
+// switch most users never find.
+const DOCUMENT_PICKER_FILTERS = [
+  {
+    name: "All supported documents",
+    extensions: [
+      "pdf",
+      "md", "markdown", "mkd", "txt", "text", "log", "csv",
+      ...CODE_EXTENSIONS,
+      "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg",
+    ],
+  },
+  { name: "PDF documents", extensions: ["pdf"] },
+  { name: "Markdown & text", extensions: ["md", "markdown", "mkd", "txt", "text", "log", "csv"] },
+  { name: "Code", extensions: CODE_EXTENSIONS },
+  { name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"] },
+];
 
 export async function openDocumentDialog(): Promise<string | null> {
   const selected = await open({
     multiple: false,
-    filters: [{ name: "PDF documents", extensions: ["pdf"] }],
+    filters: DOCUMENT_PICKER_FILTERS,
   });
   return typeof selected === "string" ? selected : null;
+}
+
+/** Multi-file picker for the import-review flow. */
+export async function openDocumentsDialog(): Promise<string[]> {
+  const selected = await open({
+    multiple: true,
+    filters: DOCUMENT_PICKER_FILTERS,
+  });
+  if (typeof selected === "string") return [selected];
+  return Array.isArray(selected) ? selected : [];
+}
+
+export interface ImportPreviewItem {
+  path: string;
+  original_name: string;
+  kind: DocumentKind | null;
+  size: number | null;
+  status: "new" | "exists" | "unsupported" | "error";
+  message: string | null;
+}
+
+export interface ImportFilesReport {
+  imported: number;
+  existing: number;
+  failed: number;
+  /** Ids of newly inserted documents (collection assignment, etc.). */
+  imported_ids: string[];
+}
+
+export interface IndexJob {
+  id: string;
+  document_id: string;
+  kind: string;
+  status: string;
+  pages_done: number;
+  pages_total: number;
+  error: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export function previewImport(paths: string[]): Promise<ImportPreviewItem[]> {
+  return invoke<ImportPreviewItem[]>("preview_import", { paths });
+}
+
+export function importFiles(paths: string[]): Promise<ImportFilesReport> {
+  return invoke<ImportFilesReport>("import_files", { paths });
+}
+
+/** Recursively list supported documents under a picked folder (paths only;
+ * the import dialog previews and confirms them like picked files). */
+export function scanImportFolder(dir: string): Promise<string[]> {
+  return invoke<string[]>("scan_import_folder", { dir });
+}
+
+export function exportDocument(id: string, dest: string): Promise<void> {
+  return invoke<void>("export_document", { id, dest });
+}
+
+export async function exportDocumentDialog(defaultName: string): Promise<string | null> {
+  const selected = await save({ defaultPath: defaultName });
+  return typeof selected === "string" ? selected : null;
+}
+
+export function listJobs(documentId: string): Promise<IndexJob[]> {
+  return invoke<IndexJob[]>("list_jobs", { documentId });
+}
+
+// ---------------------------------------------------------------------------
+// Document tools (Phase 3): inputs are library ids or picked files; outputs
+// always go through native save/folder dialogs chosen by the user.
+// ---------------------------------------------------------------------------
+
+export type ToolSource =
+  | { kind: "library"; id: string }
+  | { kind: "file"; path: string };
+
+export interface ToolReport {
+  outputs: number;
+  message: string;
+}
+
+export async function pickDirectoryDialog(): Promise<string | null> {
+  const selected = await open({ multiple: false, directory: true });
+  return typeof selected === "string" ? selected : null;
+}
+
+export function toolMerge(sources: ToolSource[], dest: string): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_merge", { sources, dest });
+}
+
+export function toolSplit(
+  source: ToolSource,
+  spec: string,
+  destDir: string,
+): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_split", { source, spec, destDir });
+}
+
+export function toolOrganize(
+  source: ToolSource,
+  order: number[],
+  rotations: Array<[number, number]>,
+  dest: string,
+): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_organize", { source, order, rotations, dest });
+}
+
+export function toolRotate(
+  source: ToolSource,
+  quarterTurns: number,
+  dest: string,
+): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_rotate", { source, quarterTurns, dest });
+}
+
+export function toolCompress(source: ToolSource, dest: string): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_compress", { source, dest });
+}
+
+export function toolPdfToText(source: ToolSource, dest: string): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_pdf_to_text", { source, dest });
+}
+
+export function toolPdfToMarkdown(source: ToolSource, dest: string): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_pdf_to_markdown", { source, dest });
+}
+
+export function toolMarkdownToPdf(source: ToolSource, dest: string): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_markdown_to_pdf", { source, dest });
+}
+
+export function toolWordToPdf(source: ToolSource, dest: string): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_word_to_pdf", { source, dest });
+}
+
+export function toolImagesToPdf(sources: ToolSource[], dest: string): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_images_to_pdf", { sources, dest });
+}
+
+export function toolPdfToJpg(
+  source: ToolSource,
+  destDir: string,
+  scale: number,
+): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_pdf_to_jpg", { source, destDir, scale });
+}
+
+export function toolPdfPageCount(source: ToolSource): Promise<number> {
+  return invoke<number>("tool_pdf_page_count", { source });
+}
+
+/** Open a non-PDF document (or detect a PDF by magic bytes and report
+ *  kind "pdf" so the caller routes through the PDF engine). */
+export function openAnyDocument(path: string): Promise<OpenFileResult> {
+  return invoke<OpenFileResult>("open_any_document", { path });
+}
+
+/** Custom-protocol URL for the currently approved non-PDF file (images).
+ *  The backend ignores the path segment and serves only that file. */
+export function docFileUrl(): string {
+  if (typeof window !== "undefined" && navigator.userAgent.includes("Windows")) {
+    return "http://hippodoc.localhost/image";
+  }
+  return "hippodoc://localhost/image";
 }
 
 export function engineStatus(): Promise<EngineStatus> {
@@ -178,4 +404,196 @@ export function saveReadingPosition(
 
 export function listRecent(limit = 10): Promise<DocumentInfo[]> {
   return invoke<DocumentInfo[]>("list_recent", { limit });
+}
+
+export function listAllDocuments(): Promise<DocumentInfo[]> {
+  return invoke<DocumentInfo[]>("list_all_documents");
+}
+
+export function deleteDocument(id: string): Promise<void> {
+  return invoke<void>("delete_document", { id });
+}
+
+export function createCollection(id: string, name: string): Promise<void> {
+  return invoke<void>("create_collection", { id, name });
+}
+
+export function listCollections(): Promise<[string, string][]> {
+  return invoke<[string, string][]>("list_collections");
+}
+
+export function deleteCollection(id: string): Promise<void> {
+  return invoke<void>("delete_collection", { id });
+}
+
+export function addDocumentToCollection(documentId: string, collectionId: string): Promise<void> {
+  return invoke<void>("add_document_to_collection", { documentId, collectionId });
+}
+
+export function removeDocumentFromCollection(documentId: string, collectionId: string): Promise<void> {
+  return invoke<void>("remove_document_from_collection", { documentId, collectionId });
+}
+
+export function listDocumentCollections(documentId: string): Promise<string[]> {
+  return invoke<string[]>("list_document_collections", { documentId });
+}
+
+export function createTag(id: string, name: string): Promise<void> {
+  return invoke<void>("create_tag", { id, name });
+}
+
+export function listTags(): Promise<[string, string][]> {
+  return invoke<[string, string][]>("list_tags");
+}
+
+export function deleteTag(id: string): Promise<void> {
+  return invoke<void>("delete_tag", { id });
+}
+
+export function addTagToDocument(documentId: string, tagId: string): Promise<void> {
+  return invoke<void>("add_tag_to_document", { documentId, tagId });
+}
+
+export function removeTagFromDocument(documentId: string, tagId: string): Promise<void> {
+  return invoke<void>("remove_tag_from_document", { documentId, tagId });
+}
+
+export function listDocumentTags(documentId: string): Promise<string[]> {
+  return invoke<string[]>("list_document_tags", { documentId });
+}
+
+// ---------------------------------------------------------------------------
+// Library (Phase 2): enriched listing, trash lifecycle, labels, search,
+// hippobundle export/import.
+// ---------------------------------------------------------------------------
+
+export interface LibraryDocument {
+  id: string;
+  kind: DocumentKind;
+  title: string | null;
+  author: string | null;
+  original_name: string;
+  page_count: number;
+  file_size: number | null;
+  needs_password: boolean;
+  created_at: number;
+  last_opened_at: number;
+  deleted_at_unix: number | null;
+  extraction_quality: number | null;
+  collections: string[];
+  tags: string[];
+}
+
+export interface LibrarySearchHit {
+  document_id: string;
+  page: number | null;
+  snippet: string;
+}
+
+export interface ImportReport {
+  imported: number;
+  skipped: number;
+  deduped: number;
+  annotations: number;
+  pages: number;
+  labelsLinked: number;
+}
+
+export interface ExportReport {
+  documents: number;
+  annotations: number;
+  pages: number;
+  bytes: number;
+}
+
+export function listLibrary(): Promise<LibraryDocument[]> {
+  return invoke<LibraryDocument[]>("list_library");
+}
+
+/** Copy a local file into the library (managed blob + row) and open it. */
+export function importDocument(path: string): Promise<LibraryOpenResult> {
+  return invoke<LibraryOpenResult>("import_document", { path });
+}
+
+/** Open a managed library document by id (no path crosses the boundary). */
+export function openLibraryDocument(
+  id: string,
+  password?: string,
+): Promise<LibraryOpenResult> {
+  return invoke<LibraryOpenResult>("open_library_document", {
+    id,
+    password: password ?? null,
+  });
+}
+
+export function renameDocument(id: string, title: string): Promise<void> {
+  return invoke<void>("rename_document", { id, title });
+}
+
+export function ensureWorkspace(id: string): Promise<void> {
+  return invoke<void>("ensure_workspace", { id });
+}
+
+export function switchWorkspace(id: string): Promise<void> {
+  return invoke<void>("switch_workspace", { id });
+}
+
+export function deleteWorkspace(id: string): Promise<void> {
+  return invoke<void>("delete_workspace", { id });
+}
+
+export function trashDocument(id: string): Promise<void> {
+  return invoke<void>("trash_document", { id });
+}
+
+export function restoreDocument(id: string): Promise<void> {
+  return invoke<void>("restore_document", { id });
+}
+
+export function emptyTrash(): Promise<number> {
+  return invoke<number>("empty_trash");
+}
+
+export function renameCollection(id: string, name: string): Promise<void> {
+  return invoke<void>("rename_collection", { id, name });
+}
+
+export function renameTag(id: string, name: string): Promise<void> {
+  return invoke<void>("rename_tag", { id, name });
+}
+
+export function searchLibrary(query: string): Promise<LibrarySearchHit[]> {
+  return invoke<LibrarySearchHit[]>("search_library", { query });
+}
+
+export function exportBundle(
+  dest: string,
+  passphrase?: string,
+  collection?: string,
+): Promise<ExportReport> {
+  return invoke<ExportReport>("export_bundle", {
+    dest,
+    passphrase: passphrase ?? null,
+    collection: collection ?? null,
+  });
+}
+
+export function importBundle(path: string, passphrase?: string): Promise<ImportReport> {
+  return invoke<ImportReport>("import_bundle", { path, passphrase: passphrase ?? null });
+}
+
+export async function exportBundleDialog(): Promise<string | null> {
+  const selected = await save({
+    defaultPath: "hippocodex-library.hippobundle",
+    filters: [{ name: "Hippocodex bundle", extensions: ["hippobundle", "zip"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function importBundleDialog(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    filters: [{ name: "Hippocodex bundle", extensions: ["hippobundle", "zip"] }],
+  });
+  return typeof selected === "string" ? selected : null;
 }

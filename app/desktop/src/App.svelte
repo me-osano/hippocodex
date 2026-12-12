@@ -1,992 +1,1414 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { listen } from "@tauri-apps/api/event";
-  import {
-    addBookmark,
-    closeDocument,
-    createAnnotation,
-    deleteAnnotation,
-    deleteBookmark,
-    engineStatus,
-    getOutline,
-    listAnnotations,
-    listBookmarks,
-    listRecent,
-    openDocument,
-    openDocumentDialog,
-    saveReadingPosition,
-    searchDocument,
-    setRenderEpoch,
-    type Annotation,
-    type Bookmark,
-    type DocumentInfo,
-    type EngineStatus,
-    type NormalizedRect,
-    type OpenResult,
-    type OutlineItem,
-    type SearchHit,
-  } from "./lib/api";
-  import Viewer from "./components/Viewer.svelte";
-  import Thumbnails from "./components/Thumbnails.svelte";
+	import { onMount, onDestroy } from "svelte";
+	import { currentMonitor, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
+	import { listen } from "@tauri-apps/api/event";
+	import {
+		addDocumentToCollection,
+		addTagToDocument,
+		closeDocument,
+		createCollection,
+		createTag,
+		deleteCollection,
+		deleteDocument,
+		deleteTag,
+		deleteWorkspace as deleteWorkspaceCmd,
+		emptyTrash,
+		ensureWorkspace as ensureWorkspaceCmd,
+		engineStatus,
+		exportBundle,
+		exportBundleDialog,
+		exportDocument,
+		exportDocumentDialog,
+		importBundle,
+		importBundleDialog,
+		importDocument,
+		importFiles,
+		listCollections,
+		pickDirectoryDialog,
+		scanImportFolder,
+		listJobs,
+		listLibrary,
+		listRecent,
+		listTags,
+		openAnyDocument,
+		openDocument,
+		openDocumentDialog,
+		openDocumentsDialog,
+		openLibraryDocument as openLibraryDocumentCmd,
+		previewImport,
+		removeDocumentFromCollection,
+		removeTagFromDocument,
+		renameCollection,
+		renameDocument,
+		renameTag,
+		restoreDocument,
+		searchLibrary,
+		switchWorkspace as switchWorkspaceCmd,
+		trashDocument,
+		type DocumentInfo,
+		type ImportPreviewItem,
+		type ImportReport,
+		type LibraryDocument,
+		type OpenFileResult,
+		type OpenResult,
+		type ReadingPosition,
+	} from "./lib/api";
+	import Titlebar from "./components/Titlebar.svelte";
+	import Sidebar from "./components/Sidebar.svelte";
+	import HomeView from "./components/HomeView.svelte";
+	import PdfReader from "./components/PdfReader.svelte";
+	import LibraryView from "./components/LibraryView.svelte";
+	import DocumentView from "./components/DocumentView.svelte";
+	import ImportDialog from "./components/ImportDialog.svelte";
+	import type { ImportProgress } from "./components/ImportDialog.svelte";
+	import HippobundleDialog from "./components/HippobundleDialog.svelte";
+	import type { HippobundleExportResult } from "./components/HippobundleDialog.svelte";
+	import ToolsView from "./components/ToolsView.svelte";
+	import {
+		activeWorkspace as resolveActiveWorkspace,
+		persistIdentity,
+		readIdentity,
+		type LocalIdentity,
+	} from "./lib/identity";
+	import {
+		applyAppearance,
+		nextTheme,
+		persistAppearance,
+		readAppearance,
+	} from "./lib/theme";
+	import { clamp } from "./lib/format";
 
-  type Theme = "light" | "dark" | "sepia";
-  type FitMode = "fit-width" | "fit-page" | "custom";
-  type Tab = "pages" | "outline" | "bookmarks" | "notes";
+	import "./styles/shell.css";
 
-  let doc = $state<DocumentInfo | null>(null);
-  let currentPage = $state(0);
-  let fitMode = $state<FitMode>("fit-width");
-  let customZoom = $state(1.0);
-  let rotation = $state(0); // clockwise quarter-turns
-  let twoPage = $state(false);
-  let annotateMode = $state(false);
-  let tab = $state<Tab>("pages");
-  let showSidebar = $state(true);
-  let showFind = $state(false);
-  let findQuery = $state("");
-  let hits = $state<SearchHit[]>([]);
-  let hitIndex = $state(0);
-  let error = $state<string | null>(null);
-  let busy = $state(false);
-  let engine = $state<EngineStatus | null>(null);
-  let recent = $state<DocumentInfo[]>([]);
-  let outline = $state<OutlineItem[]>([]);
-  let bookmarks = $state<Bookmark[]>([]);
-  let annotations = $state<Annotation[]>([]);
-  let isFullscreen = $state(false);
-  let theme = $state<Theme>((localStorage.getItem("hippo-theme") as Theme) || "light");
-  let gotoSignal = $state<{ page: number; nonce: number } | null>(null);
-  let initialPage = $state(0);
-  let initialOffset = $state(0);
-  let mainW = $state(0);
-  let mainH = $state(0);
-  let pageInput = $state("");
-  let findInput: HTMLInputElement | undefined = $state();
-  let passwordPath = $state<string | null>(null);
-  /** Mirror of the server render epoch; bumped to cancel stale queued renders. */
-  let epoch = $state(0);
-  let passwordInput = $state("");
+	type View = "home" | "reader" | "library" | "trash" | "document" | "tools";
+	type ToastTone = "info" | "error";
 
-  function effSize(s: { width: number; height: number }): { w: number; h: number } {
-    return rotation % 2 === 1 ? { w: s.height, h: s.width } : { w: s.width, h: s.height };
-  }
+	interface AppTab {
+		id: string;
+		kind: "home" | "document";
+		label: string;
+		document?: DocumentInfo;
+	}
 
-  /** Width (in pt) the fit-width layout must accommodate. */
-  const columnPtW = $derived.by(() => {
-    if (!doc || doc.page_sizes.length === 0) return 1;
-    const widths = doc.page_sizes.map((s) => effSize(s).w);
-    if (!twoPage) return Math.max(...widths);
-    // Book spreads: [0], [1+2], [3+4]… — widest spread rules.
-    let widest = widths[0];
-    for (let i = 1; i < widths.length; i += 2) {
-      widest = Math.max(widest, widths[i] + (widths[i + 1] ?? 0));
-    }
-    return widest;
-  });
+	const SIDEBAR_WIDTH_KEY = "hippocodex.sidebar.width.v1";
+	const SIDEBAR_OPEN_KEY = "hippocodex.sidebar.open.v1";
+	const RECENTS_HIDDEN_KEY = "hippocodex.recents.hidden.v1";
+	const WINDOW_STATE_KEY = "hippocodex.window-state.v1";
 
-  const effectiveZoom = $derived.by(() => {
-    if (!doc || mainW === 0) return customZoom;
-    if (fitMode === "fit-width") return Math.max(0.1, (mainW - 48) / columnPtW);
-    if (fitMode === "fit-page") {
-      const size = doc.page_sizes[currentPage] ?? doc.page_sizes[0];
-      if (!size) return customZoom;
-      const e = effSize(size);
-      return Math.max(0.1, Math.min((mainW - 48) / e.w, (mainH - 48) / e.h));
-    }
-    return customZoom;
-  });
+	function readStoredNumber(key: string, fallback: number): number {
+		try {
+			const raw = window.localStorage.getItem(key);
+			const value = raw ? Number.parseFloat(raw) : Number.NaN;
+			return Number.isFinite(value) ? value : fallback;
+		} catch {
+			return fallback;
+		}
+	}
 
-  const zoomPercent = $derived(Math.round(effectiveZoom * 100));
+	function readStoredBool(key: string, fallback: boolean): boolean {
+		try {
+			const raw = window.localStorage.getItem(key);
+			return raw === "true" ? true : raw === "false" ? false : fallback;
+		} catch {
+			return fallback;
+		}
+	}
 
-  /** Bump the server render epoch and mirror it locally (propagates to
-   *  PageView/ThumbItem, which regenerate their pdfpage:// URLs). */
-  async function bumpEpoch() {
-    try {
-      epoch = await setRenderEpoch();
-    } catch {
-      /* worker unavailable; URLs keep the previous epoch */
-    }
-  }
+	interface StoredWindowState {
+		width: number;
+		height: number;
+		x: number;
+		y: number;
+		maximized: boolean;
+	}
 
-  // Bump the epoch only when the zoom *bucket* changes (discrete render
-  // commits), not on every paging/zoom gesture.
-  const SCALE_LADDER = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0];
-  function bucketOf(scale: number): number {
-    return SCALE_LADDER.reduce(
-      (best, b) => (Math.abs(b - scale) < Math.abs(best - scale) ? b : best),
-      SCALE_LADDER[0],
-    );
-  }
-  let lastBucket: number | null = null;
-  $effect(() => {
-    const z = effectiveZoom;
-    if (!doc) {
-      lastBucket = null;
-      return;
-    }
-    const b = bucketOf(z * (window.devicePixelRatio || 1));
-    if (lastBucket !== null && b !== lastBucket) void bumpEpoch();
-    lastBucket = b;
-  });
+	function readStoredWindowState(): StoredWindowState | null {
+		try {
+			const raw = window.localStorage.getItem(WINDOW_STATE_KEY);
+			if (!raw) return null;
+			const parsed: unknown = JSON.parse(raw);
+			if (!parsed || typeof parsed !== "object") return null;
+			const value = parsed as Partial<StoredWindowState>;
+			const numbers = [value.width, value.height, value.x, value.y];
+			if (!numbers.every((item) => typeof item === "number" && Number.isFinite(item))) {
+				return null;
+			}
+			return {
+				width: value.width as number,
+				height: value.height as number,
+				x: value.x as number,
+				y: value.y as number,
+				maximized: value.maximized === true,
+			};
+		} catch {
+			return null;
+		}
+	}
 
-  function gotoPage(page: number) {
-    if (!doc) return;
-    const target = Math.min(Math.max(0, page), doc.page_count - 1);
-    // No epoch bump on paging: the worker requeues stale renders at the
-    // current epoch, so in-flight images complete instead of 404ing.
-    gotoSignal = { page: target, nonce: (gotoSignal?.nonce ?? 0) + 1 };
-  }
+	function persistWindowStateValue(state: StoredWindowState) {
+		try {
+			window.localStorage.setItem(WINDOW_STATE_KEY, JSON.stringify(state));
+		} catch {
+			/* storage may be unavailable */
+		}
+	}
 
-  let startupAdoptedId: string | null = null;
+	type AppWindow = ReturnType<typeof getCurrentWindow>;
+	let windowStateTimer: ReturnType<typeof setTimeout> | undefined;
 
-  /** Adopt a successfully opened document (command result or startup event). */
-  async function adoptOpenResult(result: OpenResult) {
-    doc = result.info;
-    passwordPath = null;
-    passwordInput = "";
-    currentPage = result.position?.page ?? 0;
-    initialPage = result.position?.page ?? 0;
-    initialOffset = result.position?.scroll_offset ?? 0;
-    rotation = 0;
-    annotateMode = false;
-    tab = "pages";
-    if (result.position) {
-      fitMode = "custom";
-      customZoom = result.position.zoom;
-    } else {
-      fitMode = "fit-width";
-    }
-    hits = [];
-    findQuery = "";
-    showFind = false;
-    void bumpEpoch();
-    // Sidecar data for the sidebar tabs (best-effort, non-blocking: the
-    // document is already readable; guards against a newer doc winning).
-    const docId = result.info.id;
-    void Promise.all([
-      getOutline().catch(() => [] as OutlineItem[]),
-      listBookmarks(docId).catch(() => [] as Bookmark[]),
-      listAnnotations(docId).catch(() => [] as Annotation[]),
-    ]).then(([o, b, a]) => {
-      if (doc?.id !== docId) return;
-      outline = o;
-      bookmarks = b;
-      annotations = a;
-    });
-  }
+	function scheduleWindowStateSave(win: AppWindow) {
+		clearTimeout(windowStateTimer);
+		windowStateTimer = setTimeout(() => {
+			void (async () => {
+				try {
+					const previous = readStoredWindowState();
+					const maximized = await win.isMaximized();
+					const fullscreen = await win.isFullscreen();
+					if (maximized || fullscreen) {
+						// Geometry while maximized/fullscreen is the screen's, not the
+						// window's; keep the last normal geometry and only record the flag.
+						persistWindowStateValue({
+							width: previous?.width ?? 1280,
+							height: previous?.height ?? 840,
+							x: previous?.x ?? 0,
+							y: previous?.y ?? 0,
+							maximized,
+						});
+						return;
+					}
+					const size = await win.outerSize();
+					const position = await win.outerPosition();
+					persistWindowStateValue({
+						width: size.width,
+						height: size.height,
+						x: position.x,
+						y: position.y,
+						maximized: false,
+					});
+				} catch (cause) {
+					console.error("Failed to persist window state:", cause);
+				}
+			})();
+		}, 400);
+	}
 
-  async function openPath(path: string, password?: string) {
-    error = null;
-    busy = true;
-    try {
-      const result = await openDocument(path, password);
-      await adoptOpenResult(result);
-    } catch (e) {
-      const msg = String(e);
-      if (msg.includes("password protected")) {
-        passwordPath = path;
-        error = null;
-      } else {
-        error = msg;
-      }
-    } finally {
-      busy = false;
-    }
-  }
+	async function restoreWindowState(win: AppWindow) {
+		const saved = readStoredWindowState();
+		if (!saved) return;
+		try {
+			let { width, height, x, y } = saved;
+			const monitor = await currentMonitor().catch(() => null);
+			if (monitor) {
+				const monitorWidth = monitor.size.width;
+				const monitorHeight = monitor.size.height;
+				width = clamp(width, 760, Math.max(760, monitorWidth));
+				height = clamp(height, 520, Math.max(520, monitorHeight));
+				// Keep a usable part of the window onscreen if its monitor changed.
+				x = clamp(x, monitor.position.x - width + 160, monitor.position.x + monitorWidth - 160);
+				y = clamp(y, monitor.position.y, monitor.position.y + monitorHeight - 48);
+			} else {
+				width = clamp(width, 760, 7680);
+				height = clamp(height, 520, 4320);
+			}
+			await win.setSize(new PhysicalSize(width, height));
+			await win.setPosition(new PhysicalPosition(x, y));
+			if (saved.maximized) {
+				await win.maximize();
+				windowMaximized = true;
+			}
+		} catch (cause) {
+			console.error("Failed to restore window state:", cause);
+		}
+	}
 
-  async function pickAndOpen() {
-    const path = await openDocumentDialog();
-    if (path) await openPath(path);
-  }
+	function readHiddenRecents(): string[] {
+		try {
+			const raw = window.localStorage.getItem(RECENTS_HIDDEN_KEY);
+			const parsed: unknown = raw ? JSON.parse(raw) : [];
+			return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+		} catch {
+			return [];
+		}
+	}
 
-  async function closeCurrent() {
-    await closeDocument().catch(() => undefined);
-    doc = null;
-    hits = [];
-    outline = [];
-    bookmarks = [];
-    annotations = [];
-    await refreshRecent();
-  }
+	let appearance = $state(readAppearance());
+	let identity = $state<LocalIdentity>(readIdentity());
+	let activeWorkspace = $derived(resolveActiveWorkspace(identity));
 
-  async function refreshRecent() {
-    try {
-      recent = await listRecent(8);
-    } catch {
-      recent = [];
-    }
-  }
+	let view = $state<View>("home");
+	let doc = $state<DocumentInfo | null>(null);
+	let fileDoc = $state<OpenFileResult | null>(null);
+	let docInLibrary = $state(false);
+	let position = $state<ReadingPosition | null>(null);
+	let recent = $state<DocumentInfo[]>([]);
+	let hiddenRecentIds = $state<string[]>(readHiddenRecents());
+	let visibleRecents = $derived(recent.filter((item) => !hiddenRecentIds.includes(item.id)));
 
-  function zoomBy(factor: number) {
-    fitMode = "custom";
-    customZoom = Math.min(8, Math.max(0.1, effectiveZoom * factor));
-  }
+	let libraryDocs = $state<LibraryDocument[]>([]);
+	let collectionsList = $state<Array<{ id: string; name: string }>>([]);
+	let tagsList = $state<Array<{ id: string; name: string }>>([]);
+	let libraryBusy = $state(false);
+	let importDialogOpen = $state(false);
+	let importItems = $state<ImportPreviewItem[]>([]);
+	let importProgress = $state<ImportProgress | null>(null);
+	let hippobundleOpen = $state(false);
+	// Bundle awaiting its passphrase (encrypted-import retry without
+	// re-picking the file).
+	let pendingBundlePath = $state<string | null>(null);
+	let pendingGotoPage: number | null = null;
+	const libraryCount = $derived(
+		libraryDocs.filter((item) => item.deleted_at_unix === null).length,
+	);
+	const trashCount = $derived(libraryDocs.length - libraryCount);
 
-  function cycleTheme() {
-    theme = theme === "light" ? "dark" : theme === "dark" ? "sepia" : "light";
-    localStorage.setItem("hippo-theme", theme);
-  }
+	let sidebarOpen = $state(readStoredBool(SIDEBAR_OPEN_KEY, true));
+	let sidebarWidth = $state(
+		Math.min(480, Math.max(240, readStoredNumber(SIDEBAR_WIDTH_KEY, 286))),
+	);
+	let windowMaximized = $state(false);
+	let busy = $state(false);
+	let dropActive = $state(false);
+	let passwordPath = $state<string | null>(null);
+	let passwordLibraryId = $state<string | null>(null);
+	let passwordInput = $state("");
+	let passwordError = $state<string | null>(null);
+	let passwordInputEl: HTMLInputElement | null = $state(null);
+	let toast = $state<{ message: string; tone: ToastTone } | null>(null);
 
-  async function addBookmarkAtCurrent() {
-    if (!doc) return;
-    const bm: Bookmark = {
-      id: crypto.randomUUID(),
-      document_id: doc.id,
-      page: currentPage,
-      label: null,
-      created_at: Math.floor(Date.now() / 1000),
-    };
-    try {
-      await addBookmark(bm.id, bm.document_id, bm.page, bm.label);
-      bookmarks = [...bookmarks, bm].sort((x, y) => x.page - y.page);
-      tab = "bookmarks";
-      showSidebar = true;
-    } catch (e) {
-      error = String(e);
-    }
-  }
+	let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-  async function removeBookmark(id: string) {
-    try {
-      await deleteBookmark(id);
-      bookmarks = bookmarks.filter((b) => b.id !== id);
-    } catch (e) {
-      error = String(e);
-    }
-  }
+	function showToast(message: string, tone: ToastTone = "info") {
+		toast = { message, tone };
+		clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => (toast = null), tone === "error" ? 7000 : 4000);
+	}
 
-  async function handleCreateAnnotation(page: number, rect: NormalizedRect, text: string | null) {
-    if (!doc) return;
-    const now = Math.floor(Date.now() / 1000);
-    const ann: Annotation = {
-      id: crypto.randomUUID(),
-      document_id: doc.id,
-      page,
-      kind: "highlight",
-      rect,
-      color: "#F5D76E",
-      text,
-      created_at: now,
-      updated_at: now,
-    };
-    try {
-      await createAnnotation(ann);
-      annotations = [...annotations, ann];
-    } catch (e) {
-      error = String(e);
-    }
-  }
+	const tabs = $derived.by<AppTab[]>(() => {
+		const next: AppTab[] = [{ id: "home", kind: "home", label: "Home" }];
+		if (doc) {
+			next.push({
+				id: `doc-${doc.id}`,
+				kind: "document",
+				label: doc.title ?? doc.source_path?.split("/").pop() ?? "Document",
+				document: doc,
+			});
+		} else if (fileDoc) {
+			next.push({
+				id: `file-${fileDoc.path}`,
+				kind: "document",
+				label: fileDoc.title ?? fileDoc.path.split("/").pop() ?? "Document",
+			});
+		}
+		return next;
+	});
+	const activeTabId = $derived(
+		view === "reader" && doc
+			? `doc-${doc.id}`
+			: view === "document" && fileDoc
+				? `file-${fileDoc.path}`
+				: "home",
+	);
+	const accountName = $derived(identity.account.username);
 
-  async function removeAnnotation(id: string) {
-    try {
-      await deleteAnnotation(id);
-      annotations = annotations.filter((a) => a.id !== id);
-    } catch (e) {
-      error = String(e);
-    }
-  }
+	function cycleTheme() {
+		appearance = { ...appearance, theme: nextTheme(appearance.theme) };
+		persistAppearance(appearance);
+		showToast(`${appearance.theme[0].toUpperCase()}${appearance.theme.slice(1)} theme.`);
+	}
 
-  async function toggleFullscreen() {
-    if (!("__TAURI_INTERNALS__" in window)) return;
-    try {
-      const win = getCurrentWindow();
-      const next = !(await win.isFullscreen());
-      await win.setFullscreen(next);
-      isFullscreen = next;
-    } catch {
-      /* ignore */
-    }
-  }
+	function setSidebarOpen(value: boolean) {
+		sidebarOpen = value;
+		try {
+			window.localStorage.setItem(SIDEBAR_OPEN_KEY, String(value));
+		} catch {
+			/* storage may be unavailable */
+		}
+	}
 
-  let searchTimer: ReturnType<typeof setTimeout> | undefined;
-  function scheduleSearch() {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => void runSearch(), 300);
-  }
+	function toggleSidebar() {
+		setSidebarOpen(!sidebarOpen);
+	}
 
-  async function runSearch() {
-    if (!doc) return;
-    try {
-      hits = await searchDocument(findQuery);
-      hitIndex = 0;
-      if (hits.length > 0) gotoPage(hits[0].page);
-    } catch (e) {
-      error = String(e);
-    }
-  }
+	function setSidebarWidth(width: number) {
+		sidebarWidth = width;
+		try {
+			window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
+		} catch {
+			/* storage may be unavailable */
+		}
+	}
 
-  function stepHit(delta: number) {
-    if (hits.length === 0) return;
-    hitIndex = (hitIndex + delta + hits.length) % hits.length;
-    gotoPage(hits[hitIndex].page);
-  }
+	async function refreshRecent() {
+		try {
+			recent = await listRecent(10);
+		} catch {
+			recent = [];
+		}
+	}
 
-  function handleKeys(e: KeyboardEvent) {
-    const mod = e.ctrlKey || e.metaKey;
-    const target = e.target as HTMLElement | null;
-    const typing =
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      target?.isContentEditable;
+	function removeRecent(id: string) {
+		hiddenRecentIds = [...hiddenRecentIds, id];
+		try {
+			window.localStorage.setItem(RECENTS_HIDDEN_KEY, JSON.stringify(hiddenRecentIds));
+		} catch {
+			/* storage may be unavailable */
+		}
+	}
 
-    if (mod && e.key.toLowerCase() === "o") {
-      e.preventDefault();
-      void pickAndOpen();
-      return;
-    }
-    if (mod && e.key.toLowerCase() === "f") {
-      e.preventDefault();
-      showFind = true;
-      requestAnimationFrame(() => findInput?.focus());
-      return;
-    }
-    if (e.key === "Escape") {
-      showFind = false;
-      annotateMode = false;
-      return;
-    }
-    if (e.key === "F11") {
-      e.preventDefault();
-      void toggleFullscreen();
-      return;
-    }
-    if (!doc || typing) return;
+	function clearRecents() {
+		hiddenRecentIds = recent.map((item) => item.id);
+		try {
+			window.localStorage.setItem(RECENTS_HIDDEN_KEY, JSON.stringify(hiddenRecentIds));
+		} catch {
+			/* storage may be unavailable */
+		}
+	}
 
-    if (mod && e.key.toLowerCase() === "d") {
-      e.preventDefault();
-      void addBookmarkAtCurrent();
-    } else if (mod && (e.key === "+" || e.key === "=")) {
-      e.preventDefault();
-      zoomBy(1.25);
-    } else if (mod && e.key === "-") {
-      e.preventDefault();
-      zoomBy(0.8);
-    } else if (mod && e.key === "0") {
-      e.preventDefault();
-      fitMode = "fit-page";
-    } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
-      e.preventDefault();
-      fitMode = "fit-width";
-    } else if (!mod && e.key === "ArrowRight") {
-      gotoPage(currentPage + 1);
-    } else if (!mod && e.key === "ArrowLeft") {
-      gotoPage(currentPage - 1);
-    } else if (!mod && e.key === "Home") {
-      gotoPage(0);
-    } else if (!mod && e.key === "End") {
-      gotoPage(doc.page_count - 1);
-    }
-  }
+	async function refreshLibrary() {
+		try {
+			const [docs, cols, tgs] = await Promise.all([
+				listLibrary(),
+				listCollections(),
+				listTags(),
+			]);
+			libraryDocs = docs;
+			collectionsList = cols.map(([id, name]) => ({ id, name }));
+			tagsList = tgs.map(([id, name]) => ({ id, name }));
+		} catch {
+			/* keep the previous snapshot; the library re-syncs on next refresh */
+		}
+	}
 
-  onMount(() => {
-    void engineStatus()
-      .then((s) => (engine = s))
-      .catch(() => undefined);
-    void refreshRecent();
-    if ("__TAURI_INTERNALS__" in window) {
-      // Startup hook (HIPPO_OPEN_ON_START) and future file-association opens.
-      void listen<OpenResult>("hippo:document-opened", (event) => {
-        // The backend re-emits a few times (events are not replayed);
-        // adopt each startup document only once.
-        if (startupAdoptedId === event.payload.info.id) return;
-        startupAdoptedId = event.payload.info.id;
-        void adoptOpenResult(event.payload);
-      }).catch(() => undefined);
-      void getCurrentWindow()
-        .onDragDropEvent((event) => {
-          if (event.payload.type === "drop") {
-            const first = event.payload.paths.find((p) => p.toLowerCase().endsWith(".pdf"));
-            if (first) void openPath(first);
-          }
-        })
-        .catch(() => undefined);
-    }
-  });
+	async function runLibraryMutation(action: () => Promise<void>, success?: string) {
+		libraryBusy = true;
+		try {
+			await action();
+			await refreshLibrary();
+			if (success) showToast(success);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		} finally {
+			libraryBusy = false;
+		}
+	}
+
+	function trashLibraryDocument(id: string) {
+		void runLibraryMutation(() => trashDocument(id), "Moved to trash.");
+	}
+
+	function restoreLibraryDocument(id: string) {
+		void runLibraryMutation(() => restoreDocument(id), "Restored to library.");
+	}
+
+	function deleteForeverDocument(id: string) {
+		void runLibraryMutation(() => deleteDocument(id), "Deleted forever.");
+	}
+
+	function bulkTrashDocuments(ids: string[]) {
+		void runLibraryMutation(async () => {
+			for (const id of ids) await trashDocument(id);
+		}, `Moved ${ids.length} to trash.`);
+	}
+
+	function bulkRestoreDocuments(ids: string[]) {
+		void runLibraryMutation(async () => {
+			for (const id of ids) await restoreDocument(id);
+		}, `Restored ${ids.length}.`);
+	}
+
+	function bulkDeleteForeverDocuments(ids: string[]) {
+		void runLibraryMutation(async () => {
+			for (const id of ids) await deleteDocument(id);
+		}, `Deleted ${ids.length} forever.`);
+	}
+
+	function emptyTrashDocuments() {
+		void runLibraryMutation(async () => {
+			const count = await emptyTrash();
+			showToast(count === 0 ? "Trash is already empty." : `Deleted ${count} forever.`);
+		});
+	}
+
+	function createNamedLabel(kind: "collection" | "tag", name: string) {
+		const list = kind === "collection" ? collectionsList : tagsList;
+		if (list.some((item) => item.name.toLowerCase() === name.toLowerCase())) {
+			showToast(`A ${kind} named “${name}” already exists.`, "error");
+			return;
+		}
+		if (kind === "collection") {
+			void runLibraryMutation(() => createCollection(crypto.randomUUID(), name));
+		} else {
+			void runLibraryMutation(() => createTag(crypto.randomUUID(), name));
+		}
+	}
+
+	function renameNamedLabel(kind: "collection" | "tag", id: string, name: string) {
+		if (kind === "collection") {
+			void runLibraryMutation(() => renameCollection(id, name));
+		} else {
+			void runLibraryMutation(() => renameTag(id, name));
+		}
+	}
+
+	function deleteNamedLabel(kind: "collection" | "tag", id: string) {
+		if (kind === "collection") {
+			void runLibraryMutation(() => deleteCollection(id), "Collection deleted.");
+		} else {
+			void runLibraryMutation(() => deleteTag(id), "Tag deleted.");
+		}
+	}
+
+	function toggleDocumentCollection(documentId: string, collectionId: string, add: boolean) {
+		void runLibraryMutation(() =>
+			add
+				? addDocumentToCollection(documentId, collectionId)
+				: removeDocumentFromCollection(documentId, collectionId),
+		);
+	}
+
+	function toggleDocumentTag(documentId: string, tagId: string, add: boolean) {
+		void runLibraryMutation(() =>
+			add ? addTagToDocument(documentId, tagId) : removeTagFromDocument(documentId, tagId),
+		);
+	}
+
+	// Hippobundle dialog handlers (ported from the previous build): the
+	// dialog owns passphrase/collection state and shows inline errors and
+	// reports; these throw on failure so the dialog can display them.
+	async function handleExportHippobundle(
+		collection: string | null,
+		passphrase: string | null,
+	): Promise<HippobundleExportResult | null> {
+		const dest = await exportBundleDialog();
+		if (!dest) return null;
+		libraryBusy = true;
+		try {
+			const report = await exportBundle(dest, passphrase ?? undefined, collection ?? undefined);
+			return { path: dest, ...report };
+		} finally {
+			libraryBusy = false;
+		}
+	}
+
+	async function handleImportHippobundle(
+		passphrase: string | null,
+	): Promise<ImportReport | null> {
+		try {
+			const path =
+				passphrase && pendingBundlePath ? pendingBundlePath : await importBundleDialog();
+			if (!path) return null;
+			libraryBusy = true;
+			try {
+				const report = await importBundle(path, passphrase ?? undefined);
+				pendingBundlePath = null;
+				await refreshLibrary();
+				return report;
+			} catch (cause) {
+				// Encrypted bundle without (or with a wrong) passphrase: keep the
+				// picked file so the retry from the dialog reuses it.
+				if (String(cause).includes("passphrase is required")) {
+					pendingBundlePath = path;
+				}
+				throw cause;
+			} finally {
+				libraryBusy = false;
+			}
+		} catch (cause) {
+			libraryBusy = false;
+			throw cause;
+		}
+	}
+
+	function closeHippobundle() {
+		if (libraryBusy) return;
+		hippobundleOpen = false;
+		pendingBundlePath = null;
+	}
+
+	function openLibraryDocument(document: LibraryDocument) {
+		void openLibraryById(document.id);
+	}
+
+	// Unified import dialog (mirrors the previous Hippocodex build): pick
+	// files/folders in rounds, review with dedup status, optionally assign
+	// a collection, then import in batches with progress.
+	function openImportDialog() {
+		importItems = [];
+		importProgress = null;
+		importDialogOpen = true;
+	}
+
+	function closeImportDialog() {
+		if (libraryBusy) return;
+		importDialogOpen = false;
+		importItems = [];
+		importProgress = null;
+	}
+
+	async function addImportPaths(paths: string[]) {
+		if (paths.length === 0 || libraryBusy) return;
+		const known = new Set(importItems.map((item) => item.path));
+		const additions: string[] = [];
+		for (const path of paths) {
+			if (known.has(path)) continue;
+			known.add(path);
+			additions.push(path);
+		}
+		const duplicateCount = paths.length - additions.length;
+		if (duplicateCount > 0) {
+			showToast(
+				duplicateCount === 1
+					? "1 document was already in the import list."
+					: `${duplicateCount} documents were already in the import list.`,
+			);
+		}
+		if (additions.length === 0) return;
+		try {
+			const previewed = await previewImport(additions);
+			importItems = [...importItems, ...previewed];
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	async function pickImportFiles() {
+		try {
+			const paths = await openDocumentsDialog();
+			if (paths.length > 0) await addImportPaths(paths);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	async function pickImportFolder() {
+		try {
+			const dir = await pickDirectoryDialog();
+			if (!dir) return;
+			const paths = await scanImportFolder(dir);
+			if (paths.length === 0) {
+				showToast("No supported documents were found in that folder.");
+				return;
+			}
+			await addImportPaths(paths);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	function removeImportFile(path: string) {
+		importItems = importItems.filter((item) => item.path !== path);
+	}
+
+	async function confirmImport(collectionId: string | null) {
+		const paths = importItems.filter((item) => item.status === "new").map((item) => item.path);
+		if (paths.length === 0) return;
+		const collectionName = collectionId
+			? (collectionsList.find((c) => c.id === collectionId)?.name ?? null)
+			: null;
+		libraryBusy = true;
+		importProgress = {
+			label: `Importing 0 of ${paths.length} documents…`,
+			current: 0,
+			total: paths.length,
+		};
+		let importedCount = 0;
+		let existingCount = 0;
+		let failedCount = 0;
+		try {
+			for (let offset = 0; offset < paths.length; offset += 8) {
+				const batch = paths.slice(offset, offset + 8);
+				let report;
+				try {
+					report = await importFiles(batch);
+				} catch (cause) {
+					await refreshLibrary();
+					showToast(
+						`Import stopped after ${importedCount} completed documents. The current batch may be partially imported: ${String(cause)}`,
+						"error",
+					);
+					return;
+				}
+				importedCount += report.imported;
+				existingCount += report.existing;
+				failedCount += report.failed;
+				const done = Math.min(offset + batch.length, paths.length);
+				importProgress = {
+					label: collectionName
+						? `Imported ${done} of ${paths.length}; assigning collection…`
+						: `Importing ${done} of ${paths.length} documents…`,
+					current: done,
+					total: paths.length,
+				};
+				if (collectionId && report.imported_ids.length > 0) {
+					try {
+						for (const id of report.imported_ids) {
+							await addDocumentToCollection(id, collectionId);
+						}
+					} catch (cause) {
+						await refreshLibrary();
+						showToast(
+							`Imported documents, but some could not be assigned to “${collectionName}”: ${String(cause)}`,
+							"error",
+						);
+						return;
+					}
+				}
+			}
+			await refreshLibrary();
+			const parts = [`Imported ${importedCount}`];
+			if (existingCount > 0) parts.push(`${existingCount} already in library`);
+			if (failedCount > 0) parts.push(`${failedCount} failed`);
+			showToast(
+				parts.join(" · ") +
+					(collectionName && importedCount > 0
+						? ` · added to “${collectionName}”.`
+						: "."),
+			);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		} finally {
+			libraryBusy = false;
+			importProgress = null;
+			importDialogOpen = false;
+			importItems = [];
+		}
+	}
+
+	async function exportLibraryDocument(document: LibraryDocument) {
+		libraryBusy = true;
+		try {
+			const dest = await exportDocumentDialog(document.original_name);
+			if (!dest) return;
+			await exportDocument(document.id, dest);
+			showToast(`Exported a copy to ${dest.split("/").pop() ?? dest}`);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		} finally {
+			libraryBusy = false;
+		}
+	}
+
+	function renameLibraryDocument(id: string, title: string) {
+		void runLibraryMutation(() => renameDocument(id, title), "Renamed.");
+	}
+
+	async function doSwitchWorkspace(id: string) {
+		await switchWorkspaceCmd(id);
+		doc = null;
+		fileDoc = null;
+		docInLibrary = false;
+		position = null;
+		view = "home";
+		await refreshLibrary();
+		await refreshRecent();
+	}
+
+	async function activateWorkspace(id: string) {
+		if (id === identity.activeWorkspaceId) return;
+		try {
+			await doSwitchWorkspace(id);
+			identity = { ...identity, activeWorkspaceId: id };
+			persistIdentity(identity);
+			const name = identity.workspaces.find((w) => w.id === id)?.name ?? "workspace";
+			showToast(`Switched to ${name}.`);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	async function createWorkspace(name: string) {
+		const id = `ws-${crypto.randomUUID().slice(0, 8)}`;
+		try {
+			await ensureWorkspaceCmd(id);
+			identity = {
+				...identity,
+				workspaces: [
+					...identity.workspaces,
+					{ id, name, isDefault: false, encrypted: false, locked: false },
+				],
+			};
+			persistIdentity(identity);
+			await activateWorkspace(id);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	async function deleteWorkspace(id: string) {
+		try {
+			await deleteWorkspaceCmd(id);
+			identity = {
+				...identity,
+				workspaces: identity.workspaces.filter((w) => w.id !== id),
+			};
+			persistIdentity(identity);
+			showToast("Workspace deleted.");
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	function renameWorkspace(id: string, name: string) {
+		identity = {
+			...identity,
+			workspaces: identity.workspaces.map((w) => (w.id === id ? { ...w, name } : w)),
+		};
+		persistIdentity(identity);
+	}
+
+	function renameUser(name: string) {
+		identity = { ...identity, account: { ...identity.account, username: name } };
+		persistIdentity(identity);
+	}
+
+	function openLibraryDocumentAtPage(document: LibraryDocument, page: number) {
+		pendingGotoPage = page;
+		openLibraryDocument(document);
+	}
+
+	function adoptFile(result: OpenFileResult) {
+		fileDoc = result;
+		doc = null;
+		docInLibrary = result.in_library;
+		position = null;
+		passwordPath = null;
+		passwordLibraryId = null;
+		passwordInput = "";
+		passwordError = null;
+		view = "document";
+		void refreshRecent();
+		void refreshLibrary();
+	}
+
+	async function adopt(result: OpenResult) {
+		fileDoc = null;
+		docInLibrary = result.in_library;
+		doc = result.info;
+		if (pendingGotoPage !== null) {
+			position = {
+				page: pendingGotoPage,
+				zoom: result.position?.zoom ?? 1,
+				scroll_offset: result.position?.scroll_offset ?? 0,
+			};
+			pendingGotoPage = null;
+		} else {
+			position = result.position;
+		}
+		passwordPath = null;
+		passwordInput = "";
+		passwordError = null;
+		view = "reader";
+		void refreshRecent();
+		void refreshLibrary();
+	}
+
+	const SUPPORTED_EXTENSIONS = new Set([
+		"pdf", "md", "markdown", "mkd", "txt", "text", "log", "csv",
+		"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg",
+		"rs", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp",
+		"cc", "cxx", "hpp", "cs", "go", "php", "sh", "bash", "zsh", "pl", "lua", "r", "sql",
+		"swift", "kt", "scala", "hs", "css", "scss", "less", "html", "xml", "json", "yaml",
+		"yml", "toml", "ini",
+	]);
+
+	function hasSupportedExtension(path: string): boolean {
+		const ext = path.split(".").pop()?.toLowerCase() ?? "";
+		return SUPPORTED_EXTENSIONS.has(ext) || !path.split("/").pop()?.includes(".");
+	}
+
+	async function openPath(path: string, password?: string) {
+		if (path.toLowerCase().endsWith(".pdf")) {
+			await openPdfPath(path, password);
+			return;
+		}
+		busy = true;
+		try {
+			const result = await openAnyDocument(path);
+			if (result.kind === "pdf") {
+				// Magic bytes say PDF (e.g. a managed blob): use the engine.
+				await openPdfPath(path);
+				return;
+			}
+			adoptFile(result);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function openPdfPath(path: string, password?: string) {
+		busy = true;
+		try {
+			const result = await openDocument(path, password);
+			await adopt(result);
+		} catch (cause) {
+			const message = String(cause);
+			if (message.toLowerCase().includes("password")) {
+				passwordPath = path;
+				passwordError = password ? "That passphrase did not work." : null;
+			} else {
+				showToast(message, "error");
+			}
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function pickAndOpen() {
+		try {
+			const path = await openDocumentDialog();
+			if (path) await openPath(path);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	async function closeCurrent() {
+		await closeDocument().catch(() => undefined);
+		doc = null;
+		fileDoc = null;
+		docInLibrary = false;
+		position = null;
+		view = "home";
+		void refreshRecent();
+		void refreshLibrary();
+	}
+
+	function openRecent(document: DocumentInfo) {
+		void openLibraryById(document.id);
+	}
+
+	async function openLibraryById(id: string, password?: string) {
+		busy = true;
+		try {
+			const result = await openLibraryDocumentCmd(id, password);
+			passwordLibraryId = null;
+			passwordError = null;
+			passwordInput = "";
+			if (result.kind === "pdf" && result.pdf) await adopt(result.pdf);
+			else if (result.file) adoptFile(result.file);
+		} catch (cause) {
+			const message = String(cause);
+			if (message.toLowerCase().includes("password")) {
+				passwordLibraryId = id;
+				passwordError = password ? "That passphrase did not work." : null;
+			} else {
+				showToast(message, "error");
+			}
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** Copy the currently previewed external document into the library
+	 *  and continue reading the managed copy. */
+	async function importCurrentExternal() {
+		const path =
+			view === "document" && fileDoc ? fileDoc.path : (doc?.source_path ?? null);
+		if (!path || docInLibrary) return;
+		busy = true;
+		try {
+			const result = await importDocument(path);
+			if (result.kind === "pdf" && result.pdf) await adopt(result.pdf);
+			else if (result.file) adoptFile(result.file);
+			showToast("Added to library.");
+		} catch (cause) {
+			showToast(String(cause), "error");
+		} finally {
+			busy = false;
+		}
+	}
+
+	function submitPassword() {
+		if (passwordLibraryId) {
+			void openLibraryById(passwordLibraryId, passwordInput);
+			return;
+		}
+		if (!passwordPath) return;
+		void openPath(passwordPath, passwordInput);
+	}
+
+	function handleTabClick(tab: AppTab) {
+		if (tab.id.startsWith("file-") && fileDoc) view = "document";
+		else if (tab.kind === "document" && doc) view = "reader";
+		else view = "home";
+	}
+
+	function handleTabClose(tabId: string) {
+		if (tabId.startsWith("doc-") || tabId.startsWith("file-")) void closeCurrent();
+	}
+
+	function handleNewTab() {
+		view = "home";
+	}
+
+	async function minimizeWindow() {
+		if (!("__TAURI_INTERNALS__" in window)) return;
+		try {
+			await getCurrentWindow().minimize();
+		} catch (cause) {
+			console.error("Failed to minimize window:", cause);
+		}
+	}
+
+	async function toggleMaximizeWindow() {
+		if (!("__TAURI_INTERNALS__" in window)) return;
+		try {
+			const win = getCurrentWindow();
+			if (await win.isMaximized()) await win.unmaximize();
+			else await win.maximize();
+			windowMaximized = await win.isMaximized();
+		} catch (cause) {
+			console.error("Failed to toggle maximized window:", cause);
+		}
+	}
+
+	async function closeWindow() {
+		if ("__TAURI_INTERNALS__" in window) {
+			await getCurrentWindow()
+				.close()
+				.catch((cause) => console.error("Failed to close window:", cause));
+		}
+	}
+
+	async function toggleFullscreen() {
+		if (!("__TAURI_INTERNALS__" in window)) return;
+		const win = getCurrentWindow();
+		try {
+			await win.setFullscreen(!(await win.isFullscreen()));
+		} catch (cause) {
+			console.error("Failed to toggle fullscreen:", cause);
+		}
+	}
+
+	function handleKeys(event: KeyboardEvent) {
+		const mod = event.ctrlKey || event.metaKey;
+		if (event.key === "F11") {
+			event.preventDefault();
+			void toggleFullscreen();
+			return;
+		}
+		if (mod && event.key.toLowerCase() === "o") {
+			event.preventDefault();
+			void pickAndOpen();
+		}
+		if (event.key === "Escape" && (passwordPath || passwordLibraryId)) {
+			passwordPath = null;
+			passwordLibraryId = null;
+			passwordError = null;
+			passwordInput = "";
+		}
+	}
+
+	onMount(() => {
+		void engineStatus()
+			.then((status) => {
+				if (!status.library_path) {
+					showToast(
+						"PDF engine not found. Build with the pdfium feature or set PDFIUM_LIB_PATH.",
+						"error",
+					);
+				}
+			})
+			.catch(() => undefined);
+		void refreshRecent();
+		void refreshLibrary();
+
+		if (!("__TAURI_INTERNALS__" in window)) return;
+
+		const cleanups: Array<() => void> = [];
+		const win = getCurrentWindow();
+
+		void listen<OpenResult>("hippo:document-opened", (event) => {
+			if (doc?.id === event.payload.info.id) return;
+			void adopt(event.payload);
+		})
+			.then((unlisten) => cleanups.push(unlisten))
+			.catch(() => undefined);
+
+		void listen<OpenFileResult>("hippo:file-opened", (event) => {
+			if (fileDoc?.path === event.payload.path && view === "document") return;
+			adoptFile(event.payload);
+		})
+			.then((unlisten) => cleanups.push(unlisten))
+			.catch(() => undefined);
+
+		void win
+			.onDragDropEvent((event) => {
+				if (event.payload.type === "enter" || event.payload.type === "over") {
+					dropActive = true;
+					return;
+				}
+				dropActive = false;
+				if (event.payload.type === "drop") {
+					const paths = event.payload.paths.filter(hasSupportedExtension);
+					if (paths.length === 1) void openPath(paths[0]);
+					else if (paths.length > 1) {
+						openImportDialog();
+						void addImportPaths(paths);
+					}
+					else
+						showToast(
+							"Drop a PDF, Markdown, text, code, or image file to open it.",
+							"error",
+						);
+				}
+			})
+			.then((unlisten) => cleanups.push(unlisten))
+			.catch(() => undefined);
+
+		void win
+			.isMaximized()
+			.then((value) => (windowMaximized = value))
+			.catch(() => undefined);
+		void win
+			.onResized(() => {
+				void win.isMaximized().then((value) => (windowMaximized = value)).catch(() => undefined);
+				scheduleWindowStateSave(win);
+			})
+			.then((unlisten) => cleanups.push(unlisten))
+			.catch(() => undefined);
+		void win
+			.onMoved(() => scheduleWindowStateSave(win))
+			.then((unlisten) => cleanups.push(unlisten))
+			.catch(() => undefined);
+		void restoreWindowState(win);
+
+		return () => {
+			cleanups.forEach((cleanup) => cleanup());
+		};
+	});
+
+	onDestroy(() => {
+		clearTimeout(toastTimer);
+		clearTimeout(windowStateTimer);
+	});
+
+	$effect(() => {
+		if (!passwordPath && !passwordLibraryId) return;
+		const frame = requestAnimationFrame(() => passwordInputEl?.focus());
+		return () => cancelAnimationFrame(frame);
+	});
+
+	$effect(() => {
+		applyAppearance(appearance);
+	});
 </script>
 
-<svelte:window onkeydown={handleKeys} />
+<svelte:window onkeydown={handleKeys} oncontextmenu={(event) => event.preventDefault()} />
 
-<div class="app" data-theme={theme}>
-  <header class="toolbar">
-    <div class="toolbar-group">
-      <button onclick={pickAndOpen} title="Open PDF (Ctrl+O)">📂 Open</button>
-      {#if doc}
-        <button onclick={closeCurrent} title="Close document">✕ Close</button>
-      {/if}
-    </div>
+<div
+	class={`app-shell ${sidebarOpen ? "is-sidebar-open" : ""} ${dropActive ? "is-drop-target" : ""}`}
+	data-platform="desktop"
+	style={`--sidebar-width: ${sidebarWidth}px;`}
+>
+	<Titlebar
+		{tabs}
+		{activeTabId}
+		showTabs={appearance.showTabs}
+		{sidebarOpen}
+		{windowMaximized}
+		theme={appearance.theme}
+		onTabClick={handleTabClick}
+		onTabClose={handleTabClose}
+		onNewTab={handleNewTab}
+		onToggleSidebar={toggleSidebar}
+		onThemeCycle={cycleTheme}
+		onCloseWindow={closeWindow}
+		onMinimizeWindow={minimizeWindow}
+		onToggleMaximize={toggleMaximizeWindow}
+	/>
 
-    {#if doc}
-      <div class="toolbar-group">
-        <button onclick={() => gotoPage(currentPage - 1)} disabled={currentPage <= 0}>‹</button>
-        <input
-          class="page-input"
-          value={pageInput || String(currentPage + 1)}
-          onfocus={(e) => (pageInput = (e.currentTarget as HTMLInputElement).value)}
-          onchange={(e) => {
-            const n = Number((e.currentTarget as HTMLInputElement).value);
-            if (Number.isFinite(n)) gotoPage(n - 1);
-            pageInput = "";
-          }}
-          onkeydown={(e) => {
-            if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
-          }}
-          aria-label="Page number"
-        />
-        <span class="muted">/ {doc.page_count}</span>
-        <button onclick={() => gotoPage(currentPage + 1)} disabled={currentPage >= doc.page_count - 1}>›</button>
-      </div>
+	<Sidebar
+		open={sidebarOpen}
+		width={sidebarWidth}
+		view={view}
+		recents={visibleRecents}
+		{identity}
+		{activeWorkspace}
+		onOpenFile={() => void pickAndOpen()}
+		onGoHome={() => (view = "home")}
+		onGoLibrary={() => (view = "library")}
+		onGoTrash={() => (view = "trash")}
+		onGoTools={() => (view = "tools")}
+		onActivateWorkspace={(id) => void activateWorkspace(id)}
+		onCreateWorkspace={(name) => void createWorkspace(name)}
+		onDeleteWorkspace={(id) => void deleteWorkspace(id)}
+		onRenameWorkspace={renameWorkspace}
+		onRenameUser={renameUser}
+		{libraryCount}
+		{trashCount}
+		onOpenRecent={openRecent}
+		onRemoveRecent={removeRecent}
+		onClearRecents={clearRecents}
+		onWidthChange={setSidebarWidth}
+		onToggleSidebar={toggleSidebar}
+		onThemeCycle={cycleTheme}
+	/>
 
-      <div class="toolbar-group">
-        <button onclick={() => zoomBy(0.8)} title="Zoom out (Ctrl+-)">−</button>
-        <span class="zoom-label">{zoomPercent}%</span>
-        <button onclick={() => zoomBy(1.25)} title="Zoom in (Ctrl++)">+</button>
-        <button class:active-mode={fitMode === "fit-width"} onclick={() => (fitMode = "fit-width")} title="Fit width (Ctrl+Shift+F)">Fit width</button>
-        <button class:active-mode={fitMode === "fit-page"} onclick={() => (fitMode = "fit-page")} title="Fit page (Ctrl+0)">Fit page</button>
-      </div>
+	<main class="app-main">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div
+			id="document-panel"
+			class="workspace"
+			role={appearance.showTabs ? "tabpanel" : "region"}
+			aria-label="Document viewer"
+			tabindex={0}
+		>
+			{#if view === "reader" && doc}
+				{#key doc.id}
+					<PdfReader
+						info={doc}
+						{position}
+						managed={docInLibrary}
+						onAddToLibrary={() => void importCurrentExternal()}
+						onClose={() => void closeCurrent()}
+						onToast={showToast}
+					/>
+				{/key}
+			{:else if view === "document" && fileDoc}
+				<DocumentView
+					result={fileDoc}
+					onAddToLibrary={() => void importCurrentExternal()}
+					onClose={() => void closeCurrent()}
+				/>
+			{:else if view === "tools"}
+				<ToolsView documents={libraryDocs} onToast={showToast} />
+			{:else if view === "library" || view === "trash"}
+				<LibraryView
+					documents={libraryDocs}
+					{view}
+					collections={collectionsList}
+					tags={tagsList}
+					busy={libraryBusy}
+					onOpenDocument={openLibraryDocument}
+					onOpenDocumentAtPage={openLibraryDocumentAtPage}
+					onImportFile={openImportDialog}
+					onExportDocument={(document) => void exportLibraryDocument(document)}
+					onListJobs={(id) => listJobs(id)}
+					onHippobundle={() => (hippobundleOpen = true)}
+					onTrashDocument={trashLibraryDocument}
+					onRestoreDocument={restoreLibraryDocument}
+					onDeleteForever={deleteForeverDocument}
+					onEmptyTrash={emptyTrashDocuments}
+					onBulkTrash={bulkTrashDocuments}
+					onBulkRestore={bulkRestoreDocuments}
+					onBulkDeleteForever={bulkDeleteForeverDocuments}
+					onCreateCollection={(name) => createNamedLabel("collection", name)}
+					onRenameCollection={(id, name) => renameNamedLabel("collection", id, name)}
+					onDeleteCollection={(id) => deleteNamedLabel("collection", id)}
+					onCreateTag={(name) => createNamedLabel("tag", name)}
+					onRenameTag={(id, name) => renameNamedLabel("tag", id, name)}
+					onDeleteTag={(id) => deleteNamedLabel("tag", id)}
+					onRenameDocument={renameLibraryDocument}
+					onToggleDocumentCollection={toggleDocumentCollection}
+					onToggleDocumentTag={toggleDocumentTag}
+					onSearchText={(query) => searchLibrary(query)}
+				/>
+			{:else}
+				<HomeView
+					recents={visibleRecents}
+					{accountName}
+					onOpen={() => void pickAndOpen()}
+					onOpenRecent={openRecent}
+				/>
+			{/if}
+		</div>
+	</main>
 
-      <div class="toolbar-group">
-        <button class:active-mode={showSidebar} onclick={() => (showSidebar = !showSidebar)} title="Toggle sidebar">▦ Sidebar</button>
-        <button class:active-mode={twoPage} onclick={() => { twoPage = !twoPage; void bumpEpoch(); }} title="Two-page view">📖 Two-page</button>
-        <button onclick={() => { rotation = (rotation + 1) % 4; void bumpEpoch(); }} title="Rotate clockwise ({rotation * 90}°)">⟳ {rotation * 90}°</button>
-        <button class:active-mode={annotateMode} onclick={() => (annotateMode = !annotateMode)} title="Highlight tool: drag on a page">🖍 Highlight</button>
-        <button onclick={addBookmarkAtCurrent} title="Bookmark this page (Ctrl+D)">🔖</button>
-        <button class:active-mode={showFind} onclick={() => (showFind = !showFind)} title="Find (Ctrl+F)">🔍 Find</button>
-        <button onclick={toggleFullscreen} title="Fullscreen (F11)">{isFullscreen ? "⛶−" : "⛶"}</button>
-      </div>
+	{#if sidebarOpen}
+		<div class="sidebar-backdrop" aria-hidden="true" onclick={() => setSidebarOpen(false)}></div>
+	{/if}
 
-      <div class="doc-title" title={doc.title ?? doc.id}>
-        {doc.title ?? doc.id.split("/").pop()}
-      </div>
-    {/if}
+	{#if dropActive}
+		<div class="drop-overlay">Drop a PDF to open it</div>
+	{/if}
 
-    <div class="toolbar-group right">
-      <button onclick={cycleTheme} title="Theme: {theme}">{theme === "light" ? "☀️" : theme === "dark" ? "🌙" : "📜"}</button>
-    </div>
-  </header>
+	{#if toast}
+		<div class={`toast ${toast.tone === "error" ? "is-error" : ""}`} role="status">
+			{toast.message}
+			<button type="button" class="toast-dismiss" aria-label="Dismiss" onclick={() => (toast = null)}>
+				×
+			</button>
+		</div>
+	{/if}
 
-  {#if error}
-    <div class="error-banner">
-      {error}
-      <button onclick={() => (error = null)}>Dismiss</button>
-    </div>
-  {/if}
+	{#if importDialogOpen}
+		<ImportDialog
+			items={importItems}
+			collections={collectionsList}
+			busy={libraryBusy}
+			progress={importProgress}
+			onClose={closeImportDialog}
+			onPickFiles={() => void pickImportFiles()}
+			onPickFolder={() => void pickImportFolder()}
+			onRemoveFile={removeImportFile}
+			onConfirm={(collectionId) => void confirmImport(collectionId)}
+		/>
+	{/if}
 
-  {#if passwordPath}
-    <div class="warn-banner password-bar">
-      <span>🔒 This PDF is password-protected:</span>
-      <input
-        type="password"
-        bind:value={passwordInput}
-        placeholder="Password"
-        onkeydown={(e) => {
-          if (e.key === "Enter" && passwordPath) void openPath(passwordPath, passwordInput);
-        }}
-      />
-      <button onclick={() => passwordPath && void openPath(passwordPath, passwordInput)}>Unlock</button>
-      <button onclick={() => (passwordPath = null)}>Cancel</button>
-    </div>
-  {:else if engine && !engine.library_path}
-    <div class="warn-banner">
-      No libpdfium found next to the app. Run <code>scripts/fetch-pdfium.sh</code> from the
-      project root, or set <code>PDFIUM_LIB_PATH</code>, then restart. Opening may still
-      work if a system libpdfium is installed.
-    </div>
-  {/if}
+	{#if hippobundleOpen}
+		<HippobundleDialog
+			workspaceName={activeWorkspace.name}
+			workspaceEncrypted={activeWorkspace.encrypted}
+			collections={collectionsList}
+			busy={libraryBusy}
+			onClose={closeHippobundle}
+			onExport={handleExportHippobundle}
+			onImport={handleImportHippobundle}
+		/>
+	{/if}
 
-  {#if showFind && doc}
-    <div class="find-bar">
-      <input
-        bind:this={findInput}
-        bind:value={findQuery}
-        placeholder="Search in document…"
-        oninput={scheduleSearch}
-        onkeydown={(e) => {
-          if (e.key === "Enter") void runSearch();
-        }}
-      />
-      <button onclick={runSearch}>Search</button>
-      {#if hits.length > 0}
-        <span class="muted">{hitIndex + 1} / {hits.length} match{hits.length === 1 ? "" : "es"}</span>
-        <button onclick={() => stepHit(-1)}>↑ Prev</button>
-        <button onclick={() => stepHit(1)}>↓ Next</button>
-      {:else if findQuery}
-        <span class="muted">No matches</span>
-      {/if}
-      <button onclick={() => (showFind = false)}>✕</button>
-      {#if hits.length > 0}
-        <div class="hits">
-          {#each hits.slice(0, 60) as hit, i}
-            <button class="hit" class:active={i === hitIndex} onclick={() => { hitIndex = i; gotoPage(hit.page); }}>
-              <span class="hit-page">p.{hit.page + 1}</span>
-              <span class="hit-snippet">{hit.snippet}</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </div>
-  {/if}
-
-  <div class="body">
-    {#if doc}
-      {#if showSidebar}
-        <aside class="sidebar">
-          <div class="tabs">
-            <button class:active-tab={tab === "pages"} onclick={() => (tab = "pages")}>Pages</button>
-            <button class:active-tab={tab === "outline"} onclick={() => (tab = "outline")}>Outline</button>
-            <button class:active-tab={tab === "bookmarks"} onclick={() => (tab = "bookmarks")}>Bookmarks</button>
-            <button class:active-tab={tab === "notes"} onclick={() => (tab = "notes")}>Notes ({annotations.length})</button>
-          </div>
-
-          {#if tab === "pages"}
-            <Thumbnails info={doc} {currentPage} onSelect={gotoPage} {epoch} />
-          {:else if tab === "outline"}
-            <div class="side-list">
-              {#if outline.length === 0}
-                <p class="muted pad">No outline in this PDF.</p>
-              {:else}
-                {#each outline as item}
-                  {#if item.page !== null}
-                    <button
-                      class="side-row"
-                      style="padding-left: {8 + item.level * 16}px"
-                      onclick={() => item.page !== null && gotoPage(item.page)}
-                    >
-                      <span class="side-main">{item.title || "(untitled)"}</span>
-                      <span class="muted">p.{item.page + 1}</span>
-                    </button>
-                  {:else}
-                    <div class="side-row static" style="padding-left: {8 + item.level * 16}px">
-                      <span class="side-main">{item.title}</span>
-                    </div>
-                  {/if}
-                {/each}
-              {/if}
-            </div>
-          {:else if tab === "bookmarks"}
-            <div class="side-list">
-              {#if bookmarks.length === 0}
-                <p class="muted pad">No bookmarks yet — press Ctrl+D or 🔖 on a page.</p>
-              {:else}
-                {#each bookmarks as bm (bm.id)}
-                  <div class="side-row">
-                    <button class="side-main-btn" onclick={() => gotoPage(bm.page)}>
-                      🔖 {bm.label ?? `Page ${bm.page + 1}`}
-                    </button>
-                    <button class="icon-btn" title="Remove bookmark" onclick={() => void removeBookmark(bm.id)}>✕</button>
-                  </div>
-                {/each}
-              {/if}
-            </div>
-          {:else}
-            <div class="side-list">
-              {#if annotations.length === 0}
-                <p class="muted pad">No highlights yet — enable 🖍 Highlight and drag on a page.</p>
-              {:else}
-                {#each annotations as ann (ann.id)}
-                  <div class="side-row">
-                    <button class="side-main-btn" onclick={() => gotoPage(ann.page)}>
-                      <span class="swatch" style="background: {ann.color}"></span>
-                      p.{ann.page + 1} · {ann.kind}{ann.text ? ` — ${ann.text}` : ""}
-                    </button>
-                    <button class="icon-btn" title="Delete highlight" onclick={() => void removeAnnotation(ann.id)}>✕</button>
-                  </div>
-                {/each}
-              {/if}
-            </div>
-          {/if}
-        </aside>
-      {/if}
-      <main class="main" bind:clientWidth={mainW} bind:clientHeight={mainH}>
-        <Viewer
-          info={doc}
-          zoom={effectiveZoom}
-          {rotation}
-          {twoPage}
-          {annotations}
-          {annotateMode}
-          {gotoSignal}
-          {initialPage}
-          {initialOffset}
-          onPageChange={(p) => (currentPage = p)}
-          onPosition={(page, within) => {
-            if (doc) void saveReadingPosition(doc.id, page, effectiveZoom, within).catch(() => undefined);
-          }}
-          onCreateAnnotation={handleCreateAnnotation}
-          {epoch}
-          highlightQuery={showFind ? findQuery : ""}
-        />
-      </main>
-    {:else}
-      <div class="empty">
-        <h1>Hippocodex</h1>
-        <p>Open a PDF to start reading — or drag &amp; drop one onto this window.</p>
-        <button class="primary" onclick={pickAndOpen} disabled={busy}>
-          {busy ? "Opening…" : "Open PDF (Ctrl+O)"}
-        </button>
-        {#if recent.length > 0}
-          <h2>Recent</h2>
-          <ul class="recent">
-            {#each recent as item}
-              <li>
-                <button onclick={() => item.source_path && void openPath(item.source_path)}>
-                  {item.title ?? item.id.split("/").pop()} <span class="muted">({item.page_count} pp.)</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        <p class="muted small">
-          Shortcuts: Ctrl+O open · Ctrl+F find · Ctrl+D bookmark · Ctrl+± zoom ·
-          Ctrl+0 fit page · Ctrl+Shift+F fit width · F11 fullscreen · ←/→ page · Home/End
-        </p>
-      </div>
-    {/if}
-  </div>
-
-  {#if doc}
-    <footer class="statusbar">
-      <span>Page {currentPage + 1} / {doc.page_count}</span>
-      <span>{zoomPercent}%</span>
-      {#if rotation !== 0}<span>{rotation * 90}°</span>{/if}
-      {#if annotateMode}<span>✏️ Highlight: drag on page</span>{/if}
-      {#if doc.author}<span>{doc.author}</span>{/if}
-      <span class="spacer-flex"></span>
-      <span>Phase 2 viewer</span>
-    </footer>
-  {/if}
+	{#if passwordPath || passwordLibraryId}
+		<div class="password-backdrop" role="presentation">
+			<div
+				class="password-dialog"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="password-heading"
+			>
+				<form
+					class="password-form"
+					onsubmit={(event) => {
+						event.preventDefault();
+						submitPassword();
+					}}
+				>
+					<h2 id="password-heading">Password required</h2>
+					<p>This PDF is protected. The passphrase stays on this device.</p>
+					<input
+						bind:this={passwordInputEl}
+						type="password"
+						bind:value={passwordInput}
+						placeholder="Password"
+						aria-label="PDF password"
+					/>
+					{#if passwordError}
+						<p class="password-error">{passwordError}</p>
+					{/if}
+					<div class="password-actions">
+						<button
+							type="button"
+							class="btn-secondary"
+							onclick={() => {
+								passwordPath = null;
+								passwordLibraryId = null;
+								passwordError = null;
+								passwordInput = "";
+							}}
+						>
+							Cancel
+						</button>
+						<button type="submit" class="btn-primary" disabled={busy || !passwordInput}>
+							{busy ? "Unlocking…" : "Unlock"}
+						</button>
+					</div>
+				</form>
+			</div>
+		</div>
+	{/if}
 </div>
 
 <style>
-  .app {
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-    overflow: hidden;
-  }
-  .toolbar {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 8px 12px;
-    background: var(--bg-panel);
-    border-bottom: 1px solid var(--border);
-    color: var(--text);
-    flex-wrap: wrap;
-  }
-  .toolbar-group {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .toolbar-group.right {
-    margin-left: auto;
-  }
-  .toolbar button,
-  .find-bar button,
-  .password-bar button {
-    background: var(--bg-button);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 5px 10px;
-    cursor: pointer;
-    font-size: 13px;
-  }
-  .toolbar button:hover:not(:disabled),
-  .find-bar button:hover,
-  .password-bar button:hover {
-    background: var(--hover);
-  }
-  .toolbar button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .toolbar button.active-mode {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-  }
-  .page-input {
-    width: 52px;
-    text-align: center;
-    background: var(--bg-input);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 5px 4px;
-  }
-  .zoom-label {
-    min-width: 46px;
-    text-align: center;
-    font-size: 13px;
-  }
-  .muted {
-    color: var(--text-muted);
-    font-size: 13px;
-  }
-  .doc-title {
-    font-size: 13px;
-    color: var(--text-muted);
-    max-width: 320px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .error-banner {
-    background: #b3261e;
-    color: #fff;
-    padding: 8px 12px;
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    font-size: 13px;
-  }
-  .error-banner button {
-    margin-left: auto;
-  }
-  .warn-banner {
-    background: var(--accent-soft);
-    color: var(--text);
-    padding: 8px 12px;
-    font-size: 13px;
-    border-bottom: 1px solid var(--border);
-  }
-  .password-bar {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-  }
-  .password-bar input {
-    background: var(--bg-input);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 5px 8px;
-  }
-  .find-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    background: var(--bg-panel);
-    border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
-    position: relative;
-  }
-  .find-bar input {
-    background: var(--bg-input);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 6px 10px;
-    width: 280px;
-  }
-  .hits {
-    position: absolute;
-    top: 100%;
-    right: 12px;
-    width: 420px;
-    max-height: 320px;
-    overflow-y: auto;
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
-    z-index: 20;
-    display: flex;
-    flex-direction: column;
-    padding: 6px;
-    gap: 2px;
-  }
-  .hit {
-    all: unset;
-    cursor: pointer;
-    display: flex;
-    gap: 10px;
-    padding: 6px 8px;
-    border-radius: 6px;
-    text-align: left;
-  }
-  .hit:hover,
-  .hit.active {
-    background: var(--hover);
-  }
-  .hit-page {
-    color: var(--accent);
-    font-size: 12px;
-    white-space: nowrap;
-    padding-top: 1px;
-  }
-  .hit-snippet {
-    font-size: 13px;
-    color: var(--text);
-  }
-  .body {
-    flex: 1;
-    display: flex;
-    min-height: 0;
-  }
-  .sidebar {
-    width: 260px;
-    flex: none;
-    background: var(--bg-panel);
-    border-right: 1px solid var(--border);
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .tabs {
-    display: flex;
-    gap: 2px;
-    padding: 8px 8px 0;
-    flex-wrap: wrap;
-  }
-  .tabs button {
-    background: transparent;
-    border: 1px solid transparent;
-    border-bottom: none;
-    color: var(--text-muted);
-    border-radius: 6px 6px 0 0;
-    padding: 5px 8px;
-    cursor: pointer;
-    font-size: 12px;
-  }
-  .tabs button.active-tab {
-    background: var(--hover);
-    color: var(--text);
-    border-color: var(--border);
-  }
-  .side-list {
-    overflow-y: auto;
-    padding: 6px 4px;
-    min-height: 0;
-  }
-  .side-list .pad {
-    padding: 10px;
-  }
-  .side-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    all: unset;
-    cursor: pointer;
-    padding: 6px 8px;
-    border-radius: 6px;
-    color: var(--text);
-    font-size: 13px;
-    box-sizing: border-box;
-  }
-  .side-row:hover {
-    background: var(--hover);
-  }
-  .side-row.static {
-    cursor: default;
-    color: var(--text-muted);
-  }
-  .side-row.static:hover {
-    background: transparent;
-  }
-  .side-main {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    text-align: left;
-  }
-  .side-main-btn {
-    all: unset;
-    cursor: pointer;
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    text-align: left;
-  }
-  .icon-btn {
-    all: unset;
-    cursor: pointer;
-    color: var(--text-muted);
-    padding: 2px 6px;
-    border-radius: 4px;
-  }
-  .icon-btn:hover {
-    color: var(--text);
-    background: var(--bg-button);
-  }
-  .swatch {
-    display: inline-block;
-    width: 10px;
-    height: 10px;
-    border-radius: 2px;
-    border: 1px solid rgba(0, 0, 0, 0.25);
-    margin-right: 6px;
-    vertical-align: -1px;
-  }
-  .main {
-    flex: 1;
-    display: flex;
-    min-width: 0;
-  }
-  .empty {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 14px;
-    color: var(--text);
-    padding: 24px;
-    text-align: center;
-  }
-  .empty h1 {
-    margin: 0;
-  }
-  .empty h2 {
-    margin: 18px 0 4px;
-    font-size: 16px;
-  }
-  .primary {
-    background: var(--accent);
-    color: #fff;
-    border: none;
-    border-radius: 8px;
-    padding: 10px 22px;
-    font-size: 15px;
-    cursor: pointer;
-  }
-  .recent {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .recent button {
-    all: unset;
-    cursor: pointer;
-    padding: 6px 10px;
-    border-radius: 6px;
-    font-size: 14px;
-  }
-  .recent button:hover {
-    background: var(--hover);
-  }
-  .small {
-    font-size: 12px;
-  }
-  .statusbar {
-    display: flex;
-    gap: 16px;
-    align-items: center;
-    padding: 5px 12px;
-    background: var(--bg-panel);
-    border-top: 1px solid var(--border);
-    color: var(--text-muted);
-    font-size: 12px;
-  }
-  .spacer-flex {
-    flex: 1;
-  }
+	.toast {
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+	}
+
+	.toast-dismiss {
+		flex: 0 0 auto;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		color: currentColor;
+		font-size: 15px;
+		line-height: 1;
+		opacity: 0.7;
+	}
+
+	.toast-dismiss:hover {
+		opacity: 1;
+	}
+
+	.password-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 200;
+		display: grid;
+		place-items: center;
+		background: color-mix(in srgb, var(--bg) 30%, rgb(8 8 10 / 55%));
+		backdrop-filter: blur(3px);
+	}
+
+	.password-dialog {
+		width: min(380px, calc(100vw - 48px));
+		padding: 22px;
+		border: 1px solid var(--line-strong);
+		border-radius: 12px;
+		background: var(--surface);
+		box-shadow: var(--shadow-float);
+	}
+
+	.password-form {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.password-dialog h2 {
+		margin: 0;
+		font-family: var(--font-serif);
+		font-size: 21px;
+		font-weight: 600;
+	}
+
+	.password-dialog p {
+		margin: 0;
+		color: var(--ink-soft);
+		font-size: 12.5px;
+		line-height: 1.5;
+	}
+
+	.password-dialog input {
+		height: 36px;
+		padding: 0 10px;
+		border: 1px solid var(--line-strong);
+		border-radius: 7px;
+		background: var(--bg-elevated);
+		color: var(--ink);
+		font-size: 13px;
+		outline: none;
+	}
+
+	.password-dialog input:focus {
+		border-color: var(--accent);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+	}
+
+	.password-error {
+		color: var(--danger) !important;
+	}
+
+	.password-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-top: 4px;
+	}
+
+	.app-shell.is-drop-target .workspace::after {
+		position: absolute;
+		z-index: 40;
+		inset: 8px;
+		border: 2px dashed var(--accent);
+		border-radius: 12px;
+		background: color-mix(in srgb, var(--accent-soft) 82%, transparent);
+		content: "";
+		pointer-events: none;
+	}
 </style>

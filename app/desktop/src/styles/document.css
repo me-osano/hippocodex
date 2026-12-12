@@ -1,0 +1,722 @@
+/* ---------------------------------------------------------------------------
+   Non-PDF document viewer: Markdown (sanitised), text/code, images.
+--------------------------------------------------------------------------- */
+
+.doc-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-elevated);
+}
+
+.doc-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-elevated);
+}
+
+.doc-toolbar-title {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
+}
+
+.doc-toolbar-title h1 {
+  margin: 0;
+  overflow: hidden;
+  max-width: 420px;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-kind-chip {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.doc-toolbar-meta {
+  color: var(--ink-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.doc-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.doc-tool-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.doc-tool-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+
+.doc-tool-button.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.doc-tool-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.doc-zoom-label {
+  min-width: 44px;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.doc-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* ------------------------------- markdown --------------------------------- */
+
+.doc-markdown {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 36px 40px 72px;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.doc-markdown h1,
+.doc-markdown h2,
+.doc-markdown h3,
+.doc-markdown h4,
+.doc-markdown h5,
+.doc-markdown h6 {
+  margin: 1.4em 0 0.55em;
+  font-family: var(--font-serif);
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.doc-markdown h1 {
+  font-size: 30px;
+  letter-spacing: -0.015em;
+}
+
+.doc-markdown h2 {
+  font-size: 23px;
+}
+
+.doc-markdown h3 {
+  font-size: 18px;
+}
+
+.doc-markdown h4 {
+  font-size: 15.5px;
+}
+
+.doc-markdown h1:first-child,
+.doc-markdown h2:first-child,
+.doc-markdown h3:first-child {
+  margin-top: 0;
+}
+
+.doc-markdown p {
+  margin: 0 0 1em;
+}
+
+.doc-markdown a {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.doc-markdown a:hover {
+  text-decoration-color: var(--accent);
+}
+
+.doc-markdown strong {
+  font-weight: 650;
+}
+
+.doc-markdown ul,
+.doc-markdown ol {
+  margin: 0 0 1em;
+  padding-left: 1.6em;
+}
+
+.doc-markdown li {
+  margin: 0.25em 0;
+}
+
+.doc-markdown blockquote {
+  margin: 0 0 1em;
+  padding: 2px 0 2px 16px;
+  border-left: 3px solid var(--line-strong);
+  color: var(--ink-soft);
+}
+
+.doc-markdown blockquote p {
+  margin: 0.4em 0;
+}
+
+.doc-markdown code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+}
+
+.doc-markdown pre {
+  margin: 0 0 1em;
+  padding: 14px 16px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  line-height: 1.5;
+}
+
+.doc-markdown pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 12.5px;
+}
+
+.doc-markdown table {
+  display: block;
+  max-width: 100%;
+  margin: 0 0 1em;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.doc-markdown th,
+.doc-markdown td {
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.doc-markdown th {
+  background: var(--surface);
+  font-weight: 650;
+}
+
+.doc-markdown hr {
+  margin: 1.8em 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.doc-markdown img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+/* -------------------------------- code/text ------------------------------- */
+
+.doc-code-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-elevated);
+}
+
+.doc-code-row {
+  display: flex;
+  min-width: fit-content;
+  padding: 16px 20px 40px 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.doc-code-gutter {
+  flex: 0 0 auto;
+  padding-right: 14px;
+  margin-right: 14px;
+  border-right: 1px solid var(--line);
+  color: var(--ink-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.doc-code-gutter span {
+  display: block;
+  min-width: 2.5em;
+}
+
+.doc-code {
+  flex: 1;
+  margin: 0;
+  color: var(--ink);
+  white-space: pre;
+}
+
+.doc-code.is-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.doc-code code {
+  font-family: inherit;
+}
+
+/* highlight.js token colours from the theme syntax palette */
+.doc-code .hljs-comment,
+.doc-markdown .hljs-comment {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+
+.doc-code .hljs-keyword,
+.doc-code .hljs-selector-tag,
+.doc-code .hljs-built_in,
+.doc-markdown .hljs-keyword {
+  color: var(--syntax-keyword);
+}
+
+.doc-code .hljs-string,
+.doc-code .hljs-attr,
+.doc-markdown .hljs-string {
+  color: var(--syntax-string);
+}
+
+.doc-code .hljs-number,
+.doc-code .hljs-literal,
+.doc-markdown .hljs-number {
+  color: var(--syntax-number);
+}
+
+.doc-code .hljs-title,
+.doc-code .hljs-name,
+.doc-code .hljs-section,
+.doc-markdown .hljs-title {
+  color: var(--syntax-title);
+}
+
+.doc-code .hljs-variable,
+.doc-code .hljs-template-variable,
+.doc-code .hljs-params,
+.doc-markdown .hljs-variable {
+  color: var(--syntax-variable);
+}
+
+.doc-code .hljs-meta,
+.doc-markdown .hljs-meta {
+  color: var(--syntax-meta);
+}
+
+/* --------------------------------- image ---------------------------------- */
+
+.doc-image-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: auto;
+  padding: 20px;
+  background: var(--pdf-bg);
+  overscroll-behavior: contain;
+}
+
+.doc-image-stage img {
+  max-width: none;
+  border-radius: 3px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 18%), 0 10px 32px rgb(0 0 0 / 16%);
+  background: #fff;
+}
+
+.doc-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 11.5px;
+}
+
+.doc-meta-bar dt {
+  display: inline;
+  color: var(--ink-faint);
+  font-weight: 550;
+}
+
+.doc-meta-bar dd {
+  display: inline;
+  margin: 0 0 0 5px;
+  font-weight: 550;
+}
+
+.doc-meta-bar > div {
+  display: flex;
+  align-items: baseline;
+}
+
+/* ------------------------------ import review ----------------------------- */
+
+.import-review-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 30%, rgb(8 8 10 / 55%));
+  backdrop-filter: blur(3px);
+}
+
+.import-review-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  padding: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.import-review-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.import-review-head h2 {
+  flex: 1;
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.import-review-sub {
+  margin: 8px 0 14px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.import-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.import-review-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 8px;
+}
+
+.import-review-row:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.import-review-check {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.import-review-check:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.import-review-chip {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.import-review-chip.is-exists {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink-soft);
+}
+
+.import-review-chip.is-unsupported,
+.import-review-chip.is-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.import-review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* Unified import dialog (ported from the previous Hippocodex build). */
+
+.import-dialog {
+  gap: 12px;
+  width: min(620px, calc(100vw - 48px));
+}
+
+.import-dialog-eyebrow {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink-faint);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.import-dialog .import-review-sub {
+  margin: 0;
+}
+
+.import-dialog-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.import-dialog-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.import-dialog-choice:hover:not(:disabled),
+.import-dialog-choice:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.import-dialog-choice:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.import-dialog-choice-icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.import-dialog-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.import-dialog-choice-title {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.import-dialog-choice-meta {
+  color: var(--ink-faint);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.import-dialog-collection-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.import-dialog-field-label {
+  color: var(--ink-faint);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.import-dialog-collection {
+  display: flex;
+  width: 100%;
+}
+
+/* MenuSelect wraps its trigger in a Tooltip span; stretch the whole chain. */
+.import-dialog-collection > span {
+  flex: 1;
+  display: flex;
+}
+
+.import-dialog-collection-button {
+  flex: 1;
+  width: 100%;
+  justify-content: space-between;
+}
+
+.import-review-count {
+  color: var(--ink-faint);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.import-review-list {
+  max-height: min(360px, 42dvh);
+  padding-right: 2px;
+}
+
+.import-review-row {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 8px 9px;
+}
+
+.import-review-remove {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+
+.import-review-remove:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.import-review-remove:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.import-review-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  color: var(--ink-faint);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.dialog-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.progress-circle {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: import-dialog-spin 0.8s linear infinite;
+}
+
+@keyframes import-dialog-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.dialog-progress-copy {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.progress-track {
+  height: 5px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.dialog-progress-count {
+  margin-top: 4px;
+}
+
+@media (max-width: 560px) {
+  .import-dialog-choices {
+    grid-template-columns: 1fr;
+  }
+}

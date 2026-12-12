@@ -8,6 +8,8 @@
   } from "../lib/api";
   import PageView from "./PageView.svelte";
 
+  import "../styles/viewer.css";
+
   interface Props {
     info: DocumentInfo;
     /** Display zoom: 1.0 = page points shown 1:1 in CSS px. */
@@ -300,19 +302,3 @@
     {/each}
   </div>
 </div>
-
-<style>
-  .viewer {
-    flex: 1;
-    overflow-y: auto;
-    overflow-x: auto;
-    background: var(--bg-viewer);
-    position: relative;
-  }
-  .spacer {
-    position: relative;
-    margin: 0 auto;
-    width: 100%;
-    min-width: fit-content;
-  }
-</style>

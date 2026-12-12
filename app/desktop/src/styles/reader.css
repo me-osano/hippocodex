@@ -1,0 +1,621 @@
+/* ---------------------------------------------------------------------------
+   Reader chrome: toolbar, side panes and search. Ported from the reference
+   build's viewer.css / pdf.css so the new renderer sits inside familiar chrome.
+--------------------------------------------------------------------------- */
+
+.pdf-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--pdf-bg);
+}
+
+/* ------------------------------- toolbar ---------------------------------- */
+
+.viewer-toolbar {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 12px;
+  overflow: visible;
+  border-bottom: 1px solid var(--line);
+  background-color: var(--bg-elevated);
+  scrollbar-width: none;
+}
+
+.viewer-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pdf-toolbar {
+  gap: 8px;
+  overflow: visible;
+  background: var(--bg-elevated);
+}
+
+.pdf-toolbar-left,
+.pdf-toolbar-right {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.pdf-toolbar-right {
+  margin-left: auto;
+}
+
+.pdf-toolbar-divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 17px;
+  margin: 0 2px;
+  background: var(--line);
+}
+
+.toolbar-group {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.toolbar-spacer {
+  flex: 1;
+  min-width: 6px;
+}
+
+.tool-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 29px;
+  height: 29px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.tool-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+
+.tool-button.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.tool-text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+
+.tool-text-button:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+
+.tool-text-button.is-active {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.pdf-toolbar .tool-button,
+.pdf-toolbar .tool-text-button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.pdf-toolbar .tool-button:hover:not(:disabled),
+.pdf-toolbar .tool-text-button:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+
+.pdf-mark-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-resume-hint {
+  margin-left: 8px;
+  color: var(--ink-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.page-nav {
+  gap: 1px;
+  padding-left: 8px;
+  margin-left: 4px;
+  border-left: 1px solid var(--line);
+}
+
+.page-input {
+  width: 42px;
+  height: 26px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.page-input:hover {
+  border-color: var(--line);
+}
+
+.page-input:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+  outline: none;
+}
+
+.page-total {
+  padding: 0 4px 0 1px;
+  color: var(--ink-faint);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.zoom-group {
+  gap: 1px;
+}
+
+.zoom-value {
+  min-width: 51px;
+  height: 29px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-value:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+
+.reader-progress {
+  flex: 0 0 auto;
+  height: 3px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.reader-progress-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 80ms linear;
+}
+
+/* ------------------------------- side pane -------------------------------- */
+
+.pdf-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.pdf-side-pane {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  width: 294px;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg-elevated);
+  animation: pane-in 130ms ease;
+}
+
+@keyframes pane-in {
+  from {
+    opacity: 0;
+    transform: translateX(-5px);
+  }
+}
+
+.pane-heading {
+  display: flex;
+  flex-shrink: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 14px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pane-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pane-heading span {
+  color: var(--ink-faint);
+  font-size: 10px;
+}
+
+.pane-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 8px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pane-empty {
+  margin: 0;
+  padding: 14px 8px;
+  color: var(--ink-faint);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.pdf-thumb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.outline-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.outline-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.outline-item:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+
+.outline-bullet {
+  flex-shrink: 0;
+  width: 3px;
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+}
+
+/* ------------------------------- search ----------------------------------- */
+
+.search-form {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 7px;
+  padding: 10px 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink-faint);
+}
+
+.search-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.search-field input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  outline: none;
+}
+
+.search-field input::placeholder {
+  color: var(--ink-faint);
+}
+
+.search-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.search-clear:hover {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+.search-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 8px;
+  color: var(--ink-faint);
+}
+
+.search-progress p {
+  margin: 0;
+  font-size: 11px;
+}
+
+.search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.search-hit:hover {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.search-hit.is-active {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.search-hit-page {
+  color: var(--accent-strong);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.search-hit-snippet {
+  color: var(--ink-soft);
+  font-family: var(--font-serif);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.search-hit-snippet mark {
+  border-radius: 2px;
+  background: var(--highlight);
+  color: var(--ink);
+}
+
+/* ------------------------------ annotations ------------------------------- */
+
+.annotation-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px 5px 4px;
+  border-radius: 6px;
+}
+
+.annotation-row:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.annotation-row-main {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.annotation-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.annotation-row-kind {
+  color: var(--accent-strong);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.annotation-row-text {
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.annotation-swatch {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  border-radius: 50%;
+}
+
+.annotation-delete {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-faint);
+}
+
+.annotation-delete:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* ------------------------------- stage ------------------------------------ */
+
+.pdf-stage {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pdf-stage > .viewer {
+  flex: 1;
+}
+
+.search-pager {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+}
+
+.search-submit {
+  align-self: flex-start;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+/* ---------------------------- document facts ------------------------------ */
+
+.document-facts {
+  margin: 22px 8px 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.document-facts h3 {
+  margin: 0 0 10px;
+  color: var(--ink-faint);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.document-facts div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.document-facts span {
+  color: var(--ink-faint);
+  font-size: 10px;
+}
+
+.document-facts p {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 11px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --------------------------- menu integration ----------------------------- */
+
+.pdf-toolbar .menu-select-main {
+  height: 29px;
+  padding: 0 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-toolbar .menu-select-main:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+

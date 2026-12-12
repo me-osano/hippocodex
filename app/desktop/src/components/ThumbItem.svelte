@@ -99,7 +99,7 @@
     box-sizing: border-box;
   }
   .thumb:hover {
-    background: var(--hover);
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
   }
   .thumb.active {
     background: var(--accent-soft);
@@ -124,6 +124,6 @@
   }
   .thumb-label {
     font-size: 10px;
-    color: var(--text-muted);
+    color: var(--ink-faint);
   }
 </style>

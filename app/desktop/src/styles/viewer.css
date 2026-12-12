@@ -1,0 +1,139 @@
+/* Viewer - main scrollable PDF canvas. Page chrome is intentionally neutral:
+   paper stays white in every theme, like the reference build. */
+.viewer {
+	flex: 1;
+	overflow-y: auto;
+	overflow-x: auto;
+	background:
+		radial-gradient(circle at 50% 0%, color-mix(in srgb, #fff 6%, transparent), transparent 60%),
+		var(--pdf-bg);
+	position: relative;
+	overscroll-behavior: contain;
+}
+.spacer {
+	position: relative;
+	margin: 0 auto;
+	width: 100%;
+	min-width: fit-content;
+}
+
+/* PageView - individual PDF page rendering */
+.page {
+	position: absolute;
+	background: #fff;
+	box-shadow: 0 1px 3px rgb(0 0 0 / 18%), 0 10px 32px rgb(0 0 0 / 16%);
+	border-radius: 2px;
+	overflow: hidden;
+	user-select: none;
+}
+.page.annotating {
+	cursor: crosshair;
+	touch-action: none;
+}
+.page img {
+	width: 100%;
+	height: 100%;
+	display: block;
+	pointer-events: none;
+}
+.page img.hi {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+.page img.hi.ready {
+	opacity: 1;
+}
+.text-layer {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+.text-layer.off {
+	display: none;
+}
+.tline {
+	position: absolute;
+	color: transparent;
+	pointer-events: auto;
+	user-select: text;
+	white-space: nowrap;
+	overflow: hidden;
+	line-height: 1.05;
+	padding: 0;
+	margin: 0;
+}
+.tline ::selection {
+	background: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.tline mark {
+	color: transparent;
+	background: color-mix(in srgb, var(--highlight) 58%, transparent);
+	border-radius: 2px;
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--highlight-strong) 35%, transparent);
+}
+.page-placeholder {
+	height: 100%;
+	display: grid;
+	place-items: center;
+	color: var(--ink-faint);
+	font-size: 12px;
+	background: #fafafa;
+}
+.page-error {
+	height: 100%;
+	display: grid;
+	place-items: center;
+	color: var(--danger);
+	padding: 16px;
+	text-align: center;
+	font-size: 12px;
+	background: var(--danger-soft);
+}
+.ann {
+	position: absolute;
+	border: 1px solid transparent;
+	pointer-events: none;
+}
+.ann.draft {
+	background: color-mix(in srgb, var(--highlight) 55%, transparent);
+	border-color: var(--highlight-strong);
+}
+.kind-underline {
+	border-bottom: 3px solid;
+	background: transparent !important;
+}
+.kind-strikethrough {
+	border-top: 3px solid;
+	background: transparent !important;
+}
+.ann-editor {
+	position: absolute;
+	display: flex;
+	gap: 6px;
+	background: var(--surface);
+	border: 1px solid var(--line-strong);
+	border-radius: 8px;
+	box-shadow: var(--shadow-float);
+	padding: 8px;
+	z-index: 5;
+	pointer-events: auto;
+}
+.ann-editor input {
+	border: 1px solid var(--line-strong);
+	border-radius: 6px;
+	padding: 5px 8px;
+	width: 180px;
+	background: var(--bg-elevated);
+	color: var(--ink);
+}
+.ann-editor button {
+	border: 1px solid var(--line);
+	background: var(--bg-elevated);
+	border-radius: 6px;
+	padding: 5px 10px;
+	cursor: pointer;
+	color: var(--ink);
+}

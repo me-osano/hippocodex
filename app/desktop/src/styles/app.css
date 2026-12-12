@@ -1,0 +1,402 @@
+/* ---------------------------------------------------------------------------
+   Hippocodex viewer
+   Six restrained, local palettes: Light, Dark, AMOLED black, Paper, Darkish
+   and Whitish. Ported from the reference build so the new shell and the old
+   surfaces share one token vocabulary.
+--------------------------------------------------------------------------- */
+
+:root,
+:root[data-theme="light"] {
+  --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, "Helvetica Neue", sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-mono: "SFMono-Regular", ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+
+  /* Light: clean and minimal. */
+  --bg: #ffffff;
+  --bg-elevated: #f7f7f7;
+  --surface: #ffffff;
+  --sidebar-bg: #f2f2f2;
+  --ink: #141414;
+  --ink-soft: #4f4f4f;
+  --ink-faint: #686868;
+  --line: #e4e4e4;
+  --line-strong: #cfcfcf;
+  --accent: #262626;
+  --accent-strong: #111111;
+  --accent-soft: #ededed;
+  --on-accent: #ffffff;
+  --warm: #7a5c2e;
+  --danger: #b52d22;
+  --danger-soft: #f7e2df;
+  --highlight: #f1df9d;
+  --highlight-strong: #dcc05a;
+
+  /* Notes highlight palette. Shared by the toolbar, bubble and rendered text. */
+  --note-highlight-yellow: #f1df9d;
+  --note-highlight-yellow-ink: #2d2510;
+  --note-highlight-green: #8fd0b6;
+  --note-highlight-green-ink: #102e24;
+  --note-highlight-blue: #a9c7ff;
+  --note-highlight-blue-ink: #12233f;
+  --note-highlight-pink: #ff9ba7;
+  --note-highlight-pink-ink: #3a1119;
+  --note-highlight-orange: #f6c98f;
+  --note-highlight-orange-ink: #3d2608;
+  --note-highlight-purple: #d8bdf5;
+  --note-highlight-purple-ink: #301446;
+  --note-highlight-teal: #a7ded2;
+  --note-highlight-teal-ink: #0c342c;
+  --note-highlight-gray: #d9dde5;
+  --note-highlight-gray-ink: #252932;
+
+  --pdf-bg: #ececec;
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 28px rgb(0 0 0 / 6%);
+  --shadow-float: 0 10px 40px rgb(0 0 0 / 12%);
+
+  --kind-pdf: #a34b3c;
+  --kind-markdown: #3f5d78;
+  --kind-text: #626262;
+  --kind-code: #62466f;
+  --kind-image: #3b6350;
+  --kind-csv: #456238;
+  --kind-spreadsheet: #39734a;
+  --kind-docx: #3f5278;
+  --kind-presentation: #9b6730;
+
+  --syntax-comment: #7b808a;
+  --syntax-keyword: #70448e;
+  --syntax-string: #2f7a53;
+  --syntax-number: #b06a1d;
+  --syntax-title: #2d67b2;
+  --syntax-variable: #7a4ea3;
+  --syntax-meta: #8a6238;
+
+  /* Calm note-reading and list surfaces. Reused by Notes and Markdown viewers. */
+  --note-reading-max-width: 720px;
+  --note-page-padding-top: clamp(40px, 6vw, 72px);
+  --note-page-padding-x: clamp(28px, 5vw, 56px);
+  --note-page-padding-bottom: 120px;
+  --note-title-size: clamp(34px, 5vw, 46px);
+  --note-heading-color: var(--ink);
+  --note-meta-color: var(--ink-faint);
+  --note-row-hover: color-mix(in srgb, var(--ink) 4%, transparent);
+  --note-row-selected: color-mix(in srgb, var(--accent) 10%, transparent);
+  --note-row-selected-border: color-mix(in srgb, var(--accent) 22%, var(--line));
+
+  color-scheme: light;
+}
+
+/* Dark: nearby graphite surfaces with a pale pearl highlight. */
+:root[data-theme="dark"] {
+  --bg: #16171b;
+  --bg-elevated: #121316;
+  --surface: #16171b;
+  --sidebar-bg: #0d0f11;
+  --ink: #dcdfe5;
+  --ink-soft: #b9bdc7;
+  --ink-faint: #9ea3ae;
+  --line: #272a30;
+  --line-strong: #3b3f47;
+  --accent: #dcdfe5;
+  --accent-strong: #f2f4f8;
+  --accent-soft: #292c33;
+  --on-accent: #0d0f11;
+  --warm: #e0b184;
+  --danger: #ff9e93;
+  --danger-soft: #3b2321;
+  --highlight: #65592b;
+  --highlight-strong: #e2c46f;
+  --pdf-bg: #0d0f11;
+  --code-block-background: #1a1c20;
+  --table-header-background: #515356;
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 45%), 0 8px 28px rgb(0 0 0 / 35%);
+  --shadow-float: 0 10px 40px rgb(0 0 0 / 55%);
+
+  --kind-pdf: #e99a89;
+  --kind-markdown: #9fbfe8;
+  --kind-text: #babcc8;
+  --kind-code: #c7ace8;
+  --kind-image: #8fd0b6;
+  --kind-csv: #bfd294;
+  --kind-spreadsheet: #8fd0b6;
+  --kind-docx: #a8b9e8;
+  --kind-presentation: #e5bd7d;
+
+  --syntax-comment: #69707e;
+  --syntax-keyword: #7e44b8;
+  --syntax-string: #1f944b;
+  --syntax-number: #faf715;
+  --syntax-title: #095fee;
+  --syntax-variable: #d042f8;
+  --syntax-meta: #f73e77;
+
+  color-scheme: dark;
+}
+
+/* AMOLED black: true black with a void violet highlight. */
+:root[data-theme="amoled"] {
+  --bg: #000000;
+  --bg-elevated: #07050d;
+  --surface: #0b0712;
+  --sidebar-bg: #000000;
+  --ink: #f5f1ff;
+  --ink-soft: #cfc6e6;
+  --ink-faint: #a89fc2;
+  --line: #241b36;
+  --line-strong: #392a55;
+  --accent: #b48cff;
+  --accent-strong: #ceb0ff;
+  --accent-soft: #1c1133;
+  --on-accent: #0b0317;
+  --warm: #e0a6ff;
+  --danger: #ff8f9e;
+  --danger-soft: #2c0f1a;
+  --highlight: #5d3f9e;
+  --highlight-strong: #c6a2ff;
+  --pdf-bg: #000000;
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 60%), 0 8px 28px rgb(0 0 0 / 45%);
+  --shadow-float: 0 10px 40px rgb(0 0 0 / 70%);
+
+  --kind-pdf: #ff9ba7;
+  --kind-markdown: #a9c6ff;
+  --kind-text: #cfc6e6;
+  --kind-code: #d0b0ff;
+  --kind-image: #b48cff;
+  --kind-csv: #c3cf92;
+  --kind-spreadsheet: #9edcb8;
+  --kind-docx: #aeb9ff;
+  --kind-presentation: #e7bd7f;
+
+  --syntax-comment: #9489b5;
+  --syntax-keyword: #e0baff;
+  --syntax-string: #8fe0bf;
+  --syntax-number: #ffd07a;
+  --syntax-title: #8ec5ff;
+  --syntax-variable: #d6b3ff;
+  --syntax-meta: #f0b7ff;
+
+  color-scheme: dark;
+}
+
+/* Paper: calm daylight reading palette. */
+:root[data-theme="paper"] {
+  --bg: #f5f2ea;
+  --bg-elevated: #efebe1;
+  --surface: #fffdf8;
+  --sidebar-bg: #ebe6da;
+  --ink: #292721;
+  --ink-soft: #56534b;
+  --ink-faint: #66635a;
+  --line: #e0dacf;
+  --line-strong: #c8c0b2;
+  --accent: #2f6b63;
+  --accent-strong: #24544e;
+  --accent-soft: #dce9e5;
+  --on-accent: #fffdf8;
+  --warm: #9c5a33;
+  --danger: #a83b2a;
+  --danger-soft: #f3ddd5;
+  --highlight: #eccd6e;
+  --highlight-strong: #cf8a55;
+  --pdf-bg: #e9e5dc;
+  --shadow-soft: 0 1px 2px rgb(58 46 34 / 6%), 0 8px 28px rgb(58 46 34 / 9%);
+  --shadow-float: 0 10px 40px rgb(58 46 34 / 18%);
+
+  --kind-pdf: #9c4531;
+  --kind-markdown: #3f5d78;
+  --kind-text: #5f5b52;
+  --kind-code: #62466f;
+  --kind-image: #3f6352;
+  --kind-csv: #53643a;
+  --kind-spreadsheet: #39734a;
+  --kind-docx: #3f5278;
+  --kind-presentation: #9b6730;
+
+  --syntax-comment: #66635a;
+  --syntax-keyword: #765088;
+  --syntax-string: #2f6b45;
+  --syntax-number: #8a5a1c;
+  --syntax-title: #2f5f8a;
+  --syntax-variable: #6a4a80;
+  --syntax-meta: #6f6252;
+
+  --note-reading-max-width: 720px;
+  --note-page-padding-top: clamp(40px, 6vw, 72px);
+  --note-page-padding-x: clamp(28px, 5vw, 56px);
+  --note-page-padding-bottom: 120px;
+  --note-title-size: clamp(34px, 5vw, 46px);
+  --note-heading-color: var(--ink);
+  --note-meta-color: var(--ink-faint);
+  --note-row-hover: color-mix(in srgb, var(--ink) 4%, transparent);
+  --note-row-selected: color-mix(in srgb, var(--accent) 10%, transparent);
+  --note-row-selected-border: color-mix(in srgb, var(--accent) 22%, var(--line));
+
+  color-scheme: light;
+}
+
+/* Darkish: charcoal surfaces, softened contrast, no true black. */
+:root[data-theme="darkish"] {
+  --bg: #15161a;
+  --bg-elevated: #1c1e24;
+  --surface: #202228;
+  --sidebar-bg: #191a20;
+  --ink: #ececf1;
+  --ink-soft: #babcc8;
+  --ink-faint: #9a9dab;
+  --line: #343741;
+  --line-strong: #4a4e5b;
+  --accent: #a9c7ff;
+  --accent-strong: #c9dbff;
+  --accent-soft: #243349;
+  --on-accent: #111722;
+  --warm: #e0b184;
+  --danger: #ff9e93;
+  --danger-soft: #3b2321;
+  --highlight: #65592b;
+  --highlight-strong: #e2c46f;
+  --pdf-bg: #101116;
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 45%), 0 8px 28px rgb(0 0 0 / 35%);
+  --shadow-float: 0 10px 40px rgb(0 0 0 / 55%);
+
+  --kind-pdf: #e99a89;
+  --kind-markdown: #9fbfe8;
+  --kind-text: #babcc8;
+  --kind-code: #c7ace8;
+  --kind-image: #8fd0b6;
+  --kind-csv: #bfd294;
+  --kind-spreadsheet: #8fd0b6;
+  --kind-docx: #a8b9e8;
+  --kind-presentation: #e5bd7d;
+
+  --syntax-comment: #8f95a3;
+  --syntax-keyword: #d5b9ff;
+  --syntax-string: #8fdcb8;
+  --syntax-number: #f0c674;
+  --syntax-title: #8ab4ff;
+  --syntax-variable: #c9a7ff;
+  --syntax-meta: #ddb08a;
+
+  color-scheme: dark;
+}
+
+/* Whitish: subtle cool-white surfaces with a near-black highlight. */
+:root[data-theme="whitish"] {
+  --bg: #ffffff;
+  --bg-elevated: #f8f8f9;
+  --surface: #ffffff;
+  --sidebar-bg: #f2f2f3;
+  --ink: #18181b;
+  --ink-soft: #4b4b52;
+  --ink-faint: #66666e;
+  --line: #dcdde0;
+  --line-strong: #c4c5ca;
+  --accent: #18181b;
+  --accent-strong: #000000;
+  --accent-soft: #e5e5e7;
+  --on-accent: #ffffff;
+  --warm: #7a5c2e;
+  --danger: #b52d22;
+  --danger-soft: #f7e2df;
+  --highlight: #f1df9d;
+  --highlight-strong: #dcc05a;
+  --pdf-bg: #ececee;
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 28px rgb(0 0 0 / 6%);
+  --shadow-float: 0 10px 40px rgb(0 0 0 / 12%);
+
+  --kind-pdf: #a34b3c;
+  --kind-markdown: #3f5d78;
+  --kind-text: #626262;
+  --kind-code: #62466f;
+  --kind-image: #3b6350;
+  --kind-csv: #456238;
+  --kind-spreadsheet: #39734a;
+  --kind-docx: #3f5278;
+  --kind-presentation: #9b6730;
+
+  --syntax-comment: #66666e;
+  --syntax-keyword: #765088;
+  --syntax-string: #2f6b45;
+  --syntax-number: #8a5a1c;
+  --syntax-title: #2f5f8a;
+  --syntax-variable: #6a4a80;
+  --syntax-meta: #6f6252;
+
+  --note-reading-max-width: 720px;
+  --note-page-padding-top: clamp(40px, 6vw, 72px);
+  --note-page-padding-x: clamp(28px, 5vw, 56px);
+  --note-page-padding-bottom: 120px;
+  --note-title-size: clamp(34px, 5vw, 46px);
+  --note-heading-color: var(--ink);
+  --note-meta-color: var(--ink-faint);
+  --note-row-hover: color-mix(in srgb, var(--ink) 4%, transparent);
+  --note-row-selected: color-mix(in srgb, var(--accent) 10%, transparent);
+  --note-row-selected-border: color-mix(in srgb, var(--accent) 22%, var(--line));
+
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.38;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 21px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--ink-soft);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
