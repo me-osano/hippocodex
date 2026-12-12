@@ -82,7 +82,8 @@ mod tests {
         hash: &str,
         original_name: &str,
     ) -> String {
-        db.upsert_document(info, hash, original_name, Some(4)).unwrap()
+        db.upsert_document(info, hash, original_name, Some(4))
+            .unwrap()
     }
 
     fn upsert_sample(db: &mut Storage) -> String {
@@ -165,7 +166,10 @@ mod tests {
         let qualities = db.get_page_qualities(&id).unwrap();
         assert_eq!(qualities, vec![(0, 0.9), (1, 0.5), (2, 0.0)]);
         // Library row aggregates mean quality.
-        assert_eq!(db.list_library().unwrap()[0].extraction_quality, Some((0.9 + 0.5 + 0.0) / 3.0));
+        assert_eq!(
+            db.list_library().unwrap()[0].extraction_quality,
+            Some((0.9 + 0.5 + 0.0) / 3.0)
+        );
         // Re-saving replaces rather than appends.
         db.save_page_texts(&id, &[(0, "only".into())], &[]).unwrap();
         assert_eq!(db.get_page_texts(&id).unwrap().len(), 1);
@@ -330,5 +334,4 @@ mod tests {
         assert!(columns("page_texts").contains(&"quality".to_string()));
         assert!(columns("jobs").contains(&"status".to_string()));
     }
-
 }

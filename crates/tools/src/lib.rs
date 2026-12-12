@@ -20,6 +20,5 @@ pub const MAX_JPEG_BYTES: u64 = 32 * 1024 * 1024;
 
 pub use convert::{docx_to_pdf, images_to_pdf, markdown_to_pdf, png_to_jpeg};
 pub use pdf::{
-    compress_pdf, merge_pdfs, organize_pdf, pdf_page_count, pdf_to_markdown, pdf_to_text,
-    split_pdf,
+    compress_pdf, merge_pdfs, organize_pdf, pdf_page_count, pdf_to_markdown, pdf_to_text, split_pdf,
 };

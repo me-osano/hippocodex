@@ -91,7 +91,9 @@ pub fn ensure_blob(blobs_dir: &Path, source: &Path) -> Option<String> {
     let source_len = std::fs::metadata(source).ok()?.len();
     let hash = hash_of_file(source)?;
     let dest = blob_path(blobs_dir, &hash);
-    let dest_ok = std::fs::metadata(&dest).map(|m| m.len() == source_len).unwrap_or(false);
+    let dest_ok = std::fs::metadata(&dest)
+        .map(|m| m.len() == source_len)
+        .unwrap_or(false);
     if dest_ok {
         return Some(hash);
     }
@@ -161,7 +163,10 @@ pub struct OpenFileResult {
 
 enum Sniffed {
     Pdf,
-    Image { mime: &'static str, format: &'static str },
+    Image {
+        mime: &'static str,
+        format: &'static str,
+    },
     Svg,
     Text,
 }
@@ -171,25 +176,44 @@ fn sniff_kind(head: &[u8]) -> Sniffed {
         return Sniffed::Pdf;
     }
     if head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-        return Sniffed::Image { mime: "image/png", format: "PNG" };
+        return Sniffed::Image {
+            mime: "image/png",
+            format: "PNG",
+        };
     }
     if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Sniffed::Image { mime: "image/jpeg", format: "JPEG" };
+        return Sniffed::Image {
+            mime: "image/jpeg",
+            format: "JPEG",
+        };
     }
     if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
-        return Sniffed::Image { mime: "image/gif", format: "GIF" };
+        return Sniffed::Image {
+            mime: "image/gif",
+            format: "GIF",
+        };
     }
     if head.len() >= 12 && &head[0..4] == b"RIFF" && &head[8..12] == b"WEBP" {
-        return Sniffed::Image { mime: "image/webp", format: "WebP" };
+        return Sniffed::Image {
+            mime: "image/webp",
+            format: "WebP",
+        };
     }
     if head.len() >= 18
         && head.starts_with(b"BM")
         && matches!(u32_le(head, 14), Some(12 | 40 | 56 | 108 | 124))
     {
-        return Sniffed::Image { mime: "image/bmp", format: "BMP" };
+        return Sniffed::Image {
+            mime: "image/bmp",
+            format: "BMP",
+        };
     }
     // SVG is textual XML; only a leading prolog/root counts as an image.
-    let start = if head.starts_with(&[0xEF, 0xBB, 0xBF]) { 3 } else { 0 };
+    let start = if head.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        3
+    } else {
+        0
+    };
     let rest = &head[start..];
     let trimmed: &[u8] = {
         let mut s = 0;
@@ -200,9 +224,7 @@ fn sniff_kind(head: &[u8]) -> Sniffed {
     };
     let window_end = trimmed.len().min(512);
     let window = String::from_utf8_lossy(&trimmed[..window_end]).to_ascii_lowercase();
-    if window.starts_with("<svg")
-        || (window.starts_with("<?xml") && window.contains("<svg"))
-    {
+    if window.starts_with("<svg") || (window.starts_with("<?xml") && window.contains("<svg")) {
         return Sniffed::Svg;
     }
     Sniffed::Text
@@ -318,8 +340,7 @@ fn jpeg_dimensions(head: &[u8]) -> Option<(u32, u32)> {
         if len < 2 {
             return None;
         }
-        let is_sof = (0xC0..=0xCF).contains(&marker)
-            && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
+        let is_sof = (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
         if is_sof {
             let h = u16_be(head, pos + 5)? as u32;
             let w = u16_be(head, pos + 7)? as u32;
@@ -430,13 +451,9 @@ fn file_title(path: &Path) -> Option<String> {
 /// Open any supported non-PDF document (or report `kind: Pdf` so the
 /// caller routes through the PDF engine). `canonical` must already be
 /// canonicalised by the caller.
-fn open_any_blocking(
-    state: &Arc<AppState>,
-    canonical: &Path,
-) -> Result<OpenFileResult, String> {
+fn open_any_blocking(state: &Arc<AppState>, canonical: &Path) -> Result<OpenFileResult, String> {
     use std::io::Read;
-    let metadata = std::fs::metadata(canonical)
-        .map_err(|e| format!("cannot access file: {e}"))?;
+    let metadata = std::fs::metadata(canonical).map_err(|e| format!("cannot access file: {e}"))?;
     if !metadata.is_file() {
         return Err("not a file".to_string());
     }
@@ -446,8 +463,7 @@ fn open_any_blocking(
 
     let mut head = Vec::new();
     {
-        let file = std::fs::File::open(canonical)
-            .map_err(|e| format!("cannot open file: {e}"))?;
+        let file = std::fs::File::open(canonical).map_err(|e| format!("cannot open file: {e}"))?;
         let _ = file.take(256 * 1024).read_to_end(&mut head);
     }
 
@@ -507,8 +523,7 @@ fn open_any_blocking(
                     "image is too large ({file_size} bytes, max {MAX_IMAGE_BYTES})"
                 ));
             }
-            *state.current_file.lock().unwrap() =
-                Some((working, "image/svg+xml".to_string()));
+            *state.current_file.lock().unwrap() = Some((working, "image/svg+xml".to_string()));
             let mut result = base(DocumentKind::Image);
             result.format = Some("SVG".to_string());
             Ok(result)
@@ -541,8 +556,8 @@ fn open_any_blocking(
             }
             let mut bytes = Vec::new();
             {
-                let file = std::fs::File::open(&working)
-                    .map_err(|e| format!("cannot open file: {e}"))?;
+                let file =
+                    std::fs::File::open(&working).map_err(|e| format!("cannot open file: {e}"))?;
                 file.take(MAX_TEXT_BYTES + 1)
                     .read_to_end(&mut bytes)
                     .map_err(|e| format!("cannot read file: {e}"))?;
@@ -625,8 +640,7 @@ async fn import_document(
                 file: None,
             });
         }
-        let hash = hash_of_file(&canonical)
-            .ok_or_else(|| "cannot access file".to_string())?;
+        let hash = hash_of_file(&canonical).ok_or_else(|| "cannot access file".to_string())?;
         let blobs = blobs_dir_of(&state);
         ensure_blob(&blobs, &canonical)
             .ok_or_else(|| "could not copy the file into the library".to_string())?;
@@ -710,8 +724,7 @@ async fn open_library_document(
         }
         match row.kind {
             DocumentKind::Pdf => {
-                let result =
-                    open_document_blocking(&state, &blob, password.as_deref(), true)?;
+                let result = open_document_blocking(&state, &blob, password.as_deref(), true)?;
                 Ok(LibraryOpenResult {
                     kind: DocumentKind::Pdf,
                     pdf: Some(result),
@@ -788,12 +801,8 @@ fn read_head(path: &Path, limit: u64) -> Vec<u8> {
 
 /// Copy a file into the library (managed blob + row) without opening it.
 /// Returns (document id, inserted_new).
-fn import_to_library(
-    state: &Arc<AppState>,
-    canonical: &Path,
-) -> Result<(String, bool), String> {
-    let metadata = std::fs::metadata(canonical)
-        .map_err(|e| format!("cannot access file: {e}"))?;
+fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String, bool), String> {
+    let metadata = std::fs::metadata(canonical).map_err(|e| format!("cannot access file: {e}"))?;
     if !metadata.is_file() {
         return Err("not a file".to_string());
     }
@@ -805,8 +814,7 @@ fn import_to_library(
                 .to_string(),
         );
     }
-    let hash =
-        hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?;
+    let hash = hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?;
     {
         let mut storage = state.storage.lock().unwrap();
         if let Some(existing) = storage.get_document_by_hash(&hash).map_err(err_string)? {
@@ -901,12 +909,7 @@ fn preview_one(state: &Arc<AppState>, raw_path: &str) -> ImportPreviewItem {
     };
     let canonical = match Path::new(raw_path).canonicalize() {
         Ok(p) => p,
-        Err(e) => {
-            return base(
-                "error",
-                Some(format!("cannot access file: {e}")),
-            )
-        }
+        Err(e) => return base("error", Some(format!("cannot access file: {e}"))),
     };
     let Ok(metadata) = std::fs::metadata(&canonical) else {
         return base("error", Some("cannot access file".to_string()));
@@ -1008,13 +1011,11 @@ async fn import_files(
 /// Extensions the import folder scan collects (mirrors the picker filters
 /// in `lib/api.ts`: everything the open/import paths can actually read).
 const IMPORT_SCAN_EXTENSIONS: &[&str] = &[
-    "pdf",
-    "md", "markdown", "mkd", "txt", "text", "log", "csv",
-    "rs", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp",
-    "cc", "cxx", "hpp", "cs", "go", "php", "sh", "bash", "zsh", "pl", "lua", "r", "sql",
-    "swift", "kt", "scala", "hs", "css", "scss", "less", "html", "xml", "json", "yaml",
-    "yml", "toml", "ini",
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg",
+    "pdf", "md", "markdown", "mkd", "txt", "text", "log", "csv", "rs", "js", "mjs", "cjs", "ts",
+    "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp", "cc", "cxx", "hpp", "cs", "go", "php", "sh",
+    "bash", "zsh", "pl", "lua", "r", "sql", "swift", "kt", "scala", "hs", "css", "scss", "less",
+    "html", "xml", "json", "yaml", "yml", "toml", "ini", "png", "jpg", "jpeg", "gif", "webp",
+    "bmp", "svg",
 ];
 const MAX_IMPORT_FOLDER_FILES: usize = 512;
 const MAX_IMPORT_FOLDER_ENTRIES: usize = 10_000;
@@ -1042,8 +1043,7 @@ fn collect_import_folder(folder: &Path) -> Result<Vec<PathBuf>, String> {
             if visited > MAX_IMPORT_FOLDER_ENTRIES {
                 return Err("the selected folder has too many entries to import safely".to_string());
             }
-            let entry =
-                entry.map_err(|e| format!("could not scan the selected folder: {e}"))?;
+            let entry = entry.map_err(|e| format!("could not scan the selected folder: {e}"))?;
             let kind = entry
                 .file_type()
                 .map_err(|e| format!("could not inspect a selected file: {e}"))?;
@@ -1247,10 +1247,7 @@ enum OpenAnyOutcome {
 /// Startup-hook open path: PDFs keep the engine flow (and its
 /// `hippo:document-opened` event); everything else goes through
 /// `open_any_blocking` (`hippo:file-opened`).
-fn open_any_path_blocking(
-    state: &Arc<AppState>,
-    path: &str,
-) -> Result<OpenAnyOutcome, String> {
+fn open_any_path_blocking(state: &Arc<AppState>, path: &str) -> Result<OpenAnyOutcome, String> {
     use std::io::Read;
     let canonical = PathBuf::from(path)
         .canonicalize()
@@ -1505,7 +1502,10 @@ fn spawn_indexer(
         let short: String = doc_id.chars().take(8).collect();
         let candidate = format!("index-{short}-{millis}");
         let mut storage = state.storage.lock().unwrap();
-        match storage_id.as_ref().map(|sid| storage.create_job(&candidate, sid, "index", page_count)) {
+        match storage_id
+            .as_ref()
+            .map(|sid| storage.create_job(&candidate, sid, "index", page_count))
+        {
             Some(Ok(())) => Some(candidate),
             _ => None, // external previews have no library row to track
         }
@@ -1522,11 +1522,7 @@ fn spawn_indexer(
         };
         let finish = |state: &Arc<AppState>, status: &str, error: Option<&str>| {
             if let Some(job) = &job_id {
-                let _ = state
-                    .storage
-                    .lock()
-                    .unwrap()
-                    .finish_job(job, status, error);
+                let _ = state.storage.lock().unwrap().finish_job(job, status, error);
             }
         };
         let mut acc: Vec<(u32, String)> = Vec::new();
@@ -1592,7 +1588,6 @@ fn spawn_indexer(
 }
 
 /// Validate + open a path (used by the startup hook on a plain thread).
-
 
 #[tauri::command]
 async fn close_document(state: State<'_, Arc<AppState>>) -> Result<(), String> {
@@ -1847,7 +1842,12 @@ fn delete_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), St
 
 #[tauri::command]
 fn list_library(state: State<'_, Arc<AppState>>) -> Result<Vec<LibraryDocument>, String> {
-    state.storage.lock().unwrap().list_library().map_err(err_string)
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .list_library()
+        .map_err(err_string)
 }
 
 #[tauri::command]
@@ -1872,11 +1872,20 @@ fn restore_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), S
 
 #[tauri::command]
 fn empty_trash(state: State<'_, Arc<AppState>>) -> Result<u64, String> {
-    state.storage.lock().unwrap().empty_trash().map_err(err_string)
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .empty_trash()
+        .map_err(err_string)
 }
 
 #[tauri::command]
-fn rename_collection(id: String, name: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+fn rename_collection(
+    id: String,
+    name: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
     state
         .storage
         .lock()
@@ -1896,7 +1905,10 @@ fn rename_tag(id: String, name: String, state: State<'_, Arc<AppState>>) -> Resu
 }
 
 #[tauri::command]
-fn search_library(query: String, state: State<'_, Arc<AppState>>) -> Result<Vec<LibrarySearchHit>, String> {
+fn search_library(
+    query: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<LibrarySearchHit>, String> {
     state
         .storage
         .lock()
@@ -1937,7 +1949,11 @@ async fn import_bundle(
 }
 
 #[tauri::command]
-fn create_collection(id: String, name: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+fn create_collection(
+    id: String,
+    name: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
     state
         .storage
         .lock()
@@ -1967,7 +1983,11 @@ fn delete_collection(id: String, state: State<'_, Arc<AppState>>) -> Result<(), 
 }
 
 #[tauri::command]
-fn add_document_to_collection(document_id: String, collection_id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+fn add_document_to_collection(
+    document_id: String,
+    collection_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
     state
         .storage
         .lock()
@@ -1977,7 +1997,11 @@ fn add_document_to_collection(document_id: String, collection_id: String, state:
 }
 
 #[tauri::command]
-fn remove_document_from_collection(document_id: String, collection_id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+fn remove_document_from_collection(
+    document_id: String,
+    collection_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
     state
         .storage
         .lock()
@@ -1987,7 +2011,10 @@ fn remove_document_from_collection(document_id: String, collection_id: String, s
 }
 
 #[tauri::command]
-fn list_document_collections(document_id: String, state: State<'_, Arc<AppState>>) -> Result<Vec<String>, String> {
+fn list_document_collections(
+    document_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<String>, String> {
     state
         .storage
         .lock()
@@ -2027,7 +2054,11 @@ fn delete_tag(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String>
 }
 
 #[tauri::command]
-fn add_tag_to_document(document_id: String, tag_id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+fn add_tag_to_document(
+    document_id: String,
+    tag_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
     state
         .storage
         .lock()
@@ -2037,7 +2068,11 @@ fn add_tag_to_document(document_id: String, tag_id: String, state: State<'_, Arc
 }
 
 #[tauri::command]
-fn remove_tag_from_document(document_id: String, tag_id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+fn remove_tag_from_document(
+    document_id: String,
+    tag_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
     state
         .storage
         .lock()
@@ -2047,7 +2082,10 @@ fn remove_tag_from_document(document_id: String, tag_id: String, state: State<'_
 }
 
 #[tauri::command]
-fn list_document_tags(document_id: String, state: State<'_, Arc<AppState>>) -> Result<Vec<String>, String> {
+fn list_document_tags(
+    document_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<String>, String> {
     state
         .storage
         .lock()
@@ -2197,15 +2235,13 @@ pub fn run() {
                             // not have registered its listener yet. Re-emit
                             // a few times; the frontend dedupes by doc id.
                             for _ in 0..12 {
-                                let _ =
-                                    handle.emit_to("main", "hippo:document-opened", &result);
+                                let _ = handle.emit_to("main", "hippo:document-opened", &result);
                                 std::thread::sleep(std::time::Duration::from_millis(400));
                             }
                         }
                         Ok(OpenAnyOutcome::File(result)) => {
                             for _ in 0..12 {
-                                let _ =
-                                    handle.emit_to("main", "hippo:file-opened", &result);
+                                let _ = handle.emit_to("main", "hippo:file-opened", &result);
                                 std::thread::sleep(std::time::Duration::from_millis(400));
                             }
                         }
@@ -2410,12 +2446,21 @@ mod file_tests {
             sniff_kind(b"RIFF\x24\x00\x00\x00WEBPVP8 "),
             Sniffed::Image { format: "WebP", .. }
         ));
-        assert!(matches!(sniff_kind(b"<?xml version=\"1.0\"?><svg xmlns=\"x\"/>"), Sniffed::Svg));
-        assert!(matches!(sniff_kind(b"  <svg viewBox=\"0 0 1 1\"/>"), Sniffed::Svg));
+        assert!(matches!(
+            sniff_kind(b"<?xml version=\"1.0\"?><svg xmlns=\"x\"/>"),
+            Sniffed::Svg
+        ));
+        assert!(matches!(
+            sniff_kind(b"  <svg viewBox=\"0 0 1 1\"/>"),
+            Sniffed::Svg
+        ));
         assert!(matches!(sniff_kind(b"plain text here"), Sniffed::Text));
         // A text file merely starting with the letters BM is not a BMP:
         // the DIB header size field must be plausible.
-        assert!(matches!(sniff_kind(b"BM this is just text, honest"), Sniffed::Text));
+        assert!(matches!(
+            sniff_kind(b"BM this is just text, honest"),
+            Sniffed::Text
+        ));
     }
 
     #[test]
@@ -2493,10 +2538,8 @@ mod file_tests {
 
     #[test]
     fn collect_import_folder_recurses_and_filters() {
-        let root = std::env::temp_dir().join(format!(
-            "hippo-folder-scan-test-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("hippo-folder-scan-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let nested = root.join("sub").join("deep");
         std::fs::create_dir_all(&nested).unwrap();
@@ -2524,11 +2567,8 @@ mod file_tests {
         let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
             engine::L1_BUDGET_BYTES,
         )));
-        let worker = engine::spawn_worker(
-            hippo_document::PdfEngine::new(),
-            l1.clone(),
-            cache.clone(),
-        );
+        let worker =
+            engine::spawn_worker(hippo_document::PdfEngine::new(), l1.clone(), cache.clone());
         Arc::new(AppState {
             worker,
             l1,
@@ -2547,10 +2587,7 @@ mod file_tests {
 
     #[test]
     fn image_preview_and_import_dedupes_by_hash() {
-        let root = std::env::temp_dir().join(format!(
-            "hippo-import-test-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("hippo-import-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         // Minimal PNG: signature + IHDR (2x2) header bytes are all the

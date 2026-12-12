@@ -1,6 +1,6 @@
 //! Bookmark CRUD.
 
-use super::{db_err, now_secs, Storage};
+use super::{Storage, db_err, now_secs};
 use hippo_core::*;
 use rusqlite::params;
 

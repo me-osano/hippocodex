@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 fn load_pdf(bytes: &[u8]) -> Result<Document, String> {
-    let doc = Document::load_from(Cursor::new(bytes))
-        .map_err(|e| format!("could not parse PDF: {e}"))?;
+    let doc =
+        Document::load_from(Cursor::new(bytes)).map_err(|e| format!("could not parse PDF: {e}"))?;
     if doc.is_encrypted() {
         return Err("encrypted PDFs are not supported by document tools".to_string());
     }
@@ -105,10 +105,7 @@ fn inherited_attrs(src: &Document, page_id: ObjectId) -> Vec<(Vec<u8>, Object)> 
                 seen.insert(key.to_vec());
             }
         }
-        current = dict
-            .get(b"Parent")
-            .and_then(Object::as_reference)
-            .ok();
+        current = dict.get(b"Parent").and_then(Object::as_reference).ok();
     }
     found
 }
@@ -318,7 +315,8 @@ fn is_heading_candidate(line: &str) -> bool {
         && words
             .iter()
             .filter(|w| w.chars().next().is_some_and(|c| c.is_uppercase()))
-            .count() * 100
+            .count()
+            * 100
             >= words.len() * 80
 }
 

@@ -8,7 +8,7 @@
 //! HCBL-framed ciphertext. Import validates the whole entry set and every
 //! blob's hash *before* writing any rows, so a bad archive restores nothing.
 
-use crate::crypto::{self, VaultKeyEnvelope, KEY_BYTES};
+use crate::crypto::{self, KEY_BYTES, VaultKeyEnvelope};
 use hippo_core::*;
 use hippo_storage::Storage;
 use serde::{Deserialize, Serialize};
@@ -194,13 +194,9 @@ fn snapshot(
                 annotations: storage
                     .list_annotations(&doc.id, None)
                     .map_err(err_string)?,
-                progress: storage
-                    .get_reading_position(&doc.id)
-                    .map_err(err_string)?,
+                progress: storage.get_reading_position(&doc.id).map_err(err_string)?,
                 page_texts: storage.get_page_texts(&doc.id).map_err(err_string)?,
-                page_qualities: storage
-                    .get_page_qualities(&doc.id)
-                    .map_err(err_string)?,
+                page_qualities: storage.get_page_qualities(&doc.id).map_err(err_string)?,
             },
             blob_file,
         });
@@ -247,8 +243,8 @@ pub fn export_bundle(
         exported_at: now_secs(),
         documents: snapshots.iter().map(|s| s.document.clone()).collect(),
     };
-    let manifest_bytes =
-        serde_json::to_vec_pretty(&manifest).map_err(|e| format!("Could not encode the backup manifest: {e}"))?;
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|e| format!("Could not encode the backup manifest: {e}"))?;
     if manifest_bytes.len() as u64 > MAX_MANIFEST_BYTES {
         return Err("The backup manifest is too large to export.".into());
     }
@@ -264,12 +260,12 @@ pub fn export_bundle(
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let file = std::fs::File::create(dest).map_err(|e| format!("Could not create the backup: {e}"))?;
+    let file =
+        std::fs::File::create(dest).map_err(|e| format!("Could not create the backup: {e}"))?;
     let mut archive = ZipWriter::new(file);
     let deflated =
         SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let stored =
-        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let mut total: u64 = 0;
 
     if let Some((envelope, _)) = &crypto {
@@ -345,11 +341,7 @@ pub fn export_bundle(
     })
 }
 
-fn find_or_create_label(
-    storage: &mut Storage,
-    kind: &str,
-    name: &str,
-) -> Result<String, String> {
+fn find_or_create_label(storage: &mut Storage, kind: &str, name: &str) -> Result<String, String> {
     let existing = if kind == "collection" {
         storage.list_collections().map_err(err_string)?
     } else {
@@ -398,44 +390,44 @@ pub fn import_bundle(
     src: &Path,
     passphrase: Option<&str>,
 ) -> Result<ImportReport, String> {
-    let file =
-        std::fs::File::open(src).map_err(|e| format!("Could not read the backup: {e}"))?;
-    let mut archive = ZipArchive::new(file)
-        .map_err(|e| format!("Could not read the backup: {e}"))?;
+    let file = std::fs::File::open(src).map_err(|e| format!("Could not read the backup: {e}"))?;
+    let mut archive =
+        ZipArchive::new(file).map_err(|e| format!("Could not read the backup: {e}"))?;
     if archive.len() > MAX_ENTRIES {
         return Err("This backup has too many entries to restore.".into());
     }
     let names = entry_names(&mut archive)?;
 
     // Envelope (encrypted bundles only).
-    let key: Option<zeroize::Zeroizing<[u8; KEY_BYTES]>> = if names.iter().any(|n| n == ENVELOPE_FILE) {
-        let envelope: BackupEnvelope = {
-            let mut entry = archive
-                .by_name(ENVELOPE_FILE)
-                .map_err(|e| format!("zip: {e}"))?;
-            if entry.size() > MAX_ENVELOPE_BYTES {
-                return Err("The backup envelope is too large.".into());
+    let key: Option<zeroize::Zeroizing<[u8; KEY_BYTES]>> =
+        if names.iter().any(|n| n == ENVELOPE_FILE) {
+            let envelope: BackupEnvelope = {
+                let mut entry = archive
+                    .by_name(ENVELOPE_FILE)
+                    .map_err(|e| format!("zip: {e}"))?;
+                if entry.size() > MAX_ENVELOPE_BYTES {
+                    return Err("The backup envelope is too large.".into());
+                }
+                let mut bytes = Vec::new();
+                entry
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| format!("Could not read the backup envelope: {e}"))?;
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| "The encrypted Hippobundle envelope is invalid.".to_string())?
+            };
+            envelope.validate()?;
+            let passphrase = passphrase.ok_or_else(|| {
+                "This Hippobundle is encrypted. A passphrase is required to restore it.".to_string()
+            })?;
+            Some(envelope.envelope.unlock(passphrase)?)
+        } else {
+            if passphrase.is_some() {
+                return Err(
+                    "This Hippobundle is not encrypted; restore it without a passphrase.".into(),
+                );
             }
-            let mut bytes = Vec::new();
-            entry
-                .read_to_end(&mut bytes)
-                .map_err(|e| format!("Could not read the backup envelope: {e}"))?;
-            serde_json::from_slice(&bytes)
-                .map_err(|_| "The encrypted Hippobundle envelope is invalid.".to_string())?
+            None
         };
-        envelope.validate()?;
-        let passphrase = passphrase.ok_or_else(|| {
-            "This Hippobundle is encrypted. A passphrase is required to restore it.".to_string()
-        })?;
-        Some(envelope.envelope.unlock(passphrase)?)
-    } else {
-        if passphrase.is_some() {
-            return Err(
-                "This Hippobundle is not encrypted; restore it without a passphrase.".into(),
-            );
-        }
-        None
-    };
 
     // Manifest (decrypting first when encrypted).
     let manifest: BundleManifest = {
@@ -518,7 +510,10 @@ pub fn import_bundle(
     let mut total: u64 = 0;
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(|e| format!("zip: {e}"))?;
-        let name = entry.name().map_err(|e| format!("invalid bundle entry name: {e}"))?.into_owned();
+        let name = entry
+            .name()
+            .map_err(|e| format!("invalid bundle entry name: {e}"))?
+            .into_owned();
         if !expected.contains(&name) {
             return Err(format!("Unexpected entry in this backup: {name}"));
         }
@@ -554,8 +549,7 @@ pub fn import_bundle(
             .read_to_end(&mut payload)
             .map_err(|e| format!("Could not read a stored original: {e}"))?;
         let plaintext: Vec<u8> = match &key {
-            Some(key) => crypto::decrypt_blob(key, ENCRYPTED_CONTEXT, hash, &payload)?
-                .to_vec(),
+            Some(key) => crypto::decrypt_blob(key, ENCRYPTED_CONTEXT, hash, &payload)?.to_vec(),
             None => payload,
         };
         if sha256_hex(&plaintext) != *hash {
@@ -574,7 +568,10 @@ pub fn import_bundle(
     // Row phase: replace-by-hash, strict child inserts.
     for doc in &manifest.documents {
         let Some(hash) = &doc.blob_hash else { continue };
-        if storage.get_document_by_hash(hash).map_err(err_string)?.is_some()
+        if storage
+            .get_document_by_hash(hash)
+            .map_err(err_string)?
+            .is_some()
             && let Ok(Some(existing)) = storage.get_document_by_hash(hash).map(|d| d.map(|d| d.id))
         {
             report.deduped += 1;
@@ -731,14 +728,19 @@ mod tests {
         assert_eq!(library[0].original_name, "paper.pdf");
         assert_eq!(library[0].collections, vec!["Study".to_string()]);
         assert_eq!(library[0].tags, vec!["exam".to_string()]);
-        assert!(library[0]
-            .extraction_quality
-            .is_some_and(|q| (q - 0.6).abs() < 1e-9));
+        assert!(
+            library[0]
+                .extraction_quality
+                .is_some_and(|q| (q - 0.6).abs() < 1e-9)
+        );
         assert_eq!(std::fs::read(blob_path(blobs_b, hash)).unwrap(), pdf_bytes);
         assert_eq!(b.list_bookmarks(hash).unwrap().len(), 1);
         assert_eq!(b.list_annotations(hash, None).unwrap().len(), 1);
         assert_eq!(b.get_page_texts(hash).unwrap().len(), 2);
-        assert_eq!(b.get_page_qualities(hash).unwrap(), vec![(0, 0.8), (1, 0.4)]);
+        assert_eq!(
+            b.get_page_qualities(hash).unwrap(),
+            vec![(0, 0.8), (1, 0.4)]
+        );
     }
 
     #[test]
@@ -802,8 +804,13 @@ mod tests {
         assert!(err.contains("passphrase is required"), "{err}");
         // Wrong passphrase fails authentication.
         assert!(
-            import_bundle(&mut b, &blobs_b, &bundle_path, Some("wrong passphrase wrong"))
-                .is_err()
+            import_bundle(
+                &mut b,
+                &blobs_b,
+                &bundle_path,
+                Some("wrong passphrase wrong")
+            )
+            .is_err()
         );
         assert!(b.list_library().unwrap().is_empty());
         let report = import_bundle(

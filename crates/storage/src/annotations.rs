@@ -1,6 +1,6 @@
 //! Annotation CRUD.
 
-use super::{db_err, Storage};
+use super::{Storage, db_err};
 use hippo_core::*;
 use rusqlite::params;
 

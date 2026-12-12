@@ -117,7 +117,11 @@ impl DocumentRenderer for PdfEngine {
             let document: PdfDocument<'static> = unsafe { std::mem::transmute(document) };
             self.inner = Some(PdfiumInner { pdfium, document });
             if std::env::var_os("HIPPO_DEBUG_LOG").is_some() {
-                eprintln!("[timing] pdfium open {} in {}ms", path.display(), t0.elapsed().as_millis());
+                eprintln!(
+                    "[timing] pdfium open {} in {}ms",
+                    path.display(),
+                    t0.elapsed().as_millis()
+                );
             }
         }
         #[cfg(not(feature = "pdfium"))]
@@ -421,9 +425,7 @@ impl DocumentRenderer for PdfEngine {
                 let mut cache = self.lopdf_cache.lock().unwrap();
                 let stale = !matches!(&*cache, Some((p, _)) if p == &path);
                 if stale {
-                    *cache = lopdf::Document::load(&path)
-                        .ok()
-                        .map(|d| (path.clone(), d));
+                    *cache = lopdf::Document::load(&path).ok().map(|d| (path.clone(), d));
                 }
                 match &*cache {
                     Some((_, doc)) => doc.extract_text(&[page + 1]).ok(),
@@ -434,7 +436,11 @@ impl DocumentRenderer for PdfEngine {
                 return Ok(text);
             }
             let lines = self.page_text_lines(page)?;
-            return Ok(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" "));
+            return Ok(lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" "));
         }
         #[cfg(not(feature = "pdfium"))]
         {
@@ -496,16 +502,11 @@ mod tests {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::env::var_os("PDFIUM_LIB_PATH")
             .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                manifest_dir.join("../../third_party/pdfium/libpdfium.so")
-            });
+            .unwrap_or_else(|| manifest_dir.join("../../third_party/pdfium/libpdfium.so"));
         if !lib.exists() {
             return; // native library not fetched on this machine
         }
-        let dir = std::env::temp_dir().join(format!(
-            "hippo-pdf-close-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("hippo-pdf-close-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let stream = "BT /F1 24 Tf 100 700 Td (Hello) Tj ET";
         let pdf = format!(

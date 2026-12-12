@@ -73,8 +73,8 @@ pub fn kind_for_path(path: &std::path::Path) -> DocumentKind {
     {
         Some("pdf") => DocumentKind::Pdf,
         Some("md") | Some("markdown") | Some("mkd") => DocumentKind::Markdown,
-        Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("webp")
-        | Some("bmp") | Some("svg") => DocumentKind::Image,
+        Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("webp") | Some("bmp")
+        | Some("svg") => DocumentKind::Image,
         Some("rs") | Some("js") | Some("mjs") | Some("cjs") | Some("ts") | Some("tsx")
         | Some("jsx") | Some("py") | Some("rb") | Some("java") | Some("c") | Some("h")
         | Some("cpp") | Some("cc") | Some("cxx") | Some("hpp") | Some("cs") | Some("go")
@@ -84,8 +84,8 @@ pub fn kind_for_path(path: &std::path::Path) -> DocumentKind {
         | Some("erl") | Some("clj") | Some("css") | Some("scss") | Some("less") | Some("html")
         | Some("htm") | Some("xml") | Some("xsl") | Some("vue") | Some("svelte") | Some("json")
         | Some("yaml") | Some("yml") | Some("toml") | Some("ini") | Some("cfg") | Some("dart")
-        | Some("groovy") | Some("gradle") | Some("vim") | Some("el") | Some("lisp") | Some("ml")
-        | Some("fs") | Some("vb") => DocumentKind::Code,
+        | Some("groovy") | Some("gradle") | Some("vim") | Some("el") | Some("lisp")
+        | Some("ml") | Some("fs") | Some("vb") => DocumentKind::Code,
         _ => DocumentKind::Text,
     }
 }

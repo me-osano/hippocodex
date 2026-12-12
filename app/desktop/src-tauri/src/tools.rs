@@ -4,11 +4,11 @@
 //! and destinations can never land inside library storage or on a source.
 
 use crate::engine;
-use crate::{blob_path, blobs_dir_of, open_document_blocking, AppState};
+use crate::{AppState, blob_path, blobs_dir_of, open_document_blocking};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering as AtomicOrdering;
 use tauri::State;
 
 #[derive(Clone, Deserialize)]
@@ -84,10 +84,7 @@ fn resolve_source(state: &Arc<AppState>, source: &ToolSource) -> Result<Resolved
     }
 }
 
-fn resolve_many(
-    state: &Arc<AppState>,
-    sources: &[ToolSource],
-) -> Result<Vec<Resolved>, String> {
+fn resolve_many(state: &Arc<AppState>, sources: &[ToolSource]) -> Result<Vec<Resolved>, String> {
     if sources.is_empty() {
         return Err("choose at least one document".to_string());
     }
@@ -171,8 +168,12 @@ fn parse_ranges(spec: &str) -> Result<Vec<(u32, u32)>, String> {
         }
         let (start, end) = if let Some((a, b)) = part.split_once('-') {
             (
-                a.trim().parse::<u32>().map_err(|_| format!("invalid range: {part}"))?,
-                b.trim().parse::<u32>().map_err(|_| format!("invalid range: {part}"))?,
+                a.trim()
+                    .parse::<u32>()
+                    .map_err(|_| format!("invalid range: {part}"))?,
+                b.trim()
+                    .parse::<u32>()
+                    .map_err(|_| format!("invalid range: {part}"))?,
             )
         } else {
             let single = part
@@ -269,7 +270,11 @@ pub async fn tool_organize(
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
         let resolved = single_input!(&state, &source);
-        let dest = guard_dest(&state, Path::new(&dest), std::slice::from_ref(&resolved.guard_path))?;
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
         let pdf = hippo_tools::organize_pdf(&resolved.bytes, &order, &rotations)?;
         write_output(&dest, &pdf)?;
         Ok(ToolReport {
@@ -291,7 +296,11 @@ pub async fn tool_rotate(
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
         let resolved = single_input!(&state, &source);
-        let dest = guard_dest(&state, Path::new(&dest), std::slice::from_ref(&resolved.guard_path))?;
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
         let total = hippo_tools::pdf_page_count(&resolved.bytes)?;
         let order: Vec<u32> = (1..=total).collect();
         let rotations: Vec<(u32, u8)> = order.iter().map(|&p| (p, quarter_turns)).collect();
@@ -315,7 +324,11 @@ pub async fn tool_compress(
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
         let resolved = single_input!(&state, &source);
-        let dest = guard_dest(&state, Path::new(&dest), std::slice::from_ref(&resolved.guard_path))?;
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
         let before = resolved.bytes.len();
         let pdf = hippo_tools::compress_pdf(&resolved.bytes)?;
         let after = pdf.len();
@@ -343,7 +356,11 @@ pub async fn tool_pdf_to_text(
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
         let resolved = single_input!(&state, &source);
-        let dest = guard_dest(&state, Path::new(&dest), std::slice::from_ref(&resolved.guard_path))?;
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
         let text = hippo_tools::pdf_to_text(&resolved.bytes)?;
         write_output(&dest, text.as_bytes())?;
         Ok(ToolReport {
@@ -364,7 +381,11 @@ pub async fn tool_pdf_to_markdown(
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
         let resolved = single_input!(&state, &source);
-        let dest = guard_dest(&state, Path::new(&dest), std::slice::from_ref(&resolved.guard_path))?;
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
         let text = hippo_tools::pdf_to_markdown(&resolved.bytes)?;
         write_output(&dest, text.as_bytes())?;
         Ok(ToolReport {
@@ -385,7 +406,11 @@ pub async fn tool_markdown_to_pdf(
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
         let resolved = single_input!(&state, &source);
-        let dest = guard_dest(&state, Path::new(&dest), std::slice::from_ref(&resolved.guard_path))?;
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
         let pdf = hippo_tools::markdown_to_pdf(&resolved.bytes)?;
         write_output(&dest, &pdf)?;
         Ok(ToolReport {
@@ -406,7 +431,11 @@ pub async fn tool_word_to_pdf(
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
         let resolved = single_input!(&state, &source);
-        let dest = guard_dest(&state, Path::new(&dest), std::slice::from_ref(&resolved.guard_path))?;
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
         let pdf = hippo_tools::docx_to_pdf(&resolved.bytes)?;
         write_output(&dest, &pdf)?;
         Ok(ToolReport {
@@ -476,9 +505,7 @@ pub async fn tool_pdf_to_jpg(
         // `external:<hash>`); `open_document_id` is the worker's own id.
         let prev_info = state.info.lock().unwrap().clone();
         let prev_ui_id = prev_info.as_ref().map(|info| info.id.clone());
-        let prev_external_path = prev_info
-            .as_ref()
-            .and_then(|info| info.source_path.clone());
+        let prev_external_path = prev_info.as_ref().and_then(|info| info.source_path.clone());
 
         let run = |state: &Arc<AppState>| -> Result<usize, String> {
             let millis = std::time::SystemTime::now()

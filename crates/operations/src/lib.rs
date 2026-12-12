@@ -11,4 +11,4 @@
 pub mod bundle;
 pub mod crypto;
 
-pub use bundle::{export_bundle, import_bundle, ExportReport, ImportReport};
+pub use bundle::{ExportReport, ImportReport, export_bundle, import_bundle};

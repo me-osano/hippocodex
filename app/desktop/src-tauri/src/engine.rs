@@ -20,9 +20,9 @@
 //! Completed bitmaps go to a shared in-memory LRU and the on-disk cache.
 
 use hippo_core::*;
+use hippo_document::LruCache;
 use hippo_document::PdfEngine;
 use hippo_search::PageText;
-use hippo_document::LruCache;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
@@ -61,9 +61,7 @@ pub struct OpenOutcome {
 
 /// Progress events from a background indexing session (`submit_index`).
 pub enum IndexMsg {
-    Pages {
-        pages: Vec<PageText>,
-    },
+    Pages { pages: Vec<PageText> },
     Done,
 }
 
@@ -227,10 +225,7 @@ impl WorkerHandle {
     /// the session is dropped when the document is closed/replaced.
     pub fn submit_index(&self, total_pages: u32) -> mpsc::Receiver<IndexMsg> {
         let (tx, rx) = mpsc::channel();
-        self.push(
-            INDEX_PRIORITY,
-            Job::StartIndex { total_pages, tx },
-        );
+        self.push(INDEX_PRIORITY, Job::StartIndex { total_pages, tx });
         rx
     }
 }
@@ -414,10 +409,14 @@ fn worker_loop(
             }
             Job::Render { key, epoch } => {
                 if epoch != worker_epoch {
-                    push_queued(&state, job_priority, Job::Render {
-                        key,
-                        epoch: worker_epoch,
-                    });
+                    push_queued(
+                        &state,
+                        job_priority,
+                        Job::Render {
+                            key,
+                            epoch: worker_epoch,
+                        },
+                    );
                     continue;
                 }
                 if current_doc_hash.as_deref() != Some(key.doc_hash.as_str()) {

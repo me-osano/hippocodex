@@ -100,13 +100,16 @@ pub fn build_pdf(pages: Vec<BuiltPage>) -> Result<Vec<u8>, String> {
         fonts.set("F4", Object::Reference(f_oblique));
         let mut resources = Dictionary::new();
         resources.set("Font", Object::Dictionary(fonts));
-        resources.set("ProcSet", Object::Array(vec![
-            Object::Name(b"PDF".to_vec()),
-            Object::Name(b"Text".to_vec()),
-            Object::Name(b"ImageB".to_vec()),
-            Object::Name(b"ImageC".to_vec()),
-            Object::Name(b"ImageI".to_vec()),
-        ]));
+        resources.set(
+            "ProcSet",
+            Object::Array(vec![
+                Object::Name(b"PDF".to_vec()),
+                Object::Name(b"Text".to_vec()),
+                Object::Name(b"ImageB".to_vec()),
+                Object::Name(b"ImageC".to_vec()),
+                Object::Name(b"ImageI".to_vec()),
+            ]),
+        );
         for (key, value) in page.extra_resources {
             // Streams must be indirect objects; inline streams in a
             // resource dictionary are invalid PDF.
@@ -185,7 +188,11 @@ fn wrap_line(text: &str, max_chars: usize) -> Vec<String> {
             while rest.chars().count() > max_chars {
                 let split: String = rest.chars().take(max_chars).collect();
                 lines.push(split);
-                rest = &rest[rest.char_indices().nth(max_chars).map(|(i, _)| i).unwrap_or(rest.len())..];
+                rest = &rest[rest
+                    .char_indices()
+                    .nth(max_chars)
+                    .map(|(i, _)| i)
+                    .unwrap_or(rest.len())..];
             }
             current = rest.to_string();
             continue;
@@ -222,8 +229,6 @@ pub fn paras_to_pdf(paras: &[Para]) -> Result<Vec<u8>, String> {
     let mut pages: Vec<BuiltPage> = Vec::new();
     let mut content: Vec<u8> = Vec::new();
     let mut y = PAGE_H - MARGIN;
-
-
 
     for para in paras {
         y -= para.space_before;

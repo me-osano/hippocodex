@@ -1,13 +1,16 @@
 //! Collections and tags: label CRUD, renames, and membership.
 
-use super::{db_err, Storage};
+use super::{Storage, db_err};
 use hippo_core::*;
 use rusqlite::params;
 
 impl Storage {
     pub fn create_collection(&mut self, id: &str, name: &str) -> CoreResult<()> {
         self.conn
-            .execute("INSERT INTO collections (id, name) VALUES (?1, ?2)", params![id, name])
+            .execute(
+                "INSERT INTO collections (id, name) VALUES (?1, ?2)",
+                params![id, name],
+            )
             .map_err(db_err)?;
         Ok(())
     }
@@ -16,7 +19,9 @@ impl Storage {
             .conn
             .prepare("SELECT id, name FROM collections ORDER BY name")
             .map_err(db_err)?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db_err)?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row.map_err(db_err)?);
@@ -29,7 +34,11 @@ impl Storage {
             .map_err(db_err)?;
         Ok(())
     }
-    pub fn add_document_to_collection(&mut self, document_id: &str, collection_id: &str) -> CoreResult<()> {
+    pub fn add_document_to_collection(
+        &mut self,
+        document_id: &str,
+        collection_id: &str,
+    ) -> CoreResult<()> {
         self.conn
             .execute(
                 "INSERT OR IGNORE INTO document_collections (document_id, collection_id) VALUES (?1, ?2)",
@@ -38,7 +47,11 @@ impl Storage {
             .map_err(db_err)?;
         Ok(())
     }
-    pub fn remove_document_from_collection(&mut self, document_id: &str, collection_id: &str) -> CoreResult<()> {
+    pub fn remove_document_from_collection(
+        &mut self,
+        document_id: &str,
+        collection_id: &str,
+    ) -> CoreResult<()> {
         self.conn
             .execute(
                 "DELETE FROM document_collections WHERE document_id=?1 AND collection_id=?2",
@@ -54,7 +67,9 @@ impl Storage {
                 "SELECT c.id FROM collections c JOIN document_collections dc ON c.id = dc.collection_id WHERE dc.document_id=?1",
             )
             .map_err(db_err)?;
-        let rows = stmt.query_map(params![document_id], |r| r.get(0)).map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![document_id], |r| r.get(0))
+            .map_err(db_err)?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row.map_err(db_err)?);
@@ -69,21 +84,15 @@ impl Storage {
     pub fn rename_tag(&mut self, id: &str, name: &str) -> CoreResult<()> {
         self.rename_label("tags", "tag", id, name)
     }
-    fn rename_label(
-        &mut self,
-        table: &str,
-        label: &str,
-        id: &str,
-        name: &str,
-    ) -> CoreResult<()> {
+    fn rename_label(&mut self, table: &str, label: &str, id: &str, name: &str) -> CoreResult<()> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err(CoreError::Io(format!("{label} name must not be empty")));
         }
-        match self
-            .conn
-            .execute(&format!("UPDATE {table} SET name=?1 WHERE id=?2"), params![trimmed, id])
-        {
+        match self.conn.execute(
+            &format!("UPDATE {table} SET name=?1 WHERE id=?2"),
+            params![trimmed, id],
+        ) {
             Ok(_) => Ok(()),
             Err(rusqlite::Error::SqliteFailure(e, _))
                 if e.code == rusqlite::ffi::ErrorCode::ConstraintViolation =>
@@ -97,7 +106,10 @@ impl Storage {
     }
     pub fn create_tag(&mut self, id: &str, name: &str) -> CoreResult<()> {
         self.conn
-            .execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![id, name])
+            .execute(
+                "INSERT INTO tags (id, name) VALUES (?1, ?2)",
+                params![id, name],
+            )
             .map_err(db_err)?;
         Ok(())
     }
@@ -106,7 +118,9 @@ impl Storage {
             .conn
             .prepare("SELECT id, name FROM tags ORDER BY name")
             .map_err(db_err)?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db_err)?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row.map_err(db_err)?);
@@ -144,7 +158,9 @@ impl Storage {
                 "SELECT t.id FROM tags t JOIN document_tags dt ON t.id = dt.tag_id WHERE dt.document_id=?1",
             )
             .map_err(db_err)?;
-        let rows = stmt.query_map(params![document_id], |r| r.get(0)).map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![document_id], |r| r.get(0))
+            .map_err(db_err)?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row.map_err(db_err)?);

@@ -19,6 +19,6 @@ pub mod scheduling;
 
 pub use pdf::PdfEngine;
 pub use scheduling::{
-    bucket_scale, LruCache, RenderJob, RenderScheduler, TileKey, SCALE_LADDER, TILE_SIZE,
+    LruCache, RenderJob, RenderScheduler, SCALE_LADDER, TILE_SIZE, TileKey, bucket_scale,
     visible_page_range, visible_tiles,
 };

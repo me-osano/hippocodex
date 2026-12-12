@@ -234,8 +234,8 @@ pub fn validate_context(context: &str) -> Result<&str, String> {
 }
 
 fn decode_content_hash(content_hash: &str) -> Result<[u8; 32], String> {
-    let decoded =
-        hex::decode(content_hash).map_err(|_| "The stored copy has an invalid content hash.".to_string())?;
+    let decoded = hex::decode(content_hash)
+        .map_err(|_| "The stored copy has an invalid content hash.".to_string())?;
     decoded
         .try_into()
         .map_err(|_| "The stored copy has an invalid content hash.".to_string())

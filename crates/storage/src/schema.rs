@@ -1,6 +1,5 @@
 //! Database schema and shared extraction constants.
 
-
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS documents (
     id            TEXT PRIMARY KEY,

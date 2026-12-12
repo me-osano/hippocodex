@@ -1,6 +1,6 @@
 //! Background job tracking (text indexing sessions).
 
-use super::{db_err, now_secs, Storage};
+use super::{Storage, db_err, now_secs};
 use hippo_core::*;
 use rusqlite::params;
 
@@ -33,12 +33,7 @@ impl Storage {
         Ok(())
     }
 
-    pub fn finish_job(
-        &mut self,
-        id: &str,
-        status: &str,
-        error: Option<&str>,
-    ) -> CoreResult<()> {
+    pub fn finish_job(&mut self, id: &str, status: &str, error: Option<&str>) -> CoreResult<()> {
         self.conn
             .execute(
                 "UPDATE jobs SET status=?1, error=?2, updated_at=?3 WHERE id=?4",

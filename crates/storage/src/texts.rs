@@ -1,9 +1,9 @@
 //! Per-page extracted text: storage, retrieval, and library search.
 
-use super::{db_err, Storage};
+use super::schema::PARSER_VERSION;
+use super::{Storage, db_err};
 use hippo_core::*;
 use rusqlite::params;
-use super::schema::PARSER_VERSION;
 
 /// Extraction-quality heuristic (0.0–1.0): character density relative to
 /// page area. A full A4 text page (~3,000 chars over ~500k pt²) scores
@@ -25,8 +25,7 @@ impl Storage {
         pages: &[(u32, String)],
         qualities: &[(u32, f64)],
     ) -> CoreResult<()> {
-        let quality_map: std::collections::HashMap<u32, f64> =
-            qualities.iter().copied().collect();
+        let quality_map: std::collections::HashMap<u32, f64> = qualities.iter().copied().collect();
         let tx = self.conn.transaction().map_err(db_err)?;
         tx.execute(
             "DELETE FROM page_texts WHERE document_id=?1",
@@ -62,9 +61,7 @@ impl Storage {
     pub fn get_page_texts(&self, document_id: &str) -> CoreResult<Vec<(u32, String)>> {
         let mut stmt = self
             .conn
-            .prepare(
-                "SELECT page, text FROM page_texts WHERE document_id=?1 ORDER BY page",
-            )
+            .prepare("SELECT page, text FROM page_texts WHERE document_id=?1 ORDER BY page")
             .map_err(db_err)?;
         let rows = stmt
             .query_map(params![document_id], |r| {
@@ -81,9 +78,7 @@ impl Storage {
     pub fn get_page_qualities(&self, document_id: &str) -> CoreResult<Vec<(u32, f64)>> {
         let mut stmt = self
             .conn
-            .prepare(
-                "SELECT page, quality FROM page_texts WHERE document_id=?1 ORDER BY page",
-            )
+            .prepare("SELECT page, quality FROM page_texts WHERE document_id=?1 ORDER BY page")
             .map_err(db_err)?;
         let rows = stmt
             .query_map(params![document_id], |r| {
@@ -171,7 +166,9 @@ impl Storage {
 }
 
 fn escape_like(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 /// Whitespace-collapsed window of ±60 chars around the first

@@ -1,8 +1,8 @@
 //! Document rows: registration, listing, blob ownership, and trash.
 
-use super::{db_err, now_secs, Storage};
+use super::{Storage, db_err, now_secs};
 use hippo_core::*;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 
 impl Storage {
@@ -125,10 +125,7 @@ impl Storage {
 
     /// Look up a managed document by content hash (the import-dedup check:
     /// "is this file already in the library?").
-    pub fn get_document_by_hash(
-        &self,
-        content_hash: &str,
-    ) -> CoreResult<Option<LibraryDocument>> {
+    pub fn get_document_by_hash(&self, content_hash: &str) -> CoreResult<Option<LibraryDocument>> {
         let mut doc = {
             let mut stmt = self
                 .conn
@@ -199,7 +196,9 @@ impl Storage {
             return Err(CoreError::Io("title must not be empty".to_string()));
         }
         if trimmed.chars().count() > 120 {
-            return Err(CoreError::Io("title is too long (max 120 characters)".to_string()));
+            return Err(CoreError::Io(
+                "title is too long (max 120 characters)".to_string(),
+            ));
         }
         self.conn
             .execute(
@@ -215,7 +214,6 @@ impl Storage {
             .map_err(db_err)?;
         Ok(())
     }
-
 
     /// Every document (library + trash) with collection/tag names, newest
     /// opened first. Callers split on `deleted_at_unix`.
@@ -311,7 +309,10 @@ impl Storage {
     pub fn empty_trash(&mut self) -> CoreResult<u64> {
         let changed = self
             .conn
-            .execute("DELETE FROM documents WHERE deleted_at_unix IS NOT NULL", [])
+            .execute(
+                "DELETE FROM documents WHERE deleted_at_unix IS NOT NULL",
+                [],
+            )
             .map_err(db_err)?;
         Ok(changed as u64)
     }

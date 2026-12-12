@@ -1,8 +1,8 @@
 //! Reading-position persistence.
 
-use super::{db_err, Storage};
+use super::{Storage, db_err};
 use hippo_core::*;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 
 impl Storage {
     pub fn save_reading_position(

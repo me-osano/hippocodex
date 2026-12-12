@@ -1,6 +1,6 @@
 //! Format conversions: Markdown→PDF, Word→PDF, images→PDF, PNG→JPEG.
 
-use crate::layout::{paras_to_pdf, Para, BuiltPage, build_pdf};
+use crate::layout::{BuiltPage, Para, build_pdf, paras_to_pdf};
 use lopdf::{Dictionary, Object};
 use std::io::{Cursor, Read};
 
@@ -15,7 +15,9 @@ fn strip_inline(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '!' && i + 1 < chars.len() && chars[i + 1] == '['
+        if chars[i] == '!'
+            && i + 1 < chars.len()
+            && chars[i + 1] == '['
             && let Some(end) = find_link_end(&chars, i + 1)
         {
             let alt: String = chars[i + 2..end].iter().collect();
@@ -107,10 +109,7 @@ fn parse_markdown(text: &str) -> Vec<Para> {
         {
             flush(&mut paras, &mut paragraph);
             let level = hashes.min(3) as u8;
-            paras.push(Para::heading(
-                strip_inline(trimmed[hashes..].trim()),
-                level,
-            ));
+            paras.push(Para::heading(strip_inline(trimmed[hashes..].trim()), level));
             continue;
         }
         if matches!(trimmed, "---" | "***" | "___") {
@@ -188,8 +187,8 @@ pub fn docx_to_pdf(bytes: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn parse_docx_xml(xml: &str) -> Result<Vec<Para>, String> {
-    use quick_xml::events::Event;
     use quick_xml::Reader;
+    use quick_xml::events::Event;
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut paras: Vec<Para> = Vec::new();
@@ -201,35 +200,33 @@ fn parse_docx_xml(xml: &str) -> Result<Vec<Para>, String> {
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) => {
-                match e.name().as_ref() {
-                    b"w:p" => {
-                        in_paragraph = true;
-                        current.clear();
-                        style_level = 0;
-                        bullet = false;
-                    }
-                    b"w:pStyle" if in_paragraph => {
-                        for attr in e.attributes().flatten() {
-                            if attr.key.as_ref().ends_with(b"val")
-                                && let Ok(val) = std::str::from_utf8(&attr.value)
-                            {
-                                style_level = match val {
-                                    "Title" => 1,
-                                    "Heading1" => 1,
-                                    "Heading2" => 2,
-                                    "Heading3" => 3,
-                                    _ => 0,
-                                };
-                            }
+            Ok(Event::Start(e)) => match e.name().as_ref() {
+                b"w:p" => {
+                    in_paragraph = true;
+                    current.clear();
+                    style_level = 0;
+                    bullet = false;
+                }
+                b"w:pStyle" if in_paragraph => {
+                    for attr in e.attributes().flatten() {
+                        if attr.key.as_ref().ends_with(b"val")
+                            && let Ok(val) = std::str::from_utf8(&attr.value)
+                        {
+                            style_level = match val {
+                                "Title" => 1,
+                                "Heading1" => 1,
+                                "Heading2" => 2,
+                                "Heading3" => 3,
+                                _ => 0,
+                            };
                         }
                     }
-                    b"w:numPr" if in_paragraph => bullet = true,
-                    b"w:t" => in_text = true,
-                    b"w:tab" | b"w:br" if in_paragraph => current.push(' '),
-                    _ => {}
                 }
-            }
+                b"w:numPr" if in_paragraph => bullet = true,
+                b"w:t" => in_text = true,
+                b"w:tab" | b"w:br" if in_paragraph => current.push(' '),
+                _ => {}
+            },
             Ok(Event::Text(e)) => {
                 if in_text && in_paragraph {
                     let decoded = e
@@ -334,14 +331,10 @@ pub fn images_to_pdf(inputs: &[Vec<u8>]) -> Result<Vec<u8>, String> {
                 .map_err(|e| format!("could not decode image {}: {e}", index + 1))?;
             let rgb = decoded.to_rgb8();
             let (w, h) = (rgb.width(), rgb.height());
-            let mut encoder = flate2::write::ZlibEncoder::new(
-                Vec::new(),
-                flate2::Compression::default(),
-            );
+            let mut encoder =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
             use std::io::Write as _;
-            encoder
-                .write_all(rgb.as_raw())
-                .map_err(|e| e.to_string())?;
+            encoder.write_all(rgb.as_raw()).map_err(|e| e.to_string())?;
             let compressed = encoder
                 .finish()
                 .map_err(|e| format!("could not compress image {}: {e}", index + 1))?;
@@ -364,8 +357,7 @@ pub fn images_to_pdf(inputs: &[Vec<u8>]) -> Result<Vec<u8>, String> {
         let x = (612.0 - draw_w) / 2.0;
         let y = (792.0 - draw_h) / 2.0;
         let name = format!("Im{index}");
-        let content = format!("q {draw_w} 0 0 {draw_h} {x} {y} cm /{name} Do Q\n")
-            .into_bytes();
+        let content = format!("q {draw_w} 0 0 {draw_h} {x} {y} cm /{name} Do Q\n").into_bytes();
         // The XObject object itself is inserted by build via extra_resources
         // replacement: we pass the stream through a placeholder resource
         // that build_pdf substitutes — instead, encode directly here by
@@ -397,8 +389,7 @@ pub fn png_to_jpeg(png_bytes: &[u8], quality: u8) -> Result<Vec<u8>, String> {
     let rgb = decoded.to_rgb8();
     let mut out: Vec<u8> = Vec::new();
     {
-        let encoder =
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
         use image::ImageEncoder as _;
         encoder
             .write_image(
@@ -420,8 +411,16 @@ mod tests {
     fn markdown_subset_parses() {
         let md = "# Title\n\nHello **world** and [link](https://x.test).\n\n- one\n- two\n\n```\ncode()\n```\n";
         let paras = parse_markdown(md);
-        assert!(paras.iter().any(|p| p.size >= 24.0 && p.text.contains("Title")));
-        assert!(paras.iter().any(|p| p.text.contains("Hello world and link.")));
+        assert!(
+            paras
+                .iter()
+                .any(|p| p.size >= 24.0 && p.text.contains("Title"))
+        );
+        assert!(
+            paras
+                .iter()
+                .any(|p| p.text.contains("Hello world and link."))
+        );
         assert!(paras.iter().any(|p| p.mono && p.text.contains("code()")));
     }
 
