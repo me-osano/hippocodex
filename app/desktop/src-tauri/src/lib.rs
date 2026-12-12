@@ -34,6 +34,8 @@ pub struct AppState {
     /// by `open_any` after validation (canonical path + sniffed MIME).
     /// The protocol handler ignores the requested URL path entirely.
     current_file: Mutex<Option<(PathBuf, String)>>,
+    /// Pending background-indexing document ids (library-scale indexing).
+    index_queue: Mutex<std::collections::VecDeque<String>>,
     open_document_id: Mutex<Option<DocumentId>>,
     info: Mutex<Option<DocumentInfo>>,
     epoch: AtomicU64,
@@ -156,6 +158,184 @@ fn repair_pdf_kinds(storage: &mut Storage, blobs_dir: &Path) -> usize {
         }
     }
     fixed
+}
+
+/// Whether a document still needs background text indexing: a PDF with
+/// a known page count, not password-protected, whose stored page texts
+/// do not yet cover every page.
+fn needs_indexing(
+    kind: DocumentKind,
+    needs_password: bool,
+    page_count: u32,
+    stored_texts: usize,
+) -> bool {
+    kind == DocumentKind::Pdf
+        && !needs_password
+        && page_count > 0
+        && stored_texts != page_count as usize
+}
+
+/// Queue documents for background indexing (deduplicated).
+fn enqueue_index(state: &Arc<AppState>, ids: impl IntoIterator<Item = String>) {
+    let mut queue = state.index_queue.lock().unwrap();
+    for id in ids {
+        if !queue.contains(&id) {
+            queue.push_back(id);
+        }
+    }
+}
+
+/// Queue every library PDF whose stored texts are incomplete.
+fn scan_unindexed(state: &Arc<AppState>) {
+    let ids: Vec<String> = {
+        let storage = state.storage.lock().unwrap();
+        let Ok(docs) = storage.list_library() else {
+            return;
+        };
+        docs.into_iter()
+            .filter(|d| {
+                d.deleted_at_unix.is_none()
+                    && needs_indexing(
+                        d.kind,
+                        d.needs_password,
+                        d.page_count,
+                        storage.get_page_texts(&d.id).map(|t| t.len()).unwrap_or(0),
+                    )
+            })
+            .map(|d| d.id)
+            .collect()
+    };
+    if !ids.is_empty() {
+        if debug_enabled() {
+            eprintln!("[indexer] queueing {} unindexed document(s)", ids.len());
+        }
+        enqueue_index(state, ids);
+    }
+}
+
+/// Extract per-page text + quality scores from a PDF file with lopdf
+/// (pure Rust; the PDFium worker is busy with the open document and is
+/// deliberately not disturbed by background indexing).
+type ExtractedTexts = (Vec<(u32, String)>, Vec<(u32, f64)>);
+
+fn extract_pdf_texts(path: &Path, on_progress: &dyn Fn(usize)) -> Result<ExtractedTexts, String> {
+    let doc = lopdf::Document::load(path)
+        .map_err(|e| format!("could not parse PDF for indexing: {e}"))?;
+    if doc.is_encrypted() {
+        return Err("encrypted PDF cannot be indexed in the background".to_string());
+    }
+    let mut pages: Vec<(u32, String)> = Vec::new();
+    let mut qualities: Vec<(u32, f64)> = Vec::new();
+    for (i, object_id) in doc.get_pages().values().cloned().enumerate() {
+        // lopdf's extract_text takes 1-based page numbers.
+        let text = doc.extract_text(&[(i + 1) as u32]).unwrap_or_default();
+        let (mut w, mut h) = (612.0f32, 792.0f32);
+        let mediabox = doc
+            .get_object(object_id)
+            .ok()
+            .and_then(|o| o.as_dict().ok())
+            .and_then(|d| d.get(b"MediaBox").ok());
+        if let Some(lopdf::Object::Array(vals)) = mediabox
+            && vals.len() >= 4
+        {
+            let num = |o: &lopdf::Object| -> f32 {
+                match o {
+                    lopdf::Object::Real(r) => *r,
+                    lopdf::Object::Integer(n) => *n as f32,
+                    _ => 0.0,
+                }
+            };
+            let x1 = num(&vals[0]);
+            let y1 = num(&vals[1]);
+            let x2 = num(&vals[2]);
+            let y2 = num(&vals[3]);
+            if x2 > x1 && y2 > y1 {
+                w = x2 - x1;
+                h = y2 - y1;
+            }
+        }
+        let quality = hippo_storage::extraction_quality(text.chars().count(), w, h);
+        pages.push((i as u32, text));
+        qualities.push((i as u32, quality));
+        if (i + 1) % 16 == 0 {
+            on_progress(i + 1);
+        }
+    }
+    Ok((pages, qualities))
+}
+
+/// Index one document if it still needs it; tracks a `jobs` row like
+/// open-time indexing so the library detail pane shows progress.
+fn index_document_blocking(state: &Arc<AppState>, id: &str) {
+    let (page_count, blob) = {
+        let storage = state.storage.lock().unwrap();
+        let Some(doc) = storage.get_document_by_hash(id).ok().flatten() else {
+            return;
+        };
+        if !needs_indexing(
+            doc.kind,
+            doc.needs_password,
+            doc.page_count,
+            storage.get_page_texts(id).map(|t| t.len()).unwrap_or(0),
+        ) {
+            return;
+        }
+        (doc.page_count, blob_path(&blobs_dir_of(state), &doc.id))
+    };
+    let job_id = {
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let short: String = id.chars().take(8).collect();
+        let candidate = format!("index-{short}-{millis}");
+        let mut storage = state.storage.lock().unwrap();
+        match storage.create_job(&candidate, id, "index", page_count) {
+            Ok(()) => Some(candidate),
+            Err(_) => None,
+        }
+    };
+    let progress_state = state.clone();
+    let progress_job = job_id.clone();
+    let result = extract_pdf_texts(&blob, &move |done: usize| {
+        if let Some(job) = &progress_job {
+            let _ = progress_state
+                .storage
+                .lock()
+                .unwrap()
+                .update_job_progress(job, done as u32);
+        }
+    });
+    let finish = |status: &str, error: Option<&str>| {
+        if let Some(job) = &job_id {
+            let _ = state.storage.lock().unwrap().finish_job(job, status, error);
+        }
+    };
+    match result {
+        Ok((pages, qualities)) => {
+            let saved = {
+                let mut storage = state.storage.lock().unwrap();
+                storage.save_page_texts(id, &pages, &qualities)
+            };
+            match saved {
+                Ok(()) => finish("done", None),
+                Err(e) => finish("error", Some(&e.to_string())),
+            }
+        }
+        Err(e) => finish("error", Some(&e)),
+    }
+}
+
+/// Background indexer thread: startup scan, then drain the queue.
+fn indexer_loop(state: Arc<AppState>) {
+    scan_unindexed(&state);
+    loop {
+        let next = state.index_queue.lock().unwrap().pop_front();
+        match next {
+            Some(id) => index_document_blocking(&state, &id),
+            None => std::thread::sleep(std::time::Duration::from_millis(400)),
+        }
+    }
 }
 
 /// Reclaim blob files for permanently deleted documents. Document ids
@@ -1203,6 +1383,7 @@ async fn import_files(
                 Err(_) => report.failed += 1,
             }
         }
+        enqueue_index(&state, report.imported_ids.iter().cloned());
         Ok(report)
     })
     .await
@@ -2259,7 +2440,9 @@ async fn import_bundle(
     let state: Arc<AppState> = (*state).clone();
     let path = PathBuf::from(path);
     tauri::async_runtime::spawn_blocking(move || {
-        bundle::import_bundle(&state, &path, passphrase.as_deref())
+        let report = bundle::import_bundle(&state, &path, passphrase.as_deref())?;
+        scan_unindexed(&state);
+        Ok(report)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2544,10 +2727,17 @@ pub fn run() {
                 blobs_dir: Mutex::new(blobs_dir),
                 workspace_id: Mutex::new("default".to_string()),
                 current_file: Mutex::new(None),
+                index_queue: Mutex::new(std::collections::VecDeque::new()),
                 open_document_id: Mutex::new(None),
                 info: Mutex::new(None),
                 epoch: AtomicU64::new(0),
             }));
+            // Background library indexer: drains index_queue, starting
+            // with a scan for PDFs imported but never opened/indexed.
+            {
+                let indexer_state: Arc<AppState> = (*handle.state::<Arc<AppState>>()).clone();
+                std::thread::spawn(move || indexer_loop(indexer_state));
+            }
             // Diagnostic / file-association hook: HIPPO_OPEN_ON_START=<path>
             // opens a document on launch and notifies the frontend.
             if let Ok(path) = std::env::var("HIPPO_OPEN_ON_START") {
@@ -2730,6 +2920,64 @@ mod tests {
         // Missing blob: silent no-op, not an error.
         remove_blob_files(&dir, &[hash]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn needs_indexing_logic() {
+        use DocumentKind::*;
+        assert!(needs_indexing(Pdf, false, 10, 0));
+        assert!(needs_indexing(Pdf, false, 10, 4));
+        assert!(!needs_indexing(Pdf, false, 10, 10));
+        assert!(!needs_indexing(Pdf, true, 10, 0)); // password-protected
+        assert!(!needs_indexing(Pdf, false, 0, 0)); // unknown page count
+        assert!(!needs_indexing(Text, false, 1, 0));
+        assert!(!needs_indexing(Word, false, 1, 0)); // Word indexes at import
+    }
+
+    #[test]
+    fn extract_pdf_texts_reads_synthetic_pdf() {
+        // Minimal 2-page PDF (same builder shape as hippo-tools tests).
+        let mut objects: Vec<String> = Vec::new();
+        objects.push("<< /Type /Catalog /Pages 2 0 R >>".to_string());
+        objects.push("<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".to_string());
+        objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string());
+        for (i, word) in ["Alpha", "Beta"].iter().enumerate() {
+            let content = format!("BT /F1 24 Tf 100 700 Td ({word} text) Tj ET");
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+                5 + i * 2
+            ));
+            objects.push(format!(
+                "<< /Length {} >>\nstream\n{}\nendstream",
+                content.len(),
+                content
+            ));
+        }
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for (i, obj) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, obj));
+        }
+        let xref_pos = pdf.len();
+        pdf.push_str(&format!("xref\n0 {}\n", objects.len() + 1));
+        pdf.push_str("0000000000 65535 f \n");
+        for offset in &offsets {
+            pdf.push_str(&format!("{offset:010} 00000 n \n"));
+        }
+        pdf.push_str(&format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            objects.len() + 1
+        ));
+        let path = std::env::temp_dir().join("hippo-indexer-test.pdf");
+        std::fs::write(&path, pdf.as_bytes()).unwrap();
+        let (pages, qualities) = extract_pdf_texts(&path, &|_| {}).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(pages.len(), 2);
+        assert!(pages[0].1.contains("Alpha"), "{}", pages[0].1);
+        assert!(pages[1].1.contains("Beta"), "{}", pages[1].1);
+        assert_eq!(qualities.len(), 2);
+        assert!(qualities.iter().all(|(_, q)| *q > 0.0));
     }
 
     #[test]
@@ -2953,6 +3201,7 @@ mod file_tests {
             blobs_dir: Mutex::new(blobs),
             workspace_id: Mutex::new("default".to_string()),
             current_file: Mutex::new(None),
+            index_queue: Mutex::new(std::collections::VecDeque::new()),
             open_document_id: Mutex::new(None),
             info: Mutex::new(None),
             epoch: AtomicU64::new(0),
