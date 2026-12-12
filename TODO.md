@@ -120,7 +120,7 @@
 ### 2.4 PDF operations
 
 - [ ] PDF operations crate: merge/split/extract/rotate pages, print to PDF — deferred to the tools phase
-- [ ] Bundle libpdfium with the app (Tauri resources) + real icons (app icons per platform) — icons present; pdfium still resolved from dev locations, bundling pending
+- [x] Bundle libpdfium with the app (Tauri `bundle.resources` via per-platform `tauri.<platform>.conf.json` overlays; resolver probes the resource dir first; verified inside the Linux `.deb`) + real icons regenerated from the 512×512 source (`tauri icon`: valid `.icns`/`.ico`)
 
 ### 2.5 Exit criteria for Phase 2
 

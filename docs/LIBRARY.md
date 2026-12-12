@@ -190,10 +190,13 @@ with collection/tag names and mean extraction quality attached):
   Empty trash) removes the row and cascades children. Trash older than
   **30 days is purged permanently at startup** (and on workspace switch).
 
-**Known limitation:** permanent delete removes database rows but does not
-reclaim the blob file (§11.2 proposes garbage collection). Orphaned blobs
-are unreachable from the UI and are silently reused if the same bytes are
-ever re-imported; workspace deletion *does* remove the whole tree.
+Permanent delete (per-document, Empty trash, 30-day purge at startup /
+workspace switch) also reclaims the blob file: storage returns the
+deleted hashes (`empty_trash_ids` / `purge_expired_trash_ids`) and the
+desktop removes `blobs/{hh}/{hash}.bin` best-effort — the hash is
+unique to its row, so no surviving document can reference it. (Bundle
+import's replace-by-hash does not go through this path and correctly
+keeps the blob.) Workspace deletion removes the whole tree.
 
 ## 7. Portable bundles (Hippobundle v1) and encryption
 
@@ -336,12 +339,11 @@ then Stage-3 typo tolerance via the verified trigram tokenizer. Full
 design and gates: [SEARCH.md](SEARCH.md).
 
 ### 11.2 Storage hygiene: integrity checks and blob garbage collection
+- ✅ Blob reclamation on permanent delete shipped (see §6).
 - A verifier that re-hashes every blob against its row id, reports
   missing/corrupt/orphaned files, and can repair from bundles (§7);
   currently a missing blob surfaces only as an error at open/export time.
-- Reclaim blob files on permanent trash deletion and purge (rows are
-  deleted today; files are not — see §6), plus a storage-usage view per
-  workspace (documents vs blobs vs cache).
+- A storage-usage view per workspace (documents vs blobs vs cache).
 
 ### 11.3 Library-scale indexing (Phase 6, §6.1)
 Incremental background indexing of *unopened* documents (today indexing

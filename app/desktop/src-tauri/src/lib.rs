@@ -1294,8 +1294,8 @@ fn doc_hash(document_id: &str) -> String {
     format!("{hash:016x}")
 }
 
-fn resolve_pdfium_path() -> Option<PathBuf> {
-    const LIB_NAMES: [&str; 2] = ["libpdfium.so", "libpdfium.dylib"];
+fn resolve_pdfium_path_in(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    const LIB_NAMES: [&str; 3] = ["libpdfium.so", "libpdfium.dylib", "pdfium.dll"];
     let probe = |base: &Path| -> Option<PathBuf> {
         for name in LIB_NAMES {
             let candidate = base.join("third_party/pdfium").join(name);
@@ -1310,6 +1310,21 @@ fn resolve_pdfium_path() -> Option<PathBuf> {
         let p = PathBuf::from(p);
         if p.exists() {
             return Some(p);
+        }
+    }
+
+    // 0) Installed bundle: Tauri `bundle.resources` places the
+    //    platform libpdfium directly in the resource dir (see the
+    //    tauri.<platform>.conf.json overlays).
+    if let Some(resource_dir) = resource_dir {
+        for name in LIB_NAMES {
+            let candidate = resource_dir.join(name);
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+        if let Some(found) = probe(resource_dir) {
+            return Some(found);
         }
     }
 
@@ -1350,10 +1365,12 @@ fn resolve_pdfium_path() -> Option<PathBuf> {
 }
 
 #[tauri::command]
-fn engine_status(_state: State<'_, Arc<AppState>>) -> EngineStatus {
+fn engine_status(app: tauri::AppHandle, _state: State<'_, Arc<AppState>>) -> EngineStatus {
+    let resource_dir = app.path().resource_dir().ok();
     EngineStatus {
         compiled_with_pdfium: cfg!(feature = "pdfium"),
-        library_path: resolve_pdfium_path().map(|p| p.to_string_lossy().into_owned()),
+        library_path: resolve_pdfium_path_in(resource_dir.as_deref())
+            .map(|p| p.to_string_lossy().into_owned()),
     }
 }
 
@@ -2230,7 +2247,8 @@ pub fn run() {
                 Err(e) => eprintln!("[startup] trash purge failed: {e}"),
             }
             let mut pdf_engine = PdfEngine::new();
-            if let Some(lib) = resolve_pdfium_path() {
+            let resource_dir = handle.path().resource_dir().ok();
+            if let Some(lib) = resolve_pdfium_path_in(resource_dir.as_deref()) {
                 pdf_engine = pdf_engine.with_library(lib);
             }
             let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
@@ -2413,10 +2431,26 @@ mod tests {
         let blob = blob_path(&dir, &hash);
         std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
         std::fs::write(&blob, b"bytes").unwrap();
-        remove_blob_files(&dir, &[hash.clone()]);
+        remove_blob_files(&dir, std::slice::from_ref(&hash));
         assert!(!blob.exists());
         // Missing blob: silent no-op, not an error.
         remove_blob_files(&dir, &[hash]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolver_finds_bundled_resource_dir_lib_first() {
+        // Installed-bundle layout: the lib sits directly in the
+        // Tauri resource dir and must win over dev fallbacks.
+        if std::env::var_os("PDFIUM_LIB_PATH").is_some() {
+            return; // env override intentionally outranks resources
+        }
+        let dir = std::env::temp_dir().join("hippo-pdfium-resource-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let candidate = dir.join("libpdfium.so");
+        std::fs::write(&candidate, b"").unwrap();
+        assert_eq!(resolve_pdfium_path_in(Some(&dir)), Some(candidate));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2432,7 +2466,7 @@ mod tests {
             .expect("manifest_dir has repo root ancestor")
             .join("third_party/pdfium/libpdfium.so");
         if repo_lib.exists() {
-            let resolved = resolve_pdfium_path().expect("resolver should find libpdfium");
+            let resolved = resolve_pdfium_path_in(None).expect("resolver should find libpdfium");
             assert!(
                 resolved.ends_with("libpdfium.so"),
                 "unexpected: {resolved:?}"

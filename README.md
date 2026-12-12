@@ -38,10 +38,14 @@ Bookmarks / Notes tabs; enable 🖍 Highlight and drag on a page to annotate.
 ./scripts/fetch-pdfium.sh        # downloads prebuilt PDFium into third_party/pdfium/
 ```
 
-At runtime the app looks for libpdfium in `$PDFIUM_LIB_PATH`, then
-`third_party/pdfium/` relative to the cwd or repo root, then next to the
-executable, then the system library. A production build should bundle it
-(Tauri `bundle.resources`) — tracked in TODO.
+At runtime the app looks for libpdfium in `$PDFIUM_LIB_PATH`, then the
+Tauri resource dir (installed bundles), then `third_party/pdfium/`
+relative to the cwd or repo root, then next to the executable, then the
+system library. Production bundles embed it via `bundle.resources` in
+the per-platform `tauri.<platform>.conf.json` overlays — run
+`./scripts/fetch-pdfium.sh` before `tauri build` so the library exists
+to bundle (verified: the Linux `.deb` contains
+`/usr/lib/Hippocodex/libpdfium.so`).
 
 ## Run
 
