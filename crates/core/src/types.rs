@@ -174,6 +174,29 @@ pub struct LibrarySearchHit {
     pub snippet: String,
 }
 
+/// A created Markdown note: a first-class text record owned by the
+/// library (not a document blob). Every save that changes the body
+/// appends a revision; `revision` is the optimistic-concurrency token
+/// for the next save.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Note {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub revision: u32,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// List-row projection of a [`Note`] (no body).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NoteSummary {
+    pub id: String,
+    pub title: String,
+    pub revision: u32,
+    pub updated_at: i64,
+}
+
 /// A rectangle in normalized page coordinates (0.0..=1.0 on each axis).
 /// Annotations are stored this way so they stay correctly positioned at
 /// every zoom level.

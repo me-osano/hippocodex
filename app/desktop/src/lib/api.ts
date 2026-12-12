@@ -372,6 +372,46 @@ export function deleteBookmark(id: string): Promise<void> {
   return invoke<void>("delete_bookmark", { id });
 }
 
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  revision: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface NoteSummary {
+  id: string;
+  title: string;
+  revision: number;
+  updated_at: number;
+}
+
+export function createNote(id: string, body: string): Promise<Note> {
+  return invoke<Note>("create_note", { id, body });
+}
+
+export function getNote(id: string): Promise<Note | null> {
+  return invoke<Note | null>("get_note", { id });
+}
+
+export function listNotes(): Promise<NoteSummary[]> {
+  return invoke<NoteSummary[]>("list_notes");
+}
+
+export function saveNote(id: string, body: string, revision: number): Promise<Note> {
+  return invoke<Note>("save_note", { id, body, revision });
+}
+
+export function deleteNote(id: string): Promise<void> {
+  return invoke<void>("delete_note", { id });
+}
+
+export function exportNote(id: string, dest: string): Promise<void> {
+  return invoke<void>("export_note", { id, dest });
+}
+
 export function listAnnotations(documentId: string, page?: number): Promise<Annotation[]> {
   return invoke<Annotation[]>("list_annotations", { documentId, page: page ?? null });
 }

@@ -76,6 +76,21 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notes (
+    id         TEXT PRIMARY KEY,
+    title      TEXT NOT NULL DEFAULT '',
+    body       TEXT NOT NULL DEFAULT '',
+    revision   INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS note_versions (
+    note_id    TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    revision   INTEGER NOT NULL,
+    body       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (note_id, revision)
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
     document_id UNINDEXED,
     page UNINDEXED,
@@ -90,7 +105,8 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 ";
 /// Current `PRAGMA user_version`. Version 1 adds the FTS5
 /// `search_fts` index (disposable; rebuilt from `page_texts`).
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+/// Version 2 adds `notes` + `note_versions`.
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 /// Parser/extractor version recorded with every indexed page text.
 pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
 /// Default trash retention: soft-deleted documents older than this are

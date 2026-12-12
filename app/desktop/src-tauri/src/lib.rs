@@ -1864,6 +1864,90 @@ fn list_all_documents(state: State<'_, Arc<AppState>>) -> Result<Vec<DocumentInf
 }
 
 #[tauri::command]
+fn create_note(id: String, body: String, state: State<'_, Arc<AppState>>) -> Result<Note, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .create_note(&id, &body)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn get_note(id: String, state: State<'_, Arc<AppState>>) -> Result<Option<Note>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .get_note(&id)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn list_notes(state: State<'_, Arc<AppState>>) -> Result<Vec<NoteSummary>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .list_notes()
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn save_note(
+    id: String,
+    body: String,
+    revision: u32,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Note, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .save_note(&id, &body, revision)
+        .map_err(err_string)
+}
+
+#[tauri::command]
+fn delete_note(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .delete_note(&id)
+        .map_err(err_string)
+}
+
+/// Write a note's current Markdown body to a user-chosen destination
+/// (the destination comes from the native save dialog in the frontend;
+/// the note itself is addressed by ID only).
+#[tauri::command]
+async fn export_note(
+    id: String,
+    dest: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let note = {
+            let storage = state.storage.lock().unwrap();
+            storage.get_note(&id).map_err(err_string)?
+        };
+        let Some(note) = note else {
+            return Err("note not found".to_string());
+        };
+        let dest = PathBuf::from(&dest);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&dest, &note.body).map_err(|e| format!("cannot write file: {e}"))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn delete_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     {
         state
@@ -2391,6 +2475,12 @@ pub fn run() {
             list_bookmarks,
             add_bookmark,
             delete_bookmark,
+            create_note,
+            get_note,
+            list_notes,
+            save_note,
+            delete_note,
+            export_note,
             list_all_documents,
             delete_document,
             list_library,

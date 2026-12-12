@@ -6,7 +6,7 @@
 	import type { LocalIdentity, Workspace } from "../lib/identity";
 	import { basename } from "../lib/format";
 
-	type SidebarView = "home" | "reader" | "library" | "trash" | "document" | "tools";
+	type SidebarView = "home" | "reader" | "library" | "trash" | "document" | "tools" | "notes";
 
 	interface SidebarProps {
 		open: boolean;
@@ -20,6 +20,7 @@
 		onGoLibrary: () => void;
 		onGoTrash: () => void;
 		onGoTools: () => void;
+		onGoNotes: () => void;
 		libraryCount: number;
 		trashCount: number;
 		onOpenRecent: (document: DocumentInfo) => void;
@@ -47,6 +48,7 @@
 		onGoLibrary,
 		onGoTrash,
 		onGoTools,
+		onGoNotes,
 		libraryCount,
 		trashCount,
 		onOpenRecent,
@@ -256,6 +258,15 @@
 			<Icon name="book" size={16} />
 			<span>Library</span>
 			<span class="sidebar-trash-count">{libraryCount}</span>
+		</button>
+		<button
+			type="button"
+			class={`sidebar-nav-button ${view === "notes" ? "is-active" : ""}`}
+			onclick={onGoNotes}
+			aria-current={view === "notes" ? "page" : undefined}
+		>
+			<Icon name="pencil" size={16} />
+			<span>Notes</span>
 		</button>
 	</nav>
 

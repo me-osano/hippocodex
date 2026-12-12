@@ -1,0 +1,259 @@
+//! Created Markdown notes: first-class library text records with
+//! versioned saves (thin Phase 4 slice — see TODO.md §4.5 note).
+//!
+//! Notes are deliberately *not* document rows: a document's id is its
+//! content hash, while a note's identity must survive edits. Each
+//! body-changing save appends a `note_versions` row; `notes.revision`
+//! is the optimistic token the next save must present.
+
+use super::{Storage, db_err, now_secs};
+use hippo_core::*;
+use rusqlite::{OptionalExtension, params};
+
+/// Native bound on a note body (bytes). Mirrors the bounded-text rule
+/// for library records; the editor refuses anything larger.
+pub const MAX_NOTE_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+fn check_id(id: &str) -> CoreResult<()> {
+    if id.is_empty() || id.len() > 64 {
+        return Err(CoreError::Io("invalid note id".to_string()));
+    }
+    Ok(())
+}
+
+fn check_body(body: &str) -> CoreResult<()> {
+    if body.len() > MAX_NOTE_BODY_BYTES {
+        return Err(CoreError::Io(format!(
+            "note is too large (max {} bytes)",
+            MAX_NOTE_BODY_BYTES / (1024 * 1024)
+        )));
+    }
+    Ok(())
+}
+
+/// Display title derived from the body: first non-empty line with
+/// leading `#` markers stripped, capped at 120 chars.
+pub fn derive_note_title(body: &str) -> String {
+    for line in body.lines() {
+        let cleaned = line.trim().trim_start_matches('#').trim();
+        if !cleaned.is_empty() {
+            return cleaned.chars().take(120).collect();
+        }
+    }
+    "Untitled".to_string()
+}
+
+fn row_to_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
+    Ok(Note {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        body: r.get(2)?,
+        revision: r.get::<_, i64>(3)? as u32,
+        created_at: r.get(4)?,
+        updated_at: r.get(5)?,
+    })
+}
+
+impl Storage {
+    /// Create a note at revision 1. Errors when the id exists.
+    pub fn create_note(&mut self, id: &str, body: &str) -> CoreResult<Note> {
+        check_id(id)?;
+        check_body(body)?;
+        let now = now_secs();
+        let title = derive_note_title(body);
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM notes WHERE id=?1)",
+                params![id],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n != 0)
+            .map_err(db_err)?;
+        if exists {
+            return Err(CoreError::Io(
+                "a note with this id already exists".to_string(),
+            ));
+        }
+        tx.execute(
+            "INSERT INTO notes (id, title, body, revision, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 1, ?4, ?4)",
+            params![id, title, body, now],
+        )
+        .map_err(db_err)?;
+        tx.execute(
+            "INSERT INTO note_versions (note_id, revision, body, created_at) VALUES (?1, 1, ?2, ?3)",
+            params![id, body, now],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(Note {
+            id: id.to_string(),
+            title,
+            body: body.to_string(),
+            revision: 1,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    pub fn get_note(&self, id: &str) -> CoreResult<Option<Note>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, title, body, revision, created_at, updated_at FROM notes WHERE id=?1",
+            )
+            .map_err(db_err)?;
+        stmt.query_row(params![id], row_to_note)
+            .optional()
+            .map_err(db_err)
+    }
+
+    /// All notes, most recently updated first (no bodies).
+    pub fn list_notes(&self) -> CoreResult<Vec<NoteSummary>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, title, revision, updated_at FROM notes ORDER BY updated_at DESC, id",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(NoteSummary {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    revision: r.get::<_, i64>(2)? as u32,
+                    updated_at: r.get(3)?,
+                })
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+
+    /// Save a new revision. `expected_revision` must match the stored
+    /// revision (stale editors are rejected, never overwritten). An
+    /// unchanged body is a no-op that returns the current note.
+    pub fn save_note(&mut self, id: &str, body: &str, expected_revision: u32) -> CoreResult<Note> {
+        check_id(id)?;
+        check_body(body)?;
+        let now = now_secs();
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let current = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, title, body, revision, created_at, updated_at FROM notes WHERE id=?1",
+                )
+                .map_err(db_err)?;
+            stmt.query_row(params![id], row_to_note)
+                .optional()
+                .map_err(db_err)?
+        };
+        let Some(current) = current else {
+            return Err(CoreError::Io("note not found".to_string()));
+        };
+        if current.revision != expected_revision {
+            return Err(CoreError::Io(format!(
+                "stale revision: note is at revision {} (reload before saving)",
+                current.revision
+            )));
+        }
+        if current.body == body {
+            return Ok(current);
+        }
+        let revision = current.revision + 1;
+        let title = derive_note_title(body);
+        tx.execute(
+            "UPDATE notes SET title=?1, body=?2, revision=?3, updated_at=?4 WHERE id=?5",
+            params![title, body, revision as i64, now, id],
+        )
+        .map_err(db_err)?;
+        tx.execute(
+            "INSERT INTO note_versions (note_id, revision, body, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, revision as i64, body, now],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(Note {
+            id: id.to_string(),
+            title,
+            body: body.to_string(),
+            revision,
+            created_at: current.created_at,
+            updated_at: now,
+        })
+    }
+
+    /// Permanently delete a note and its version history.
+    pub fn delete_note(&mut self, id: &str) -> CoreResult<()> {
+        self.conn
+            .execute("DELETE FROM notes WHERE id=?1", params![id])
+            .map_err(db_err)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_crud_revision_and_stale_guard() {
+        let mut db = Storage::in_memory().unwrap();
+        let created = db.create_note("n1", "# Groceries\n\n- milk\n").unwrap();
+        assert_eq!(created.revision, 1);
+        assert_eq!(created.title, "Groceries");
+        assert!(db.create_note("n1", "dup").is_err());
+
+        let got = db.get_note("n1").unwrap().unwrap();
+        assert_eq!(got.body, "# Groceries\n\n- milk\n");
+        assert_eq!(got.revision, 1);
+
+        // Unchanged body: no-op, no new revision.
+        let same = db.save_note("n1", "# Groceries\n\n- milk\n", 1).unwrap();
+        assert_eq!(same.revision, 1);
+
+        let saved = db
+            .save_note("n1", "# Groceries\n\n- milk\n- eggs\n", 1)
+            .unwrap();
+        assert_eq!(saved.revision, 2);
+
+        // Stale writer rejected; its text is not stored.
+        assert!(db.save_note("n1", "stale overwrite", 1).is_err());
+        assert_eq!(
+            db.get_note("n1").unwrap().unwrap().body,
+            "# Groceries\n\n- milk\n- eggs\n"
+        );
+
+        let list = db.list_notes().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].title, "Groceries");
+        assert_eq!(list[0].revision, 2);
+
+        db.delete_note("n1").unwrap();
+        assert!(db.get_note("n1").unwrap().is_none());
+        let versions: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM note_versions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(versions, 0);
+    }
+
+    #[test]
+    fn note_bounds_and_title_derivation() {
+        assert_eq!(derive_note_title(""), "Untitled");
+        assert_eq!(
+            derive_note_title("\n\n  ##  Hello world \ntext"),
+            "Hello world"
+        );
+        assert_eq!(derive_note_title("plain first line"), "plain first line");
+        let mut db = Storage::in_memory().unwrap();
+        let too_big = "x".repeat(MAX_NOTE_BODY_BYTES + 1);
+        assert!(db.create_note("big", &too_big).is_err());
+        assert!(db.create_note("", "body").is_err());
+        assert!(db.save_note("missing", "body", 1).is_err());
+    }
+}

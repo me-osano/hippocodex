@@ -64,6 +64,7 @@
 	import HippobundleDialog from "./components/HippobundleDialog.svelte";
 	import type { HippobundleExportResult } from "./components/HippobundleDialog.svelte";
 	import ToolsView from "./components/ToolsView.svelte";
+	import NotesView from "./components/NotesView.svelte";
 	import CommandPalette from "./components/CommandPalette.svelte";
 	import type { PaletteEntry } from "./components/CommandPalette.svelte";
 	import {
@@ -82,7 +83,7 @@
 
 	import "./styles/shell.css";
 
-	type View = "home" | "reader" | "library" | "trash" | "document" | "tools";
+	type View = "home" | "reader" | "library" | "trash" | "document" | "tools" | "notes";
 	type ToastTone = "info" | "error";
 
 	interface AppTab {
@@ -778,6 +779,7 @@
 		{ id: "go-home", label: "Go to Home", hint: "", group: "Navigate", run: () => (view = "home") },
 		{ id: "go-library", label: "Go to Library", hint: "", group: "Navigate", run: () => (view = "library") },
 		{ id: "go-tools", label: "Go to Tools", hint: "", group: "Navigate", run: () => (view = "tools") },
+		{ id: "go-notes", label: "Go to Notes", hint: "", group: "Navigate", run: () => (view = "notes") },
 		{ id: "go-trash", label: "Go to Trash", hint: "", group: "Navigate", run: () => (view = "trash") },
 		{ id: "import-files", label: "Import files into library…", hint: "", group: "Actions", run: () => openImportDialog() },
 		{ id: "hippobundle", label: "Hippobundle export / import…", hint: "", group: "Actions", run: () => (hippobundleOpen = true) },
@@ -1198,6 +1200,7 @@
 		onGoLibrary={() => (view = "library")}
 		onGoTrash={() => (view = "trash")}
 		onGoTools={() => (view = "tools")}
+		onGoNotes={() => (view = "notes")}
 		onActivateWorkspace={(id) => void activateWorkspace(id)}
 		onCreateWorkspace={(name) => void createWorkspace(name)}
 		onDeleteWorkspace={(id) => void deleteWorkspace(id)}
@@ -1241,6 +1244,8 @@
 				/>
 			{:else if view === "tools"}
 				<ToolsView documents={libraryDocs} onToast={showToast} />
+			{:else if view === "notes"}
+				<NotesView onToast={showToast} />
 			{:else if view === "library" || view === "trash"}
 				<LibraryView
 					documents={libraryDocs}

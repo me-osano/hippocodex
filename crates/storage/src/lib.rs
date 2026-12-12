@@ -11,6 +11,7 @@ mod bookmarks;
 mod documents;
 mod jobs;
 mod labels;
+mod notes;
 mod reading;
 mod schema;
 mod search_index;
@@ -20,6 +21,7 @@ use hippo_core::*;
 use rusqlite::Connection;
 use std::path::Path;
 
+pub use notes::MAX_NOTE_BODY_BYTES;
 pub use schema::{PARSER_VERSION, TRASH_RETENTION_SECS};
 pub use texts::extraction_quality;
 

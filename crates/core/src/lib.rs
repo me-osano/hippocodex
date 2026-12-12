@@ -11,6 +11,6 @@ pub use engine::{DocumentRenderer, DocumentSearch, DocumentStorage};
 pub use error::{CoreError, CoreResult};
 pub use types::{
     Annotation, AnnotationKind, Bookmark, DocumentId, DocumentInfo, DocumentKind, IndexJob,
-    LibraryDocument, LibrarySearchHit, NormalizedRect, OutlineItem, PageIndex, PageSize,
-    ReadingPosition, SearchHit, TILE_SIZE_PX, TextLine, kind_for_path,
+    LibraryDocument, LibrarySearchHit, NormalizedRect, Note, NoteSummary, OutlineItem, PageIndex,
+    PageSize, ReadingPosition, SearchHit, TILE_SIZE_PX, TextLine, kind_for_path,
 };

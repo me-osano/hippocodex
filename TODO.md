@@ -178,7 +178,7 @@
 ### 4.1 Architecture decisions (settle before implementation)
 
 - [ ] **Editor framework:** Tiptap on ProseMirror (recommended) — faster development, customizable, direct ProseMirror API access
-- [ ] **Primary document format:** Markdown files (.md) as canonical storage, ProseMirror JSON as in-memory editing model
+- [x] **Primary document format:** Markdown text as canonical storage (thin slice: body stored directly as Markdown in SQLite `notes` table; ProseMirror JSON model deferred to the rich-text slice)
 - [ ] **Editing experience:** Hybrid — rich-text editing with Markdown import/export; source view available
 - [ ] **Markdown dialect:** GitHub-flavored + custom extensions (callouts, wikilinks, frontmatter, math, Mermaid)
 - [ ] **Round-trip strategy:** Explicit handling of unsupported syntax, frontmatter preservation, dirty-state tracker
@@ -211,12 +211,12 @@
 
 ### 4.4 Document lifecycle and autosave
 
-- [ ] Editor owns live state; Rust never receives keystrokes
-- [ ] Dirty-state manager marks document dirty on transactions
-- [ ] Debounced autosave scheduler (~700ms after typing stops)
+- [x] Editor owns live state; Rust never receives keystrokes
+- [x] Dirty-state manager marks document dirty on transactions
+- [x] Debounced autosave scheduler (~700ms after typing stops)
 - [ ] Serializer converts current doc to Markdown → Tauri IPC → Rust atomic file write
 - [ ] Per-document write serialization to prevent out-of-order saves
-- [ ] Revision numbers to reject stale save completions
+- [x] Revision numbers to reject stale save completions (optimistic `expected_revision`; stale writers are rejected and reload)
 - [ ] Crash recovery: periodic recovery snapshots (localStorage), restore on restart
 - [ ] External change detection via `notify`; content hash comparison before overwrite
 
@@ -246,12 +246,14 @@
 
 ### 4.7 Rust backend commands
 
-- [ ] `create_note` — creates new .md file in library, returns ID
-- [ ] `read_note` — reads .md file, returns content + metadata (frontmatter, mtime, word count)
-- [ ] `save_note` — atomic write of Markdown string by library ID (with revision check)
-- [ ] `export_note_pdf` — Markdown → PDF via Rust (comrak + pdfium or headless chromium)
-- [ ] `list_notes` — for note list pane (paginated, filterable)
-- [ ] `delete_note` — soft delete to trash (by ID)
+- [x] `create_note` — creates a Markdown note record (SQLite `notes`, body = Markdown), returns it
+- [x] `get_note` (read_note) — returns content + metadata by ID
+- [x] `save_note` — versioned save by ID with revision check (each body-changing save appends a `note_versions` row)
+- [ ] `export_note_pdf` — Markdown → PDF via Rust (comrak + pdfium or headless chromium); `.md` export ships instead (`export_note` via native save dialog)
+- [x] `list_notes` — for note list pane (summaries, most-recent first; UI-side filter)
+- [x] `delete_note` — hard delete by ID (+ version history cascade); trash integration deferred
+
+> **Thin-slice note:** §4.2/4.3/4.6 (ProseMirror/Tiptap schema, Markdown round-trip adapter, slash commands, callouts/math/Mermaid) and the Notes-workspace parts of §4.5 remain open. What shipped is the durable foundation those need: versioned note records with revision-checked saves, debounced autosave, a two-pane Notes workspace (source editor + sanitised preview), and `.md` export. Notes are not yet library documents/blobs, not in Hippobundles, and not in FTS search — each is a deliberate follow-up slice, not an oversight.
 
 ### 4.8 Exit criteria for Phase 4
 
