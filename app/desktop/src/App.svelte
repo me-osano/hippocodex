@@ -85,6 +85,12 @@
 	} from "./lib/theme";
 	import { basename, clamp } from "./lib/format";
 	import {
+		applyTextScale,
+		nextTextScale,
+		persistTextScale,
+		readTextScale,
+	} from "./lib/textScale";
+	import {
 		addExternalRecent,
 		clearExternalRecents,
 		loadExternalRecents,
@@ -251,15 +257,7 @@
 	let appearance = $state(readAppearance());
 	let notesSettings = $state<NotesSettings>(readNotesSettings());
 	let settingsOpen = $state(false);
-	function readInitialTextScale(): number {
-		try {
-			const v = Number(localStorage.getItem("hippocodex.text-scale.v1"));
-			return Number.isFinite(v) && v >= 80 && v <= 150 ? v : 100;
-		} catch {
-			return 100;
-		}
-	}
-	let textScale = $state(readInitialTextScale());
+	let textScale = $state(readTextScale());
 
 	function changeAppearance(next: Appearance) {
 		appearance = next;
@@ -272,13 +270,13 @@
 	}
 
 	function stepTextScale(direction: 1 | -1) {
-		textScale = clamp(textScale + direction * 10, 80, 150);
-		try {
-			localStorage.setItem("hippocodex.text-scale.v1", String(textScale));
-		} catch {
-			// Storage may be unavailable; the in-memory choice still applies.
-		}
+		textScale = nextTextScale(textScale, direction);
+		persistTextScale(textScale);
 	}
+
+	$effect(() => {
+		void applyTextScale(textScale);
+	});
 	let identity = $state<LocalIdentity>(readIdentity());
 	let activeWorkspace = $derived(resolveActiveWorkspace(identity));
 
@@ -1333,7 +1331,7 @@
 <div
 	class={`app-shell ${sidebarOpen ? "is-sidebar-open" : ""} ${dropActive ? "is-drop-target" : ""}`}
 	data-platform="desktop"
-	style={`--sidebar-width: ${sidebarWidth}px; zoom: ${textScale / 100};`}
+	style={`--sidebar-width: ${sidebarWidth}px;`}
 >
 	<Titlebar
 		{tabs}
@@ -1350,6 +1348,7 @@
 		onCloseWindow={closeWindow}
 		onMinimizeWindow={minimizeWindow}
 		onToggleMaximize={toggleMaximizeWindow}
+		onOpenPalette={() => (paletteOpen = true)}
 	/>
 
 	<Sidebar

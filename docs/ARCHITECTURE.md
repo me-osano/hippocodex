@@ -94,8 +94,14 @@
   position keeps its own zoom.
 - **Display identity/settings are localStorage-only** (global, not
   per-workspace): identity (name/avatar display/workspace list),
-  appearance, notes settings, text scale, sidebar/window state. No
-  credential, sync, or telemetry anywhere.
+  appearance, notes settings, sidebar/window state. Text scale is the
+  reference build's discrete persisted model (`lib/textScale.ts`:
+  80%–200% in fixed steps, applied via native webview zoom with CSS
+  zoom fallback; legacy percent values migrate on read). The settings
+  panel itself follows the reference layout: sidebar-first grid with
+  in-sidebar section search, sticky per-section header, and theme
+  cards with mock-window swatches. No credential, sync, or telemetry
+  anywhere.
 
 ## Deviations from the original plan
 
