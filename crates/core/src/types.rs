@@ -27,6 +27,22 @@ pub enum DocumentKind {
     Text,
     Code,
     Image,
+    Word,
+}
+
+/// One rendered block of a Word document (text only — never HTML).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WordBlockKind {
+    Paragraph,
+    Heading,
+    List,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WordBlock {
+    pub kind: WordBlockKind,
+    pub text: String,
 }
 
 impl DocumentKind {
@@ -37,6 +53,7 @@ impl DocumentKind {
             DocumentKind::Text => "text",
             DocumentKind::Code => "code",
             DocumentKind::Image => "image",
+            DocumentKind::Word => "word",
         }
     }
 
@@ -47,6 +64,7 @@ impl DocumentKind {
             DocumentKind::Text => "Text",
             DocumentKind::Code => "Code",
             DocumentKind::Image => "Image",
+            DocumentKind::Word => "Word",
         }
     }
 }
@@ -72,6 +90,7 @@ pub fn kind_for_path(path: &std::path::Path) -> DocumentKind {
         .as_deref()
     {
         Some("pdf") => DocumentKind::Pdf,
+        Some("docx") => DocumentKind::Word,
         Some("md") | Some("markdown") | Some("mkd") => DocumentKind::Markdown,
         Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("webp") | Some("bmp")
         | Some("svg") => DocumentKind::Image,

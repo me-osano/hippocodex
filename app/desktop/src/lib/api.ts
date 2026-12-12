@@ -8,7 +8,7 @@ export interface PageSize {
   height: number;
 }
 
-export type DocumentKind = "pdf" | "markdown" | "text" | "code" | "image";
+export type DocumentKind = "pdf" | "markdown" | "text" | "code" | "image" | "word";
 
 export interface DocumentInfo {
   id: string;
@@ -44,6 +44,15 @@ export interface OpenFileResult {
   height: number | null;
   file_size: number;
   exif: ExifInfo | null;
+  /** Word (.docx) blocks; empty for other kinds. */
+  word_blocks: WordBlock[];
+}
+
+export type WordBlockKind = "paragraph" | "heading" | "list";
+
+export interface WordBlock {
+  kind: WordBlockKind;
+  text: string;
 }
 
 export interface ReadingPosition {
@@ -138,13 +147,14 @@ const DOCUMENT_PICKER_FILTERS = [
       "pdf",
       "md", "markdown", "mkd", "txt", "text", "log", "csv",
       ...CODE_EXTENSIONS,
-      "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg",
+      "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "docx",
     ],
   },
   { name: "PDF documents", extensions: ["pdf"] },
   { name: "Markdown & text", extensions: ["md", "markdown", "mkd", "txt", "text", "log", "csv"] },
   { name: "Code", extensions: CODE_EXTENSIONS },
   { name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"] },
+  { name: "Word documents", extensions: ["docx"] },
 ];
 
 export async function openDocumentDialog(): Promise<string | null> {

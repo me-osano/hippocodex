@@ -96,6 +96,7 @@
 		text: "Text",
 		code: "Code",
 		image: "Image",
+		word: "Word",
 	};
 
 	function documentName(document: DocumentInfo): string {

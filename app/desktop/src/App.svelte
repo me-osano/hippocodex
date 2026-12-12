@@ -906,7 +906,7 @@
 
 	const SUPPORTED_EXTENSIONS = new Set([
 		"pdf", "md", "markdown", "mkd", "txt", "text", "log", "csv",
-		"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg",
+		"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "docx",
 		"rs", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp",
 		"cc", "cxx", "hpp", "cs", "go", "php", "sh", "bash", "zsh", "pl", "lua", "r", "sql",
 		"swift", "kt", "scala", "hs", "css", "scss", "less", "html", "xml", "json", "yaml",

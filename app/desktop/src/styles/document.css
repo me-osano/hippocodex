@@ -720,3 +720,13 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Word (.docx) blocks: plain text with heading/list affordances. */
+.word-doc .word-list::before {
+  content: "• ";
+  color: var(--ink-faint);
+}
+
+.word-doc p {
+  margin: 0 0 0.9em;
+}

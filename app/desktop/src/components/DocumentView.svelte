@@ -31,6 +31,7 @@
 		text: "Text",
 		code: "Code",
 		image: "Image",
+		word: "Word",
 	};
 
 	const title = $derived(result.title ?? result.path.split("/").pop() ?? "Document");
@@ -117,6 +118,10 @@
 				<span class="doc-toolbar-meta">
 					{result.format}{imageW > 0 ? ` · ${imageW}×${imageH}` : ""} · {formatBytes(result.file_size)}
 				</span>
+			{:else if result.kind === "word"}
+				<span class="doc-toolbar-meta">
+					{result.word_blocks.length} blocks · {formatBytes(result.file_size)}
+				</span>
 			{:else if result.text !== null}
 				<span class="doc-toolbar-meta">
 					{lineCount} lines · {formatBytes(result.file_size)}
@@ -125,8 +130,8 @@
 		</div>
 
 		<div class="doc-toolbar-actions">
-			{#if result.kind === "markdown"}
-				<!-- Markdown reading layout is fixed; nothing to toggle. -->
+			{#if result.kind === "markdown" || result.kind === "word"}
+				<!-- Markdown/Word reading layout is fixed; nothing to toggle. -->
 			{:else if result.kind === "image"}
 				<button
 					type="button"
@@ -211,7 +216,21 @@
 		</div>
 	</header>
 
-	{#if result.kind === "markdown"}
+	{#if result.kind === "word"}
+		<div class="doc-scroll">
+			<article class="doc-markdown word-doc">
+				{#each result.word_blocks as block, i (`${i}-${block.text.slice(0, 24)}`)}
+					{#if block.kind === "heading"}
+						<h2>{block.text}</h2>
+					{:else if block.kind === "list"}
+						<p class="word-list">{block.text}</p>
+					{:else}
+						<p>{block.text}</p>
+					{/if}
+				{/each}
+			</article>
+		</div>
+	{:else if result.kind === "markdown"}
 		<div class="doc-scroll">
 			<article class="doc-markdown">
 				{@html markdownHtml}

@@ -22,7 +22,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 pub use notes::MAX_NOTE_BODY_BYTES;
-pub use schema::{PARSER_VERSION, TRASH_RETENTION_SECS};
+pub use schema::{PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION};
 pub use texts::extraction_quality;
 
 pub struct Storage {

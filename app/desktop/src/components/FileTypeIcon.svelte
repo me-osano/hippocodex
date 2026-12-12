@@ -9,6 +9,7 @@
 		| "image"
 		| "csv"
 		| "docx"
+		| "word"
 		| "pptx";
 
 	interface FileTypeIconProps {
@@ -27,6 +28,7 @@
 		image: "image",
 		csv: "table",
 		docx: "doc",
+		word: "doc",
 		pptx: "doc"
 	};
 </script>

@@ -25,6 +25,18 @@ impl Storage {
         pages: &[(u32, String)],
         qualities: &[(u32, f64)],
     ) -> CoreResult<()> {
+        self.save_page_texts_versioned(document_id, pages, qualities, PARSER_VERSION)
+    }
+
+    /// Like `save_page_texts` but records `parser_version` explicitly
+    /// (Word text uses `WORD_PARSER_VERSION`, stored as page 0).
+    pub fn save_page_texts_versioned(
+        &mut self,
+        document_id: &str,
+        pages: &[(u32, String)],
+        qualities: &[(u32, f64)],
+        parser_version: &str,
+    ) -> CoreResult<()> {
         let quality_map: std::collections::HashMap<u32, f64> = qualities.iter().copied().collect();
         let tx = self.conn.transaction().map_err(db_err)?;
         tx.execute(
@@ -47,7 +59,7 @@ impl Storage {
                     text,
                     text.chars().count() as i64,
                     quality,
-                    PARSER_VERSION
+                    parser_version
                 ])
                 .map_err(db_err)?;
             }

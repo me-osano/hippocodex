@@ -14,6 +14,8 @@ pdfium = ["dep:pdfium-render", "dep:lopdf"]
 [dependencies]
 hippo-core = { path = "../core" }
 image = { version = "0.25", default-features = false, features = ["png"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+quick-xml = "0.41"
 pdfium-render = { version = "0.8", optional = true }
 lopdf = { version = "0.34", optional = true }
 

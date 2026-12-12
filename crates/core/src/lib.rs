@@ -12,5 +12,6 @@ pub use error::{CoreError, CoreResult};
 pub use types::{
     Annotation, AnnotationKind, Bookmark, DocumentId, DocumentInfo, DocumentKind, IndexJob,
     LibraryDocument, LibrarySearchHit, NormalizedRect, Note, NoteSummary, OutlineItem, PageIndex,
-    PageSize, ReadingPosition, SearchHit, TILE_SIZE_PX, TextLine, kind_for_path,
+    PageSize, ReadingPosition, SearchHit, TILE_SIZE_PX, TextLine, WordBlock, WordBlockKind,
+    kind_for_path,
 };

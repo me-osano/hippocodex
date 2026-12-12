@@ -114,6 +114,9 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 pub(crate) const SCHEMA_VERSION: i64 = 3;
 /// Parser/extractor version recorded with every indexed page text.
 pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
+/// Parser version recorded for extracted Word (.docx) text (stored as
+/// a single page-0 text for FTS; Word has no pages).
+pub const WORD_PARSER_VERSION: &str = "docx-v1";
 /// Default trash retention: soft-deleted documents older than this are
 /// purged permanently at startup.
 pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;

@@ -14,9 +14,11 @@
 //! The desktop worker (`app/desktop/src-tauri/src/engine.rs`) is the sole
 //! consumer of both halves.
 
+pub mod docx;
 pub mod pdf;
 pub mod scheduling;
 
+pub use docx::{blocks_to_text, parse_docx};
 pub use pdf::PdfEngine;
 pub use scheduling::{
     LruCache, RenderJob, RenderScheduler, SCALE_LADDER, TILE_SIZE, TileKey, bucket_scale,

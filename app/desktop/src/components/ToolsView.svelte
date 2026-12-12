@@ -53,7 +53,7 @@
 	const isImage = (doc: LibraryDocument) => doc.kind === "image";
 	const isMarkdown = (doc: LibraryDocument) => doc.kind === "markdown";
 	const isDocx = (doc: LibraryDocument) =>
-		doc.original_name.toLowerCase().endsWith(".docx");
+		doc.kind === "word" || doc.original_name.toLowerCase().endsWith(".docx");
 
 	const TOOL_DEFS: ToolDef[] = [
 		{

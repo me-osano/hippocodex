@@ -189,6 +189,8 @@ fn hex_lower(bytes: &[u8]) -> String {
 
 pub const MAX_TEXT_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+/// Word packages are ZIPs; the guarded parser additionally caps declared/inflated sizes.
+pub const MAX_DOCX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
 pub struct ExifInfo {
@@ -215,6 +217,9 @@ pub struct OpenFileResult {
     pub height: Option<u32>,
     pub file_size: u64,
     pub exif: Option<ExifInfo>,
+    /// Word (.docx) text blocks; empty for every other kind.
+    #[serde(default)]
+    pub word_blocks: Vec<WordBlock>,
 }
 
 enum Sniffed {
@@ -225,11 +230,17 @@ enum Sniffed {
     },
     Svg,
     Text,
+    /// PK ZIP container (Word .docx is the supported member; other
+    /// packages are rejected by the guarded parser at open/import).
+    Zip,
 }
 
 fn sniff_kind(head: &[u8]) -> Sniffed {
     if head.starts_with(b"%PDF-") {
         return Sniffed::Pdf;
+    }
+    if head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06") {
+        return Sniffed::Zip;
     }
     if head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
         return Sniffed::Image {
@@ -590,6 +601,7 @@ fn open_any_blocking(state: &Arc<AppState>, canonical: &Path) -> Result<OpenFile
         height: None,
         file_size,
         exif: None,
+        word_blocks: Vec::new(),
     };
 
     match sniff_kind(&head) {
@@ -623,6 +635,32 @@ fn open_any_blocking(state: &Arc<AppState>, canonical: &Path) -> Result<OpenFile
             result.width = dims.map(|d| d.0);
             result.height = dims.map(|d| d.1);
             result.exif = exif;
+            Ok(result)
+        }
+        Sniffed::Zip => {
+            if file_size > MAX_DOCX_BYTES {
+                return Err(format!(
+                    "Word document is too large ({file_size} bytes, max {MAX_DOCX_BYTES})"
+                ));
+            }
+            let mut bytes = Vec::new();
+            {
+                let file =
+                    std::fs::File::open(&working).map_err(|e| format!("cannot open file: {e}"))?;
+                file.take(MAX_DOCX_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| format!("cannot read file: {e}"))?;
+            }
+            if bytes.len() as u64 > MAX_DOCX_BYTES {
+                return Err("Word document is too large".to_string());
+            }
+            let blocks = hippo_document::parse_docx(&bytes)?;
+            if blocks.is_empty() {
+                return Err("this Word document contains no readable text".to_string());
+            }
+            let mut result = base(DocumentKind::Word);
+            result.text = Some(hippo_document::blocks_to_text(&blocks));
+            result.word_blocks = blocks;
             Ok(result)
         }
         Sniffed::Text => {
@@ -750,6 +788,18 @@ async fn import_document(
             storage
                 .upsert_document(&info, &hash, &original_name, byte_size)
                 .map_err(err_string)?;
+            if result.kind == DocumentKind::Word
+                && let Some(text) = &result.text
+            {
+                storage
+                    .save_page_texts_versioned(
+                        &hash,
+                        &[(0, text.clone())],
+                        &[(0, 1.0)],
+                        hippo_storage::WORD_PARSER_VERSION,
+                    )
+                    .map_err(err_string)?;
+            }
         }
         // Point the image protocol at the owned copy and report managed.
         if result.kind == DocumentKind::Image {
@@ -907,6 +957,24 @@ fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String,
         .and_then(|n| n.to_str())
         .unwrap_or("document")
         .to_string();
+    // Word packages are parsed (guarded) up front so their text can be
+    // indexed as a page-0 corpus row alongside registration.
+    let word_text: Option<String> = if matches!(sniffed, Sniffed::Zip) {
+        if metadata.len() > MAX_DOCX_BYTES {
+            return Err(format!(
+                "Word document is too large ({} bytes, max {MAX_DOCX_BYTES})",
+                metadata.len()
+            ));
+        }
+        let bytes = std::fs::read(canonical).map_err(|e| format!("cannot read file: {e}"))?;
+        let blocks = hippo_document::parse_docx(&bytes)?;
+        if blocks.is_empty() {
+            return Err("this Word document contains no readable text".to_string());
+        }
+        Some(hippo_document::blocks_to_text(&blocks))
+    } else {
+        None
+    };
     let (kind, title, author, page_count, page_sizes, needs_password) = match &sniffed {
         Sniffed::Pdf => {
             let (t, a, pages, enc) = pdf_import_metadata(canonical);
@@ -919,6 +987,14 @@ fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String,
                 enc,
             )
         }
+        Sniffed::Zip => (
+            DocumentKind::Word,
+            file_title(canonical),
+            None,
+            1,
+            Vec::new(),
+            false,
+        ),
         Sniffed::Svg => (
             DocumentKind::Image,
             file_title(canonical),
@@ -967,6 +1043,16 @@ fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String,
     let id = storage
         .upsert_document(&info, &hash, &original_name, Some(metadata.len() as i64))
         .map_err(err_string)?;
+    if let Some(text) = &word_text {
+        storage
+            .save_page_texts_versioned(
+                &id,
+                &[(0, text.clone())],
+                &[(0, 1.0)],
+                hippo_storage::WORD_PARSER_VERSION,
+            )
+            .map_err(err_string)?;
+    }
     Ok((id, true))
 }
 
@@ -996,6 +1082,44 @@ fn preview_one(state: &Arc<AppState>, raw_path: &str) -> ImportPreviewItem {
     }
     let head = read_head(&canonical, 256 * 1024);
     let kind = match sniff_kind(&head) {
+        Sniffed::Zip => {
+            // Validate as Word (guarded parse); other ZIP packages are unsupported here.
+            if metadata.len() > MAX_DOCX_BYTES {
+                return ImportPreviewItem {
+                    kind: None,
+                    size: Some(metadata.len()),
+                    status: "unsupported".to_string(),
+                    message: Some(format!(
+                        "Word document is too large (max {MAX_DOCX_BYTES} bytes)"
+                    )),
+                    ..base("unsupported", None)
+                };
+            }
+            match std::fs::read(&canonical)
+                .map_err(|e| e.to_string())
+                .and_then(|b| hippo_document::parse_docx(&b))
+            {
+                Ok(blocks) if !blocks.is_empty() => DocumentKind::Word,
+                Ok(_) => {
+                    return ImportPreviewItem {
+                        kind: None,
+                        size: Some(metadata.len()),
+                        status: "unsupported".to_string(),
+                        message: Some("this Word document contains no readable text".to_string()),
+                        ..base("unsupported", None)
+                    };
+                }
+                Err(e) => {
+                    return ImportPreviewItem {
+                        kind: None,
+                        size: Some(metadata.len()),
+                        status: "unsupported".to_string(),
+                        message: Some(e),
+                        ..base("unsupported", None)
+                    };
+                }
+            }
+        }
         Sniffed::Pdf => DocumentKind::Pdf,
         Sniffed::Svg => DocumentKind::Image,
         Sniffed::Image { .. } => DocumentKind::Image,
@@ -1092,7 +1216,7 @@ const IMPORT_SCAN_EXTENSIONS: &[&str] = &[
     "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp", "cc", "cxx", "hpp", "cs", "go", "php", "sh",
     "bash", "zsh", "pl", "lua", "r", "sql", "swift", "kt", "scala", "hs", "css", "scss", "less",
     "html", "xml", "json", "yaml", "yml", "toml", "ini", "png", "jpg", "jpeg", "gif", "webp",
-    "bmp", "svg",
+    "bmp", "svg", "docx",
 ];
 const MAX_IMPORT_FOLDER_FILES: usize = 512;
 const MAX_IMPORT_FOLDER_ENTRIES: usize = 10_000;
@@ -2669,6 +2793,8 @@ mod file_tests {
     #[test]
     fn sniff_magic_wins_over_extension() {
         assert!(matches!(sniff_kind(b"%PDF-1.7 rest"), Sniffed::Pdf));
+        assert!(matches!(sniff_kind(b"PK\x03\x04rest"), Sniffed::Zip));
+        assert_eq!(kind_for_path(Path::new("report.docx")), DocumentKind::Word);
         assert!(matches!(
             sniff_kind(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
             Sniffed::Image { format: "PNG", .. }

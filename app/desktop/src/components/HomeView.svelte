@@ -13,6 +13,7 @@
 		{ kind: "text" as const, label: "Text" },
 		{ kind: "code" as const, label: "Code" },
 		{ kind: "image" as const, label: "Image" },
+		{ kind: "word" as const, label: "Word" },
 	];
 
 	const KIND_LABELS: Record<string, string> = {
@@ -21,6 +22,7 @@
 		text: "Text",
 		code: "Code",
 		image: "Image",
+		word: "Word",
 	};
 
 	interface HomeViewProps {

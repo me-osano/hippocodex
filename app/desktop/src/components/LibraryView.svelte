@@ -220,6 +220,7 @@
 		text: "Text",
 		code: "Code",
 		image: "Image",
+		word: "Word",
 	};
 
 	function docMeta(doc: LibraryDocument): string {

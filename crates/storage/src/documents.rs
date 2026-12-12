@@ -14,7 +14,7 @@ fn kind_of(stored: &str, original_name: &str) -> DocumentKind {
         "text" => DocumentKind::Text,
         "code" => DocumentKind::Code,
         "image" => DocumentKind::Image,
-        "word" => DocumentKind::Text,
+        "word" => DocumentKind::Word,
         _ => kind_for_path(std::path::Path::new(original_name)),
     }
 }
