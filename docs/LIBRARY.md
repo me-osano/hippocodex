@@ -58,7 +58,7 @@ Under the Tauri app-data directory (identifier `app.hippocodex.desktop`):
 Created idempotently at open (`IF NOT EXISTS`; `PRAGMA foreign_keys = ON`).
 Schema evolution is minimal and explicit: `PRAGMA user_version` records
 the version (v1 = FTS5 `search_fts`, v2 = `notes`/`note_versions`, v3 =
-explicit `documents.kind`) and
+explicit `documents.kind`, v4 = FTS `origin` column for notes) and
 missing tables are created on open; there is still no general migration
 step framework for altering existing tables (§11.8).
 
@@ -298,6 +298,13 @@ not part of bundles yet (thin-slice records stay in the workspace DB).
   the Library detail pane polls the latest job every 1.5 s while open.
   External previews index in memory only — no job row (there is no library
   row to attach it to).
+- **Background indexing of unopened PDFs:** a desktop indexer thread
+  drains a deduped queue (enqueued on batch import, bundle import, and a
+  startup scan) and extracts text with lopdf — deliberately not the
+  PDFium worker, which owns the open document — saving via
+  `save_page_texts` (same transaction as FTS) with `jobs` progress rows
+  like open-time indexing. Password-protected PDFs are skipped (the
+  reader prompt remains their only path).
 - **Extraction quality** is a per-page density heuristic —
   chars per 10k pt² relative to ~60 (a full A4 text page ≈ 1.0; a scanned
   page 0.0) — stored per page and averaged over the document in library
@@ -310,7 +317,10 @@ not part of bundles yet (thin-slice records stay in the workspace DB).
   the same transaction as `page_texts`, 100-hit cap, trashed documents
   excluded at query time. Word documents store their extracted text as
   a single page-0 row (`parser_version = docx-v1`) at import, so they
-  are full-text searchable too. One metadata row per document (page `-1`)
+  are full-text searchable too. Created notes join the same index
+  (`origin='note'`, one row per note maintained transactionally with
+  note create/save/delete) and surface as `kind="note"` hits that open
+  the Notes workspace. One metadata row per document (page `-1`)
   keeps unindexed documents findable by title/author; page rows carry
   the extracted text. The index is disposable: `rebuild_search_index`
   (+ opportunistic rebuild on open for pre-FTS5 databases) restores it
@@ -361,15 +371,14 @@ not part of bundles yet (thin-slice records stay in the workspace DB).
 Ordered roughly by the roadmap (`TODO.md`) they belong to. Nothing here is
 shipped; §3's schema is the v2 baseline these would extend.
 
-### 11.1 FTS5 library search (Phase 6, Stage 1 ✅ shipped)
-Stage 1 has landed (see §8): FTS5 virtual table populated in the same
-transaction as `save_page_texts`, BM25 ranking, prefix terms, built-in
-snippets. Remaining: Stage-2 query parser (phrase/Boolean/field syntax
-`tag:`/`collection:`/`kind:`), reranking boosts, debounce/cancellation,
-then Stage-3 typo tolerance via the verified trigram tokenizer. Note the
-command palette already understands `tag:`/`collection:`/`has:pdf` as
-client-side metadata filters over FTS hits — that is not the Stage-2
-parser. Full design and gates: [SEARCH.md](SEARCH.md).
+### 11.1 FTS5 library search (Phase 6, Stages 1–2 ✅ shipped)
+Stages 1–2 have landed (see §8 and SEARCH.md): FTS5 populated
+transactionally, Stage-2 query parser (phrase/Boolean/`title:`/`author:`/
+`tag:`/`collection:`/`kind:`), BM25 + reranking boosts, 150 ms debounce
+with frontend generation guards, notes in the index. Remaining: Stage-3
+typo tolerance via the verified trigram tokenizer, chunking, facet
+counts, and backend query cancellation. Full design and gates:
+[SEARCH.md](SEARCH.md).
 
 ### 11.2 Storage hygiene: integrity checks and blob garbage collection
 - ✅ Blob reclamation on permanent delete shipped (see §6).
@@ -379,13 +388,12 @@ parser. Full design and gates: [SEARCH.md](SEARCH.md).
 - A storage-usage view per workspace (documents vs blobs vs cache).
 
 ### 11.3 Library-scale indexing (Phase 6, §6.1)
-Incremental background indexing of *unopened* documents (today indexing
-happens on open; unopened documents are title/author-searchable via the
-FTS metadata row only), chunking with page/char provenance, per-workspace
-indexes (free with DB-per-workspace today), priority/backpressure.
-A deterministic rebuild exists at the storage layer
-(`Storage::rebuild_search_index`, tested) but has no desktop diagnostics
-command yet. OCR for scanned pages stays gated/out of core (Phase 6 notes).
+Background indexing of unopened documents **shipped** (see §8: deduped
+lopdf queue on import/bundle-import/startup scan, `jobs` tracking).
+Remaining: chunking with page/char provenance (Stage 3), priority/
+backpressure beyond FIFO, and a desktop diagnostics command for
+`rebuild_search_index` (storage-level rebuild exists and is tested).
+OCR for scanned pages stays gated/out of core (Phase 6 notes).
 
 ### 11.4 Notes (Phase 4 thin slice ✅ shipped; rich text pending)
 Created notes shipped as their own versioned records — *not* library

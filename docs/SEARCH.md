@@ -14,19 +14,21 @@
 | --- | --- |
 | Extraction | Desktop worker indexes the open PDF in 16-page chunks (priority 4, yields to renders), streams pages into the in-memory searcher live, persists via `save_page_texts` on completion. Reopen reuses stored texts — no re-index. |
 | In-document search | `hippo-search::InMemorySearcher` behind the `DocumentSearch` trait: substring search over the open document's `PageText`s, snippet ±40 chars. No ranking. |
-| Library search | **Stage 1 shipped:** `Storage::search_library` runs FTS5 `MATCH` + `bm25()` + `snippet()` over `search_fts` (one metadata row per document, `page=-1`, plus one row per page), capped at 100 hits, trashed docs excluded. Snippets carry private-use markers (`\uE000`/`\uE001`) around matches, rendered as highlights by `SearchSnippet.svelte` in the palette preview and library hits (the `LIKE` fallback returns unmarked text). The former SQL `LIKE` implementation remains as an in-code fallback if the FTS query fails. No phrase/Boolean field syntax or typo tolerance yet (Stages 2–3). |
+| Library search | **Stages 1–2 shipped:** `Storage::search_library` parses the Stage-2 syntax (below), runs FTS5 `MATCH` + `bm25()`, applies `tag:`/`collection:`/`kind:` SQL predicates, and reranks (BM25 base + title/phrase/recency boosts), capped at 100 hits. Rows: one metadata row per document (`page=-1`), one per page, plus one per created note (`origin='note'`, schema v4). Snippets carry private-use markers (`\uE000`/`\uE001`) rendered as highlights by `SearchSnippet.svelte`. Parse errors are returned to the caller; FTS execution failures fall back to the legacy SQL `LIKE` search (documents only). |
 | Frontend | Library search box debounces 350 ms, then title-filters locally and calls `search_library`; hits open the document at the hit page. The command palette (Ctrl+K) debounces 200 ms (min 3 chars), strips `tag:`/`collection:`/`has:pdf` tokens into client-side metadata filters over FTS hits, and opens hits the same way. Reader search (Ctrl+F) uses the in-memory searcher with hit cycling. |
 | Storage | `page_texts(document_id, page, text, char_count, parser_version)` — replacement-per-document, one row per page. This is the canonical extracted text every future index must be rebuildable from. |
 | Engine availability | Verified 2026-12-11: the bundled rusqlite SQLite compiles with `ENABLE_FTS5` (and RTREE); FTS5 create/insert/`snippet()` confirmed working. Stage 1 has no dependency risk. |
 
-Limitations that motivate the stages below (post-Stage-1): no
-phrase/Boolean/field query syntax in library search (the palette's three
-metadata tokens are a client-side pre-filter, not a parser), no typo
-tolerance, body text indexed only for documents that have been opened
-(unopened documents match on title/author only), and the index unit is
-the page rather than a provenance chunk. Measured Stage-1 perf: worst-case
-common-term query 42 ms over a synthetic 1k-doc × 5-page vault (ignored
-perf test `search_perf_1k_docs`); 10k-doc latency is unmeasured.
+Limitations that motivate the stages below (post-Stage-2): no typo
+tolerance (Stage 3, trigram verified), no chunking (index unit is still
+the page), no backend query cancellation (frontend generation guards
+only), and no facet counts. Body text indexing is no longer open-only:
+a background lopdf indexer queues imported/startup-scanned PDFs and
+those restored from bundles, so unopened documents become searchable
+shortly after import (title/author match immediately via the metadata
+row). Measured Stage-1 perf: worst-case common-term query 42 ms over a
+synthetic 1k-doc × 5-page vault (ignored perf test `search_perf_1k_docs`);
+10k-doc latency is unmeasured.
 
 ## 2. Constraints (non-negotiable, from `ROADMAP.md`/`TODO.md`)
 
@@ -223,7 +225,7 @@ reaches SQL text.
 | --- | --- | --- |
 | **0 — historical** | `LIKE` library search + in-memory in-document search. | shipped (Phase 2), superseded by Stage 1 |
 | **1 — FTS5 foundation** ✅ shipped | `search_fts` in storage, transactional population in `save_page_texts`, `bm25()` + `snippet()` execution behind existing `search_library` signature, rebuild fn + round-trip test, trash/hard-delete maintenance. Trigram tokenizer verified present in bundled SQLite (probe test in `search_index.rs`). One deviation from the sketch above: title/author live on a dedicated metadata row (`page=-1`) instead of being denormalized onto every page row, so documents are title-searchable before first indexing and no page rows are duplicated by title matches. | Tests: index==texts equivalence, rebuild determinism, trash exclusion, delete cleanup. Perf spike: worst-case common-term query 42 ms on 1k docs × 5 pages (ignored test `search_perf_1k_docs`). |
-| **2 — Query surface** | Parser/AST/translation, field queries, filters (kind/collection/tag), column weights + rerank, facet counts endpoint, debounce 150 ms + cancellable queries (rusqlite interrupt / generation token), Library + Reader UI on the unified API. | Golden query tests (phrase/Boolean/field/filter), latency spot-check on a 1k-doc synthetic vault. |
+| **2 — Query surface** ✅ shipped (with noted gaps) | Parser/AST/translation (`"phrase"`, AND/OR/NOT, `title:`/`author:` column filters, `tag:`/`collection:`/`kind:` predicates), column weights + rerank (logistic BM25 base + title 0.5 / phrase 0.25 / recency ≤0.1 boosts), 150 ms debounce in Library + palette, notes joined via `origin` (schema v4), golden query tests. Deviations/gaps: parser lives in `hippo-storage` (`search_query.rs`) rather than `hippo-search` (storage must not depend on search; revisit with the unified API); facet counts endpoint deferred (no consumer yet); cancellation is frontend generation guards only (Library query-compare, palette sequence) — rusqlite interrupt not implemented. Metadata filters are top-level-AND only and `NOT` is top-level/binary only; other placements are clear errors. | Golden query tests (phrase/Boolean/field/filter), 1k-doc latency spot-check (42 ms, Stage 1). |
 | **3 — Advanced retrieval** | Chunking (heading/paragraph-bounded chunks with stable chunk ids + char offsets; page_size/chunk provenance), fuzzy via trigram + edit distance, stemming evaluation, related-passage ranking experiments. **Benchmark gate vs a throwaway Tantivy prototype on the same corpus.** | Eval harness numbers (recall@k, MRR, p95 latency <300 ms @10k docs per TODO 6.3). Tantivy adoption revisited *only* on a measured deficit. |
 | **4 — Semantic (post-v1 gate)** | Embedding provider interface (separate subsystem; search stores/searches vectors, never generates them), `chunk_embeddings` + `embedding_models` tables, sqlite-vec KNN, RRF fusion with lexical. | Blocked until the ROADMAP no-model gate lifts; Android packaging spike for sqlite-vec required before committing. |
 
@@ -269,9 +271,9 @@ spike before committing (Phase 9 constraint).
 - Porter stemming quality on medical terminology vs no stemming — measure
   in the Stage 3 harness before locking the tokenizer (`unicode61` tokenize
   args are chosen at table creation; changing them means a full rebuild).
-- Cancellation mechanism for in-flight MATCH queries under the mutex-held
-  storage model (rusqlite `interrupt` handle vs generation checks between
-  result pages) — design in Stage 2.
+- Cancellation: frontend generation guards shipped (Stage 2). Backend
+  interruption (rusqlite `interrupt` handle under the mutex-held storage
+  model) remains open if long queries ever matter at 10k-doc scale.
 - Per-workspace indexes (Phase 5, shipped) are free with DB-per-vault
   FTS5; there is no cross-workspace/global search today — confirm whether
   iterating vault DBs is ever needed beyond the active workspace.

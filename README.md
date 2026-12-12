@@ -27,7 +27,8 @@ deliberate deviations from the original plan.
 - [x] Search result highlighting overlay on pages (text layer)
 - [x] Library: content-addressed blobs, trash/undo, collections/tags, import
       dialog, Hippobundle v1 export/import (optionally encrypted), workspaces
-- [x] Library-wide FTS5 search (BM25, page-anchored snippets; `docs/SEARCH.md`)
+- [x] Library-wide FTS5 search (BM25, page-anchored highlighted snippets, query
+      syntax with fields/phrases/Boolean, notes included; `docs/SEARCH.md`)
 - [x] Local document tools (merge/split/rotate/compress/convert — pure Rust)
 - [x] Notes workspace: versioned Markdown notes, revision-checked autosave,
       Settings panel (Ctrl+,), command palette (Ctrl+K)
@@ -64,7 +65,7 @@ to bundle (verified: the Linux `.deb` contains
 
 ```bash
 # from repo root
-cargo test --workspace                 # 67 Rust tests (+1 ignored FTS perf spike)
+cargo test --workspace                 # 77 Rust tests (+1 ignored FTS perf spike)
 cargo clippy --workspace --all-targets && cargo fmt --check
 cargo run -p hippo-document --features pdfium --example smoke -- path/to/file.pdf
 

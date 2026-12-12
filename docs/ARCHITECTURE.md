@@ -131,6 +131,10 @@
   renders): pages stream into the in-memory searcher live for instant
   in-document search and persist via `save_page_texts` — inside the
   same transaction that refreshes the FTS5 rows — when complete.
+  A separate background indexer thread covers *unopened* library PDFs
+  with pure lopdf extraction (it must not disturb the worker's open
+  document), fed by a deduped queue (batch import, bundle import,
+  startup scan) and tracked through the same `jobs` rows.
   Reopening a document with complete stored `page_texts` skips
   re-extraction. Unopened library documents are title/author-searchable
   (FTS metadata row) but their body text is indexed only after opening.
@@ -143,12 +147,13 @@
 - **One document open at a time**; the worker owns the PDF handle.
   Library identity never replaces the worker's internal id (render
   cache keys depend on keeping those separate).
-- **FTS5 library search is Stage 1**: substring → token/prefix+stem
-  semantics, BM25 ranking, 100-hit cap. No phrase/Boolean/field parser,
-  typo tolerance, chunking, or cancellation yet (SEARCH.md Stages 2–3).
-  The command palette applies `tag:`/`collection:`/`has:pdf` as
-  client-side metadata filters on top. Word text is indexed as a
-  page-0 row (`docx-v1`).
+- **FTS5 library search is at Stage 2**: user query syntax (phrases,
+  Boolean, `title:`/`author:`/`tag:`/`collection:`/`kind:`), BM25 +
+  rerank boosts, 100-hit cap. Still missing: typo tolerance, chunking
+  (page is the unit; Word text is a page-0 row, `docx-v1`), facet
+  counts, and backend query cancellation. The command palette applies
+  its `tag:`/`collection:`/`has:pdf` tokens as client-side metadata
+  filters on top of the same backend search.
 - **Word viewer is text-only**: no images, tables, footnotes, or
   run styling (bold/italic) are rendered; document.xml parts over
   8 MiB inflated are rejected.
@@ -166,7 +171,7 @@
 
 ## Verification status
 
-- `cargo test --workspace`: 67 passed + 1 ignored (the 1k-doc FTS perf
+- `cargo test --workspace`: 77 passed + 1 ignored (the 1k-doc FTS perf
   spike, 42 ms worst-case query). Clippy clean, `cargo fmt --check` clean.
 - `npm run check` (svelte-check): 0 errors / 0 warnings, SettingsPanel
   included. `npm run build`: clean.
