@@ -2576,10 +2576,19 @@ pub fn run() {
                 });
             }
             // The window is created hidden so the borderless shell never paints
-            // an unstyled frame. Show it once the initial state is ready.
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-            }
+            // an unstyled frame — and so it never paints at the config size
+            // before the frontend applies the saved geometry/maximized
+            // state. The frontend shows the window after restoring state;
+            // this timer is only a fallback if the frontend never loads.
+            let fallback_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                if let Some(window) = fallback_handle.get_webview_window("main")
+                    && !window.is_visible().unwrap_or(false)
+                {
+                    let _ = window.show();
+                }
+            });
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("pdfpage", |ctx, request, responder| {

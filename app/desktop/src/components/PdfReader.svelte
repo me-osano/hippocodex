@@ -73,8 +73,10 @@
 		const page = Math.min(position?.page ?? 0, Math.max(0, info.page_count - 1));
 		return {
 			page,
-			fitMode: (position ? "custom" : "fit-width") as FitMode,
-			zoom: position?.zoom ?? 1,
+			// Default magnification is 150% for newly opened PDFs;
+			// a saved reading position keeps its own zoom.
+			fitMode: "custom" as FitMode,
+			zoom: position?.zoom ?? 1.5,
 		};
 	});
 

@@ -28,7 +28,6 @@
 		scanImportFolder,
 		listJobs,
 		listLibrary,
-		listRecent,
 		listTags,
 		openAnyDocument,
 		openDocument,
@@ -84,7 +83,14 @@
 		type Appearance,
 		type NotesSettings,
 	} from "./lib/theme";
-	import { clamp } from "./lib/format";
+	import { basename, clamp } from "./lib/format";
+	import {
+		addExternalRecent,
+		clearExternalRecents,
+		loadExternalRecents,
+		removeExternalRecent,
+		type ExternalRecent,
+	} from "./lib/recents";
 
 	import "./styles/shell.css";
 
@@ -163,40 +169,43 @@
 
 	type AppWindow = ReturnType<typeof getCurrentWindow>;
 	let windowStateTimer: ReturnType<typeof setTimeout> | undefined;
+	let windowCloseFlushed = false;
+
+	async function persistWindowStateNow(win: AppWindow) {
+		try {
+			const previous = readStoredWindowState();
+			const maximized = await win.isMaximized();
+			const fullscreen = await win.isFullscreen();
+			if (maximized || fullscreen) {
+				// Geometry while maximized/fullscreen is the screen's, not the
+				// window's; keep the last normal geometry and only record the flag.
+				persistWindowStateValue({
+					width: previous?.width ?? 1280,
+					height: previous?.height ?? 840,
+					x: previous?.x ?? 0,
+					y: previous?.y ?? 0,
+					maximized,
+				});
+				return;
+			}
+			const size = await win.outerSize();
+			const position = await win.outerPosition();
+			persistWindowStateValue({
+				width: size.width,
+				height: size.height,
+				x: position.x,
+				y: position.y,
+				maximized: false,
+			});
+		} catch (cause) {
+			console.error("Failed to persist window state:", cause);
+		}
+	}
 
 	function scheduleWindowStateSave(win: AppWindow) {
 		clearTimeout(windowStateTimer);
 		windowStateTimer = setTimeout(() => {
-			void (async () => {
-				try {
-					const previous = readStoredWindowState();
-					const maximized = await win.isMaximized();
-					const fullscreen = await win.isFullscreen();
-					if (maximized || fullscreen) {
-						// Geometry while maximized/fullscreen is the screen's, not the
-						// window's; keep the last normal geometry and only record the flag.
-						persistWindowStateValue({
-							width: previous?.width ?? 1280,
-							height: previous?.height ?? 840,
-							x: previous?.x ?? 0,
-							y: previous?.y ?? 0,
-							maximized,
-						});
-						return;
-					}
-					const size = await win.outerSize();
-					const position = await win.outerPosition();
-					persistWindowStateValue({
-						width: size.width,
-						height: size.height,
-						x: position.x,
-						y: position.y,
-						maximized: false,
-					});
-				} catch (cause) {
-					console.error("Failed to persist window state:", cause);
-				}
-			})();
+			void persistWindowStateNow(win);
 		}, 400);
 	}
 
@@ -278,9 +287,47 @@
 	let fileDoc = $state<OpenFileResult | null>(null);
 	let docInLibrary = $state(false);
 	let position = $state<ReadingPosition | null>(null);
-	let recent = $state<DocumentInfo[]>([]);
 	let hiddenRecentIds = $state<string[]>(readHiddenRecents());
-	let visibleRecents = $derived(recent.filter((item) => !hiddenRecentIds.includes(item.id)));
+	// Recents = library documents (by last_opened_at) merged with
+	// external opens tracked in localStorage (see lib/recents.ts).
+	// External entries whose hash is now in the library are dropped in
+	// favour of the library entry.
+	let externalRecents = $state<ExternalRecent[]>(loadExternalRecents());
+	let visibleRecents = $derived.by<DocumentInfo[]>(() => {
+		const libEntries: DocumentInfo[] = libraryDocs
+			.filter((d) => d.deleted_at_unix == null)
+			.map((d) => ({
+				id: d.id,
+				title: d.title,
+				author: d.author,
+				page_count: d.page_count,
+				page_sizes: [],
+				needs_password: d.needs_password,
+				source_path: null,
+				kind: d.kind,
+				opened_at: d.last_opened_at,
+				external_path: null,
+			}));
+		const libHashes = new Set(libEntries.map((d) => d.id));
+		const extEntries: DocumentInfo[] = externalRecents
+			.filter((e) => !libHashes.has(e.hash))
+			.map((e) => ({
+				id: e.id,
+				title: e.name,
+				author: null,
+				page_count: e.pageCount,
+				page_sizes: [],
+				needs_password: false,
+				source_path: e.path,
+				kind: e.kind,
+				opened_at: Math.floor(e.openedAt / 1000),
+				external_path: e.path,
+			}));
+		return [...libEntries, ...extEntries]
+			.sort((a, b) => (b.opened_at ?? 0) - (a.opened_at ?? 0))
+			.filter((item) => !hiddenRecentIds.includes(item.id))
+			.slice(0, 10);
+	});
 
 	let libraryDocs = $state<LibraryDocument[]>([]);
 	let collectionsList = $state<Array<{ id: string; name: string }>>([]);
@@ -377,15 +424,36 @@
 		}
 	}
 
+	// Recents derive from libraryDocs + externalRecents; refreshing the
+	// library is therefore refreshing recents.
 	async function refreshRecent() {
-		try {
-			recent = await listRecent(10);
-		} catch {
-			recent = [];
-		}
+		await refreshLibrary();
+	}
+
+	function recordExternalRecent(
+		documentId: string,
+		name: string,
+		kind: DocumentInfo["kind"],
+		path: string,
+		pageCount: number,
+	) {
+		const hash = documentId.replace(/^external:/, "");
+		externalRecents = addExternalRecent(externalRecents, {
+			id: documentId.startsWith("external:") ? documentId : `external:${hash}`,
+			hash,
+			name,
+			kind,
+			path,
+			pageCount,
+			openedAt: Date.now(),
+		});
 	}
 
 	function removeRecent(id: string) {
+		if (externalRecents.some((e) => e.id === id)) {
+			externalRecents = removeExternalRecent(externalRecents, id);
+			return;
+		}
 		hiddenRecentIds = [...hiddenRecentIds, id];
 		try {
 			window.localStorage.setItem(RECENTS_HIDDEN_KEY, JSON.stringify(hiddenRecentIds));
@@ -395,7 +463,8 @@
 	}
 
 	function clearRecents() {
-		hiddenRecentIds = recent.map((item) => item.id);
+		externalRecents = clearExternalRecents();
+		hiddenRecentIds = libraryDocs.filter((d) => d.deleted_at_unix == null).map((d) => d.id);
 		try {
 			window.localStorage.setItem(RECENTS_HIDDEN_KEY, JSON.stringify(hiddenRecentIds));
 		} catch {
@@ -867,6 +936,15 @@
 	}
 
 	function adoptFile(result: OpenFileResult) {
+		if (!result.in_library) {
+			recordExternalRecent(
+				result.document_id,
+				result.title ?? basename(result.path),
+				result.kind,
+				result.path,
+				1,
+			);
+		}
 		fileDoc = result;
 		doc = null;
 		docInLibrary = result.in_library;
@@ -881,13 +959,22 @@
 	}
 
 	async function adopt(result: OpenResult) {
+		if (!result.in_library && result.info.source_path) {
+			recordExternalRecent(
+				result.info.id,
+				result.info.title ?? basename(result.info.source_path),
+				result.info.kind,
+				result.info.source_path,
+				result.info.page_count,
+			);
+		}
 		fileDoc = null;
 		docInLibrary = result.in_library;
 		doc = result.info;
 		if (pendingGotoPage !== null) {
 			position = {
 				page: pendingGotoPage,
-				zoom: result.position?.zoom ?? 1,
+				zoom: result.position?.zoom ?? 1.5,
 				scroll_offset: result.position?.scroll_offset ?? 0,
 			};
 			pendingGotoPage = null;
@@ -978,6 +1065,10 @@
 	}
 
 	function openRecent(document: DocumentInfo) {
+		if (document.external_path) {
+			void openPath(document.external_path);
+			return;
+		}
 		void openLibraryById(document.id);
 	}
 
@@ -1186,7 +1277,35 @@
 			.onMoved(() => scheduleWindowStateSave(win))
 			.then((unlisten) => cleanups.push(unlisten))
 			.catch(() => undefined);
-		void restoreWindowState(win);
+		// Flush window state on close: without this, unmaximizing and
+		// closing within the 400 ms debounce window loses the save and
+		// the next launch restores maximized=true again.
+		void win
+			.onCloseRequested(async (event) => {
+				if (windowCloseFlushed) return;
+				windowCloseFlushed = true;
+				event.preventDefault();
+				clearTimeout(windowStateTimer);
+				await persistWindowStateNow(win);
+				await win.close().catch(() => undefined);
+			})
+			.then((unlisten) => cleanups.push(unlisten))
+			.catch(() => undefined);
+		// The window starts hidden; show it only once the saved geometry
+		// (incl. maximized) has been applied, so launch never paints at
+		// the config size and then jumps.
+		void (async () => {
+			try {
+				await restoreWindowState(win);
+			} catch {
+				/* restore already logs; showing must not depend on it */
+			}
+			try {
+				await win.show();
+			} catch {
+				/* Rust fallback timer will show the window */
+			}
+		})();
 
 		return () => {
 			cleanups.forEach((cleanup) => cleanup());

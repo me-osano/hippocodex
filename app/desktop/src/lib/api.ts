@@ -19,6 +19,10 @@ export interface DocumentInfo {
   needs_password: boolean;
   source_path: string | null;
   kind: DocumentKind;
+  /** Recents-list ordering timestamp (unix secs); frontend-derived. */
+  opened_at?: number;
+  /** Set for external (not-in-library) recents entries: the path to reopen. */
+  external_path?: string | null;
 }
 
 export interface ExifInfo {
