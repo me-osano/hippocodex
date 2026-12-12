@@ -5,9 +5,9 @@ so it can grow into a library / annotation / search / study application without
 an architectural rewrite. See `docs/ARCHITECTURE.md` for the design and the
 deliberate deviations from the original plan.
 
-## Status: Phase 2 — complete reading experience ✅ (done)
+## Status: viewer + library + tools ✅ · FTS5 search Stage 1 ✅ · notes/editor thin slice ✅
 
-- [x] Cargo workspace: `core`, `pdf-engine`, `viewer`, `storage`, `search`
+- [x] Cargo workspace: `core`, `document`, `storage`, `search`, `operations`, `tools`
 - [x] PDFium rendering via `pdfium-render` (native lib fetched by script)
 - [x] Open/close PDFs, page rendering over a `pdfpage://` custom protocol
       (disk cache, no base64-over-JSON)
@@ -24,6 +24,13 @@ deliberate deviations from the original plan.
 - [x] Two-page book-spread view, rotation 0–270°, fullscreen (F11)
 - [x] Password-protected PDFs: detection + unlock prompt
 - [x] Search result highlighting overlay on pages (text layer)
+- [x] Library: content-addressed blobs, trash/undo, collections/tags, import
+      dialog, Hippobundle v1 export/import (optionally encrypted), workspaces
+- [x] Library-wide FTS5 search (BM25, page-anchored snippets; `docs/SEARCH.md`)
+- [x] Local document tools (merge/split/rotate/compress/convert — pure Rust)
+- [x] Notes workspace: versioned Markdown notes, revision-checked autosave,
+      Settings panel (Ctrl+,), command palette (Ctrl+K)
+- [x] Bundled libpdfium + generated app icons (`tauri build` verified)
 
 Roadmap and remaining phases: see `TODO.md`. Sidebar has Pages / Outline /
 Bookmarks / Notes tabs; enable 🖍 Highlight and drag on a page to annotate.
@@ -67,15 +74,17 @@ Manual binary: `cargo build -p hippocodex-desktop && ./target/debug/hippocodex-d
 
 ```
 crates/core        types, traits (DocumentRenderer/Search/Storage), errors — no UI/native deps
-crates/pdf-engine  PDFium renderer + lopdf text extraction (feature `pdfium`)
-crates/viewer      pure scheduling logic: scale bucketing, visible range, tiles, LRU, epochs
-crates/storage     SQLite (rusqlite): documents, reading progress, bookmarks, annotations
+crates/document    PDFium renderer + lopdf text extraction (feature `pdfium`); scheduling: scale bucketing, visible range, LRU, epochs
+crates/storage     SQLite (rusqlite): documents, blobs metadata, reading progress, bookmarks, annotations, labels, page texts, FTS5 index, notes
 crates/search      in-document search over extracted text
+crates/operations  Hippobundle v1 export/import (+ encryption)
+crates/tools       pure-Rust document converters (byte-in/byte-out)
 app/desktop        Tauri 2 shell + Svelte 5 frontend (virtualized viewer)
 scripts/           fetch-pdfium.sh
 docs/              architecture notes
 ```
 
-Data locations (via Tauri path APIs): SQLite DB under the app-data dir,
-rendered-page PNG cache under the app-cache dir. PDFs stay where they are
-("linked" storage); the database only references them.
+Data locations (via Tauri path APIs): per-workspace SQLite DB + blob store
+under the app-data dir (`workspaces/<id>/`), rendered-page PNG cache under
+the app-cache dir. Documents are managed copies (content-addressed);
+originals are only ever read.
