@@ -106,69 +106,181 @@ impl Storage {
         }
         Ok(out)
     }
-    /// Library-wide search over titles/authors and indexed per-page text.
-    /// Trashed documents are excluded. Title hits carry no page; text hits
-    /// carry a page number and a snippet around the match.
-    ///
-    /// Stage 1 (SEARCH.md): FTS5 BM25 behind this unchanged signature.
-    /// The legacy `LIKE` implementation remains as a fallback if the
-    /// index query itself fails.
+    /// Library-wide search over titles/authors, indexed page text and
+    /// created notes, with the Stage 2 query syntax (`search_query.rs`):
+    /// bare terms, "exact phrases", AND/OR/NOT, `title:`/`author:` field
+    /// filters, and `tag:`/`collection:`/`kind:` metadata filters.
+    /// Trashed documents are excluded; results are reranked
+    /// (BM25 base + title/phrase/recency boosts). Parse/translation
+    /// errors are returned to the caller; FTS execution failures fall
+    /// back to the legacy `LIKE` search.
     pub fn search_library(&self, query: &str) -> CoreResult<Vec<LibrarySearchHit>> {
         let q = query.trim();
-        if q.is_empty() {
+        if q.is_empty() || !q.chars().any(|c| c.is_alphanumeric()) {
             return Ok(Vec::new());
         }
-        match self.search_library_fts(q) {
+        let expr = super::search_query::parse_query(q).map_err(CoreError::Io)?;
+        let translated = super::search_query::translate(&expr).map_err(CoreError::Io)?;
+        match self.search_library_translated(&translated) {
             Ok(hits) => Ok(hits),
             Err(_) => self.search_library_like(q),
         }
     }
 
-    fn search_library_fts(&self, q: &str) -> CoreResult<Vec<LibrarySearchHit>> {
-        let Some(match_query) = super::search_index::build_match_query(q) else {
-            return Ok(Vec::new());
+    fn search_library_translated(
+        &self,
+        translated: &super::search_query::TranslatedQuery,
+    ) -> CoreResult<Vec<LibrarySearchHit>> {
+        use rusqlite::types::Value;
+        let has_fts = translated.fts.is_some();
+        let snippet_sql = if has_fts {
+            "snippet(search_fts, 5, '\u{E000}', '\u{E001}', '…', 16)"
+        } else {
+            "substr(f.body, 1, 180)"
         };
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT f.document_id, f.page, f.title, f.author,
-                        snippet(search_fts, 4, '\u{E000}', '\u{E001}', '…', 16)
-                 FROM search_fts f
-                 JOIN documents d ON d.id = f.document_id
-                 WHERE d.deleted_at_unix IS NULL AND search_fts MATCH ?1
-                 ORDER BY bm25(search_fts, 0.0, 0.0, 5.0, 2.0, 1.0), d.last_opened_at DESC
-                 LIMIT 100",
-            )
-            .map_err(db_err)?;
+        let rank_sql = if has_fts {
+            "bm25(search_fts, 0.0, 0.0, 0.0, 5.0, 2.0, 1.0)"
+        } else {
+            "0.0"
+        };
+        let mut sql = format!(
+            "SELECT f.document_id, f.page, f.origin, f.title, f.author,
+                    {snippet_sql}, {rank_sql},
+                    COALESCE(d.last_opened_at, 0) AS doc_opened,
+                    (SELECT updated_at FROM notes n WHERE n.id = f.document_id) AS note_updated
+             FROM search_fts f
+             LEFT JOIN documents d ON d.id = f.document_id
+             WHERE (f.origin = 'note' OR d.deleted_at_unix IS NULL)"
+        );
+        let mut sql_params: Vec<Value> = Vec::new();
+        if let Some(fts) = &translated.fts {
+            sql.push_str(" AND search_fts MATCH ?");
+            sql_params.push(Value::Text(fts.clone()));
+        }
+        for (fragment, params) in &translated.predicates {
+            sql.push_str(&format!(" AND {fragment}"));
+            sql_params.extend(params.iter().cloned());
+        }
+        if has_fts {
+            sql.push_str(
+                " ORDER BY bm25(search_fts, 0.0, 0.0, 0.0, 5.0, 2.0, 1.0) ASC,                  COALESCE(note_updated, doc_opened, 0) DESC LIMIT 200",
+            );
+        } else {
+            sql.push_str(" ORDER BY COALESCE(note_updated, doc_opened, 0) DESC LIMIT 200");
+        }
+        let mut stmt = self.conn.prepare(&sql).map_err(db_err)?;
         let rows = stmt
-            .query_map(params![match_query], |r| {
+            .query_map(rusqlite::params_from_iter(sql_params), |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, i64>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, f64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, Option<i64>>(8)?,
                 ))
             })
             .map_err(db_err)?;
-        let mut hits = Vec::new();
-        for row in rows {
-            let (document_id, page, title, author, snippet) = row.map_err(db_err)?;
-            if page < 0 {
-                hits.push(LibrarySearchHit {
-                    snippet: if !title.is_empty() { title } else { author },
-                    document_id,
-                    page: None,
-                });
-            } else {
-                hits.push(LibrarySearchHit {
-                    snippet,
-                    document_id,
-                    page: Some(page as u32),
-                });
-            }
+        struct RawHit {
+            document_id: String,
+            page: i64,
+            origin: String,
+            title: String,
+            author: String,
+            snippet: String,
+            rank: f64,
+            recency: i64,
+            score: f64,
         }
-        Ok(hits)
+        let now = super::now_secs();
+        let mut raw_hits: Vec<RawHit> = Vec::new();
+        for row in rows {
+            let (document_id, page, origin, title, author, snippet, rank, doc_opened, note_updated) =
+                row.map_err(db_err)?;
+            let recency = note_updated.unwrap_or(doc_opened);
+            // BM25 here is lower-is-better (negative); logistic map to (0, 1].
+            let base = if has_fts {
+                1.0 / (1.0 + rank.exp())
+            } else {
+                0.5
+            };
+            let title_lower = title.to_lowercase();
+            let title_bonus = if translated
+                .bare_terms
+                .iter()
+                .any(|t| title_lower.contains(&t.to_lowercase()))
+            {
+                0.5
+            } else {
+                0.0
+            };
+            let plain_snippet: String = snippet
+                .chars()
+                .filter(|c| *c != '\u{E000}' && *c != '\u{E001}')
+                .collect();
+            let phrase_bonus = if translated.phrases.iter().any(|ph| {
+                let needle = ph.to_lowercase();
+                plain_snippet.to_lowercase().contains(&needle) || title_lower.contains(&needle)
+            }) {
+                0.25
+            } else {
+                0.0
+            };
+            let age_days = ((now - recency).max(0) / 86_400) as f64;
+            let recency_bonus = 0.1 / (1.0 + age_days / 30.0);
+            raw_hits.push(RawHit {
+                document_id,
+                page,
+                origin,
+                title,
+                author,
+                snippet,
+                rank,
+                recency,
+                score: base + title_bonus + phrase_bonus + recency_bonus,
+            });
+        }
+        raw_hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    a.rank
+                        .partial_cmp(&b.rank)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| b.recency.cmp(&a.recency))
+        });
+        raw_hits.truncate(100);
+        Ok(raw_hits
+            .into_iter()
+            .map(|h| {
+                let is_note = h.origin == "note";
+                let (snippet, page, title) = if is_note {
+                    (h.snippet, Some(0u32), Some(h.title.clone()))
+                } else if h.page < 0 {
+                    let display = if !h.title.is_empty() {
+                        h.title.clone()
+                    } else {
+                        h.author.clone()
+                    };
+                    (display.clone(), None, Some(display))
+                } else {
+                    (h.snippet, Some(h.page as u32), None)
+                };
+                LibrarySearchHit {
+                    document_id: h.document_id,
+                    page,
+                    snippet,
+                    kind: h.origin,
+                    title,
+                    score: (h.score * 1000.0).round() / 1000.0,
+                }
+            })
+            .collect())
     }
 
     fn search_library_like(&self, query: &str) -> CoreResult<Vec<LibrarySearchHit>> {
@@ -201,6 +313,9 @@ impl Storage {
                     snippet: title.or(author).unwrap_or_default(),
                     document_id: id,
                     page: None,
+                    kind: "document".to_string(),
+                    title: None,
+                    score: 0.0,
                 });
             }
         }
@@ -232,6 +347,9 @@ impl Storage {
                     snippet: snippet_around(&text, q),
                     document_id,
                     page: Some(page),
+                    kind: "document".to_string(),
+                    title: None,
+                    score: 0.0,
                 });
             }
         }

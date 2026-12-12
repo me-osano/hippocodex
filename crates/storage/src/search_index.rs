@@ -1,10 +1,13 @@
-//! FTS5 library search index (Stage 1 of `docs/SEARCH.md`).
+//! FTS5 library search index (Stage 1 of `docs/SEARCH.md`; query syntax
+//! and reranking are Stage 2 in `search_query.rs`).
 //!
 //! Layout: one metadata row per document (`page = -1`, title/author,
 //! empty body) plus one row per extracted page (empty title/author,
-//! body = page text). The split keeps title hits (`page: None`) and
-//! page hits cleanly separate, and makes documents searchable by
-//! title/author before they have ever been opened/indexed.
+//! body = page text), all with `origin = 'document'`; plus one row per
+//! created note (`origin = 'note'`, page 0, title + body). The split
+//! keeps title hits (`page: None`) and page hits cleanly separate, and
+//! makes documents searchable by title/author before they have ever
+//! been opened/indexed.
 //!
 //! The index is disposable: it is populated in the same transaction
 //! as `page_texts` and can be rebuilt deterministically from
@@ -16,26 +19,6 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 /// Sentinel `page` value for the per-document metadata row.
 pub(crate) const METADATA_PAGE: i64 = -1;
-
-/// Build a safe FTS5 `MATCH` expression from raw user input.
-///
-/// The frontend never sends FTS5 syntax (SEARCH.md §6): tokens are
-/// extracted (alphanumerics + underscore), each is double-quoted so
-/// FTS5 keywords (`OR`, `AND`, …) are inert, and a trailing `*` makes
-/// it a prefix term. Tokens are implicitly ANDed. Returns `None`
-/// when the query contains no searchable tokens.
-pub(crate) fn build_match_query(query: &str) -> Option<String> {
-    let terms: Vec<String> = query
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|t| !t.is_empty())
-        .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
-        .collect();
-    if terms.is_empty() {
-        None
-    } else {
-        Some(terms.join(" "))
-    }
-}
 
 fn document_meta(
     conn: &Connection,
@@ -62,7 +45,7 @@ fn insert_metadata_row(
     author: &Option<String>,
 ) -> CoreResult<()> {
     conn.execute(
-        "INSERT INTO search_fts (document_id, page, title, author, body) VALUES (?1, ?2, ?3, ?4, '')",
+        "INSERT INTO search_fts (document_id, page, origin, title, author, body) VALUES (?1, ?2, 'document', ?3, ?4, '')",
         params![document_id, METADATA_PAGE, title.as_deref().unwrap_or(""), author.as_deref().unwrap_or("")],
     )
     .map_err(db_err)?;
@@ -71,7 +54,7 @@ fn insert_metadata_row(
 
 fn insert_page_row(conn: &Connection, document_id: &str, page: u32, text: &str) -> CoreResult<()> {
     conn.execute(
-        "INSERT INTO search_fts (document_id, page, title, author, body) VALUES (?1, ?2, '', '', ?3)",
+        "INSERT INTO search_fts (document_id, page, origin, title, author, body) VALUES (?1, ?2, 'document', '', '', ?3)",
         params![document_id, page as i64, text],
     )
     .map_err(db_err)?;
@@ -101,7 +84,7 @@ pub(crate) fn replace_document_rows(
 ) -> CoreResult<()> {
     let meta = document_meta(tx, document_id)?;
     tx.execute(
-        "DELETE FROM search_fts WHERE document_id=?1",
+        "DELETE FROM search_fts WHERE document_id=?1 AND origin='document'",
         params![document_id],
     )
     .map_err(db_err)?;
@@ -111,6 +94,36 @@ pub(crate) fn replace_document_rows(
             insert_page_row(tx, document_id, *page, text)?;
         }
     }
+    Ok(())
+}
+
+/// Insert (or replace) the single FTS row for a created note.
+pub(crate) fn replace_note_row(
+    conn: &Connection,
+    note_id: &str,
+    title: &str,
+    body: &str,
+) -> CoreResult<()> {
+    conn.execute(
+        "DELETE FROM search_fts WHERE document_id=?1 AND origin='note'",
+        params![note_id],
+    )
+    .map_err(db_err)?;
+    conn.execute(
+        "INSERT INTO search_fts (document_id, page, origin, title, author, body) VALUES (?1, 0, 'note', ?2, '', ?3)",
+        params![note_id, title, body],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+/// Remove a note's FTS rows (hard delete / rebuild).
+pub(crate) fn delete_note_rows(conn: &Connection, note_id: &str) -> CoreResult<()> {
+    conn.execute(
+        "DELETE FROM search_fts WHERE document_id=?1 AND origin='note'",
+        params![note_id],
+    )
+    .map_err(db_err)?;
     Ok(())
 }
 
@@ -160,6 +173,51 @@ impl Storage {
                 written += 1 + pages.len() as u64;
             }
         }
+        // Notes rows: full rebuild refreshes all of them; a single-id
+        // rebuild for a note id refreshes just that note.
+        match document_id {
+            None => {
+                tx.execute("DELETE FROM search_fts WHERE origin='note'", [])
+                    .map_err(db_err)?;
+                let notes: Vec<(String, String, String)> = {
+                    let mut stmt = tx
+                        .prepare("SELECT id, title, body FROM notes")
+                        .map_err(db_err)?;
+                    let rows = stmt
+                        .query_map([], |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, String>(2)?,
+                            ))
+                        })
+                        .map_err(db_err)?;
+                    let mut out = Vec::new();
+                    for row in rows {
+                        out.push(row.map_err(db_err)?);
+                    }
+                    out
+                };
+                for (note_id, title, body) in &notes {
+                    replace_note_row(&tx, note_id, title, body)?;
+                    written += 1;
+                }
+            }
+            Some(id) => {
+                let note = tx
+                    .query_row(
+                        "SELECT title, body FROM notes WHERE id=?1",
+                        params![id],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                    )
+                    .optional()
+                    .map_err(db_err)?;
+                if let Some((title, body)) = note {
+                    replace_note_row(&tx, id, &title, &body)?;
+                    written += 1;
+                }
+            }
+        }
         tx.commit().map_err(db_err)?;
         Ok(written)
     }
@@ -176,7 +234,11 @@ impl Storage {
         }
         let doc_count: i64 = self
             .conn
-            .query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes)",
+                [],
+                |r| r.get(0),
+            )
             .map_err(db_err)?;
         if doc_count > 0 {
             self.rebuild_search_index(None)?;
@@ -214,16 +276,6 @@ mod tests {
         hits.iter()
             .map(|h| (h.document_id.clone(), h.page, h.snippet.clone()))
             .collect()
-    }
-
-    #[test]
-    fn match_query_sanitizes_keywords_and_symbols() {
-        assert_eq!(build_match_query("%"), None);
-        assert_eq!(build_match_query("!!!"), None);
-        assert_eq!(build_match_query(""), None);
-        let q = build_match_query("OR rock").unwrap();
-        assert!(q.contains("\"OR\"*"), "keyword must be quoted: {q}");
-        assert!(q.contains("\"rock\"*"), "{q}");
     }
 
     #[test]
@@ -366,6 +418,156 @@ mod tests {
             let hits = db.search_library(query).unwrap();
             eprintln!("query {query:?}: {} hits in {:?}", hits.len(), t.elapsed());
         }
+    }
+
+    #[test]
+    fn stage2_phrase_or_not_and_text_fields() {
+        let mut db = Storage::in_memory().unwrap();
+        let id = sample(&mut db, "a", "Consciousness Studies", "Ada");
+        db.save_page_texts(
+            &id,
+            &[
+                (
+                    0,
+                    "Levels of consciousness vary greatly. Alpha beta gamma.".into(),
+                ),
+                (1, "Nothing relevant here.".into()),
+            ],
+            &[],
+        )
+        .unwrap();
+        // Exact phrase.
+        let hits = db.search_library("\"levels of consciousness\"").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].page, Some(0));
+        // OR across body terms.
+        let hits = db.search_library("consciousness OR alpha").unwrap();
+        assert!(hits.iter().any(|h| h.page == Some(0)));
+        // NOT removes the vary page, title hit survives.
+        let hits = db.search_library("consciousness NOT vary").unwrap();
+        assert!(hits.iter().all(|h| h.page != Some(0)));
+        assert!(hits.iter().any(|h| h.page.is_none()));
+        // title:/author: column filters.
+        let hits = db.search_library("title:studies").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].page, None);
+        let hits = db.search_library("author:ada").unwrap();
+        assert_eq!(hits.len(), 1);
+        // Unknown fields are errors, never silently passed through.
+        let err = db.search_library("foo:bar").unwrap_err();
+        assert!(err.to_string().contains("unknown search field"), "{err}");
+        // No-token queries stay empty (Stage 1 behaviour).
+        assert!(db.search_library("%").unwrap().is_empty());
+    }
+
+    #[test]
+    fn stage2_metadata_filters() {
+        let mut db = Storage::in_memory().unwrap();
+        let a = sample(&mut db, "a", "Alpha Doc", "Ada");
+        let b = sample(&mut db, "b", "Beta Doc", "Bob");
+        for id in [&a, &b] {
+            db.save_page_texts(id, &[(0, "commonword here".into())], &[])
+                .unwrap();
+        }
+        db.create_tag("t1", "exam").unwrap();
+        db.add_tag_to_document(&a, "t1").unwrap();
+        db.create_collection("c1", "Study").unwrap();
+        db.add_document_to_collection(&b, "c1").unwrap();
+
+        let hits = db.search_library("commonword tag:exam").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].document_id, a);
+        let hits = db.search_library("commonword collection:study").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].document_id, b);
+        let hits = db.search_library("commonword kind:pdf").unwrap();
+        assert_eq!(hits.len(), 2);
+        assert!(
+            db.search_library("commonword kind:image")
+                .unwrap()
+                .is_empty()
+        );
+        // Metadata-only query (no MATCH) still finds tagged docs.
+        let hits = db.search_library("tag:exam").unwrap();
+        assert!(hits.iter().any(|h| h.document_id == a));
+    }
+
+    #[test]
+    fn stage2_notes_join_fts() {
+        let mut db = Storage::in_memory().unwrap();
+        db.create_note("n1", "# Shopping\n\nquixotic supplies")
+            .unwrap();
+        let hits = db.search_library("quixotic").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].kind, "note");
+        assert_eq!(hits[0].page, Some(0));
+        assert_eq!(hits[0].title.as_deref(), Some("Shopping"));
+        // kind:note narrows to notes; kind:pdf excludes them.
+        assert_eq!(db.search_library("kind:note quixotic").unwrap().len(), 1);
+        assert!(db.search_library("kind:pdf quixotic").unwrap().is_empty());
+        // Save replaces the indexed body.
+        db.save_note("n1", "# Shopping\n\nordinary supplies", 1, 0)
+            .unwrap();
+        assert!(db.search_library("quixotic").unwrap().is_empty());
+        assert_eq!(db.search_library("ordinary").unwrap().len(), 1);
+        // Delete removes the rows.
+        db.delete_note("n1").unwrap();
+        assert!(db.search_library("ordinary").unwrap().is_empty());
+    }
+
+    #[test]
+    fn stage2_rerank_title_bonus_wins() {
+        let mut db = Storage::in_memory().unwrap();
+        let titled = sample(&mut db, "a", "Quixotic Studies", "Ada");
+        let body_doc = sample(&mut db, "b", "Plain", "Bob");
+        db.save_page_texts(&titled, &[(0, "filler words here today".into())], &[])
+            .unwrap();
+        db.save_page_texts(
+            &body_doc,
+            &[(
+                0,
+                "quixotic quixotic quixotic quixotic quixotic filler words".into(),
+            )],
+            &[],
+        )
+        .unwrap();
+        let hits = db.search_library("quixotic").unwrap();
+        assert_eq!(hits[0].document_id, titled);
+        assert!(hits[0].score > hits[1].score);
+    }
+
+    #[test]
+    fn v4_migration_recreates_fts_with_origin_and_rebuilds() {
+        let path = std::env::temp_dir().join("hippo-fts-v4-migration-test.db");
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut db = Storage::open(&path).unwrap();
+            let id = sample(&mut db, "a", "Sample", "Ada");
+            db.save_page_texts(&id, &[(0, "antecedent remarkable page".into())], &[])
+                .unwrap();
+        }
+        // Downgrade: old 5-column FTS table + user_version 3.
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "DROP TABLE search_fts;
+                 CREATE VIRTUAL TABLE search_fts USING fts5(
+                    document_id UNINDEXED, page UNINDEXED, title, author, body,
+                    tokenize='porter unicode61');
+                 PRAGMA user_version = 3;",
+            )
+            .unwrap();
+        }
+        let db = Storage::open(&path).unwrap();
+        let version: i64 = db
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 4);
+        let hits = db.search_library("remarkable").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].kind, "document");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

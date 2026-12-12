@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS note_versions (
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
     document_id UNINDEXED,
     page UNINDEXED,
+    origin UNINDEXED,
     title,
     author,
     body,
@@ -111,7 +112,10 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// derived from the original filename's extension at read time, which
 /// misclassified blobs whose stored name was overwritten — see
 /// `upsert_document`).
-pub(crate) const SCHEMA_VERSION: i64 = 3;
+/// Version 4 adds the `origin` column to `search_fts` (`document`/`note`)
+/// so created notes join library search; migration drops + recreates
+/// the virtual table and rebuilds it.
+pub(crate) const SCHEMA_VERSION: i64 = 4;
 /// Parser/extractor version recorded with every indexed page text.
 pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
 /// Parser version recorded for extracted Word (.docx) text (stored as

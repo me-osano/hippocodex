@@ -15,6 +15,7 @@ mod notes;
 mod reading;
 mod schema;
 mod search_index;
+mod search_query;
 mod texts;
 
 use hippo_core::*;
@@ -98,6 +99,17 @@ impl Storage {
             .map_err(db_err)?;
         if version < 3 {
             migrate_kind_column(&conn)?;
+        }
+        if version < 4 {
+            // Recreate search_fts with the origin column; the
+            // opportunistic rebuild below refills it from canonical rows.
+            conn.execute_batch(
+                "DROP TABLE IF EXISTS search_fts;
+                 CREATE VIRTUAL TABLE search_fts USING fts5(
+                    document_id UNINDEXED, page UNINDEXED, origin UNINDEXED,
+                    title, author, body, tokenize='porter unicode61');",
+            )
+            .map_err(db_err)?;
         }
         if version < schema::SCHEMA_VERSION {
             conn.execute_batch(&format!(

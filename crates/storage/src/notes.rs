@@ -86,6 +86,7 @@ impl Storage {
             params![id, body, now],
         )
         .map_err(db_err)?;
+        super::search_index::replace_note_row(&tx, id, &title, body)?;
         tx.commit().map_err(db_err)?;
         Ok(Note {
             id: id.to_string(),
@@ -192,6 +193,7 @@ impl Storage {
             )
             .map_err(db_err)?;
         }
+        super::search_index::replace_note_row(&tx, id, &title, body)?;
         tx.commit().map_err(db_err)?;
         Ok(Note {
             id: id.to_string(),
@@ -203,11 +205,13 @@ impl Storage {
         })
     }
 
-    /// Permanently delete a note and its version history.
+    /// Permanently delete a note, its version history and FTS rows.
     pub fn delete_note(&mut self, id: &str) -> CoreResult<()> {
-        self.conn
-            .execute("DELETE FROM notes WHERE id=?1", params![id])
+        let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute("DELETE FROM notes WHERE id=?1", params![id])
             .map_err(db_err)?;
+        super::search_index::delete_note_rows(&tx, id)?;
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
 }

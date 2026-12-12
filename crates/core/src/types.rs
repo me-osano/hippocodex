@@ -191,6 +191,15 @@ pub struct LibrarySearchHit {
     pub document_id: DocumentId,
     pub page: Option<u32>,
     pub snippet: String,
+    /// Provenance: `"document"` (library document) or `"note"` (created note).
+    #[serde(default)]
+    pub kind: String,
+    /// Display title when known at hit time (metadata-row and note hits).
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Post-rerank relevance score (higher is better); 0 on the LIKE fallback.
+    #[serde(default)]
+    pub score: f64,
 }
 
 /// A created Markdown note: a first-class text record owned by the
