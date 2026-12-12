@@ -95,9 +95,9 @@
 - **Toasts double as notifications**: every toast is also prepended to
   a capped (8) recent-activity list behind the titlebar bell popover
   (dot badge while non-empty, Clear all, Esc/outside-click close) —
-  the reference build's model. Theme switching lives in Settings and
-  the command palette; there are no theme-cycle toggles in the
-  sidebar/titlebar.
+  the reference build's model. Theme switching lives only in Settings
+  (theme cards); there are no theme-cycle toggles anywhere in the
+  chrome.
 - **Display identity/settings are localStorage-only** (global, not
   per-workspace): identity (name/avatar display/workspace list),
   appearance, notes settings, sidebar/window state. Text scale is the
