@@ -1200,8 +1200,16 @@
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
 
+	/* Grid items are Tooltip's wrappers: stretch them (and the option
+	   button inside) so cards fill their cells exactly as in the
+	   reference build. */
+	.theme-grid > :global(.tooltip-wrap) {
+		display: flex;
+	}
+
 	.theme-option {
 		display: flex;
+		flex: 1;
 		flex-direction: column;
 		align-items: stretch;
 		gap: 6px;
