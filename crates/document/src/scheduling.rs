@@ -7,21 +7,19 @@ use hippo_core::*;
 use std::collections::HashMap;
 
 /// Scale values the renderer actually produces. Bucketing arbitrary zoom
-/// levels onto this ladder maximises page-cache hits.
-pub const SCALE_LADDER: &[f32] = &[0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0];
+/// levels onto this ladder maximises page-cache hits. Bucketing rounds
+/// **up** (never render below the displayed size — that forces the webview
+/// to upscale and blur text); the cost is a modest over-render at some
+/// zooms, repaid by the cache.
+pub const SCALE_LADDER: &[f32] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0];
 
 pub fn bucket_scale(scale: f32) -> f32 {
     let scale = scale.clamp(0.05, 8.0);
     SCALE_LADDER
         .iter()
-        .min_by(|a, b| {
-            (**a - scale)
-                .abs()
-                .partial_cmp(&(**b - scale).abs())
-                .unwrap()
-        })
         .copied()
-        .unwrap_or(1.0)
+        .find(|bucket| *bucket >= scale)
+        .unwrap_or(4.0)
 }
 
 /// Pages intersecting `[scroll_top, scroll_top + viewport_height)` plus
@@ -243,11 +241,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scale_bucketing_hits_ladder() {
-        assert_eq!(bucket_scale(1.1), 1.0);
+    fn scale_bucketing_rounds_up_to_ladder() {
+        assert_eq!(bucket_scale(1.1), 1.25);
         assert_eq!(bucket_scale(1.3), 1.5);
+        assert_eq!(bucket_scale(1.0), 1.0);
+        assert_eq!(bucket_scale(2.8), 3.0);
+        assert_eq!(bucket_scale(3.2), 4.0);
         assert_eq!(bucket_scale(0.01), 0.25);
-        assert_eq!(bucket_scale(99.0), 3.0);
+        assert_eq!(bucket_scale(99.0), 4.0);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! PDF engine: the only crate that knows how PDFs are rendered.
+//! PDF rendering: the only module that knows how PDFs are rendered.
 //!
 //! With the `pdfium` feature, pages are rendered by PDFium through
 //! `pdfium-render` and text/metadata parsed with `lopdf`. Without it the
@@ -27,9 +27,15 @@ pub struct PdfEngine {
 
 #[cfg(feature = "pdfium")]
 struct PdfiumInner {
+    // Drop order is load-bearing (fields drop in declaration order):
+    // the document must close BEFORE the Pdfium bindings are dropped,
+    // because Pdfium::drop calls FPDF_DestroyLibrary() while
+    // PdfDocument::drop calls FPDF_CloseDocument() through those same
+    // bindings. Destroying the library first is use-after-free and
+    // segfaulted the worker thread on close/reopen.
+    document: pdfium_render::prelude::PdfDocument<'static>,
     #[allow(dead_code)]
     pdfium: pdfium_render::prelude::Pdfium,
-    document: pdfium_render::prelude::PdfDocument<'static>,
 }
 
 // SAFETY: PDFium handles are not thread-safe for concurrent use. This type
@@ -185,6 +191,7 @@ impl DocumentRenderer for PdfEngine {
                 page_sizes,
                 needs_password: Self::is_encrypted(&path),
                 source_path: Some(path),
+                kind: DocumentKind::Pdf,
             });
         }
         #[cfg(not(feature = "pdfium"))]
@@ -477,5 +484,53 @@ mod tests {
         let mut engine = PdfEngine::new();
         let err = engine.open(Path::new("missing.pdf"), None).unwrap_err();
         assert!(matches!(err, CoreError::EngineUnavailable(_)));
+    }
+
+    /// Regression: `PdfiumInner` used to drop the Pdfium bindings (which
+    /// call `FPDF_DestroyLibrary`) before the document (whose drop calls
+    /// `FPDF_CloseDocument` through them) — every close/reopen segfaulted
+    /// the worker thread. Repeated open/render/close cycles must be clean.
+    #[cfg(feature = "pdfium")]
+    #[test]
+    fn open_close_cycles_do_not_crash() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lib = std::env::var_os("PDFIUM_LIB_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                manifest_dir.join("../../third_party/pdfium/libpdfium.so")
+            });
+        if !lib.exists() {
+            return; // native library not fetched on this machine
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "hippo-pdf-close-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stream = "BT /F1 24 Tf 100 700 Td (Hello) Tj ET";
+        let pdf = format!(
+            "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n\
+             4 0 obj\n<< /Length {} >>\nstream\n{}\nendstream\nendobj\n\
+             5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
+             trailer\n<< /Size 6 /Root 1 0 R >>\n%%EOF\n",
+            stream.len(),
+            stream
+        );
+        let pdf_path = dir.join("one-page.pdf");
+        std::fs::write(&pdf_path, pdf).unwrap();
+        let mut engine = PdfEngine::new().with_library(lib);
+        for _ in 0..5 {
+            let info = engine.open(&pdf_path, None).expect("open minimal pdf");
+            assert_eq!(info.page_count, 1);
+            let png = engine.render_page_png(0, 1.0, 0).expect("render");
+            assert!(png.starts_with(b"\x89PNG"));
+            let _ = engine.page_text(0);
+            engine.close();
+        }
+        drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

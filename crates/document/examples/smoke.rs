@@ -1,8 +1,8 @@
 //! Runtime smoke test: open a PDF, print metadata, render page 1 to PNG.
-//! Usage: cargo run -p hippo-pdf-engine --features pdfium --example smoke -- <file.pdf> [out.png]
+//! Usage: cargo run -p hippo-document --features pdfium --example smoke -- <file.pdf> [out.png]
 
 use hippo_core::DocumentRenderer;
-use hippo_pdf_engine::PdfEngine;
+use hippo_document::PdfEngine;
 use std::path::PathBuf;
 
 fn main() {

@@ -2,8 +2,9 @@
 resolver = "2"
 members = [
     "crates/core",
-    "crates/pdf-engine",
-    "crates/viewer",
+    "crates/document",
+    "crates/operations",
+    "crates/tools",
     "crates/storage",
     "crates/search",
     "app/desktop/src-tauri",

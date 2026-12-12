@@ -1,0 +1,289 @@
+//! Shared document types exchanged across the engine/storage/UI boundary.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::path::PathBuf;
+
+/// Stable identifier for a document in the library.
+pub type DocumentId = String;
+
+/// Rendered tile edge length in pixels (high-zoom tiling).
+pub const TILE_SIZE_PX: u32 = 512;
+
+/// 0-based page index.
+pub type PageIndex = u32;
+
+/// Viewer routing kind for a stored/opened document. PDFs render through
+/// the PDF engine; the other kinds are read as bounded files and rendered
+/// by the corresponding frontend viewer. At open time the desktop backend
+/// sniffs magic bytes (which win over extensions); at list time the kind
+/// is derived from the path extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentKind {
+    #[default]
+    Pdf,
+    Markdown,
+    Text,
+    Code,
+    Image,
+}
+
+impl DocumentKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DocumentKind::Pdf => "pdf",
+            DocumentKind::Markdown => "markdown",
+            DocumentKind::Text => "text",
+            DocumentKind::Code => "code",
+            DocumentKind::Image => "image",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            DocumentKind::Pdf => "PDF",
+            DocumentKind::Markdown => "Markdown",
+            DocumentKind::Text => "Text",
+            DocumentKind::Code => "Code",
+            DocumentKind::Image => "Image",
+        }
+    }
+}
+
+/// Extension-based kind derivation for listing stored documents. The
+/// desktop backend's magic-byte sniffing is authoritative at open time.
+pub fn kind_for_path(path: &std::path::Path) -> DocumentKind {
+    match path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("makefile") | Some("dockerfile") | Some("cmakelists.txt") => {
+            return DocumentKind::Code;
+        }
+        _ => {}
+    }
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("pdf") => DocumentKind::Pdf,
+        Some("md") | Some("markdown") | Some("mkd") => DocumentKind::Markdown,
+        Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("webp")
+        | Some("bmp") | Some("svg") => DocumentKind::Image,
+        Some("rs") | Some("js") | Some("mjs") | Some("cjs") | Some("ts") | Some("tsx")
+        | Some("jsx") | Some("py") | Some("rb") | Some("java") | Some("c") | Some("h")
+        | Some("cpp") | Some("cc") | Some("cxx") | Some("hpp") | Some("cs") | Some("go")
+        | Some("php") | Some("sh") | Some("bash") | Some("zsh") | Some("fish") | Some("pl")
+        | Some("pm") | Some("lua") | Some("r") | Some("sql") | Some("swift") | Some("kt")
+        | Some("kts") | Some("scala") | Some("hs") | Some("lhs") | Some("ex") | Some("exs")
+        | Some("erl") | Some("clj") | Some("css") | Some("scss") | Some("less") | Some("html")
+        | Some("htm") | Some("xml") | Some("xsl") | Some("vue") | Some("svelte") | Some("json")
+        | Some("yaml") | Some("yml") | Some("toml") | Some("ini") | Some("cfg") | Some("dart")
+        | Some("groovy") | Some("gradle") | Some("vim") | Some("el") | Some("lisp") | Some("ml")
+        | Some("fs") | Some("vb") => DocumentKind::Code,
+        _ => DocumentKind::Text,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PageSize {
+    /// Page width in PDF points (1/72 inch), as stored in the PDF.
+    pub width: f32,
+    /// Page height in PDF points.
+    pub height: f32,
+}
+
+impl PageSize {
+    pub fn aspect(&self) -> f32 {
+        if self.height > 0.0 {
+            self.width / self.height
+        } else {
+            1.0
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentInfo {
+    pub id: DocumentId,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub page_count: u32,
+    pub page_sizes: Vec<PageSize>,
+    pub needs_password: bool,
+    pub source_path: Option<PathBuf>,
+    #[serde(default)]
+    pub kind: DocumentKind,
+}
+
+/// Enriched library row for the Library view: document metadata plus the
+/// names of its collections/tags, its content-addressed blob reference
+/// (when a managed copy exists), and soft-delete state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryDocument {
+    /// Content-hash identity: the library owns a managed copy of the bytes
+    /// under this id. No filesystem path crosses to the frontend.
+    pub id: DocumentId,
+    #[serde(default)]
+    pub kind: DocumentKind,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    /// Display name of the file as imported (never a path).
+    pub original_name: String,
+    pub page_count: u32,
+    pub file_size: Option<i64>,
+    pub needs_password: bool,
+    pub created_at: i64,
+    pub last_opened_at: i64,
+    /// Unix seconds when moved to trash; None while in the library.
+    pub deleted_at_unix: Option<i64>,
+    /// Mean per-page extraction quality (0.0–1.0) when the document has
+    /// been indexed; None until then.
+    pub extraction_quality: Option<f64>,
+    pub collections: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+/// A background job (currently: text indexing) tracked in storage so the
+/// UI can show honest progress instead of guessing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndexJob {
+    pub id: String,
+    pub document_id: DocumentId,
+    pub kind: String,
+    /// "running" | "done" | "error"
+    pub status: String,
+    pub pages_done: u32,
+    pub pages_total: u32,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// One library-wide search result. `page` is set for text hits;
+/// title/author hits have no page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibrarySearchHit {
+    pub document_id: DocumentId,
+    pub page: Option<u32>,
+    pub snippet: String,
+}
+
+/// A rectangle in normalized page coordinates (0.0..=1.0 on each axis).
+/// Annotations are stored this way so they stay correctly positioned at
+/// every zoom level.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NormalizedRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Annotation {
+    pub id: String,
+    pub document_id: DocumentId,
+    pub page: PageIndex,
+    pub kind: AnnotationKind,
+    pub rect: NormalizedRect,
+    /// CSS hex colour, e.g. "#F5D76E".
+    pub color: String,
+    pub text: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnnotationKind {
+    Highlight,
+    Underline,
+    Strikethrough,
+    Note,
+    StickyNote,
+    Drawing,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadingPosition {
+    pub page: PageIndex,
+    /// Render scale (1.0 = 100%).
+    pub zoom: f32,
+    /// Vertical scroll offset within the page content, in pixels.
+    pub scroll_offset: f32,
+}
+
+/// One row of a PDF outline (table of contents), flattened depth-first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutlineItem {
+    pub title: String,
+    /// Target page when the entry has a destination we can resolve.
+    pub page: Option<PageIndex>,
+    /// Nesting depth (0 = top level).
+    pub level: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub id: String,
+    pub document_id: DocumentId,
+    pub page: PageIndex,
+    pub label: Option<String>,
+    pub created_at: i64,
+}
+
+/// One visual line of extracted text with its normalized bounding rect
+/// (relative to the unrotated page). Drives the selectable text layer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TextLine {
+    pub rect: NormalizedRect,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub page: PageIndex,
+    /// Character offset of the match within the page text.
+    pub offset: usize,
+    /// Surrounding context shown in results.
+    pub snippet: String,
+}
+
+impl fmt::Display for PageSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x{}pt", self.width, self.height)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aspect_handles_degenerate_page() {
+        assert_eq!(
+            PageSize {
+                width: 612.0,
+                height: 0.0
+            }
+            .aspect(),
+            1.0
+        );
+        assert!(
+            (PageSize {
+                width: 612.0,
+                height: 792.0
+            }
+            .aspect()
+                - 0.7727)
+                .abs()
+                < 0.001
+        );
+    }
+}
