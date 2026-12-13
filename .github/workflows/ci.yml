@@ -31,6 +31,27 @@ jobs:
       - name: Cargo clippy (workspace)
         run: cargo clippy --workspace --all-targets
 
+  ocr:
+    name: OCR feature (hippo-document)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install libclang (bindgen for tesseract-ocr-static)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      # The static crate downloads hash-pinned prebuilt leptonica/
+      # tesseract archives in its build script (network required).
+      # PDFium-dependent tests skip themselves when the lib is absent.
+      - name: Test hippo-document with OCR
+        run: cargo test -p hippo-document --features pdfium,ocr
+      - name: Clippy hippo-document with OCR
+        run: cargo clippy -p hippo-document --features pdfium,ocr --all-targets
+
   frontend:
     name: Frontend (check + build)
     runs-on: ubuntu-latest

@@ -3,6 +3,7 @@
 app/desktop/dist/*
 !app/desktop/dist/index.html
 third_party/pdfium/
+third_party/tessdata/
 .DS_Store
 *.log
 docs/research

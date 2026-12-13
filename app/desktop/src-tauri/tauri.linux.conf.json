@@ -2,7 +2,8 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "resources": {
-      "../../../third_party/pdfium/libpdfium.so": "libpdfium.so"
+      "../../../third_party/pdfium/libpdfium.so": "libpdfium.so",
+      "../../../third_party/tessdata/eng.traineddata": "tessdata/eng.traineddata"
     }
   }
 }
