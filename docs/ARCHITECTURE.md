@@ -12,7 +12,7 @@
 | Crate | Role |
 |---|---|
 | `crates/core` | Shared types (`DocumentInfo`, `Note`, `LibrarySearchHit`, …) and traits (`DocumentRenderer`/`DocumentSearch`/`DocumentStorage`). No UI/native deps. |
-| `crates/document` | PDFium renderer + lopdf text extraction (feature `pdfium`), outline/password handling; guarded Word (.docx) text-block parser (`docx.rs`); pure scheduling logic (scale ladder, visible range, LRU, render epochs). |
+| `crates/document` | PDFium renderer + lopdf text extraction (feature `pdfium`), outline/password handling; guarded Word (.docx) text-block parser (`docx.rs`); pure scheduling logic (scale quantization + pixel budget, visible range, LRU, render epochs). |
 | `crates/storage` | SQLite (rusqlite, bundled) behind one mutex-held `Storage`: documents/blobs metadata, reading progress, bookmarks, annotations, labels, `page_texts`, the FTS5 `search_fts` index, background `jobs`, and versioned `notes`/`note_versions`. |
 | `crates/search` | In-document `InMemorySearcher` behind the `DocumentSearch` trait (live indexing path). Library search runs in `hippo-storage` (FTS5 Stage 1; unified query API is SEARCH.md Stage 2). |
 | `crates/operations` | Hippobundle v1 export/import incl. optional passphrase encryption. Pure byte-in/byte-out. |
@@ -41,8 +41,16 @@
 - **Virtualized scrolling**: the frontend mounts only pages near the
   viewport (overscan ±2) inside a full-height spacer; the range math
   mirrors `hippo_document::visible_page_range` so both sides agree.
-- **Scale bucketing** (`SCALE_LADDER`, mirrored in Rust and Svelte) so
-  zooming reuses cached renders instead of re-rendering per fraction.
+- **Scale quantization** (round up to quarter steps ≤ 8.0, mirrored in
+  Rust `bucket_scale` and Svelte `bucketOf`) so zooming reuses cached
+  renders instead of re-rendering per fraction, plus a hard pixel budget
+  in the renderer (`capped_render_scale`: ≤ 24 Mpx and ≤ 8192px per
+  dimension — the pdf.js `maxCanvasPixels` analogue). The previous fixed
+  ladder capped at 4.0 and softened zooms beyond 400%×DPR. The frontend
+  keeps the previous bitmap stretched until the new scale's render swaps
+  in (pdf.js-viewer behavior). Tiled rendering for extreme zooms on huge
+  pages remains a possible follow-up (PDFium clip rendering exists in
+  pdfium-render's `PdfRenderConfig`).
 - **SQLite per workspace is the source of truth** (`hippocodex.db` under
   `workspaces/<id>/`); documents are content-addressed managed copies
   (`blobs/{hh}/{sha256}.bin`, deduplicated) — originals are only read.

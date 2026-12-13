@@ -233,9 +233,9 @@ original TODO sketch became a native worker round-trip instead:
    under the page-cache dir (`tool-input/input-<millis>.pdf`).
 2. It submits an open (no password) to the worker, then renders each page
    through the normal render queue at the requested scale
-   (UI: 1×/1.5×/2×/3×; backend clamps to ≤4×, defaults 1.5×; the round-up
-   scale ladder applies, and effective scale is capped so no dimension
-   exceeds 8192 px).
+   (UI: 1×/1.5×/2×/3×; backend defaults 1.5×; round-up quarter-step
+   scale quantization applies, and effective scale is capped by the
+   render pixel budget so no dimension exceeds 8192 px).
 3. Each rendered PNG is re-encoded to JPEG (RGB8, quality **88**, fixed)
    by `png_to_jpeg`; >500 pages or a >32 MiB JPEG aborts with a message.
    Files are written incrementally as `<stem>-p<n>.jpg` — if page *k*
