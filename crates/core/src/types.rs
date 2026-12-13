@@ -331,6 +331,25 @@ pub struct EmbeddedAnnotation {
     pub text: Option<String>,
 }
 
+/// One recognized word with its normalized box (fractions of the
+/// rendered page image, origin top-left) and engine confidence 0..100.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OcrWord {
+    pub text: String,
+    pub confidence: f32,
+    pub rect: NormalizedRect,
+}
+
+/// One recognized text line: joined word text, mean confidence, the
+/// union box (normalized), and its words in reading order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OcrLine {
+    pub text: String,
+    pub confidence: f32,
+    pub rect: NormalizedRect,
+    pub words: Vec<OcrWord>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReadingPosition {
     pub page: PageIndex,

@@ -155,6 +155,10 @@ pub(crate) const SCHEMA_VERSION: i64 = 8;
 /// saturating extraction-quality curve; stored texts with older
 /// versions are reindexed in the background (version-gated).
 pub const PARSER_VERSION: &str = "pdfium-layout-v2";
+/// Stamped on documents whose stored texts came (partly) from OCR of
+/// scanned pages. Distinct from `PARSER_VERSION` so OCR-derived text
+/// is never confused with the embedded text layer.
+pub const OCR_PARSER_VERSION: &str = "pdfium-ocr-v1";
 /// Parser version recorded for extracted Word (.docx) text (stored as
 /// a single page-0 text for FTS; Word has no pages).
 pub const WORD_PARSER_VERSION: &str = "docx-v1";

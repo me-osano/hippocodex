@@ -7,11 +7,11 @@ mod engine;
 mod error;
 mod types;
 
-pub use engine::{DocumentRenderer, DocumentSearch, DocumentStorage};
+pub use engine::{DocumentRenderer, DocumentSearch, DocumentStorage, OcrEngine};
 pub use error::{CoreError, CoreResult};
 pub use types::{
     Annotation, AnnotationKind, Bookmark, DocumentId, DocumentInfo, DocumentKind,
     EmbeddedAnnotation, IndexJob, LibraryDocument, LibrarySearchHit, NormalizedRect, Note,
-    NoteSummary, OutlineItem, PageIndex, PageSize, ReadingPosition, SearchHit, TILE_SIZE_PX,
-    TableData, TableSheet, TextLine, WordBlock, WordBlockKind, kind_for_path,
+    NoteSummary, OcrLine, OcrWord, OutlineItem, PageIndex, PageSize, ReadingPosition, SearchHit,
+    TILE_SIZE_PX, TableData, TableSheet, TextLine, WordBlock, WordBlockKind, kind_for_path,
 };

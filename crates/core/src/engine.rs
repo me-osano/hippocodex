@@ -1,7 +1,9 @@
 //! Platform-neutral engine, search, and storage boundaries.
 
 use crate::error::CoreResult;
-use crate::types::{DocumentInfo, EmbeddedAnnotation, OutlineItem, PageIndex, SearchHit, TextLine};
+use crate::types::{
+    DocumentInfo, EmbeddedAnnotation, OcrLine, OutlineItem, PageIndex, SearchHit, TextLine,
+};
 
 /// Rendering boundary. Implementations (PDFium on desktop, something else
 /// on other platforms) must honour `scale` and return a PNG-encoded page.
@@ -35,6 +37,20 @@ pub trait DocumentRenderer: Send {
     fn embedded_annotations(&self) -> CoreResult<Vec<EmbeddedAnnotation>> {
         let _ = self.info()?;
         Ok(Vec::new())
+    }
+}
+
+/// OCR boundary: recognize text in a rendered page raster (raw RGB8,
+/// row-major, no padding). Implementations must be usable from a
+/// single worker thread; `recognize` may block for seconds per page
+/// and must honour an internal timeout rather than hang forever.
+/// Returned boxes are normalized to the image (== display page
+/// fractions when the raster is a full-page render).
+pub trait OcrEngine: Send {
+    fn recognize(&mut self, width: u32, height: u32, rgb: &[u8]) -> CoreResult<Vec<OcrLine>>;
+    /// Engine identifier stamped into provenance logs (e.g. "tesseract").
+    fn engine_name(&self) -> &'static str {
+        "ocr"
     }
 }
 
