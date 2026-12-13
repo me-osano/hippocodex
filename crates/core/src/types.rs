@@ -28,6 +28,11 @@ pub enum DocumentKind {
     Code,
     Image,
     Word,
+    Csv,
+    Xlsx,
+    Pptx,
+    Epub,
+    Html,
 }
 
 /// One rendered block of a Word document (text only — never HTML).
@@ -45,6 +50,19 @@ pub struct WordBlock {
     pub text: String,
 }
 
+/// One worksheet/table of a spreadsheet or CSV document (string cells;
+/// formulas are shown as their cached values, formatting is dropped).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableSheet {
+    pub name: String,
+    pub rows: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableData {
+    pub sheets: Vec<TableSheet>,
+}
+
 impl DocumentKind {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -54,6 +72,11 @@ impl DocumentKind {
             DocumentKind::Code => "code",
             DocumentKind::Image => "image",
             DocumentKind::Word => "word",
+            DocumentKind::Csv => "csv",
+            DocumentKind::Xlsx => "xlsx",
+            DocumentKind::Pptx => "pptx",
+            DocumentKind::Epub => "epub",
+            DocumentKind::Html => "html",
         }
     }
 
@@ -65,6 +88,11 @@ impl DocumentKind {
             DocumentKind::Code => "Code",
             DocumentKind::Image => "Image",
             DocumentKind::Word => "Word",
+            DocumentKind::Csv => "CSV",
+            DocumentKind::Xlsx => "Excel",
+            DocumentKind::Pptx => "PowerPoint",
+            DocumentKind::Epub => "EPUB",
+            DocumentKind::Html => "HTML",
         }
     }
 }
@@ -91,6 +119,11 @@ pub fn kind_for_path(path: &std::path::Path) -> DocumentKind {
     {
         Some("pdf") => DocumentKind::Pdf,
         Some("docx") => DocumentKind::Word,
+        Some("csv") | Some("tsv") => DocumentKind::Csv,
+        Some("xlsx") => DocumentKind::Xlsx,
+        Some("pptx") => DocumentKind::Pptx,
+        Some("epub") => DocumentKind::Epub,
+        Some("html") | Some("htm") => DocumentKind::Html,
         Some("md") | Some("markdown") | Some("mkd") => DocumentKind::Markdown,
         Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("webp") | Some("bmp")
         | Some("svg") => DocumentKind::Image,
@@ -100,9 +133,9 @@ pub fn kind_for_path(path: &std::path::Path) -> DocumentKind {
         | Some("php") | Some("sh") | Some("bash") | Some("zsh") | Some("fish") | Some("pl")
         | Some("pm") | Some("lua") | Some("r") | Some("sql") | Some("swift") | Some("kt")
         | Some("kts") | Some("scala") | Some("hs") | Some("lhs") | Some("ex") | Some("exs")
-        | Some("erl") | Some("clj") | Some("css") | Some("scss") | Some("less") | Some("html")
-        | Some("htm") | Some("xml") | Some("xsl") | Some("vue") | Some("svelte") | Some("json")
-        | Some("yaml") | Some("yml") | Some("toml") | Some("ini") | Some("cfg") | Some("dart")
+        | Some("erl") | Some("clj") | Some("css") | Some("scss") | Some("less") | Some("xml")
+        | Some("xsl") | Some("vue") | Some("svelte") | Some("json") | Some("yaml")
+        | Some("yml") | Some("toml") | Some("ini") | Some("cfg") | Some("dart")
         | Some("groovy") | Some("gradle") | Some("vim") | Some("el") | Some("lisp")
         | Some("ml") | Some("fs") | Some("vb") => DocumentKind::Code,
         _ => DocumentKind::Text,

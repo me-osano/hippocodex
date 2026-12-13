@@ -24,6 +24,7 @@
 				{ keys: [mod, "K"], label: "Open the command palette" },
 				{ keys: [mod, "P"], label: "Toggle palette preview (while the palette is open)" },
 				{ keys: [mod, ","], label: "Open settings" },
+				{ keys: [mod, "Shift", "F"], label: "Toggle focus mode" },
 				{ keys: ["F11"], label: "Toggle fullscreen" },
 				{ keys: ["?"], label: "Show this shortcut sheet" },
 				{ keys: ["Esc"], label: "Close panels and dialogs" },

@@ -44,6 +44,7 @@
 		serializeMarkdown,
 		taskCheckboxPlugin,
 	} from "../lib/editor";
+	import FocusModeButton from "./FocusModeButton.svelte";
 	import Icon from "./Icons.svelte";
 	import {
 		createNote,
@@ -66,9 +67,17 @@
 		notesSettings: import("../lib/theme").NotesSettings;
 		/** Search-hit deep link: select this note when it appears. */
 		focusNote?: { id: string; nonce: number } | null;
+		focusMode?: boolean;
+		onToggleFocusMode?: () => void;
 	}
 
-	let { onToast, notesSettings, focusNote = null }: NotesViewProps = $props();
+	let {
+		onToast,
+		notesSettings,
+		focusNote = null,
+		focusMode = false,
+		onToggleFocusMode,
+	}: NotesViewProps = $props();
 
 	// Rich-text (ProseMirror) editing with Markdown as canonical storage:
 	// the editor serializes to Markdown on change and the same debounced,
@@ -103,6 +112,12 @@
 		y: number;
 	}
 	let slashMenu = $state<SlashMenuState | null>(null);
+
+	function handleWindowKeys(event: KeyboardEvent) {
+		// The editor's own Escape handling dismisses the slash menu first;
+		// only an unadorned Escape leaves focus mode.
+		if (event.key === "Escape" && focusMode && !slashMenu) onToggleFocusMode?.();
+	}
 	let suppressEditorSync = false;
 	let lastSyncedDraft: string | null = null;
 
@@ -790,6 +805,8 @@
 	});
 </script>
 
+<svelte:window onkeydown={handleWindowKeys} />
+
 <div class="notes-workspace {listVisible ? '' : 'is-list-hidden'}">
 	<aside class="notes-list-pane" aria-label="Notes">
 		<div class="notes-list-head">
@@ -872,6 +889,11 @@
 						Reading
 					</button>
 				</div>
+				<FocusModeButton
+					class="notes-action-button"
+					active={focusMode}
+					onToggle={() => onToggleFocusMode?.()}
+				/>
 				<button type="button" class="notes-action-button" onclick={() => void exportSelected()}>
 					Export…
 				</button>

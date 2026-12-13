@@ -9,20 +9,11 @@
 
 use hippo_core::{WordBlock, WordBlockKind};
 use quick_xml::events::Event;
-use std::io::{Cursor, Read};
-use zip::CompressionMethod;
-use zip::ZipArchive;
 
-/// Entries in a normal Office package are few; huge directories are refused.
-pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
-/// Most bytes any single entry may claim in the central directory.
-pub const MAX_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
-/// Most bytes every declared entry may claim in total.
-pub const MAX_TOTAL_DECLARED_BYTES: u64 = 128 * 1024 * 1024;
-/// Deflate cannot expand much past ~1032:1; this sits just above that.
-pub const MAX_RATIO: u64 = 1100;
-/// Most bytes `word/document.xml` may occupy in memory.
-pub const MAX_PART_BYTES: usize = 8 * 1024 * 1024;
+pub use crate::zipguard::{
+    MAX_ARCHIVE_ENTRIES, MAX_ENTRY_BYTES, MAX_PART_BYTES, MAX_RATIO, MAX_TOTAL_DECLARED_BYTES,
+};
+
 /// Paragraphs shown to the user.
 pub const MAX_BLOCKS: usize = 20_000;
 /// Per-block character cap.
@@ -30,78 +21,15 @@ pub const MAX_BLOCK_CHARS: usize = 32_000;
 
 pub const DOCUMENT_PART: &str = "word/document.xml";
 
-fn normalize_name(name: &str) -> String {
-    name.replace('\\', "/")
-        .trim_start_matches('/')
-        .to_ascii_lowercase()
-}
-
 /// Validate the package directory, then inflate only `word/document.xml`.
-/// Returns the part's bytes (lossy UTF-8 happens at XML parse time via
-/// quick-xml's decoding, which handles the declared encoding).
 fn validated_document_xml(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let mut archive = ZipArchive::new(Cursor::new(bytes))
-        .map_err(|_| "this does not look like a readable Word document".to_string())?;
-    if archive.len() > MAX_ARCHIVE_ENTRIES {
-        return Err(format!(
-            "this document holds more than {MAX_ARCHIVE_ENTRIES} entries and cannot be opened safely"
-        ));
-    }
-    let mut declared_total = 0u64;
-    let mut document_index: Option<usize> = None;
-    for index in 0..archive.len() {
-        let file = archive
-            .by_index(index)
-            .map_err(|_| "this Word document has a damaged directory".to_string())?;
-        let name = normalize_name(file.name().ok().as_deref().unwrap_or(""));
-        let size = file.size();
-        let compressed = file.compressed_size();
-        if file.encrypted() {
-            return Err("this Word document is password-protected and cannot be read".into());
-        }
-        if !matches!(
-            file.compression(),
-            CompressionMethod::Stored | CompressionMethod::Deflated
-        ) {
-            return Err(
-                "this Word document uses a compression method Hippocodex cannot open safely".into(),
-            );
-        }
-        if size > MAX_ENTRY_BYTES || compressed > MAX_ENTRY_BYTES {
-            return Err("an entry in this document claims too much memory".into());
-        }
-        if compressed > 0 && size > compressed.saturating_mul(MAX_RATIO) {
-            return Err("an entry in this document expands implausibly far".into());
-        }
-        if file.compression() == CompressionMethod::Stored && size != compressed {
-            return Err("this Word document has inconsistent entry sizes".into());
-        }
-        declared_total = declared_total.saturating_add(size);
-        if declared_total > MAX_TOTAL_DECLARED_BYTES {
-            return Err("this document declares more data than is safe to open".into());
-        }
-        if name == DOCUMENT_PART {
-            document_index = Some(index);
-        }
-    }
-    let index = document_index
-        .ok_or_else(|| "this file does not contain a readable Word document body".to_string())?;
-    let file = archive
-        .by_index(index)
-        .map_err(|_| "this Word document has a damaged part".to_string())?;
-    let declared = file.size();
-    let mut data = Vec::new();
-    let read = file
-        .take(MAX_PART_BYTES as u64 + 1)
-        .read_to_end(&mut data)
-        .map_err(|_| "could not read the Word document body".to_string())?;
-    if read > MAX_PART_BYTES {
-        return Err("the Word document body is too large to hold".into());
-    }
-    if read as u64 != declared {
-        return Err("the Word document body changed size while unpacking".into());
-    }
-    Ok(data)
+    let parts = crate::zipguard::extract_parts(
+        bytes,
+        "Word document",
+        &|name| name == DOCUMENT_PART,
+        &[DOCUMENT_PART],
+    )?;
+    Ok(parts.get(DOCUMENT_PART).cloned().unwrap_or_default())
 }
 
 fn local_name(name: &quick_xml::events::BytesStart<'_>) -> String {
@@ -116,10 +44,21 @@ fn end_local_name(name: &quick_xml::events::BytesEnd<'_>) -> String {
     raw.rsplit(':').next().unwrap_or(&raw).to_string()
 }
 
+fn style_value(e: &quick_xml::events::BytesStart<'_>) -> String {
+    e.attributes()
+        .filter_map(|a| a.ok())
+        .find(|a| {
+            let key = String::from_utf8_lossy(a.key.as_ref());
+            key.rsplit(':').next().unwrap_or(&key) == "val"
+        })
+        .map(|a| String::from_utf8_lossy(&a.value).into_owned())
+        .unwrap_or_default()
+}
+
 /// Single-pass XML entity unescape for decoded text runs (the five
 /// predefined entities plus numeric character references). Unknown or
 /// malformed references are kept literally.
-fn unescape(raw: &str) -> String {
+pub(crate) fn unescape(raw: &str) -> String {
     if !raw.contains('&') {
         return raw.to_string();
     }
@@ -165,22 +104,6 @@ fn unescape(raw: &str) -> String {
     out
 }
 
-fn style_value(e: &quick_xml::events::BytesStart<'_>) -> String {
-    e.attributes()
-        .filter_map(|a| a.ok())
-        .find(|a| {
-            let key = String::from_utf8_lossy(a.key.as_ref());
-            key.rsplit(':').next().unwrap_or(&key) == "val"
-        })
-        .map(|a| String::from_utf8_lossy(&a.value).into_owned())
-        .unwrap_or_default()
-}
-
-/// Parse `word/document.xml` into text blocks: `w:p` paragraphs, with
-/// heading/title styles promoted to headings and `w:numPr` paragraphs
-/// marked as list items. Other paragraph styles stay paragraphs.
-/// Runs (`w:t`) are joined directly, `w:tab` becomes a space and
-/// `w:br`/`w:cr` become a space; whitespace is collapsed per block.
 pub fn parse_docx(bytes: &[u8]) -> Result<Vec<WordBlock>, String> {
     let xml_bytes = validated_document_xml(bytes)?;
     let xml = String::from_utf8_lossy(&xml_bytes).into_owned();
@@ -299,7 +222,8 @@ pub fn blocks_to_text(blocks: &[WordBlock]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Cursor, Write};
+    use zip::CompressionMethod;
     use zip::write::SimpleFileOptions;
 
     fn archive(entries: &[(&str, &[u8], CompressionMethod)]) -> Vec<u8> {

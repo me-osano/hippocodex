@@ -8,7 +8,18 @@ export interface PageSize {
   height: number;
 }
 
-export type DocumentKind = "pdf" | "markdown" | "text" | "code" | "image" | "word";
+export type DocumentKind =
+  | "pdf"
+  | "markdown"
+  | "text"
+  | "code"
+  | "image"
+  | "word"
+  | "csv"
+  | "xlsx"
+  | "pptx"
+  | "epub"
+  | "html";
 
 export interface DocumentInfo {
   id: string;
@@ -48,8 +59,19 @@ export interface OpenFileResult {
   height: number | null;
   file_size: number;
   exif: ExifInfo | null;
-  /** Word (.docx) blocks; empty for other kinds. */
+  /** Word/PowerPoint/EPUB/HTML text blocks; empty for other kinds. */
   word_blocks: WordBlock[];
+  /** Spreadsheet/CSV cells; null for other kinds. */
+  table: TableData | null;
+}
+
+export interface TableSheet {
+  name: string;
+  rows: string[][];
+}
+
+export interface TableData {
+  sheets: TableSheet[];
 }
 
 export type WordBlockKind = "paragraph" | "heading" | "list";
@@ -137,7 +159,7 @@ export interface LibraryOpenResult {
 const CODE_EXTENSIONS = [
   "rs", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp",
   "cc", "cxx", "hpp", "cs", "go", "php", "sh", "bash", "zsh", "pl", "lua", "r", "sql",
-  "swift", "kt", "scala", "hs", "css", "scss", "less", "html", "xml", "json", "yaml",
+  "swift", "kt", "scala", "hs", "css", "scss", "less", "xml", "json", "yaml",
   "yml", "toml", "ini",
 ];
 
@@ -149,16 +171,19 @@ const DOCUMENT_PICKER_FILTERS = [
     name: "All supported documents",
     extensions: [
       "pdf",
-      "md", "markdown", "mkd", "txt", "text", "log", "csv",
+      "md", "markdown", "mkd", "txt", "text", "log", "csv", "tsv",
       ...CODE_EXTENSIONS,
-      "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "docx",
+      "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg",
+      "docx", "xlsx", "pptx", "epub", "html", "htm",
     ],
   },
   { name: "PDF documents", extensions: ["pdf"] },
-  { name: "Markdown & text", extensions: ["md", "markdown", "mkd", "txt", "text", "log", "csv"] },
+  { name: "Markdown & text", extensions: ["md", "markdown", "mkd", "txt", "text", "log"] },
+  { name: "Data tables", extensions: ["csv", "tsv", "xlsx"] },
+  { name: "Office & EPUB", extensions: ["docx", "xlsx", "pptx", "epub"] },
+  { name: "Web pages", extensions: ["html", "htm"] },
   { name: "Code", extensions: CODE_EXTENSIONS },
   { name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"] },
-  { name: "Word documents", extensions: ["docx"] },
 ];
 
 export async function openDocumentDialog(): Promise<string | null> {
@@ -638,6 +663,43 @@ export function ensureWorkspace(id: string): Promise<void> {
 
 export function switchWorkspace(id: string): Promise<void> {
   return invoke<void>("switch_workspace", { id });
+}
+
+// ---------------------------------------------------------------------------
+// Encrypted vault (per-workspace passphrase encryption at rest).
+// ---------------------------------------------------------------------------
+
+export interface VaultStatus {
+  is_vault: boolean;
+  locked: boolean;
+  workspace_id: string;
+}
+
+export function vaultStatus(): Promise<VaultStatus> {
+  return invoke<VaultStatus>("vault_status");
+}
+
+export function unlockVault(passphrase: string): Promise<void> {
+  return invoke<void>("unlock_vault", { passphrase });
+}
+
+export function lockVault(): Promise<void> {
+  return invoke<void>("lock_vault");
+}
+
+/** Encrypt the active plain workspace in place (irreversible without
+ *  the passphrase; conversion is resumable after interruption). */
+export function encryptCurrentWorkspace(passphrase: string): Promise<void> {
+  return invoke<void>("encrypt_current_workspace", { passphrase });
+}
+
+export function changeVaultPassphrase(oldPassphrase: string, newPassphrase: string): Promise<void> {
+  return invoke<void>("change_vault_passphrase", { oldPassphrase, newPassphrase });
+}
+
+/** Wipe session-decrypted blob copies before the window closes. */
+export function prepareForExit(): Promise<void> {
+  return invoke<void>("prepare_for_exit");
 }
 
 export function deleteWorkspace(id: string): Promise<void> {

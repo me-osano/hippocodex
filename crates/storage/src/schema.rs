@@ -145,6 +145,13 @@ pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
 /// Parser version recorded for extracted Word (.docx) text (stored as
 /// a single page-0 text for FTS; Word has no pages).
 pub const WORD_PARSER_VERSION: &str = "docx-v1";
+/// Parser versions recorded for the bounded text formats (stored as a
+/// single page-0 text for FTS; these kinds have no pages).
+pub const CSV_PARSER_VERSION: &str = "csv-v1";
+pub const XLSX_PARSER_VERSION: &str = "xlsx-v1";
+pub const PPTX_PARSER_VERSION: &str = "pptx-v1";
+pub const EPUB_PARSER_VERSION: &str = "epub-v1";
+pub const HTML_PARSER_VERSION: &str = "html-v1";
 /// Default trash retention: soft-deleted documents older than this are
 /// purged permanently at startup.
 pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;

@@ -14,6 +14,11 @@
 		{ kind: "code" as const, label: "Code" },
 		{ kind: "image" as const, label: "Image" },
 		{ kind: "word" as const, label: "Word" },
+		{ kind: "csv" as const, label: "CSV" },
+		{ kind: "xlsx" as const, label: "Excel" },
+		{ kind: "pptx" as const, label: "PowerPoint" },
+		{ kind: "epub" as const, label: "EPUB" },
+		{ kind: "html" as const, label: "HTML" },
 	];
 
 	const KIND_LABELS: Record<string, string> = {
@@ -23,6 +28,11 @@
 		code: "Code",
 		image: "Image",
 		word: "Word",
+		csv: "CSV",
+		xlsx: "Excel",
+		pptx: "PowerPoint",
+		epub: "EPUB",
+		html: "HTML",
 	};
 
 	interface HomeViewProps {

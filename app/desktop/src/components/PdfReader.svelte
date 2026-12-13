@@ -2,6 +2,7 @@
 	import { untrack } from "svelte";
 	import Icon from "./Icons.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
+	import FocusModeButton from "./FocusModeButton.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
 	import Thumbnails from "./Thumbnails.svelte";
 	import Viewer from "./Viewer.svelte";
@@ -40,6 +41,8 @@
 		onAddToLibrary?: () => void;
 		onClose: () => void;
 		onToast: (message: string, tone?: ToastTone) => void;
+		focusMode?: boolean;
+		onToggleFocusMode?: () => void;
 	}
 
 	let {
@@ -49,6 +52,8 @@
 		onAddToLibrary,
 		onClose,
 		onToast,
+		focusMode = false,
+		onToggleFocusMode,
 	}: PdfReaderProps = $props();
 
 	// Kept in sync with hippo-document's SCALE_LADDER (round-up bucketing).
@@ -378,6 +383,7 @@
 		if (event.key === "Escape") {
 			if (pane) pane = null;
 			else if (annotateMode) annotateMode = false;
+			else if (focusMode) onToggleFocusMode?.();
 			return;
 		}
 		if (typing) return;
@@ -612,6 +618,7 @@
 					<Icon name="plus" size={14} /> Add to library
 				</TooltipButton>
 			{/if}
+			<FocusModeButton active={focusMode} onToggle={() => onToggleFocusMode?.()} />
 			<TooltipButton class="tool-button" onclick={closeReader} aria-label="Close document" label="Close document">
 				<Icon name="close" size={15} />
 			</TooltipButton>

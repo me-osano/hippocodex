@@ -224,6 +224,11 @@
 		code: "Code",
 		image: "Image",
 		word: "Word",
+		csv: "CSV",
+		xlsx: "Excel",
+		pptx: "PowerPoint",
+		epub: "EPUB",
+		html: "HTML",
 	};
 
 	function docMeta(doc: LibraryDocument): string {

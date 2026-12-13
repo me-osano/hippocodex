@@ -2,6 +2,7 @@
 	import { marked } from "marked";
 	import DOMPurify from "dompurify";
 	import hljs from "highlight.js/lib/common";
+	import FocusModeButton from "./FocusModeButton.svelte";
 	import Icon from "./Icons.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import { docFileUrl, type OpenFileResult } from "../lib/api";
@@ -22,9 +23,17 @@
 		result: OpenFileResult;
 		onAddToLibrary?: () => void;
 		onClose: () => void;
+		focusMode?: boolean;
+		onToggleFocusMode?: () => void;
 	}
 
-	let { result, onAddToLibrary, onClose }: DocumentViewProps = $props();
+	let {
+		result,
+		onAddToLibrary,
+		onClose,
+		focusMode = false,
+		onToggleFocusMode,
+	}: DocumentViewProps = $props();
 
 	const KIND_LABELS: Record<string, string> = {
 		markdown: "Markdown",
@@ -32,10 +41,37 @@
 		code: "Code",
 		image: "Image",
 		word: "Word",
+		csv: "CSV",
+		xlsx: "Excel",
+		pptx: "PowerPoint",
+		epub: "EPUB",
+		html: "HTML",
 	};
 
 	const title = $derived(result.title ?? result.path.split("/").pop() ?? "Document");
 	const lineCount = $derived(result.text ? result.text.split("\n").length : 0);
+	const isBlockKind = $derived(
+		result.kind === "word" ||
+			result.kind === "pptx" ||
+			result.kind === "epub" ||
+			result.kind === "html",
+	);
+
+	// Table state (CSV/XLSX): active sheet + how many rows to mount.
+	// Parsers cap at 10k rows; mounting all of them would freeze the
+	// webview, so rows page in on demand.
+	let activeSheet = $state(0);
+	let tableRowLimit = $state(250);
+	const sheets = $derived(result.table?.sheets ?? []);
+	const activeSheetIndex = $derived(Math.min(activeSheet, Math.max(0, sheets.length - 1)));
+	const activeSheetData = $derived(sheets[activeSheetIndex]);
+	const tableRowTotal = $derived(sheets.reduce((sum, s) => sum + s.rows.length, 0));
+	$effect(() => {
+		result.document_id;
+		result.path;
+		activeSheet = 0;
+		tableRowLimit = 250;
+	});
 
 	// Sanitised Markdown HTML. marked renders; DOMPurify is the security
 	// boundary between untrusted documents and the webview.
@@ -101,7 +137,9 @@
 	}
 
 	function handleKeys(event: KeyboardEvent) {
-		if (event.key === "Escape") onClose();
+		if (event.key !== "Escape") return;
+		if (focusMode) onToggleFocusMode?.();
+		else onClose();
 	}
 </script>
 
@@ -118,7 +156,13 @@
 				<span class="doc-toolbar-meta">
 					{result.format}{imageW > 0 ? ` · ${imageW}×${imageH}` : ""} · {formatBytes(result.file_size)}
 				</span>
-			{:else if result.kind === "word"}
+			{:else if result.table}
+				<span class="doc-toolbar-meta">
+					{sheets.length} {sheets.length === 1 ? "sheet" : "sheets"} · {tableRowTotal} rows · {formatBytes(
+						result.file_size,
+					)}
+				</span>
+			{:else if isBlockKind}
 				<span class="doc-toolbar-meta">
 					{result.word_blocks.length} blocks · {formatBytes(result.file_size)}
 				</span>
@@ -130,8 +174,8 @@
 		</div>
 
 		<div class="doc-toolbar-actions">
-			{#if result.kind === "markdown" || result.kind === "word"}
-				<!-- Markdown/Word reading layout is fixed; nothing to toggle. -->
+			{#if result.kind === "markdown" || isBlockKind || result.table}
+				<!-- Markdown/block/table reading layout is fixed; nothing to toggle. -->
 			{:else if result.kind === "image"}
 				<button
 					type="button"
@@ -195,6 +239,11 @@
 					Wrap
 				</button>
 			{/if}
+			<FocusModeButton
+				class="doc-tool-button"
+				active={focusMode}
+				onToggle={() => onToggleFocusMode?.()}
+			/>
 			{#if !result.in_library}
 				<TooltipButton
 					class="doc-tool-button"
@@ -216,7 +265,64 @@
 		</div>
 	</header>
 
-	{#if result.kind === "word"}
+	{#if result.table}
+		<div class="doc-scroll doc-table-scroll">
+			{#if sheets.length > 1}
+				<div class="doc-table-tabs" role="tablist" aria-label="Sheets">
+					{#each sheets as sheet, i (sheet.name + i)}
+						<button
+							type="button"
+							role="tab"
+							aria-selected={i === activeSheetIndex}
+							class={`doc-table-tab ${i === activeSheetIndex ? "is-active" : ""}`}
+							onclick={() => {
+								activeSheet = i;
+								tableRowLimit = 250;
+							}}
+						>
+							{sheet.name}
+						</button>
+					{/each}
+				</div>
+			{/if}
+			{#if activeSheetData && activeSheetData.rows.length > 0}
+				<table class="doc-table">
+					<thead>
+						<tr>
+							{#each activeSheetData.rows[0] as cell, j (j)}
+								<th scope="col">{cell}</th>
+							{/each}
+						</tr>
+					</thead>
+					<tbody>
+						{#each activeSheetData.rows.slice(1, tableRowLimit) as row, i (i)}
+							<tr>
+								{#each row as cell, j (j)}
+									<td>{cell}</td>
+								{/each}
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+				{#if activeSheetData.rows.length > tableRowLimit}
+					<div class="doc-table-more">
+						<span>
+							Showing first {tableRowLimit} of {activeSheetData.rows.length} rows
+						</span>
+						<button
+							type="button"
+							class="doc-tool-button"
+							onclick={() => (tableRowLimit += 250)}
+						>
+							Show more rows
+						</button>
+					</div>
+				{/if}
+			{:else}
+				<p class="doc-table-empty">This sheet is empty.</p>
+			{/if}
+		</div>
+	{:else if isBlockKind}
 		<div class="doc-scroll">
 			<article class="doc-markdown word-doc">
 				{#each result.word_blocks as block, i (`${i}-${block.text.slice(0, 24)}`)}

@@ -15,10 +15,15 @@
 //! consumer of both halves.
 
 pub mod docx;
+pub mod formats;
 pub mod pdf;
 pub mod scheduling;
+pub mod zipguard;
 
 pub use docx::{blocks_to_text, parse_docx};
+pub use formats::{
+    parse_csv, parse_csv_auto, parse_epub, parse_html_blocks, parse_pptx, parse_xlsx, table_to_text,
+};
 pub use pdf::PdfEngine;
 pub use scheduling::{
     LruCache, RenderJob, RenderScheduler, SCALE_LADDER, TILE_SIZE, TileKey, bucket_scale,

@@ -8,9 +8,12 @@
 		| "code"
 		| "image"
 		| "csv"
+		| "xlsx"
 		| "docx"
 		| "word"
-		| "pptx";
+		| "pptx"
+		| "epub"
+		| "html";
 
 	interface FileTypeIconProps {
 		kind: FileKind;
@@ -20,16 +23,22 @@
 
 	let { kind, size = 16, class: className = "" }: FileTypeIconProps = $props();
 
-	const kindToIcon: Record<FileKind, "file-pdf" | "code" | "doc" | "image" | "table"> = {
+	const kindToIcon: Record<
+		FileKind,
+		"file-pdf" | "code" | "doc" | "image" | "table" | "book"
+	> = {
 		pdf: "file-pdf",
 		markdown: "code",
 		text: "doc",
 		code: "code",
 		image: "image",
 		csv: "table",
+		xlsx: "table",
 		docx: "doc",
 		word: "doc",
-		pptx: "doc"
+		pptx: "doc",
+		epub: "book",
+		html: "code"
 	};
 </script>
 
