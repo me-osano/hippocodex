@@ -74,6 +74,8 @@
 ### 1.4 Annotations, bookmarks, and navigation
 
 - [x] Text selection + copy (text layer positioned over rendered pages; PDFium char geometry via `page_text_lines`)
+- [x] Confirmation dialogs: trash / delete-permanently / empty-trash (single + bulk) confirm modally (previous-build copy); unsaved-note guard (Save & close / Don't save / Cancel) on note switch, creating a note, leaving the Notes workspace, opening documents/tabs, workspace switch, and window close — shipped
+- [x] Library detail pane as right-rail card (was a bottom strip); MenuSelect triggers toggle closed on second click; slash-menu Enter applies the item (plugin registered before the Enter keymaps, modifier keys fall through) — shipped
 - [x] Column-aware selection: char→line reconstruction groups rows by vertical overlap, splits rows at column gutters, and orders lines by recursive XY-cut (horizontal band peels, then vertical gutter cuts), so multi-column pages select/copy column-by-column; frontend stretches lines to PDF glyph widths (`scaleX`, PDF.js-style) and serializes copies line-by-line. Drags starting in empty margins/gutters still anchor only on text (no `endOfContent` trick) — shipped
 - [x] Highlight annotations (drag-to-create with note, overlay, Notes sidebar tab, delete; page-scoped coordinates)
 - [x] Bookmarks UI (commands + panel, Ctrl+D / 🔖 button, delete; persistent per-document)

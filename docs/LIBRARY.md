@@ -219,14 +219,18 @@ with collection/tag names and mean extraction quality attached):
   Collection and tag filters are independent toggles (AND across the two
   kinds shown in the sidebar with counts). Sort: recently opened, title,
   most pages, largest.
-- **Detail pane:** rename title; metadata rows (pages, size, author,
+- **Detail pane:** a right-rail card beside the list (overview | list |
+  details) with rename title; metadata rows (pages, size, author,
   extraction quality as ★/% , original name, added/last-opened); the
   latest indexing job live (§8); collection/tag toggle chips; actions —
   Open, **Export a copy…** (copies the managed blob's bytes to a
   user-chosen path via the save dialog; parent folders are created),
-  trash/restore/delete.
+  trash/restore/delete. On narrow windows it becomes a fixed overlay.
+- **Destructive-action dialogs:** moving to trash, deleting permanently,
+  bulk variants, and Empty trash all confirm modally first (previous-build
+  copy and layout; Esc/backdrop/Cancel abort, danger actions focus Cancel).
 - **Bulk actions:** checkboxes + a bulk bar (trash selected in Library;
-  restore / delete-forever with inline confirmation in Trash).
+  restore / delete-forever in Trash).
 - **Label management (sidebar):** create collections/tags (≤60 chars in
   the UI), rename inline (trimmed, non-empty, uniqueness enforced by the
   schema with a friendly duplicate message), delete with inline
