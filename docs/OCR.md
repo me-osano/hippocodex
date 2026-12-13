@@ -73,6 +73,34 @@ any searchable-PDF export. Embeddings/sqlite-vec and Android/ML Kit
 are out of scope: no-embeddings is a standing v1 decision, and
 Hippocodex is desktop-only today.
 
+## Code placement (no new crate required)
+
+OCR slots into the existing layout; a new crate is not needed:
+
+- **Trait + result types** in `crates/core` (`engine.rs`/`types.rs`),
+  next to `DocumentRenderer` — the pattern every engine already follows.
+- **Engine implementation** in `crates/document/src/ocr.rs` behind an
+  `ocr` cargo feature (mirroring `pdfium`): that crate already owns
+  page rasterization (`render_page_png` → `DynamicImage`), which is
+  OCR's input, and the `image` dependency. For native Tesseract this
+  means a vendored/static binding (the SQLCipher vendored-OpenSSL
+  precedent) or dynamic linking with per-OS fetch scripts like
+  PDFium's; for ocrs it is a plain cargo dependency. Language data
+  ships as Tauri bundle resources either way.
+- **Orchestration** as a desktop worker job in
+  `app/desktop/src-tauri/src/engine.rs`, beside `StartIndex`: page
+  selection (no usable text), rendering, OCR, `save_page_texts` with
+  the OCR parser version, progress/cancellation via the existing
+  `jobs` rows. Storage and FTS need no changes in phase 1.
+
+A separate `crates/ocr` becomes worthwhile only if a second consumer
+appears (e.g. OCR for standalone image documents, which don't need
+PDFium). If Tesseract.js (WASM) wins the benchmark instead, there is
+no Rust engine crate at all — a TypeScript worker module behind the
+same trait-shaped interface, with the Rust worker handing it page
+rasters over IPC; workable, but strictly more plumbing than an
+in-process engine for background batch jobs.
+
 ## Integration sketch (when prioritized)
 
 - **Trigger**: documents whose extraction quality is low/absent
