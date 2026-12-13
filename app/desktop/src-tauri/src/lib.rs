@@ -452,7 +452,15 @@ fn version_is_current(
     kind: DocumentKind,
 ) -> bool {
     match expected_text_version(kind) {
-        Some(v) => storage.stored_parser_version(document_id).ok().flatten().as_deref() == Some(v),
+        Some(v) => {
+            let stored = storage.stored_parser_version(document_id).ok().flatten();
+            // PDFs stamped OCR_PARSER_VERSION (scanned pages OCR'd at
+            // index time) are equally current — reindexing them would
+            // just re-run the same extraction/OCR.
+            stored.as_deref() == Some(v)
+                || (kind == DocumentKind::Pdf
+                    && stored.as_deref() == Some(hippo_storage::OCR_PARSER_VERSION))
+        }
         None => false,
     }
 }
@@ -2542,6 +2550,35 @@ fn doc_hash(document_id: &str) -> String {
     format!("{hash:016x}")
 }
 
+/// Tessdata directory (containing `eng.traineddata`) for the OCR
+/// engine, if one is available: `HIPPO_TESSDATA_DIR` override, the
+/// bundle resource dir, then dev-tree fallbacks (mirrors the libpdfium
+/// resolution). Only compiled with the `ocr` feature.
+#[cfg(feature = "ocr")]
+fn resolve_tessdata_dir_in(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    let usable = |dir: &Path| dir.join("eng.traineddata").exists();
+    if let Ok(p) = std::env::var("HIPPO_TESSDATA_DIR") {
+        let p = PathBuf::from(p);
+        if usable(&p) {
+            return Some(p);
+        }
+    }
+    if let Some(resource_dir) = resource_dir {
+        let bundled = resource_dir.join("tessdata");
+        if usable(&bundled) {
+            return Some(bundled);
+        }
+    }
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Some(root) = manifest_dir.ancestors().nth(3) {
+        let dev = root.join("third_party/tessdata");
+        if usable(&dev) {
+            return Some(dev);
+        }
+    }
+    None
+}
+
 fn resolve_pdfium_path_in(resource_dir: Option<&Path>) -> Option<PathBuf> {
     const LIB_NAMES: [&str; 3] = ["libpdfium.so", "libpdfium.dylib", "pdfium.dll"];
     let probe = |base: &Path| -> Option<PathBuf> {
@@ -2841,7 +2878,7 @@ fn spawn_indexer(
                             .update_job_progress(job, done_count as u32);
                     }
                 }
-                engine::IndexMsg::Done => {
+                engine::IndexMsg::Done { ocrd_any } => {
                     if still_current(&state) {
                         let qualities: Vec<(u32, f64)> = acc
                             .iter()
@@ -2858,6 +2895,18 @@ fn spawn_indexer(
                             })
                             .collect();
                         let persist = match &storage_id {
+                            // Documents OCR'd during indexing carry the
+                            // OCR parser stamp so embedded-vs-OCR text
+                            // stays distinguishable (and reindexing
+                            // treats either stamp as current).
+                            Some(sid) if ocrd_any => {
+                                state.storage.lock().unwrap().save_page_texts_versioned(
+                                    sid,
+                                    &acc,
+                                    &qualities,
+                                    hippo_storage::OCR_PARSER_VERSION,
+                                )
+                            }
                             Some(sid) => state
                                 .storage
                                 .lock()
@@ -3971,6 +4020,10 @@ pub fn run() {
             let resource_dir = handle.path().resource_dir().ok();
             if let Some(lib) = resolve_pdfium_path_in(resource_dir.as_deref()) {
                 pdf_engine = pdf_engine.with_library(lib);
+            }
+            #[cfg(feature = "ocr")]
+            if let Some(tessdata) = resolve_tessdata_dir_in(resource_dir.as_deref()) {
+                pdf_engine = pdf_engine.with_tessdata(tessdata);
             }
             let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
                 engine::L1_BUDGET_BYTES,

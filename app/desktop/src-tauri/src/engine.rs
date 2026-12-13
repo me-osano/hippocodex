@@ -61,8 +61,14 @@ pub struct OpenOutcome {
 
 /// Progress events from a background indexing session (`submit_index`).
 pub enum IndexMsg {
-    Pages { pages: Vec<PageText> },
-    Done,
+    Pages {
+        pages: Vec<PageText>,
+    },
+    /// `ocrd_any`: at least one page's text came from OCR (provenance
+    /// stamp for the stored texts).
+    Done {
+        ocrd_any: bool,
+    },
 }
 
 /// Index priority: chunk jobs run only when no higher-priority work waits.
@@ -293,6 +299,7 @@ struct IndexSession {
     total: u32,
     tx: mpsc::Sender<IndexMsg>,
     started: std::time::Instant,
+    ocrd_any: bool,
 }
 
 fn worker_loop(
@@ -341,6 +348,9 @@ fn worker_loop(
                         page,
                         text: engine.page_text(page).unwrap_or_default(),
                     });
+                    if engine.page_was_ocrd(page) {
+                        sess.ocrd_any = true;
+                    }
                 }
                 sess.next = end;
                 let finished = sess.next >= sess.total;
@@ -353,7 +363,9 @@ fn worker_loop(
                             sess.started.elapsed().as_millis()
                         );
                     }
-                    let _ = sess.tx.send(IndexMsg::Done);
+                    let _ = sess.tx.send(IndexMsg::Done {
+                        ocrd_any: sess.ocrd_any,
+                    });
                     index_session = None;
                 }
             }
@@ -416,6 +428,7 @@ fn worker_loop(
                     total: total_pages,
                     tx,
                     started: std::time::Instant::now(),
+                    ocrd_any: false,
                 });
             }
             Job::Render { key, epoch } => {

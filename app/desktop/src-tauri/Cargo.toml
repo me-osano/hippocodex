@@ -32,3 +32,7 @@ tokio = { version = "1", features = ["sync", "rt-multi-thread"] }
 [features]
 default = ["pdfium"]
 pdfium = ["hippo-document/pdfium"]
+# Native Tesseract OCR (statically linked; needs libclang at build
+# time for bindgen + tessdata at runtime). Opt-in: builds without it
+# are unchanged. See docs/OCR.md.
+ocr = ["hippo-document/ocr"]
