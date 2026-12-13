@@ -68,9 +68,9 @@
     const prio = priority;
     void epoch;
     void retryTick;
-    loUrl = null;
-    hiUrl = null;
-    hiReady = false;
+    // Keep the previous bitmap on screen while the new scale renders
+    // (it stretches briefly, like pdf.js viewers) instead of blanking
+    // to the placeholder on every zoom change.
     error = null;
     let cancelled = false;
     (async () => {
@@ -85,7 +85,7 @@
         if (cancelled) return;
         loUrl = lo;
         hiUrl = hi;
-        if (lo === hi) hiReady = true;
+        hiReady = lo === hi;
       } catch (e) {
         if (!cancelled) error = String(e);
       }

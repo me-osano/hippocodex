@@ -58,8 +58,6 @@
 		onPositionChange,
 	}: PdfReaderProps = $props();
 
-	// Kept in sync with hippo-document's SCALE_LADDER (round-up bucketing).
-	const SCALE_LADDER = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0];
 
 	const ZOOM_OPTIONS = [
 		{ value: "fit-page", label: "Fit page" },
@@ -204,8 +202,11 @@
 		lastBucket = bucket;
 	});
 
+	// Kept in sync with hippo-document's bucket_scale: round up to the
+	// next quarter step, clamped to [0.25, 8].
 	function bucketOf(scale: number): number {
-		return SCALE_LADDER.find((candidate) => candidate >= scale) ?? SCALE_LADDER[SCALE_LADDER.length - 1];
+		const s = Math.min(8, Math.max(0.05, scale));
+		return Math.min(8, Math.max(0.25, Math.ceil(s * 4) / 4));
 	}
 
 	async function bumpEpoch() {
