@@ -45,16 +45,23 @@
 .page img.hi.ready {
 	opacity: 1;
 }
+/* The layer itself takes pointer events (like PDF.js) so a drag can
+   start in margins/gutters and snap to the nearest line; hidden while
+   annotating so drag-to-highlight keeps the page. */
 .text-layer {
 	position: absolute;
 	inset: 0;
 	overflow: hidden;
-	pointer-events: none;
+	pointer-events: auto;
+	user-select: text;
 }
 .text-layer.off {
 	display: none;
 }
 .tline {
+	/* Block-level so copied selections break lines between text lines
+	   (and between columns) instead of gluing words together. */
+	display: block;
 	position: absolute;
 	color: transparent;
 	pointer-events: auto;
@@ -64,6 +71,9 @@
 	line-height: 1.05;
 	padding: 0;
 	margin: 0;
+	/* scaleX (set from PageView) stretches the browser-rendered text to
+	   the PDF line width so selection endpoints track the real glyphs. */
+	transform-origin: 0 0;
 }
 .tline ::selection {
 	background: color-mix(in srgb, var(--accent) 34%, transparent);

@@ -146,6 +146,28 @@
     textLines.map((l) => ({ rect: rotateRect(l.rect, rotation), text: l.text })),
   );
 
+  // PDF.js-style glyph alignment: stretch each line's browser text to
+  // the PDF line width via scaleX, measured from the laid-out span.
+  // Transforms don't affect scrollWidth, so re-running is idempotent.
+  let pageEl: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    void rotatedLines;
+    void width;
+    void height;
+    const root = pageEl;
+    if (!root) return;
+    const spans = root.querySelectorAll<HTMLElement>(".tline");
+    spans.forEach((el, i) => {
+      const line = rotatedLines[i];
+      const natural = el.scrollWidth;
+      if (!line || natural <= 0) return;
+      const target = line.rect.width * width;
+      if (target <= 0) return;
+      const scale = Math.min(2.5, Math.max(0.4, target / natural));
+      el.style.transform = `scaleX(${scale.toFixed(4)})`;
+    });
+  });
+
   // --- Highlight creation by dragging on the page ----------------------
   let draft = $state<NormalizedRect | null>(null);
   let noteText = $state("");
@@ -212,6 +234,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
+  bind:this={pageEl}
   class="page"
   class:annotating={annotateMode}
   style="top: {top}px; left: {left}px; width: {width}px; height: {height}px;"

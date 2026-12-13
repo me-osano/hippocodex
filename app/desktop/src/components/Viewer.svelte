@@ -263,6 +263,67 @@
     }
   });
 
+  // Copy serialization: Chromium glues absolutely-positioned text
+  // lines together on copy (no line breaks), so selections inside the
+  // viewer are serialized here line-by-line in DOM (reading) order —
+  // column-major for multi-column pages — as plain text plus simple
+  // HTML. Selections elsewhere keep the browser default.
+  function handleCopy(event: ClipboardEvent) {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    const root = container;
+    if (!root || !root.contains(range.commonAncestorContainer)) return;
+
+    const textNodesOf = (el: Element): Text[] => {
+      const out: Text[] = [];
+      const walk = (n: Node) => {
+        if (n.nodeType === 3) out.push(n as Text);
+        n.childNodes.forEach(walk);
+      };
+      el.childNodes.forEach(walk);
+      return out;
+    };
+    // Offset of a range boundary within one line element's text.
+    const lineOffset = (el: Element, node: Node, offset: number): number => {
+      let pos = 0;
+      for (const t of textNodesOf(el)) {
+        if (t === node) return pos + offset;
+        pos += t.textContent.length;
+      }
+      if (node === el) {
+        // Element offset: sum text lengths of preceding children.
+        let p = 0;
+        for (let i = 0; i < offset && i < el.childNodes.length; i++) {
+          p += el.childNodes[i].textContent?.length ?? 0;
+        }
+        return p;
+      }
+      return node.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING
+        ? Number.POSITIVE_INFINITY
+        : 0;
+    };
+
+    const lines: string[] = [];
+    for (const el of root.querySelectorAll(".tline")) {
+      if (!range.intersectsNode(el)) continue;
+      const nodes = textNodesOf(el);
+      const full = nodes.map((n) => n.textContent).join("");
+      const start = lineOffset(el, range.startContainer, range.startOffset);
+      const end = lineOffset(el, range.endContainer, range.endOffset);
+      const slice = full.slice(Math.min(start, end), Math.max(start, end)).trim();
+      if (slice) lines.push(slice);
+    }
+    if (lines.length === 0) return;
+    const plain = lines.join("\n");
+    const esc = (s: string) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const html = lines.map((l) => `<p>${esc(l)}</p>`).join("");
+    event.preventDefault();
+    event.clipboardData?.setData("text/plain", plain);
+    event.clipboardData?.setData("text/html", html);
+  }
+
   const annByPage = $derived.by(() => {
     const map = new Map<number, Annotation[]>();
     for (const ann of annotations) {
@@ -280,6 +341,7 @@
   bind:clientWidth={viewportW}
   bind:clientHeight={viewportH}
   onscroll={handleScroll}
+  oncopy={handleCopy}
 >
   <div class="spacer" style="height: {totalHeight}px">
     {#each visiblePages as page (page)}
