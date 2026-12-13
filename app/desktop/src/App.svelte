@@ -499,9 +499,27 @@
 		action?.();
 	}
 
+	function upsertNoteTab(noteId: string, label: string) {
+		const tid = `note-${noteId}`;
+		noteTabs = noteTabs.some((t) => t.id === tid)
+			? noteTabs.map((t) => (t.id === tid ? { ...t, label } : t))
+			: [...noteTabs, { id: tid, noteId, label }];
+		activeNoteTabId = tid;
+	}
+
 	function openNoteById(id: string) {
 		pendingNoteFocus = { id, nonce: Date.now() };
 		view = "notes";
+		if (noteTabs.some((t) => t.noteId === id)) {
+			activeNoteTabId = `note-${id}`;
+			return;
+		}
+		void listNotes()
+			.then((notes) => {
+				const n = notes.find((x) => x.id === id);
+				upsertNoteTab(id, n?.title || "Untitled note");
+			})
+			.catch(() => upsertNoteTab(id, "Untitled note"));
 	}
 
 	function toggleShortcuts() {
@@ -565,15 +583,24 @@
 		toastTimer = setTimeout(() => (toast = null), tone === "error" ? 7000 : 4000);
 	}
 
+	/** Tab/pane display name for a document tab: the library display
+	 *  name (user rename, else original filename) for managed docs;
+	 *  metadata title / basename for external previews. */
+	function docTabLabel(t: DocTab): string {
+		const libId = t.kind === "pdf" ? t.info.id : t.file.document_id;
+		const lib = libraryDocs.find((d) => d.id === libId);
+		if (lib) return lib.title ?? lib.original_name;
+		return t.kind === "pdf"
+			? (t.info.title ?? t.info.source_path?.split("/").pop() ?? "Document")
+			: (t.file.title ?? t.file.path.split("/").pop() ?? "Document");
+	}
+
 	const tabs = $derived.by<AppTab[]>(() => {
 		const next: AppTab[] = [{ id: "home", kind: "home", label: "Home" }];
 		for (const id of extraHomeTabs) {
 			next.push({ id, kind: "home", label: "Home" });
 		}
-		const docLabel = (t: DocTab) =>
-			t.kind === "pdf"
-				? (t.info.title ?? t.info.source_path?.split("/").pop() ?? "Document")
-				: (t.file.title ?? t.file.path.split("/").pop() ?? "Document");
+		const docLabel = docTabLabel;
 		for (const t of docTabs) {
 			next.push({
 				id: t.id,
@@ -627,6 +654,14 @@
 	}
 
 	/** Open a note in its own titlebar tab (previous-build parity). */
+	function onNoteTitleChange(noteId: string, title: string) {
+		const tid = `note-${noteId}`;
+		if (noteTabs.some((t) => t.id === tid && t.label !== title)) {
+			noteTabs = noteTabs.map((t) => (t.id === tid ? { ...t, label: title } : t));
+		}
+		if (splitNoteId === noteId) splitNoteLabel = title;
+	}
+
 	function openNoteInNewTab(noteId: string, label: string) {
 		ensureTabsEnabled();
 		const id = `note-${noteId}`;
@@ -1563,9 +1598,7 @@
 	const hasPrimaryDocument = $derived(!!doc || !!fileDoc);
 	const splitTitle = $derived.by(() => {
 		if (splitTab) {
-			return splitTab.kind === "pdf"
-				? (splitTab.info.title ?? splitTab.info.source_path?.split("/").pop() ?? "Document")
-				: (splitTab.file.title ?? splitTab.file.path.split("/").pop() ?? "Document");
+			return docTabLabel(splitTab);
 		}
 		if (splitNoteId) return splitNoteLabel || "Note";
 		if (splitOpenEmpty) return "Open a document or note";
@@ -2274,6 +2307,7 @@
 										documentMeta={noteDocumentMeta}
 										onOpenDocumentSplit={(id) => void openSplitFromLibrary(id)}
 										onOpenNoteInNewTab={(noteId, label) => openNoteInNewTab(noteId, label)}
+										onNoteTitleChange={onNoteTitleChange}
 									/>
 								{/key}
 							{:else}
@@ -2307,6 +2341,7 @@
 						if (label) notesDirtyLabel = label;
 					}}
 					registerSaver={(saver) => (noteSaver = saver)}
+					onNoteTitleChange={onNoteTitleChange}
 				/>
 			{:else if view === "library" || view === "trash"}
 				<LibraryView

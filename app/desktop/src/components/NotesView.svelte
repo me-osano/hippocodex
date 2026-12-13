@@ -114,6 +114,8 @@
 		 *  guards dirty state itself, so onDirtyChange/registerSaver
 		 *  are not passed for embedded instances. */
 		embeddedNoteId?: string | null;
+		/** Current note's title changed (tab label sync). */
+		onNoteTitleChange?: (noteId: string, title: string) => void;
 	}
 
 	let {
@@ -130,6 +132,7 @@
 		onDirtyChange,
 		registerSaver,
 		embeddedNoteId = null,
+		onNoteTitleChange,
 	}: NotesViewProps = $props();
 
 	// Rich-text (ProseMirror) editing with Markdown as canonical storage:
@@ -561,6 +564,14 @@
 	});
 	const selectedSummary = $derived(notes.find((n) => n.id === selectedId) ?? null);
 	const selectedTitle = $derived(notes.find((n) => n.id === selectedId)?.title ?? "Note");
+
+	// Keep the shell's note tab label in sync with renames (title is
+	// derived from the first heading on save).
+	$effect(() => {
+		if (selectedId && selectedSummary?.title) {
+			onNoteTitleChange?.(selectedId, selectedSummary.title);
+		}
+	});
 	function toastError(cause: unknown) {
 		onToast(cause instanceof Error ? cause.message : String(cause), "error");
 	}
