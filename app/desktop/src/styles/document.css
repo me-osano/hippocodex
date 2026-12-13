@@ -721,10 +721,16 @@
   }
 }
 
-/* Word (.docx) blocks: plain text with heading/list affordances. */
+/* Word (.docx) blocks: plain text with heading/list affordances.
+   Reading background (Settings → Reading) paints the page surface. */
+.word-doc {
+  background: var(--office-word-bg, transparent);
+  color: var(--office-word-fg, var(--ink));
+}
+
 .word-doc .word-list::before {
   content: "• ";
-  color: var(--ink-faint);
+  color: var(--office-word-muted, var(--ink-faint));
 }
 
 .word-doc p {
@@ -772,11 +778,16 @@
   line-height: 1.45;
 }
 
+.doc-table {
+  background: var(--office-sheet-bg, transparent);
+  color: var(--office-sheet-fg, var(--ink));
+}
+
 .doc-table th,
 .doc-table td {
   max-width: 360px;
   padding: 5px 9px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--office-sheet-line, var(--line));
   text-align: left;
   vertical-align: top;
   white-space: pre-wrap;
@@ -786,14 +797,14 @@
 .doc-table thead th {
   position: sticky;
   top: 0;
-  background: var(--surface);
+  background: var(--office-sheet-head-bg, var(--surface));
   color: var(--ink);
   font-weight: 650;
   z-index: 1;
 }
 
 .doc-table tbody tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  background: var(--office-sheet-row-alt, color-mix(in srgb, var(--ink) 3%, transparent));
 }
 
 .doc-table-more {

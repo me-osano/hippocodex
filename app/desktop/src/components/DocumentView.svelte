@@ -8,7 +8,11 @@
 	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
 	import { docFileUrl, type OpenFileResult } from "../lib/api";
 	import { formatBytes } from "../lib/format";
-	import { READING_WIDTHS, type ReadingWidth } from "../lib/theme";
+	import {
+		READING_WIDTHS,
+		type DocumentSurfaceTheme,
+		type ReadingWidth,
+	} from "../lib/theme";
 
 	import "../styles/document.css";
 
@@ -27,6 +31,9 @@
 		onClose: () => void;
 		focusMode?: boolean;
 		onToggleFocusMode?: () => void;
+		/** Reading backgrounds (Settings → Reading): word/sheet page surfaces. */
+		wordTheme?: DocumentSurfaceTheme;
+		sheetTheme?: DocumentSurfaceTheme;
 	}
 
 	let {
@@ -35,7 +42,11 @@
 		onClose,
 		focusMode = false,
 		onToggleFocusMode,
+		wordTheme = "light",
+		sheetTheme = "light",
 	}: DocumentViewProps = $props();
+	const wordDark = $derived(wordTheme === "dark");
+	const sheetDark = $derived(sheetTheme === "dark");
 
 	const KIND_LABELS: Record<string, string> = {
 		markdown: "Markdown",
@@ -331,7 +342,10 @@
 	</header>
 
 	{#if result.table}
-		<div class="doc-scroll doc-table-scroll">
+		<div
+			class="doc-scroll doc-table-scroll"
+			style={`--office-sheet-bg: ${sheetDark ? "#1b1f24" : "#ffffff"}; --office-sheet-fg: ${sheetDark ? "#f2f4f7" : "#1a1a1a"}; --office-sheet-head-bg: ${sheetDark ? "#2a313a" : "#f3f1ec"}; --office-sheet-row-alt: ${sheetDark ? "#232830" : "#fbfaf8"}; --office-sheet-line: ${sheetDark ? "#3a434f" : "#d8d3cb"}`}
+		>
 			{#if sheets.length > 1}
 				<div class="doc-table-tabs" role="tablist" aria-label="Sheets">
 					{#each sheets as sheet, i (sheet.name + i)}
@@ -391,7 +405,7 @@
 		<div class="doc-scroll">
 			<article
 				class="doc-markdown word-doc"
-				style={`--doc-reading-width: ${READING_WIDTHS[readingWidth]}; font-size: ${docFontSize}px`}
+				style={`--doc-reading-width: ${READING_WIDTHS[readingWidth]}; font-size: ${docFontSize}px; --office-word-bg: ${wordDark ? "#1f1f1f" : "#ffffff"}; --office-word-fg: ${wordDark ? "#f2f2f2" : "#1a1a1a"}; --office-word-muted: ${wordDark ? "#cfcfcf" : "#555555"}`}
 			>
 				{#each result.word_blocks as block, i (`${i}-${block.text.slice(0, 24)}`)}
 					{#if block.kind === "heading"}

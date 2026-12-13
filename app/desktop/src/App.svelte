@@ -317,6 +317,22 @@
 		}
 		return map;
 	});
+	// Library document id → display metadata (note Properties dialog).
+	const noteDocumentMeta = $derived.by(() => {
+		const map: Record<string, import("./components/NotePropertiesDialog.svelte").LinkedDocumentMeta> =
+			{};
+		for (const d of libraryDocs) {
+			map[d.id] = {
+				title: d.title ?? d.original_name,
+				originalName: d.original_name,
+				kind: d.kind,
+				collections: d.collections,
+				tags: d.tags,
+				fileSize: d.file_size,
+			};
+		}
+		return map;
+	});
 	let visibleRecents = $derived.by<DocumentInfo[]>(() => {
 		const libEntries: DocumentInfo[] = libraryDocs
 			.filter((d) => d.deleted_at_unix == null)
@@ -1752,6 +1768,8 @@
 								onClose={() => void closeCurrent()}
 								{focusMode}
 								onToggleFocusMode={toggleFocusMode}
+								wordTheme={notesSettings.wordDocumentTheme}
+								sheetTheme={notesSettings.sheetDocumentTheme}
 							/>
 						{/if}
 					</div>
@@ -1793,6 +1811,8 @@
 									onClose={() => void closeSplit()}
 									{focusMode}
 									onToggleFocusMode={toggleFocusMode}
+									wordTheme={notesSettings.wordDocumentTheme}
+									sheetTheme={notesSettings.sheetDocumentTheme}
 								/>
 							{/if}
 						</div>
@@ -1809,6 +1829,7 @@
 					onToggleFocusMode={toggleFocusMode}
 					onNotesSettingsChange={changeNotesSettings}
 					documentCollections={noteDocumentCollections}
+					documentMeta={noteDocumentMeta}
 				/>
 			{:else if view === "library" || view === "trash"}
 				<LibraryView

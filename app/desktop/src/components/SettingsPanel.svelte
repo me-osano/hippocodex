@@ -3,7 +3,7 @@
 	import Icon from "./Icons.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
-	import { THEME_OPTIONS } from "../lib/theme";
+	import { DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
 	import type { Appearance, NotesSettings } from "../lib/theme";
 	import type { LocalIdentity, Workspace } from "../lib/identity";
 	import type { VaultStatus } from "../lib/api";
@@ -580,7 +580,41 @@
 							<h2 id="settings-reading-heading">Reading</h2>
 							<p class="settings-lede">Reading view and PDF defaults.</p>
 
+							<div class="settings-row">
+								<div>
+									<span class="settings-row-label">Word document background</span>
+									<p class="settings-help">Use a light or dark page for Word previews. Text color adjusts automatically.</p>
+								</div>
+								<MenuSelect
+									value={notesSettings.wordDocumentTheme}
+									options={DOCUMENT_SURFACE_OPTIONS}
+									onChange={(v) =>
+										onNotesSettingsChange({
+											...notesSettings,
+											wordDocumentTheme: v === "dark" ? "dark" : "light",
+										})}
+									label="Word document background"
+									align="right"
+								/>
+							</div>
 
+							<div class="settings-row">
+								<div>
+									<span class="settings-row-label">Excel sheet background</span>
+									<p class="settings-help">Use a light or dark sheet for Excel previews. Text color adjusts automatically.</p>
+								</div>
+								<MenuSelect
+									value={notesSettings.sheetDocumentTheme}
+									options={DOCUMENT_SURFACE_OPTIONS}
+									onChange={(v) =>
+										onNotesSettingsChange({
+											...notesSettings,
+											sheetDocumentTheme: v === "dark" ? "dark" : "light",
+										})}
+									label="Excel sheet background"
+									align="right"
+								/>
+							</div>
 
 							<div class="settings-toggle-row">
 								<div class="settings-toggle-copy">

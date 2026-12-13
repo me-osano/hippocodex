@@ -138,6 +138,17 @@
 	background: var(--surface);
 }
 
+/* Icon-only MenuSelect triggers (sort, reading width): MenuSelect's
+   scoped padding would crush the glyph inside a 30px button. */
+.notes-header-actions .menu-select-main.notes-icon-button,
+.notes-toolbar .menu-select-main.notes-icon-button {
+	padding: 0;
+}
+
+.notes-icon-button svg {
+	flex-shrink: 0;
+}
+
 .notes-menu-check {
 	display: inline-flex;
 	flex: 0 0 16px;
@@ -249,7 +260,7 @@
 }
 
 .notes-editor-title {
-	max-width: 220px;
+	max-width: 130px;
 	min-width: 0;
 	font-weight: 600;
 	font-size: 13px;
@@ -332,7 +343,7 @@
 .notes-toolbar .tool-button,
 .notes-toolbar .tool-text-button,
 .notes-toolbar .notes-format-button,
-.notes-toolbar .menu-select-trigger {
+.notes-toolbar .menu-select-main {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -363,8 +374,8 @@
 .notes-toolbar .tool-button:hover:not(:disabled),
 .notes-toolbar .tool-text-button:hover:not(:disabled),
 .notes-toolbar .notes-format-button:hover:not(:disabled),
-.notes-toolbar .menu-select-trigger:hover:not(:disabled),
-.notes-toolbar .menu-select-trigger.is-open {
+.notes-toolbar .menu-select-main:hover:not(:disabled),
+.notes-toolbar .menu-select-main.is-open {
 	background: color-mix(in srgb, var(--ink) 7%, transparent);
 	color: var(--ink);
 }
@@ -381,6 +392,15 @@
 .notes-toolbar .notes-format-button:disabled {
 	opacity: 0.45;
 	cursor: default;
+}
+
+/* Borderless toolbar selects (style / font size / reading width):
+   beats MenuSelect's scoped boxed trigger. */
+.notes-toolbar .menu-select .menu-select-main {
+	border-color: transparent;
+	background: transparent;
+	padding: 0 7px;
+	height: 29px;
 }
 
 .notes-toolbar-menu {
@@ -612,6 +632,369 @@
 
 .notes-status-divider {
 	color: var(--ink-faint);
+}
+
+.notes-status-tags {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 6px;
+}
+
+.notes-status-tag-icon {
+	flex: 0 0 auto;
+	color: var(--ink-faint);
+}
+
+.notes-status-tag-list {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 5px;
+	overflow: hidden;
+}
+
+.notes-status-tag {
+	display: inline-flex;
+	max-width: 140px;
+	align-items: center;
+	gap: 3px;
+	padding: 2px 4px 2px 7px;
+	border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+	border-radius: 9px;
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.notes-status-tag-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.notes-status-tag-remove {
+	display: inline-grid;
+	flex: 0 0 auto;
+	place-items: center;
+	width: 14px;
+	height: 14px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+
+.notes-status-add-tag {
+	width: 92px;
+	border: 0;
+	background: transparent;
+	color: var(--ink);
+	font: inherit;
+	outline: none;
+}
+
+.notes-status-add-tag::placeholder {
+	color: var(--ink-faint);
+}
+
+/* Notes dialogs (Properties / Version history). */
+.notes-dialog-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 1100;
+	display: grid;
+	place-items: center;
+	padding: 24px;
+	background: color-mix(in srgb, var(--bg) 26%, rgb(10 10 12 / 58%));
+}
+
+.notes-dialog {
+	width: min(480px, 100%);
+	max-height: calc(100dvh - 48px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 20px 22px 16px;
+	border: 1px solid var(--line);
+	border-radius: 14px;
+	background: var(--bg-elevated);
+	box-shadow: var(--shadow-float);
+}
+
+.notes-dialog-header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+	margin-bottom: 12px;
+}
+
+.notes-dialog-header h2 {
+	margin: 7px 0 0;
+	font-family: var(--font-serif);
+	font-size: 20px;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+}
+
+.notes-dialog-close {
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ink-faint);
+	cursor: pointer;
+}
+
+.notes-dialog-close:hover {
+	border-color: var(--line);
+	background: var(--surface);
+	color: var(--ink);
+}
+
+.notes-dialog-copy {
+	margin: 0 0 12px;
+	color: var(--ink-soft);
+	font-size: 12.5px;
+	line-height: 1.55;
+}
+
+.notes-dialog-error {
+	margin: 0 0 12px;
+	padding: 9px 11px;
+	border: 1px solid rgb(212 102 107 / 40%);
+	border-radius: 8px;
+	background: rgb(212 102 107 / 10%);
+	color: var(--ink);
+	font-size: 12px;
+}
+
+.notes-dialog-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 16px;
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+
+.notes-properties-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0;
+}
+
+.notes-properties-row {
+	display: grid;
+	grid-template-columns: 130px 1fr;
+	gap: 12px;
+	font-size: 12.5px;
+	line-height: 1.45;
+}
+
+.notes-properties-row dt {
+	color: var(--ink-faint);
+}
+
+.notes-properties-row dd {
+	margin: 0;
+	color: var(--ink);
+	word-break: break-word;
+}
+
+.notes-properties-separator {
+	height: 1px;
+	margin: 4px 0;
+	background: var(--line);
+}
+
+.notes-versions-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 10px;
+	max-height: 46dvh;
+	overflow-y: auto;
+}
+
+.notes-version-item {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: transparent;
+	color: var(--ink);
+	font-size: 12.5px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.notes-version-item:hover:not(:disabled) {
+	background: var(--accent-soft);
+}
+
+.notes-version-item:disabled {
+	opacity: 0.65;
+	cursor: default;
+}
+
+.notes-version-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.notes-version-copy small {
+	color: var(--ink-faint);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.notes-version-current {
+	color: var(--ink-faint);
+}
+
+/* Note-list rows: select button + hover ⋯ menu. */
+.notes-row-wrap {
+	display: flex;
+	align-items: flex-start;
+	gap: 2px;
+	position: relative;
+}
+
+.notes-row-wrap .notes-row {
+	flex: 1;
+	min-width: 0;
+}
+
+.notes-row-menu-wrap {
+	position: relative;
+	flex: 0 0 auto;
+	padding-top: 4px;
+}
+
+.notes-row-menu-button {
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ink-soft);
+	opacity: 0;
+	cursor: pointer;
+}
+
+.notes-row-wrap:hover .notes-row-menu-button,
+.notes-row-menu-wrap:focus-within .notes-row-menu-button {
+	opacity: 1;
+}
+
+.notes-row-menu-button:hover {
+	background: var(--bg-elevated);
+	color: var(--ink);
+}
+
+.notes-row-menu {
+	right: 0;
+	left: auto;
+	top: calc(100% + 2px);
+	min-width: 190px;
+}
+
+/* Previous-build table append controls + options menu. */
+.notes-rich .tableWrapper {
+	position: relative;
+	overflow-x: auto;
+}
+
+.md-table-controls {
+	display: flex;
+	gap: 6px;
+	justify-content: flex-end;
+	padding: 4px 2px 2px;
+}
+
+.md-table-control-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 28px;
+	height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--surface);
+	color: var(--ink-soft);
+	font-size: 11.5px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.md-table-control-button:hover {
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+}
+
+.md-table-options-menu {
+	display: flex;
+	flex-direction: column;
+}
+
+.md-table-options-menu[hidden] {
+	display: none;
+}
+	gap: 2px;
+	margin-top: 4px;
+	padding: 6px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg-elevated);
+	box-shadow: var(--shadow-float);
+}
+
+.md-table-options-menu button {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 7px 9px;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--ink-soft);
+	font-size: 12px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.md-table-options-menu button:hover {
+	background: var(--accent-soft);
+	color: var(--ink);
+}
+
+.md-table-options-menu button.is-danger {
+	color: var(--danger);
+}
+
+.md-table-options-separator {
+	height: 1px;
+	margin: 4px 3px;
+	background: var(--line);
 }
 
 .notes-tool-button {

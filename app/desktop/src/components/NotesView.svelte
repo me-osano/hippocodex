@@ -1,6 +1,14 @@
 <script lang="ts">
 	import { onMount, onDestroy, untrack } from "svelte";
-	import { EditorState, Plugin, PluginKey, type Transaction } from "prosemirror-state";
+	import {
+		EditorState,
+		Plugin,
+		PluginKey,
+		TextSelection,
+		type Command,
+		type Transaction,
+	} from "prosemirror-state";
+	import type { Node as ProseMirrorNode } from "prosemirror-model";
 	import { EditorView } from "prosemirror-view";
 	import { history, undo, redo, undoDepth, redoDepth } from "prosemirror-history";
 	import { keymap } from "prosemirror-keymap";
@@ -36,6 +44,10 @@
 		deleteColumn,
 		deleteRow,
 		deleteTable,
+		goToNextCell,
+		isInTable,
+		TableMap,
+		TableView,
 	} from "prosemirror-tables";
 	import {
 		editorSchema,
@@ -44,6 +56,10 @@
 		taskCheckboxPlugin,
 	} from "../lib/editor";
 	import FocusModeButton from "./FocusModeButton.svelte";
+	import NotePropertiesDialog, {
+		type LinkedDocumentMeta,
+	} from "./NotePropertiesDialog.svelte";
+	import NoteVersionsDialog from "./NoteVersionsDialog.svelte";
 	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import Icon from "./Icons.svelte";
@@ -55,13 +71,12 @@
 		getNote,
 		getNoteVersion,
 		importAttachmentFile,
-		listNoteVersions,
 		listNotes,
 		pickImageFileDialog,
 		saveAttachment,
 		saveNote,
+		setNoteTags,
 		type NoteSummary,
-		type NoteVersionEntry,
 	} from "../lib/api";
 	import { READING_WIDTHS, type NotesSettings } from "../lib/theme";
 
@@ -77,6 +92,8 @@
 		onNotesSettingsChange?: (next: NotesSettings) => void;
 		/** Library document id → collection names (for the list filter). */
 		documentCollections?: Record<string, string[]>;
+		/** Library document id → display metadata (Properties dialog). */
+		documentMeta?: Record<string, LinkedDocumentMeta>;
 	}
 
 	let {
@@ -87,6 +104,7 @@
 		onToggleFocusMode,
 		onNotesSettingsChange,
 		documentCollections = {},
+		documentMeta = {},
 	}: NotesViewProps = $props();
 
 	// Rich-text (ProseMirror) editing with Markdown as canonical storage:
@@ -108,7 +126,14 @@
 	let selectedCollection = $state(ALL_COLLECTIONS);
 	let collectionMenuOpen = $state(false);
 	let selectedCreatedAt = $state<number | null>(null);
-	let noteVersions = $state<NoteVersionEntry[]>([]);
+	let selectedTags = $state<string[]>([]);
+	let newTag = $state("");
+	let savingTags = $state(false);
+	let rowMenuId = $state<string | null>(null);
+	let rowConfirmDeleteId = $state<string | null>(null);
+	let propertiesNote = $state<import("../lib/api").Note | null>(null);
+	let versionsDialogOpen = $state(false);
+
 	let saving = $state(false);
 	let confirmDelete = $state(false);
 	// svelte-ignore state_referenced_locally -- the setting is the initial visibility only; the toggle owns it afterwards
@@ -211,7 +236,7 @@
 	// Insert menu with a Table flyout + grid picker, and a More-formatting
 	// menu. One open at a time; outside pointerdown or Escape closes.
 	let toolbarMenu = $state<"insert" | "formatting" | "more" | null>(null);
-	let versionsExpanded = $state(false);
+
 	let tableSubmenuOpen = $state(false);
 	let tablePickerOpen = $state(false);
 	let tablePickerSelection = $state({ rows: 3, columns: 3 });
@@ -253,7 +278,6 @@
 		toolbarMenu = null;
 		tableSubmenuOpen = false;
 		tablePickerOpen = false;
-		versionsExpanded = false;
 	}
 
 	function toggleToolbarMenu(menu: "insert" | "formatting" | "more") {
@@ -261,6 +285,28 @@
 		tablePickerOpen = false;
 		toolbarMenu = toolbarMenu === menu ? null : menu;
 	}
+
+	$effect(() => {
+		if (!rowMenuId) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (!((event.target as Element).closest(".notes-row-menu-wrap"))) {
+				rowMenuId = null;
+				rowConfirmDeleteId = null;
+			}
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				rowMenuId = null;
+				rowConfirmDeleteId = null;
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown, true);
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown, true);
+			window.removeEventListener("keydown", onKeyDown, true);
+		};
+	});
 
 	$effect(() => {
 		if (!collectionMenuOpen) return;
@@ -354,15 +400,6 @@
 		notes = await listNotes();
 	}
 
-	async function loadVersions() {
-		if (!selectedId) return;
-		try {
-			noteVersions = await listNoteVersions(selectedId);
-		} catch (cause) {
-			toastError(cause);
-		}
-	}
-
 	async function restoreVersion(version: number) {
 		if (!selectedId) return;
 		try {
@@ -374,6 +411,51 @@
 		} catch (cause) {
 			toastError(cause);
 		}
+	}
+
+	async function persistTags(next: string[]) {
+		if (!selectedId) return;
+		savingTags = true;
+		try {
+			const saved = await setNoteTags(selectedId, next);
+			selectedTags = saved;
+			notes = notes.map((n) => (n.id === selectedId ? { ...n, tags: saved } : n));
+		} catch (cause) {
+			toastError(cause);
+			await loadSelected(selectedId);
+		} finally {
+			savingTags = false;
+		}
+	}
+
+	function commitTag() {
+		const cleaned = newTag.trim().replace(/^#/, "").trim();
+		newTag = "";
+		if (!cleaned || !selectedId) return;
+		if (selectedTags.some((t) => t.toLowerCase() === cleaned.toLowerCase())) return;
+		const next = [...selectedTags, cleaned];
+		selectedTags = next;
+		void persistTags(next);
+	}
+
+	function removeTag(tag: string) {
+		if (!selectedId) return;
+		const next = selectedTags.filter((t) => t !== tag);
+		selectedTags = next;
+		void persistTags(next);
+	}
+
+	async function openPropertiesFor(id: string) {
+		try {
+			propertiesNote = await getNote(id);
+		} catch (cause) {
+			toastError(cause);
+		}
+	}
+
+	async function openVersionsFor(id: string) {
+		if (id !== selectedId) await selectNote(id);
+		versionsDialogOpen = true;
 	}
 
 	function discardChanges() {
@@ -423,6 +505,7 @@
 			savedBody = "";
 			revision = 0;
 			selectedCreatedAt = null;
+			selectedTags = [];
 			return;
 		}
 		selectedId = note.id;
@@ -430,6 +513,7 @@
 		savedBody = note.body;
 		revision = note.revision;
 		selectedCreatedAt = note.created_at;
+		selectedTags = note.tags ?? [];
 		confirmDelete = false;
 		editing = notesSettings.defaultMode !== "reading";
 		syncEditorFromDraft();
@@ -462,36 +546,48 @@
 		}
 	}
 
-	async function removeSelected() {
-		if (!selectedId) return;
+	async function deleteNoteById(id: string) {
+		const wasSelected = id === selectedId;
 		try {
-			await deleteNote(selectedId);
-			const gone = selectedId;
-			selectedId = null;
-			draft = "";
-			savedBody = "";
-			revision = 0;
-			confirmDelete = false;
+			await deleteNote(id);
+			rowConfirmDeleteId = null;
+			rowMenuId = null;
+			if (wasSelected) {
+				selectedId = null;
+				draft = "";
+				savedBody = "";
+				revision = 0;
+				selectedCreatedAt = null;
+				selectedTags = [];
+				confirmDelete = false;
+			}
 			await refreshList();
-			if (notes[0]) await loadSelected(notes[0].id);
+			if (wasSelected && notes[0]) await loadSelected(notes[0].id);
 			onToast(`Note deleted.`);
-			void gone;
+		} catch (cause) {
+			toastError(cause);
+		}
+	}
+
+	async function removeSelected() {
+		if (selectedId) await deleteNoteById(selectedId);
+	}
+
+	async function exportNoteById(id: string) {
+		if (id === selectedId && dirty) await persist();
+		try {
+			const title = notes.find((n) => n.id === id)?.title || "note";
+			const dest = await exportDocumentDialog(`${title}.md`);
+			if (!dest) return;
+			await exportNote(id, dest);
+			onToast("Note exported.");
 		} catch (cause) {
 			toastError(cause);
 		}
 	}
 
 	async function exportSelected() {
-		if (!selectedId) return;
-		if (dirty) await persist();
-		try {
-			const dest = await exportDocumentDialog(`${selectedTitle || "note"}.md`);
-			if (!dest) return;
-			await exportNote(selectedId, dest);
-			onToast("Note exported.");
-		} catch (cause) {
-			toastError(cause);
-		}
+		if (selectedId) await exportNoteById(selectedId);
 	}
 
 	function formatDateOnly(unixSecs: number): string {
@@ -677,6 +773,221 @@
 		});
 	}
 
+	// Previous-build table node view: TableView plus floating append
+	// controls (+ Row / + Column at the table end) and a ⋯ options menu
+	// (insert/delete row/column/table). Registered via
+	// columnResizing({ View }) — its factory uses `new`, unlike a direct
+	// nodeViews entry (which PM calls as a plain function).
+	class NotesTableView extends TableView {
+		private viewRef: EditorView | null;
+		private menu: HTMLDivElement;
+		private menuButton: HTMLButtonElement;
+		private controlsEl: HTMLDivElement;
+		private onDocPointerDown: ((event: PointerEvent) => void) | null = null;
+
+		constructor(node: ProseMirrorNode, defaultCellMinWidth: number, view?: EditorView) {
+			super(node, defaultCellMinWidth);
+			this.viewRef = view ?? null;
+			const controls = document.createElement("div");
+			controls.className = "md-table-controls";
+			this.controlsEl = controls;
+			controls.append(
+				this.controlButton("+ Row", "Add row at the end of the table", () =>
+					this.appendRow(),
+				),
+				this.controlButton("+ Column", "Add column at the end of the table", () =>
+					this.appendColumn(),
+				),
+			);
+			this.menuButton = this.controlButton("⋯", "Table options", () =>
+				this.toggleMenu(),
+			);
+			this.menuButton.setAttribute("aria-label", "Table options");
+			this.menuButton.setAttribute("aria-haspopup", "menu");
+			this.menuButton.setAttribute("aria-expanded", "false");
+			controls.append(this.menuButton);
+			this.menu = this.buildMenu();
+			this.dom.append(controls, this.menu);
+		}
+
+		private controlButton(
+			label: string,
+			title: string,
+			run: () => void,
+		): HTMLButtonElement {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.className = "md-table-control-button";
+			b.textContent = label;
+			b.title = title;
+			b.setAttribute("aria-label", title);
+			b.addEventListener("mousedown", (e) => e.preventDefault());
+			b.addEventListener("click", (e) => {
+				e.preventDefault();
+				run();
+			});
+			return b;
+		}
+
+		private buildMenu(): HTMLDivElement {
+			const menu = document.createElement("div");
+			menu.className = "md-table-options-menu";
+			menu.setAttribute("role", "menu");
+			menu.setAttribute("aria-label", "Table options");
+			menu.hidden = true;
+			const groups: Array<Array<[string, Command, boolean]>> = [
+				[
+					["Insert row above", addRowBefore, false],
+					["Insert row below", addRowAfter, false],
+					["Delete row", deleteRow, true],
+				],
+				[
+					["Insert column left", addColumnBefore, false],
+					["Insert column right", addColumnAfter, false],
+					["Delete column", deleteColumn, true],
+				],
+				[["Delete table", deleteTable, true]],
+			];
+			groups.forEach((group, gi) => {
+				if (gi > 0) {
+					const sep = document.createElement("div");
+					sep.className = "md-table-options-separator";
+					menu.append(sep);
+				}
+				for (const [label, command, danger] of group) {
+					const b = document.createElement("button");
+					b.type = "button";
+					b.setAttribute("role", "menuitem");
+					b.textContent = label;
+					if (danger) b.className = "is-danger";
+					b.addEventListener("mousedown", (e) => e.preventDefault());
+					b.addEventListener("click", (e) => {
+						e.preventDefault();
+						this.run(command);
+					});
+					menu.append(b);
+				}
+			});
+			return menu;
+		}
+
+		// Our controls/menu live inside the editor DOM; PM's mutation
+		// observer must not treat their attribute changes as structural
+		// damage (that would destroy + recreate this view, losing the
+		// open menu). TableView.ignoreMutation only covers the table.
+		override ignoreMutation(
+			mutation: Parameters<TableView["ignoreMutation"]>[0],
+		): boolean {
+			const target = mutation.target as Node;
+			if (this.controlsEl.contains(target) || this.menu.contains(target)) {
+				return true;
+			}
+			return super.ignoreMutation(mutation);
+		}
+
+		private toggleMenu() {
+			const opening = this.menu.hidden;
+			this.menu.hidden = !opening;
+			this.menuButton.setAttribute("aria-expanded", String(opening));
+			if (opening) {
+				this.onDocPointerDown = (event) => {
+					if (!this.dom.contains(event.target as Node)) this.closeMenu();
+				};
+				document.addEventListener("pointerdown", this.onDocPointerDown, true);
+			} else {
+				this.closeMenu();
+			}
+		}
+
+		private closeMenu() {
+			this.menu.hidden = true;
+			this.menuButton.setAttribute("aria-expanded", "false");
+			if (this.onDocPointerDown) {
+				document.removeEventListener("pointerdown", this.onDocPointerDown, true);
+				this.onDocPointerDown = null;
+			}
+		}
+
+		destroy() {
+			this.closeMenu();
+		}
+
+		private tablePos(): number | null {
+			const view = this.viewRef;
+			if (!view) return null;
+			let found: number | null = null;
+			view.state.doc.descendants((n, pos) => {
+				if (n === this.node) {
+					found = pos;
+					return false;
+				}
+				return true;
+			});
+			return found;
+		}
+
+		private ensureSelectionInTable() {
+			const view = this.viewRef;
+			const pos = this.tablePos();
+			if (!view || pos === null) return;
+			const fromPos = view.state.selection.$from;
+			for (let d = fromPos.depth; d > 0; d--) {
+				if (fromPos.node(d) === this.node) return;
+			}
+			const cellPos = view.state.doc.resolve(pos + 1);
+			view.dispatch(view.state.tr.setSelection(TextSelection.near(cellPos)));
+		}
+
+		private run(command: Command) {
+			const view = this.viewRef;
+			if (!view || !view.editable) return;
+			this.closeMenu();
+			this.ensureSelectionInTable();
+			if (command(view.state, (tr) => view.dispatch(tr), view)) {
+				view.focus();
+			}
+		}
+
+		private runAtLastCell(command: Command, advance: boolean) {
+			const view = this.viewRef;
+			const pos = this.tablePos();
+			if (!view || pos === null || !view.editable) return;
+			const last = TableMap.get(this.node).map.at(-1);
+			if (last === undefined) return;
+			const cellPos = view.state.doc.resolve(pos + 1 + last);
+			view.dispatch(
+				view.state.tr.setSelection(TextSelection.near(cellPos)).scrollIntoView(),
+			);
+			if (!command(view.state, (tr) => view.dispatch(tr), view)) return;
+			if (advance) {
+				goToNextCell(1)(view.state, (tr) => view.dispatch(tr), view);
+			}
+			view.focus();
+		}
+
+		private appendRow() {
+			this.runAtLastCell(addRowAfter, true);
+		}
+
+		private appendColumn() {
+			this.runAtLastCell(addColumnAfter, true);
+		}
+	}
+
+	function tabThroughTable(
+		state: EditorState,
+		dispatch?: (tr: Transaction) => void,
+		view?: EditorView,
+	): boolean {
+		if (!isInTable(state)) return false;
+		const nextCell = goToNextCell(1);
+		if (nextCell(state)) return nextCell(state, dispatch);
+		if (!addRowAfter(state, dispatch)) return false;
+		if (!dispatch) return true;
+		if (view) nextCell(view.state, dispatch);
+		return true;
+	}
+
 	function createEditorState(): EditorState {
 		const schema = editorSchema;
 		const rules = [
@@ -722,14 +1033,14 @@
 				}),
 				keymap({
 					Enter: chainCommands(splitListItem(schema.nodes.list_item), splitBlock),
-					Tab: sinkListItem(schema.nodes.list_item),
+					Tab: chainCommands(tabThroughTable, sinkListItem(schema.nodes.list_item)),
 					"Shift-Tab": liftListItem(schema.nodes.list_item),
 				}),
 				keymap(baseKeymap),
 				taskCheckboxPlugin(),
 				slashMenuPlugin(),
 				gapCursor(),
-				columnResizing({}),
+				columnResizing({ View: NotesTableView }),
 				tableEditing(),
 			],
 		});
@@ -1186,6 +1497,14 @@
 			</div>
 			<div class="notes-header-actions">
 				<TooltipButton
+					class="notes-icon-button"
+					onclick={() => (listVisible = false)}
+					aria-label="Hide note list"
+					label="Hide note list"
+				>
+					<Icon name="chevron-left" size={16} />
+				</TooltipButton>
+				<TooltipButton
 					class="notes-icon-button notes-new-note-button"
 					onclick={() => void createNew()}
 					aria-label="Create a new note"
@@ -1225,18 +1544,114 @@
 				</p>
 			{:else}
 				{#each visibleNotes as note (note.id)}
-					<button
-						type="button"
-						class={`notes-row ${note.id === selectedId ? "is-active" : ""}`}
-						onclick={() => void selectNote(note.id)}
-					>
-						<span class="notes-row-copy">
-							<span class="notes-row-title">{note.title}</span>
-							<span class="notes-row-meta">
-								{formatWhen(note.updated_at)} · Version {note.revision}
+					<div class="notes-row-wrap">
+						<button
+							type="button"
+							class={`notes-row ${note.id === selectedId ? "is-active" : ""}`}
+							onclick={() => void selectNote(note.id)}
+						>
+							<span class="notes-row-copy">
+								<span class="notes-row-title">{note.title}</span>
+								<span class="notes-row-meta">
+									{formatWhen(note.updated_at)}
+								</span>
 							</span>
-						</span>
-					</button>
+						</button>
+						<div class="notes-row-menu-wrap">
+							<TooltipButton
+								class="notes-row-menu-button"
+								onclick={() =>
+									(rowMenuId = rowMenuId === note.id ? null : note.id)}
+								aria-label={`Actions for ${note.title}`}
+								aria-expanded={rowMenuId === note.id}
+								aria-haspopup="menu"
+								label="Note actions"
+							>
+								<Icon name="more-horizontal" size={16} />
+							</TooltipButton>
+							{#if rowMenuId === note.id}
+								<div class="notes-menu notes-row-menu" role="menu" aria-label="Note actions">
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											rowMenuId = null;
+											void selectNote(note.id);
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="open" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Open note</span></span>
+									</button>
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											rowMenuId = null;
+											void openPropertiesFor(note.id);
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="eye" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Properties</span></span>
+									</button>
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											rowMenuId = null;
+											void openVersionsFor(note.id);
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="restore" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Version history</span></span>
+									</button>
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											rowMenuId = null;
+											void exportNoteById(note.id);
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="open" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Export…</span></span>
+									</button>
+									<div class="notes-menu-divider"></div>
+									{#if rowConfirmDeleteId === note.id}
+										<button
+											type="button"
+											role="menuitem"
+											class="is-danger"
+											onclick={() => void deleteNoteById(note.id)}
+										>
+											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Confirm delete</span></span>
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											onclick={() => {
+												rowConfirmDeleteId = null;
+												rowMenuId = null;
+											}}
+										>
+											<span class="notes-menu-action-icon"><Icon name="close" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Cancel delete</span></span>
+										</button>
+									{:else}
+										<button
+											type="button"
+											role="menuitem"
+											class="is-danger"
+											onclick={() => (rowConfirmDeleteId = note.id)}
+										>
+											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Delete note</span></span>
+										</button>
+									{/if}
+								</div>
+							{/if}
+						</div>
+					</div>
 				{/each}
 			{/if}
 		</div>
@@ -1363,9 +1778,17 @@
 														</div>
 													{/if}
 													<div class="notes-menu-divider"></div>
+													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => addRowBefore(st, di)); }}>
+														<span class="notes-menu-action-icon"><Icon name="plus" size={14} /></span>
+														<span class="notes-menu-action-copy"><span>Add row above</span></span>
+													</button>
 													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => addRowAfter(st, di)); }}>
 														<span class="notes-menu-action-icon"><Icon name="plus" size={14} /></span>
 														<span class="notes-menu-action-copy"><span>Add row below</span></span>
+													</button>
+													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => addColumnBefore(st, di)); }}>
+														<span class="notes-menu-action-icon"><Icon name="plus" size={14} /></span>
+														<span class="notes-menu-action-copy"><span>Add column left</span></span>
 													</button>
 													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => addColumnAfter(st, di)); }}>
 														<span class="notes-menu-action-icon"><Icon name="plus" size={14} /></span>
@@ -1604,47 +2027,25 @@
 									<button
 										type="button"
 										role="menuitem"
-										aria-expanded={versionsExpanded}
 										onclick={() => {
-											versionsExpanded = !versionsExpanded;
-											if (versionsExpanded) void loadVersions();
+											closeToolbarMenus();
+											versionsDialogOpen = true;
 										}}
 									>
 										<span class="notes-menu-action-icon"><Icon name="restore" size={13} /></span>
 										<span class="notes-menu-action-copy"><span>Version history</span></span>
-										<Icon name="chevron-down" size={13} class="notes-menu-submenu-arrow" />
 									</button>
-									{#if versionsExpanded}
-										<div class="notes-versions-sublist" role="group" aria-label="Versions">
-											{#if noteVersions.length === 0}
-												<p class="notes-versions-empty">No versions yet.</p>
-											{:else}
-												{#each [...noteVersions].reverse() as version (version.revision)}
-													<button
-														type="button"
-														role="menuitemradio"
-														aria-checked={version.revision === revision}
-														disabled={version.revision === revision}
-														onclick={() => {
-															closeToolbarMenus();
-															void restoreVersion(version.revision);
-														}}
-													>
-														<span class="notes-menu-check" aria-hidden="true">
-															{#if version.revision === revision}
-																<Icon name="check" size={12} />
-															{/if}
-														</span>
-														<span class="notes-menu-action-copy">
-															<span>Version {version.revision} · {formatWhen(version.created_at)}</span>
-															<small>{version.preview}</small>
-														</span>
-													</button>
-												{/each}
-											{/if}
-											<p class="notes-versions-hint">Restoring a version saves it as a new version.</p>
-										</div>
-									{/if}
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											closeToolbarMenus();
+											if (selectedId) void openPropertiesFor(selectedId);
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="eye" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Properties</span></span>
+									</button>
 									<div class="notes-menu-divider"></div>
 									{#if confirmDelete}
 										<button type="button" role="menuitem" class="is-danger" onclick={() => { closeToolbarMenus(); void removeSelected(); }}>
@@ -1672,15 +2073,44 @@
 			</div>
 
 			<footer class="notes-statusbar">
-				<span class="notes-status-version" role="status">
-					{#if saving}
-						Saving…
-					{:else if dirty}
-						Unsaved changes · Version {revision}
-					{:else}
-						Version {revision} saved
-					{/if}
-				</span>
+				<div class="notes-status-tags" aria-label="Tags">
+					<Icon name="tag" size={13} class="notes-status-tag-icon" />
+					<div class="notes-status-tag-list">
+						{#each selectedTags as tag (tag)}
+							<span class="notes-status-tag">
+								<span class="notes-status-tag-name">#{tag}</span>
+								<button
+									type="button"
+									class="notes-status-tag-remove"
+									aria-label={`Remove tag ${tag}`}
+									disabled={savingTags}
+									onclick={() => removeTag(tag)}
+								>
+									<Icon name="close" size={10} />
+								</button>
+							</span>
+						{/each}
+						<input
+							class="notes-status-add-tag"
+							bind:value={newTag}
+							placeholder="Add tag"
+							aria-label="Add tag"
+							maxlength={80}
+							autocomplete="off"
+							spellcheck={false}
+							disabled={savingTags}
+							onkeydown={(event) => {
+								if (event.key === "Enter") {
+									event.preventDefault();
+									commitTag();
+								} else if (event.key === "Escape") {
+									newTag = "";
+									event.currentTarget.blur();
+								}
+							}}
+						/>
+					</div>
+				</div>
 				<div class="notes-status-meta">
 					<span>{wordCount.toLocaleString()} words</span>
 					<span class="notes-status-divider" aria-hidden="true">·</span>
@@ -1748,3 +2178,21 @@
 		{/if}
 	</section>
 </div>
+
+<NotePropertiesDialog
+	open={!!propertiesNote}
+	note={propertiesNote}
+	documentMeta={propertiesNote?.document_id
+		? (documentMeta[propertiesNote.document_id] ?? null)
+		: null}
+	onClose={() => (propertiesNote = null)}
+/>
+
+<NoteVersionsDialog
+	open={versionsDialogOpen}
+	noteId={selectedId}
+	noteTitle={selectedTitle}
+	currentRevision={revision}
+	onClose={() => (versionsDialogOpen = false)}
+	onRestore={(version) => void restoreVersion(version)}
+/>
