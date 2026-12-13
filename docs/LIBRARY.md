@@ -475,7 +475,12 @@ match highlighting, keyboard scrolling, viewport clamping, and a
 key-hint footer. Autosave is off by default for new installs. Tables gained the previous build's floating
 +Row/+Column appenders, a ⋯ options menu (insert/delete row/column,
 delete table), Tab-through-cells with append-at-last-cell, and the
-toolbar submenu grew Add-row-above / Add-column-before. (Settings note:
+toolbar submenu grew Add-row-above / Add-column-before. Tables span the
+full reading width (`table-layout: fixed; width: 100%`) with equal
+columns by default and drag-resizable columns (prosemirror-tables
+handles, subtle highlight on hover); resized widths are session-only —
+Markdown storage carries no column widths, so they reset to equal on
+reload. (Settings note:
 `.settings-field` uses the previous build's stacked label-over-control
 layout — a row layout squeezed the theme-card grid to 33px columns.) The floating
 table appenders only appear while the caret is inside the table
