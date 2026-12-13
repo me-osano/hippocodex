@@ -163,10 +163,12 @@
 - **Word viewer is text-only**: no images, tables, footnotes, or
   run styling (bold/italic) are rendered; document.xml parts over
   8 MiB inflated are rejected.
-- **Notes are a thin slice**: Markdown source + sanitised preview,
-  versioned revision-checked saves, `.md` export. No rich-text editor
-  (ProseMirror decision still open), no notes in bundles/FTS, imported
-  text records are not editable in place.
+- **Notes editor is rich-only by design**: vanilla ProseMirror with
+  Markdown canonical storage (no Source/Preview modes), task lists,
+  bubble/slash menus, table editing, and image attachments
+  (`hippo-attach://`). Still open: callout/math/Mermaid nodes,
+  frontmatter and raw-HTML preservation in rich mode; imported text
+  records are not editable in place (content-hash identity).
 - **Icons** are generated from the 512×512 source (`tauri icon`);
   macOS/Windows installers are unverified (Linux `.deb` verified).
 - **Live GUI verification is incomplete**: flows are unit/type/build

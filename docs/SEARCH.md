@@ -15,14 +15,13 @@
 | Extraction | Desktop worker indexes the open PDF in 16-page chunks (priority 4, yields to renders), streams pages into the in-memory searcher live, persists via `save_page_texts` on completion. Reopen reuses stored texts — no re-index. |
 | In-document search | `hippo-search::InMemorySearcher` behind the `DocumentSearch` trait: substring search over the open document's `PageText`s, snippet ±40 chars. No ranking. |
 | Library search | **Stages 1–2 shipped:** `Storage::search_library` parses the Stage-2 syntax (below), runs FTS5 `MATCH` + `bm25()`, applies `tag:`/`collection:`/`kind:` SQL predicates, and reranks (BM25 base + title/phrase/recency boosts), capped at 100 hits. Rows: one metadata row per document (`page=-1`), one per page, plus one per created note (`origin='note'`, schema v4). Snippets carry private-use markers (`\uE000`/`\uE001`) rendered as highlights by `SearchSnippet.svelte`. Parse errors are returned to the caller; FTS execution failures fall back to the legacy SQL `LIKE` search (documents only). |
-| Frontend | Library search box debounces 350 ms, then title-filters locally and calls `search_library`; hits open the document at the hit page. The command palette (Ctrl+K) debounces 200 ms (min 3 chars), strips `tag:`/`collection:`/`has:pdf` tokens into client-side metadata filters over FTS hits, and opens hits the same way. Reader search (Ctrl+F) uses the in-memory searcher with hit cycling. |
+| Frontend | Library search box debounces 150 ms, then title-filters locally and calls `search_library`; hits open the document at the hit page (note hits open the note). The command palette (Ctrl+K) debounces 150 ms (min 3 chars), strips its `tag:`/`collection:`/`has:pdf` tokens into client-side metadata filters over FTS hits (the backend parser also handles `tag:`/`collection:`/`kind:` natively), and opens hits the same way. Reader search (Ctrl+F) uses the in-memory searcher with hit cycling. |
 | Storage | `page_texts(document_id, page, text, char_count, parser_version)` — replacement-per-document, one row per page. This is the canonical extracted text every future index must be rebuildable from. |
 | Engine availability | Verified 2026-12-11: the bundled rusqlite SQLite compiles with `ENABLE_FTS5` (and RTREE); FTS5 create/insert/`snippet()` confirmed working. Stage 1 has no dependency risk. |
 
-Limitations that motivate the stages below (post-Stage-2): no typo
-tolerance (Stage 3, trigram verified), no chunking (index unit is still
-the page), no backend query cancellation (frontend generation guards
-only), and no facet counts. Body text indexing is no longer open-only:
+Limitations that remain after Stage 3: no facet counts, no backend
+query cancellation (frontend generation guards only), and no
+real-corpus/gold-set evaluation yet (harness is synthetic). Body text indexing is no longer open-only:
 a background lopdf indexer queues imported/startup-scanned PDFs and
 those restored from bundles, so unopened documents become searchable
 shortly after import (title/author match immediately via the metadata
@@ -161,11 +160,10 @@ crates/search/src/
   rows stay; queries join/exclude trashed ids — cheap and reversible).
   Hard delete removes rows in the same transaction as the document delete
   (FK cascade does not reach FTS5; do it explicitly).
-- **Notes (Phase 4 thin slice shipped, not yet indexed)** will join the
-  same FTS table via a `kind`/source column; provenance becomes
-  `(document_id, page|line)`. The current FTS schema has no kind column
-  and library queries join `documents`, so notes need that schema change
-  (a `user_version` bump) before they can appear in results.
+- **Notes (joined in Stage 2, schema v4)** share the FTS table via the
+  `origin` column (`document`/`note`), one row per note maintained
+  transactionally with note create/save/delete; provenance for notes is
+  the note id itself (no page/chunk offsets).
 
 ## 6. Query API sketch (Stages 1–2)
 

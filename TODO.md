@@ -5,7 +5,7 @@
 >
 > **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
 >
-> **Status snapshot (2026-12-12):** Phases 0–3 complete; FTS5 Stage 1 shipped; notes thin slice + settings panel shipped; Word (.docx) viewer shipped; document kind stored explicitly (schema v3). 67 Rust tests pass (+1 ignored perf spike), clippy/fmt clean, `svelte-check` 0/0. Remaining headline work: hosted CI first run (push), live GUI pass, SEARCH Stage 2, library-wide indexing of unopened docs, rich-text editor decision. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
+> **Status snapshot (2026-12-13):** Phases 0–3 complete; FTS5 Stages 1–3 shipped (chunking, typo tolerance, eval harness, Tantivy gate evaluated); rich-text notes editor shipped (vanilla ProseMirror, tasks/tables/slash+bubble menus/image attachments); Word (.docx) viewer shipped; document kind stored explicitly (schema v5 with chunks). 86 Rust tests pass (+3 ignored: perf spikes + eval), clippy/fmt clean, `svelte-check` 0/0. Remaining headline work: hosted CI first run (push), live GUI pass, editor follow-ups (callout/math/Mermaid, frontmatter), Phase 7 evidence. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
 
 **Tagline:** Your sources, remembered and quoted.
 
@@ -181,7 +181,7 @@
 ### 4.1 Architecture decisions (settle before implementation)
 
 - [x] **Editor framework:** Vanilla **ProseMirror** (chosen over Tiptap 2026-12-12) — direct schema/plugin control, no framework layer; `lib/editor.ts` owns schema + Markdown adapter
-- [x] **Primary document format:** Markdown text as canonical storage (thin slice: body stored directly as Markdown in SQLite `notes` table; ProseMirror JSON model deferred to the rich-text slice)
+- [x] **Primary document format:** Markdown text as canonical storage (body stored directly as Markdown in SQLite `notes` table; ProseMirror doc tree is the in-memory editing model only)
 - [x] **Editing experience:** Rich-text only for notes (decision 2026-12-13: no Source/Preview mode — Markdown remains the storage format, the editor is always the rich surface; Editing/Reading toggle locks/unlocks editing). Markdown file *viewing* (DocumentView) is unchanged
 - [ ] **Markdown dialect:** GitHub-flavored via markdown-it (tables + strikethrough enabled); custom extensions (callouts, wikilinks, frontmatter, math, Mermaid) remain open
 - [ ] **Round-trip strategy:** Explicit handling of unsupported syntax, frontmatter preservation, dirty-state tracker — dirty/revision tracking shipped; unsupported syntax (raw HTML) is dropped by the rich editor on save (no source-mode escape hatch in the notes workspace by design), frontmatter not yet preserved
@@ -189,17 +189,17 @@
 ### 4.2 Editor layer (TypeScript/ProseMirror)
 
 - [x] ProseMirror schema design (slice 1):
-  - Nodes: `doc`, `paragraph`, `heading` (1-6), `blockquote`, `bulletList`, `orderedList`, `listItem`, `code_block`, `horizontal_rule`, `image`, `table`/`table_row`/`table_cell`/`table_header` — deferred: `taskItem`, `callout`, `mathBlock`
+  - Nodes: `doc`, `paragraph`, `heading` (1-6), `blockquote`, `bulletList`, `orderedList`, `listItem`, `task_list`/`task_item`, `code_block`, `horizontal_rule`, `image`, `table`/`table_row`/`table_cell`/`table_header` — deferred: `callout`, `mathBlock`
   - Marks: `strong`, `em`, `strike`, `code`, `link` — deferred: `underline`, `highlight`, `subscript`, `superscript` (no Markdown syntax; would need HTML round-trip)
 - [ ] Custom nodes (vanilla ProseMirror, no Tiptap):
   - `callout` (attrs: `kind`: note|tip|warning|danger, `title`)
   - `wikilink` (internal document linking)
-  - `image` (with drag-drop, attachment handling)
+  - `image` (drag-drop/paste/toolbar/slash insert shipped via the attachments store; see §4.6)
   - `math` (KaTeX, block + inline)
   - `mermaid` (diagram rendering)
   - `frontmatter` (YAML block at document start)
-- [x] Editor toolbar (slice 1): formatting marks, headings/paragraph, lists, blockquote, code block, divider, link, undo/redo, table insert/column/row/delete — callouts/math/Mermaid/insert-image deferred
-- [ ] Slash commands (`/`) and bubble menu for inline formatting
+- [x] Editor toolbar (slice 1): formatting marks, headings/paragraph, lists, blockquote, code block, divider, link, undo/redo, table insert/column/row/delete, image insert — callouts/math/Mermaid deferred
+- [x] Slash commands (`/`) and bubble menu for inline formatting (plugin-tracked, keyboard navigable)
 - [x] Keyboard shortcuts for common actions (base + list Enter/Tab keymaps, Mod-Z/Y/Shift-Z history, input rules for headings/lists/code/quote/hr/marks; configurable bindings remain open)
 - [x] Undo/redo via prosemirror-history
 - [ ] Multiple document tabs with independent editor instances (persisted per workspace)
@@ -238,7 +238,7 @@
 
 ### 4.6 Advanced editor features (Phase 4.2+)
 
-- [ ] Drag-and-drop images → saved as attachments, referenced in Markdown (relative paths)
+- [x] Drag-and-drop/paste images → saved as attachments, referenced in Markdown as `hippo-attach://localhost/<file>` (app-private store, not relative paths — notes are DB records, not files; attachments ride in Hippobundles)
 - [ ] Mermaid diagram rendering (lazy, outside typing path, cached SVG)
 - [ ] KaTeX math rendering (block and inline, server-side compatible)
 - [ ] Callout/admonition editing with kind selector (note, tip, warning, danger)
@@ -317,7 +317,7 @@
 ### 6.1 Indexing pipeline
 
 - [x] Structure-aware chunking with page and character provenance (paragraph-bounded chunks ≤1200 chars, stable ids, heading context, schema v5); tables-kept-intact remains open (chunker is paragraph/line based)
-- [x] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema (`user_version` 1 for FTS, 2 with notes, 3 with explicit document kind); rebuild via `Storage::rebuild_search_index` + opportunistic rebuild on open for pre-FTS5 databases — Stage 1 shipped (1k-doc worst-case query 42 ms in the ignored perf test `search_perf_1k_docs`). Word text is indexed as page-0 rows (`docx-v1`)
+- [x] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema (`user_version` 1 FTS, 2 notes, 3 document kind, 4 FTS origin, 5 chunks); rebuild via `Storage::rebuild_search_index` + opportunistic rebuild on open for pre-FTS5 databases — Stages 1–3 shipped (per-chunk rows with char provenance since v5; 1k-doc worst-case 42 ms, 10k release 198 ms in the ignored perf tests). Word text is indexed as page-0 rows (`docx-v1`)
 - [x] Incremental indexing on document add/update/delete; background job with progress (FTS syncs transactionally with `save_page_texts`/upsert/rename/delete; background lopdf indexer queues unopened PDFs on batch import, bundle import, and startup scan, with `jobs` progress in the library detail pane)
 - [x] Per-workspace indexes (DB-per-workspace FTS5 scopes for free); global search aggregates with workspace scoring — not built (search is active-workspace only)
 
@@ -494,7 +494,7 @@ library + trash/undo + Hippobundles, background priority rendering,
 FTS5 Stage 1 library search (BM25, transactional, rebuildable),
 libpdfium bundling + generated icons (Linux `.deb` verified), blob
 reclamation on permanent delete, the eleven document tools, command
-palette, notes thin slice, and the settings panel. The checked-off
+palette, notes thin + rich-text slices, settings panel, and SEARCH Stage 3. The checked-off
 Phase 2 list this section used to carry is preserved in §2.1–2.5 above.
 
 **Next steps (in order):**
@@ -504,8 +504,8 @@ Phase 2 list this section used to carry is preserved in §2.1–2.5 above.
 3. ~~**SEARCH Stage 2**~~ — ✅ shipped: parser/AST (phrase/Boolean/field syntax), reranking boosts, 150 ms debounce + frontend cancellation, notes in FTS (`origin`, schema v4).
 4. ~~**Library-scale indexing**~~ — ✅ shipped v1: background lopdf indexer for unopened PDFs (import/bundle/startup scan).
 5. ~~**SEARCH Stage 3**~~ — ✅ shipped: chunking with char provenance (schema v5), trigram typo tolerance (only-on-miss), eval harness (recall@10/MRR = 1.000), Tantivy gate evaluated (FTS5 retained; release 10k worst-case 198 ms < 300 ms goal).
-5. **Rich-text editor decision + slice** — settle Tiptap/ProseMirror vs alternatives (TODO §4.1) before building §4.2/4.3; notes already have the versioned storage + autosave foundation.
-6. ~~**Smaller queued items**~~ — ✅ avatar picture chooser shipped (native picker + bounded magic-sniffed data URL, ≤512 KiB PNG/JPEG/WebP); ✅ `rebuild_search_index` diagnostics command wired to Settings → About; ✅ notes in Hippobundles (manifest `notes`, whole-library exports, encrypted too); ✅ 10k-doc latency measured (491 ms worst-case debug — over the 300 ms goal). Per-workspace settings persistence remains deliberately deferred (settings are global by design today).
+6. ~~**Rich-text editor decision + slice**~~ — ✅ shipped: vanilla ProseMirror chosen (TODO §4.1), rich-only notes surface with tasks/tables/slash+bubble menus/image attachments; callout/math/Mermaid/frontmatter remain follow-ups.
+7. ~~**Smaller queued items**~~ — ✅ avatar picture chooser shipped (native picker + bounded magic-sniffed data URL, ≤512 KiB PNG/JPEG/WebP); ✅ `rebuild_search_index` diagnostics command wired to Settings → About; ✅ notes in Hippobundles (manifest `notes`, whole-library exports, encrypted too); ✅ 10k-doc latency measured (491 ms worst-case debug — over the 300 ms goal). Per-workspace settings persistence remains deliberately deferred (settings are global by design today).
 
 ---
 
@@ -520,9 +520,8 @@ See `docs/ARCHITECTURE.md` for the as-built architecture. Summary:
 │  Presentation — Svelte 5                                    │
 │  Home · Library · Reader · Notes · Tools · Settings · Palette │
 ├─────────────────────────────────────────────────────────────┤
-│  Notes editor (thin slice)                                  │
-│  Source textarea + sanitised preview; debounced autosave    │
-│  (ProseMirror rich text is a future slice — TODO §4.1)      │
+│  Notes editor (vanilla ProseMirror, rich-only)              │
+│  Markdown canonical; debounced revision-checked autosave    │
 ├─────────────────────────────────────────────────────────────┤
 │  Tauri IPC — typed commands · pdfpage:// + hippodoc://      │
 │  protocols · native dialogs · events                        │
@@ -557,4 +556,4 @@ See `docs/ARCHITECTURE.md` for the as-built architecture. Summary:
 
 ---
 
-*Last updated: 2026-12-12 — Phases 0–3 complete, FTS5 Stage 1 + notes/settings thin slices shipped; next: push/CI, live GUI pass, SEARCH Stage 2*
+*Last updated: 2026-12-13 — Phases 0–3 + SEARCH Stages 1–3 + rich-text notes shipped; next: push/CI, live GUI pass, editor follow-ups (callout/math/Mermaid), Phase 7 evidence*

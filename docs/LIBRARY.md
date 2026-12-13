@@ -38,6 +38,7 @@ Under the Tauri app-data directory (identifier `app.hippocodex.desktop`):
 ```
 <app-data>/workspaces/<workspace-id>/
 ├── hippocodex.db        SQLite database (one per workspace)
+├── attachments/         note image attachments (`<uuid>.<ext>`, see §11.4)
 └── blobs/
     └── <hh>/<hash>.bin  managed copies, sharded by first 2 hex chars of the hash
 ```
@@ -181,7 +182,7 @@ GIF/BMP/WebP headers), and JPEGs get EXIF via kamadak-exif.
   library entry (local hidden-id list) or deletes the external entry;
   Clear recents does both. Display names fall back to the original
   filename stem when the stored title is null — recents never show the
-  content-hash id.
+  content-hash id. Reopening a document always un-hides it.
 - Because identity is content, two *different* documents that happen to
   share bytes are intentionally indistinguishable — there is no
   "same content, different metadata" case in v1.
@@ -197,7 +198,7 @@ with collection/tag names and mean extraction quality attached):
   🔒 badge for `needs_password` PDFs. Single-click selects (opens the
   detail pane); double-click (list) opens.
 - **Search & filter:** the search box title/author/original-name filters
-  locally *and* triggers debounced (350 ms) full-text search (§8 below).
+  locally *and* triggers debounced (150 ms) full-text search (§8 below).
   Collection and tag filters are independent toggles (AND across the two
   kinds shown in the sidebar with counts). Sort: recently opened, title,
   most pages, largest.
@@ -395,17 +396,25 @@ backpressure beyond FIFO, and a desktop diagnostics command for
 `rebuild_search_index` (storage-level rebuild exists and is tested).
 OCR for scanned pages stays gated/out of core (Phase 6 notes).
 
-### 11.4 Notes (Phase 4 thin slice ✅ shipped; rich text pending)
-Created notes shipped as their own versioned records — *not* library
+### 11.4 Notes (Phase 4: thin slice + rich-text ✅ shipped)
+Created notes are their own versioned records — *not* library
 document rows/blobs, because a document id is a content hash and cannot
 survive edits: `notes`/`note_versions` in the workspace DB, client-
-generated ids, revision-checked saves, debounced autosave, two-pane
-Notes workspace (source + sanitised preview), `.md` export, and native
-bounds (2 MiB body). Still open: ProseMirror/Tiptap rich-text editing
-(framework decision in TODO §4.1), editing imported text/code records,
-notes inside Hippobundles and FTS search, and trash integration. Whether
-notes should eventually become document rows is an explicit future
-decision — the separate-record model is the current architecture.
+generated ids, revision-checked saves, debounced autosave, and a
+two-pane Notes workspace whose editor is **rich-text only** (vanilla
+ProseMirror; Markdown is canonical storage, no Source/Preview modes —
+Editing/Reading toggles editing lock). The editor supports headings,
+marks, lists incl. task lists, tables, code blocks, links, images,
+slash/bubble menus, and input rules; images insert via
+toolbar/slash/paste/drop into the workspace `attachments/` store
+(≤16 MiB, PNG/JPEG/GIF/WebP) referenced as
+`hippo-attach://localhost/<file>`, garbage-collected when unreferenced
+(startup sweep + on note delete) and carried in Hippobundles.
+Still open: editing imported text/code records (needs a
+versioned-document model), callout/math/Mermaid nodes, frontmatter and
+raw-HTML preservation in rich mode, and trash integration for notes.
+Whether notes should eventually become document rows is an explicit
+future decision — the separate-record model is the current architecture.
 
 ### 11.5 Old-app bundle compatibility
 A manifest-translation layer so Hippobundles exported by the previous

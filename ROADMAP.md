@@ -8,7 +8,7 @@
 
 **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
 
-> **Status snapshot (2026-12-12):** Phases 0–2 complete; the library (Phase 3), tools (Phase 4), and local spaces/settings (Phase 6) are shipped; offline search (Phase 7) has shipped its FTS5 Stage 1; editing (Phase 5) has shipped a thin notes slice (versioned Markdown records, source editor) with rich text still pending. §4 below is the original plan text — phase headings and appended status notes carry what actually shipped, and `TODO.md` is the checklist authority for done/not-done.
+> **Status snapshot (2026-12-13):** Phases 0–2 complete; library (Phase 3), tools (Phase 4) and local spaces/settings (Phase 6) shipped; offline search (Phase 7) has shipped Stages 1–3 (chunking, typo tolerance, eval-gated FTS5 retention); editing (Phase 5) has shipped versioned notes with a rich-text (vanilla ProseMirror) editor — task lists, tables, slash/bubble menus, image attachments — with callout/math/Mermaid and imported-record editing still pending. §4 below is the original plan text — phase headings and appended status notes carry what actually shipped, and `TODO.md` is the checklist authority for done/not-done.
 >
 > **Phase-number mapping:** `TODO.md` numbers differ from this file from Phase 3 on — ROADMAP 3 Library = TODO 2, ROADMAP 4 Tools = TODO 3, ROADMAP 5 Editing = TODO 4, ROADMAP 6 Spaces = TODO 5, ROADMAP 7 Search = TODO 6. Later phases align again (evidence/study/Android/packs/trust).
 
@@ -150,20 +150,20 @@ Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later 
 
 **Exit criteria:** sources are unchanged; library inputs cross IPC as IDs only; every output uses a native dialog; automated converter, handle and no-network checks pass. **Status:** met (see `docs/DOCTOOLS.md`).
 
-### Phase 5 — Library editing and notes *(v0.3, thin slice shipped)*
+### Phase 5 — Library editing and notes *(v0.3, rich-text shipped)*
 
 **Goal:** make Hippocodex a place to write and mark up as well as read, without turning disk originals into editable documents.
 
 - Editing is a library-only capability. Created notes are Markdown-only from the moment of creation; imported text records can also be edited. Opened disk originals are never edited in place.
 - The library creates notes, opens text records in a bounded editor/preview, and saves each change as a new immutable version through native commands by library ID. The webview sends only IDs and bounded text, never a path.
 - Open documents show a toolbar for the capabilities they actually have: text/code/CSV records get a Reading/Editing mode control with Save/Cancel in Editing mode; Markdown also gets an independent Reading/Source view control; library PDFs get colour and highlight/underline/strikeout/note tools; other records get no edit controls.
-- Notes gets a dedicated two-pane workspace: a searchable note list beside Source/Preview modes. As built (thin slice): list-pane toggle, Source editor + sanitised Preview, default mode from editor settings (`NotesSettings.defaultMode`); sort/view menus, imported-text editing, and disk-note import remain pending.
+- Notes gets a dedicated two-pane workspace: a searchable note list beside the editor. As built: rich-text only (vanilla ProseMirror, Markdown canonical; Editing/Reading toggle locks editing — no Source/Preview modes by design decision 2026-12-13), list-pane toggle, default mode from editor settings; sort/view menus, imported-text editing, and disk-note import remain pending.
 - PDF marks stay in app-private, page-scoped overlays with normalised page coordinates. They are not flattened into exported PDFs or written into vault originals; soon-to-come study tools can anchor provenance to them later.
 - Each library row gains an **Export** action in its three-dot menu. The native side reads the record by ID and writes it through a save dialog using a safe filename; this is the current filesystem escape hatch for notes and other library documents.
 - Notes **Export as PDF** appears in the row menu and the editor's **More note actions** menu.
 - Canvas/freeform notes are deliberately deferred until text versions and PDF overlays have stable IDs, provenance and export round-trips.
 
-**Exit criteria:** create → edit → reopen → export works for new `.md` notes, while existing `.txt` library files remain editable; imported originals and stored blobs remain immutable; text and annotation records stay within native bounds; no network call is added. **Status:** thin slice shipped — created notes are separate versioned records (`notes`/`note_versions`, revision-checked saves, `.md` export) rather than library documents, because document IDs are content hashes; rich-text editing, imported-record editing, per-type PDF mark tools (UI creates highlights only today), and Export-as-PDF remain pending. See `TODO.md` Phase 4.
+**Exit criteria:** create → edit → reopen → export works for new `.md` notes, while existing `.txt` library files remain editable; imported originals and stored blobs remain immutable; text and annotation records stay within native bounds; no network call is added. **Status:** rich-text slice shipped — created notes are separate versioned records (`notes`/`note_versions`, revision-checked saves, `.md` export, image attachments) rather than library documents, because document IDs are content hashes; PDF mark creation covers highlight/underline/strikeout. Imported-record editing, colour picker, Export-as-PDF, and callout/math/Mermaid nodes remain pending. See `TODO.md` Phase 4.
 
 ### Phase 6 — Local spaces and settings *(v0.4, mostly shipped)*
 
@@ -178,15 +178,15 @@ Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later 
 
 **Exit criteria:** default Personal workspace opens existing data; creating and switching workspaces isolates libraries; settings tabs work keyboard-only; display name reaches the home greeting; no network call is added. **Status:** met except the full keyboard-only audit, per-workspace settings persistence (settings are global localStorage today), and the avatar picture chooser (display supported, chooser not wired).
 
-### Phase 7 — Offline search *(v0.5, Stage 1 shipped)*
+### Phase 7 — Offline search *(v0.5, Stages 1–3 shipped)*
 
 **Goal:** find a passage in the whole vault, fast.
 
 - Structure-aware chunking with page and character provenance; tables kept intact; extraction quality stored per page
 - FTS5 BM25 index inside SQLite (decided over Tantivy — see `docs/SEARCH.md`): disposable and rebuildable from `page_texts`, versioned schema (`user_version`), storage-level rebuild command; Tantivy is revisited only on a measured Stage-3 benchmark deficit
-- Search-as-you-type shipped at library level (350 ms debounce; palette 200 ms) without cancellation yet, plus bounded edit-distance-1 typo tolerance is still pending (trigram tokenizer verified in bundled SQLite). Porter stemming shipped with Stage 1; phrase queries and field filters are Stage 2; offline domain dictionaries remain gated.
+- Search-as-you-type shipped (150 ms debounce in Library and palette; frontend generation-guard cancellation, backend interrupt still open). Typo tolerance shipped in Stage 3 (trigram candidates + bounded edit distance, only-on-miss fallback). Porter stemming since Stage 1; phrase/field query syntax since Stage 2; offline domain dictionaries remain gated.
 - Snippets with "open at page"; retrieval eval harness (recall@k, MRR, latency)
-- Stage 1 shipped FTS5 for PDF text layers behind the unchanged library-search signature (former SQL `LIKE` kept as in-code fallback). Notes are not indexed yet — they need a kind/source column in the FTS schema.
+- FTS5 shipped behind the library-search signature (former SQL `LIKE` kept as in-code fallback): Stage 1 page rows → Stage 2 query syntax + notes (`origin` column) → Stage 3 per-chunk rows with char provenance + trigram typo fallback. Eval harness: recall@10/MRR 1.000 (synthetic); Tantivy gate evaluated — FTS5 retained (release 10k worst-case 198 ms < 300 ms goal).
 
 **Exit criteria:** a hit opens the exact page; search stays responsive on a 10k-document vault; index rebuild is deterministic and tested. **Status:** hit→page ✅, deterministic rebuild tested ✅, 10k-doc latency unmeasured (1k-doc worst case measured at 42 ms).
 
@@ -287,9 +287,9 @@ Living vault/RSS, opt-in allowlisted online search, sync, WASM plugin API, knowl
 |---|---|---|---|---|
 | v0.1 | Viewer | Open, read and navigate documents offline | No | Complete |
 | v0.2 | Library | Durable imported vault, notes, trash/undo, backup format | No | Complete (incl. tools) |
-| v0.3 | Editing | Versioned text edits, created notes, PDF annotation overlays | No | Thin slice shipped |
+| v0.3 | Editing | Versioned text edits, created notes, PDF annotation overlays | No | Rich-text shipped |
 | v0.4 | Local spaces | Dedicated settings, local profile, independent workspace vaults | No | Mostly shipped |
-| v0.5 | Search | Offline page-anchored BM25 search | No | Stage 1 shipped |
+| v0.5 | Search | Offline page-anchored BM25 search | No | Stages 1–3 shipped |
 | v0.6 | Evidence | Quote-only answers with verified provenance | No |
 | v0.7 | Study | Verified spans, flashcards, spaced repetition, quizzes | No |
 | v0.8 | Android | Offline bundle reader, no network permission | No |

@@ -5,7 +5,7 @@ so it can grow into a library / annotation / search / study application without
 an architectural rewrite. See `docs/ARCHITECTURE.md` for the design and the
 deliberate deviations from the original plan.
 
-## Status: viewer + library + tools ✅ · FTS5 search Stage 1 ✅ · notes/editor thin slice ✅
+## Status: viewer + library + tools ✅ · FTS5 search Stages 1–3 ✅ · rich-text notes ✅
 
 - [x] Cargo workspace: `core`, `document`, `storage`, `search`, `operations`, `tools`
 - [x] PDFium rendering via `pdfium-render` (native lib fetched by script)
@@ -66,7 +66,7 @@ to bundle (verified: the Linux `.deb` contains
 
 ```bash
 # from repo root
-cargo test --workspace                 # 86 Rust tests (+1 ignored FTS perf spike)
+cargo test --workspace                 # 86 Rust tests (+3 ignored: 2 perf spikes + eval harness)
 cargo clippy --workspace --all-targets && cargo fmt --check
 cargo run -p hippo-document --features pdfium --example smoke -- path/to/file.pdf
 
