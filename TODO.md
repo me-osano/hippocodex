@@ -74,6 +74,7 @@
 ### 1.4 Annotations, bookmarks, and navigation
 
 - [x] Text selection + copy (text layer positioned over rendered pages; PDFium char geometry via `page_text_lines`)
+- [x] Column-aware selection: char→line reconstruction groups rows by vertical overlap, splits rows at column gutters, and orders lines by recursive XY-cut (horizontal band peels, then vertical gutter cuts), so multi-column pages select/copy column-by-column; frontend stretches lines to PDF glyph widths (`scaleX`, PDF.js-style) and serializes copies line-by-line. Drags starting in empty margins/gutters still anchor only on text (no `endOfContent` trick) — shipped
 - [x] Highlight annotations (drag-to-create with note, overlay, Notes sidebar tab, delete; page-scoped coordinates)
 - [x] Bookmarks UI (commands + panel, Ctrl+D / 🔖 button, delete; persistent per-document)
 - [x] Table of contents (PDFium outline → sidebar Outline tab, indent by level, click to jump)
