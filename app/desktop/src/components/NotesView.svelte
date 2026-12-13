@@ -190,6 +190,18 @@
 	let rowMenuId = $state<string | null>(null);
 	let rowMenuPos = $state<{ x: number; y: number } | null>(null);
 
+	// Row menus portal to <body>: fixed positioning alone still loses
+	// to any transformed/clipping ancestor (the list's own scrollport
+	// clipped the menu's lower half).
+	function portal(node: HTMLElement) {
+		document.body.appendChild(node);
+		return {
+			destroy() {
+				node.remove();
+			},
+		};
+	}
+
 	function toggleRowMenu(id: string, event: MouseEvent) {
 		if (rowMenuId === id) {
 			rowMenuId = null;
@@ -1884,6 +1896,7 @@
 							</TooltipButton>
 							{#if rowMenuId === note.id && rowMenuPos}
 								<div
+									use:portal
 									class="notes-menu notes-row-menu notes-row-menu-fixed"
 									role="menu"
 									aria-label="Note actions"

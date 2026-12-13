@@ -969,7 +969,9 @@
 .notes-row-menu-fixed {
 	position: fixed;
 	z-index: 1200;
-	min-width: 210px;
+	/* Explicit width: portalled to <body>, shrink-to-fit was stretching
+	   to the viewport edge. Matches toggleRowMenu's menuW. */
+	width: 210px;
 }
 
 /* Previous-build table append controls + options menu. */
