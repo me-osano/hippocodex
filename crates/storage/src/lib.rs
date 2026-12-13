@@ -18,14 +18,19 @@ mod schema;
 mod search_index;
 mod search_query;
 mod texts;
+pub mod vault;
 
 use hippo_core::*;
 use rusqlite::Connection;
 use std::path::Path;
 
 pub use notes::MAX_NOTE_BODY_BYTES;
-pub use schema::{PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION};
+pub use schema::{
+    CSV_PARSER_VERSION, EPUB_PARSER_VERSION, HTML_PARSER_VERSION, PARSER_VERSION,
+    PPTX_PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION, XLSX_PARSER_VERSION,
+};
 pub use texts::extraction_quality;
+pub use vault::VaultKeyEnvelope;
 
 pub struct Storage {
     conn: Connection,
@@ -67,6 +72,50 @@ fn migrate_kind_column(conn: &Connection) -> CoreResult<()> {
     Ok(())
 }
 
+/// SQLCipher format compatibility pinned for every vault database so
+/// a future SQLCipher upgrade cannot silently change the on-disk
+/// parameters (KDF iterations/hash) out from under existing vaults.
+const SQLCIPHER_COMPATIBILITY: u32 = 4;
+
+fn apply_sqlcipher_key(
+    conn: &Connection,
+    data_key: &[u8; 32],
+    workspace_id: &str,
+) -> CoreResult<()> {
+    let database_key = vault::derive_database_key(data_key, workspace_id).map_err(CoreError::Io)?;
+    let key_hex = hex::encode(*database_key);
+    conn.execute_batch(&format!(
+        "PRAGMA cipher_compatibility = {SQLCIPHER_COMPATIBILITY};\
+         PRAGMA key = \"x'{key_hex}'\";\
+         PRAGMA cipher_memory_security = ON;"
+    ))
+    .map_err(db_err)?;
+    let cipher_version: Option<String> = conn
+        .query_row("PRAGMA cipher_version", [], |row| row.get(0))
+        .ok();
+    if cipher_version.as_deref().is_none_or(str::is_empty) {
+        return Err(CoreError::Io(
+            "The SQLCipher database backend is unavailable.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// True when the file at `path` is an encrypted database: it exists,
+/// is non-empty, and does not start with the plaintext SQLite header.
+/// (A missing/empty database is a fresh plain one about to be created.)
+pub fn database_is_encrypted(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 16];
+    match file.read(&mut head) {
+        Ok(n) => n == 16 && &head != b"SQLite format 3\0",
+        Err(_) => false,
+    }
+}
+
 fn db_err(e: rusqlite::Error) -> CoreError {
     CoreError::Io(format!("sqlite: {e}"))
 }
@@ -89,6 +138,89 @@ impl Storage {
 
     pub fn in_memory() -> CoreResult<Self> {
         Self::init(Connection::open_in_memory().map_err(db_err)?)
+    }
+
+    /// Open an encrypted vault database with its data key. The file
+    /// must already be SQLCipher-encrypted (see
+    /// [`Self::migrate_plain_to_encrypted`]); a wrong key or a plain
+    /// file fails the verification read instead of silently working.
+    pub fn open_encrypted(
+        path: &Path,
+        data_key: &[u8; 32],
+        workspace_id: &str,
+    ) -> CoreResult<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| CoreError::Io(e.to_string()))?;
+        }
+        let conn = Connection::open(path).map_err(db_err)?;
+        apply_sqlcipher_key(&conn, data_key, workspace_id)?;
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map_err(|_| CoreError::Io("Could not unlock the encrypted vault database.".to_string()))?;
+        Self::init(conn)
+    }
+
+    /// Convert a plain workspace database at `path` into an encrypted
+    /// one in place: export every table into a fresh SQLCipher file
+    /// beside the original, verify it, then swap it over the original.
+    /// Idempotent enough for crash recovery — re-running on an already
+    /// encrypted file is an error the caller can ignore after checking
+    /// [`database_is_encrypted`].
+    pub fn migrate_plain_to_encrypted(
+        path: &Path,
+        data_key: &[u8; 32],
+        workspace_id: &str,
+    ) -> CoreResult<()> {
+        let key_hex = vault::derive_database_key(data_key, workspace_id).map_err(CoreError::Io)?;
+        let key_hex = hex::encode(*key_hex);
+        let source = Connection::open(path).map_err(db_err)?;
+        let user_version: i64 = source
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(db_err)?;
+        let staging = path.with_extension("db.vault-tmp");
+        let _ = std::fs::remove_file(&staging);
+        let _ = std::fs::remove_file(format!("{}-wal", staging.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", staging.display()));
+        let staging_literal = staging.to_string_lossy().replace('\'', "''");
+        source
+            .execute_batch(&format!(
+                "ATTACH DATABASE '{staging_literal}' AS encrypted;\
+                 PRAGMA encrypted.cipher_compatibility = {SQLCIPHER_COMPATIBILITY};\
+                 PRAGMA encrypted.key = \"x'{key_hex}'\";\
+                 PRAGMA encrypted.cipher_memory_security = ON;"
+            ))
+            .map_err(db_err)?;
+        source
+            .execute_batch("SELECT sqlcipher_export('encrypted');")
+            .map_err(db_err)?;
+        source
+            .execute_batch("DETACH DATABASE encrypted;")
+            .map_err(db_err)?;
+        drop(source);
+        if !staging.exists() || !database_is_encrypted(&staging) {
+            let _ = std::fs::remove_file(&staging);
+            return Err(CoreError::Io(
+                "The encrypted workspace database was written as plaintext.".to_string(),
+            ));
+        }
+        // sqlcipher_export does not copy user_version; restore it so the
+        // schema migrator takes the fast path on next open.
+        {
+            let conn = Connection::open(&staging).map_err(db_err)?;
+            apply_sqlcipher_key(&conn, data_key, workspace_id)?;
+            conn.execute_batch(&format!("PRAGMA user_version = {user_version};"))
+                .map_err(db_err)?;
+        }
+        // Verify with the full open path before replacing anything.
+        {
+            let _ = Self::open_encrypted(&staging, data_key, workspace_id)?;
+        }
+        std::fs::rename(&staging, path).map_err(|e| CoreError::Io(e.to_string()))?;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        Ok(())
     }
 
     fn init(conn: Connection) -> CoreResult<Self> {
@@ -447,5 +579,65 @@ mod tests {
         assert!(!doc_cols.contains(&"storage_mode".to_string()));
         assert!(columns("page_texts").contains(&"quality".to_string()));
         assert!(columns("jobs").contains(&"status".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod vault_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_db(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("hippo-vault-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("hippocodex.db")
+    }
+
+    #[test]
+    fn migrate_plain_to_encrypted_preserves_rows_and_requires_key() {
+        let path = temp_db("migrate");
+        let (_, data_key) =
+            vault::VaultKeyEnvelope::create("correct horse battery staple").unwrap();
+        // Seed a plain database.
+        {
+            let mut db = Storage::open(&path).unwrap();
+            let info = DocumentInfo {
+                id: "a".repeat(64),
+                title: Some("Plain Sample".into()),
+                author: None,
+                page_count: 3,
+                page_sizes: vec![],
+                needs_password: false,
+                source_path: None,
+                kind: DocumentKind::Pdf,
+            };
+            db.upsert_document(&info, &"a".repeat(64), "sample.pdf", Some(4))
+                .unwrap();
+        }
+        assert!(!database_is_encrypted(&path));
+
+        Storage::migrate_plain_to_encrypted(&path, &data_key, "default").unwrap();
+        assert!(database_is_encrypted(&path));
+
+        // Encrypted open with the right key reads the migrated rows.
+        let db = Storage::open_encrypted(&path, &data_key, "default").unwrap();
+        let docs = db.list_library().unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].title.as_deref(), Some("Plain Sample"));
+        drop(db);
+
+        // Plain open (no key) must not be able to read the vault.
+        let plain_attempt = Storage::open(&path);
+        assert!(plain_attempt.is_err(), "plain open of a vault DB must fail");
+
+        // Wrong key must fail too.
+        let (_, wrong_key) =
+            vault::VaultKeyEnvelope::create("correct horse battery staple").unwrap();
+        assert!(Storage::open_encrypted(&path, &wrong_key, "default").is_err());
+
+        let dir = path.parent().unwrap().to_path_buf();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

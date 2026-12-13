@@ -36,6 +36,14 @@ pub struct AppState {
     current_file: Mutex<Option<(PathBuf, String)>>,
     /// Pending background-indexing document ids (library-scale indexing).
     index_queue: Mutex<std::collections::VecDeque<String>>,
+    /// Encrypted-vault session state. `vault_locked` is true while the
+    /// active workspace is a vault whose data key has not been supplied
+    /// this session; `storage` then holds an empty in-memory placeholder
+    /// (never the vault DB) and `vault_keys` holds no key for it.
+    vault_locked: Mutex<bool>,
+    /// Unlocked vault data keys by workspace id (memory only; cleared
+    /// on lock). A key here never touches disk.
+    vault_keys: Mutex<std::collections::HashMap<String, zeroize::Zeroizing<[u8; 32]>>>,
     open_document_id: Mutex<Option<DocumentId>>,
     info: Mutex<Option<DocumentInfo>>,
     epoch: AtomicU64,
@@ -119,6 +127,271 @@ pub fn blob_path(blobs_dir: &Path, hash: &str) -> PathBuf {
     blobs_dir.join(shard).join(format!("{hash}.bin"))
 }
 
+/// Content hash when `path` is a managed blob file (`<64-hex>.bin`);
+/// library opens pass blob paths whose *encrypted* bytes hash to
+/// something else entirely in a vault, so the filename is the identity.
+fn blob_hash_of_path(path: &Path) -> Option<String> {
+    if is_blob_file_name(path) {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|s| s.to_string())
+    } else {
+        None
+    }
+}
+
+fn vault_is_locked(state: &AppState) -> bool {
+    *state.vault_locked.lock().unwrap()
+}
+
+fn vault_key_for(state: &AppState, workspace_id: &str) -> Option<[u8; 32]> {
+    state
+        .vault_keys
+        .lock()
+        .unwrap()
+        .get(workspace_id)
+        .map(|k| **k)
+}
+
+/// `(workspace_id, data_key)` for the active workspace when it is an
+/// unlocked vault; `None` for plain workspaces and locked vaults.
+fn active_vault(state: &AppState) -> Option<(String, [u8; 32])> {
+    let workspace_id = state.workspace_id.lock().unwrap().clone();
+    vault_key_for(state, &workspace_id).map(|key| (workspace_id, key))
+}
+
+fn vault_json_path(data_dir: &Path, workspace_id: &str) -> PathBuf {
+    data_dir
+        .join("workspaces")
+        .join(workspace_id)
+        .join("vault.json")
+}
+
+fn read_vault_envelope(
+    data_dir: &Path,
+    workspace_id: &str,
+) -> Option<hippo_storage::VaultKeyEnvelope> {
+    let text = std::fs::read_to_string(vault_json_path(data_dir, workspace_id)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write_vault_envelope(
+    data_dir: &Path,
+    workspace_id: &str,
+    envelope: &hippo_storage::VaultKeyEnvelope,
+) -> Result<(), String> {
+    let path = vault_json_path(data_dir, workspace_id);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(envelope).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("json.part");
+    std::fs::write(&temp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, &path).map_err(|e| e.to_string())
+}
+
+/// Decrypted-blob scratch dir (PDF engine opens by path, so vault
+/// blobs are decrypted here for the session and wiped on lock/switch).
+fn vault_temp_dir(state: &AppState) -> PathBuf {
+    state
+        .cache_pages_dir
+        .parent()
+        .unwrap_or(&state.cache_pages_dir)
+        .join("vault-temp")
+}
+
+fn clear_vault_temp(state: &AppState) {
+    let dir = vault_temp_dir(state);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Cheap HCBL sniff: reads at most one header (29 bytes), never the
+/// whole file — used on hot paths that only need the encrypted bit.
+fn file_is_encrypted_blob(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 29];
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(_) => return false,
+        }
+    }
+    hippo_storage::vault::is_encrypted_blob(&buf[..filled])
+}
+
+/// Read a managed blob's plaintext bytes (decrypting when the active
+/// workspace is an unlocked vault; HCBL files without a key are an
+/// error, never silently served as ciphertext).
+pub fn read_blob_bytes(state: &Arc<AppState>, hash: &str) -> Result<Vec<u8>, String> {
+    let path = blob_path(&blobs_dir_of(state), hash);
+    let bytes = std::fs::read(&path)
+        .map_err(|e| format!("the library copy of this document is missing ({e})"))?;
+    if hippo_storage::vault::is_encrypted_blob(&bytes) {
+        let Some((workspace_id, key)) = active_vault(state) else {
+            return Err("the vault is locked".to_string());
+        };
+        let plain = hippo_storage::vault::decrypt_document_blob(&key, &workspace_id, hash, &bytes)
+            .map_err(|e| e.to_string())?;
+        Ok(plain.to_vec())
+    } else {
+        Ok(bytes)
+    }
+}
+
+pub fn read_blob_bytes_capped(
+    state: &Arc<AppState>,
+    hash: &str,
+    cap: u64,
+) -> Result<Vec<u8>, String> {
+    let bytes = read_blob_bytes(state, hash)?;
+    if bytes.len() as u64 > cap {
+        return Err(format!(
+            "file is too large ({} bytes, max {cap})",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Store plaintext bytes as a managed blob (encrypting when the
+/// active workspace is an unlocked vault). Atomic temp+rename.
+pub fn write_blob_bytes(state: &Arc<AppState>, hash: &str, bytes: &[u8]) -> Result<(), String> {
+    let dest = blob_path(&blobs_dir_of(state), hash);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let payload: Vec<u8> = match active_vault(state) {
+        Some((workspace_id, key)) => {
+            hippo_storage::vault::encrypt_document_blob(&key, &workspace_id, hash, bytes)
+                .map_err(|e| e.to_string())?
+        }
+        None => bytes.to_vec(),
+    };
+    if let Ok(existing) = std::fs::read(&dest)
+        && existing == payload
+    {
+        return Ok(());
+    }
+    let temp = dest.with_extension("bin.part");
+    std::fs::write(&temp, &payload).map_err(|e| format!("cannot write library copy: {e}"))?;
+    std::fs::rename(&temp, &dest).map_err(|e| format!("cannot write library copy: {e}"))?;
+    Ok(())
+}
+
+/// Copy `source` into the managed blob store under its content hash,
+/// encrypting when the active workspace is an unlocked vault. A
+/// source that already *is* a managed blob (library opens) resolves
+/// to its filename hash without touching bytes.
+fn ensure_blob_state(state: &Arc<AppState>, source: &Path) -> Option<String> {
+    let blobs = blobs_dir_of(state);
+    if source.starts_with(&blobs)
+        && source.exists()
+        && let Some(hash) = blob_hash_of_path(source)
+    {
+        return Some(hash);
+    }
+    let hash = hash_of_file(source)?;
+    let dest = blob_path(&blobs, &hash);
+    if dest.exists() {
+        let source_len = std::fs::metadata(source).ok()?.len();
+        let dest_len = std::fs::metadata(&dest).ok()?.len();
+        if dest_len == source_len {
+            return Some(hash);
+        }
+        if file_is_encrypted_blob(&dest) && active_vault(state).is_some() {
+            return Some(hash);
+        }
+    }
+    if active_vault(state).is_some() {
+        let bytes = std::fs::read(source).ok()?;
+        write_blob_bytes(state, &hash, &bytes).ok()?;
+        Some(hash)
+    } else {
+        ensure_blob(&blobs, source)
+    }
+}
+
+/// A path the PDF engine (and lopdf indexer) can open for a managed
+/// blob: the blob itself for plain workspaces, a session-scoped
+/// decrypted temp copy for vaults.
+fn resolve_readable_blob_path(state: &Arc<AppState>, hash: &str) -> Result<PathBuf, String> {
+    let blob = blob_path(&blobs_dir_of(state), hash);
+    let Some((workspace_id, key)) = active_vault(state) else {
+        return Ok(blob);
+    };
+    if !file_is_encrypted_blob(&blob) {
+        return Ok(blob);
+    }
+    let dir = vault_temp_dir(state);
+    let temp = dir.join(format!("{hash}.bin"));
+    if temp.exists() {
+        return Ok(temp);
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let raw = std::fs::read(&blob)
+        .map_err(|e| format!("the library copy of this document is missing ({e})"))?;
+    if !temp.exists() {
+        let plain = hippo_storage::vault::decrypt_document_blob(&key, &workspace_id, hash, &raw)
+            .map_err(|e| e.to_string())?;
+        std::fs::write(&temp, &*plain).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+    Ok(temp)
+}
+
+/// Read an attachment's plaintext bytes (decrypting in vaults;
+/// context is the stored filename).
+pub fn read_attachment_bytes(state: &Arc<AppState>, name: &str) -> Result<Vec<u8>, String> {
+    let path = attachments_dir_of(state).join(name);
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if hippo_storage::vault::is_encrypted_blob(&bytes) {
+        let Some((workspace_id, key)) = active_vault(state) else {
+            return Err("the vault is locked".to_string());
+        };
+        let plain =
+            hippo_storage::vault::decrypt_blob(&key, &workspace_id, name.as_bytes(), &bytes)
+                .map_err(|e| e.to_string())?;
+        Ok(plain.to_vec())
+    } else {
+        Ok(bytes)
+    }
+}
+
+/// Store attachment plaintext bytes (encrypting in vaults).
+pub fn write_attachment_bytes(
+    state: &Arc<AppState>,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let dir = attachments_dir_of(state);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let payload: Vec<u8> = match active_vault(state) {
+        Some((workspace_id, key)) => {
+            hippo_storage::vault::encrypt_blob(&key, &workspace_id, name.as_bytes(), bytes)
+                .map_err(|e| e.to_string())?
+        }
+        None => bytes.to_vec(),
+    };
+    let temp = dir.join(format!("{name}.part"));
+    std::fs::write(&temp, &payload).map_err(|e| format!("cannot write attachment: {e}"))?;
+    std::fs::rename(&temp, dir.join(name)).map_err(|e| format!("cannot write attachment: {e}"))?;
+    Ok(())
+}
+
 /// True for content-addressed blob file names (`<64-hex>.bin`).
 fn is_blob_file_name(path: &Path) -> bool {
     path.file_name()
@@ -162,17 +435,29 @@ fn repair_pdf_kinds(storage: &mut Storage, blobs_dir: &Path) -> usize {
 
 /// Whether a document still needs background text indexing: a PDF with
 /// a known page count, not password-protected, whose stored page texts
-/// do not yet cover every page.
+/// do not yet cover every page — or a corpus-format document (Word,
+/// CSV, Excel, PowerPoint, EPUB, HTML) with no stored corpus row yet.
+/// Corpus formats index at import; this backfills rows that arrived
+/// without one (older libraries, bundles) instead of assuming.
 fn needs_indexing(
     kind: DocumentKind,
     needs_password: bool,
     page_count: u32,
     stored_texts: usize,
 ) -> bool {
-    kind == DocumentKind::Pdf
-        && !needs_password
-        && page_count > 0
-        && stored_texts != page_count as usize
+    if needs_password {
+        return false;
+    }
+    match kind {
+        DocumentKind::Pdf => page_count > 0 && stored_texts != page_count as usize,
+        DocumentKind::Word
+        | DocumentKind::Csv
+        | DocumentKind::Xlsx
+        | DocumentKind::Pptx
+        | DocumentKind::Epub
+        | DocumentKind::Html => stored_texts == 0,
+        _ => false,
+    }
 }
 
 /// Queue documents for background indexing (deduplicated).
@@ -185,8 +470,11 @@ fn enqueue_index(state: &Arc<AppState>, ids: impl IntoIterator<Item = String>) {
     }
 }
 
-/// Queue every library PDF whose stored texts are incomplete.
+/// Queue every library document whose stored texts are incomplete.
 fn scan_unindexed(state: &Arc<AppState>) {
+    if vault_is_locked(state) {
+        return;
+    }
     let ids: Vec<String> = {
         let storage = state.storage.lock().unwrap();
         let Ok(docs) = storage.list_library() else {
@@ -267,7 +555,10 @@ fn extract_pdf_texts(path: &Path, on_progress: &dyn Fn(usize)) -> Result<Extract
 /// Index one document if it still needs it; tracks a `jobs` row like
 /// open-time indexing so the library detail pane shows progress.
 fn index_document_blocking(state: &Arc<AppState>, id: &str) {
-    let (page_count, blob) = {
+    if vault_is_locked(state) {
+        return;
+    }
+    let (page_count, blob, kind, original_name) = {
         let storage = state.storage.lock().unwrap();
         let Some(doc) = storage.get_document_by_hash(id).ok().flatten() else {
             return;
@@ -280,7 +571,12 @@ fn index_document_blocking(state: &Arc<AppState>, id: &str) {
         ) {
             return;
         }
-        (doc.page_count, blob_path(&blobs_dir_of(state), &doc.id))
+        (
+            doc.page_count,
+            blob_path(&blobs_dir_of(state), &doc.id),
+            doc.kind,
+            doc.original_name.clone(),
+        )
     };
     let job_id = {
         let millis = std::time::SystemTime::now()
@@ -295,27 +591,53 @@ fn index_document_blocking(state: &Arc<AppState>, id: &str) {
             Err(_) => None,
         }
     };
-    let progress_state = state.clone();
-    let progress_job = job_id.clone();
-    let result = extract_pdf_texts(&blob, &move |done: usize| {
-        if let Some(job) = &progress_job {
-            let _ = progress_state
-                .storage
-                .lock()
-                .unwrap()
-                .update_job_progress(job, done as u32);
-        }
-    });
     let finish = |status: &str, error: Option<&str>| {
         if let Some(job) = &job_id {
             let _ = state.storage.lock().unwrap().finish_job(job, status, error);
         }
     };
-    match result {
-        Ok((pages, qualities)) => {
+    if kind == DocumentKind::Pdf {
+        let progress_state = state.clone();
+        let progress_job = job_id.clone();
+        let pdf_path = resolve_readable_blob_path(state, id).unwrap_or_else(|_| blob.clone());
+        let result = extract_pdf_texts(&pdf_path, &move |done: usize| {
+            if let Some(job) = &progress_job {
+                let _ = progress_state
+                    .storage
+                    .lock()
+                    .unwrap()
+                    .update_job_progress(job, done as u32);
+            }
+        });
+        match result {
+            Ok((pages, qualities)) => {
+                let saved = {
+                    let mut storage = state.storage.lock().unwrap();
+                    storage.save_page_texts(id, &pages, &qualities)
+                };
+                match saved {
+                    Ok(()) => finish("done", None),
+                    Err(e) => finish("error", Some(&e.to_string())),
+                }
+            }
+            Err(e) => finish("error", Some(&e)),
+        }
+        return;
+    }
+    match read_blob_bytes(state, id)
+        .and_then(|bytes| extract_corpus_from_bytes(&bytes, Path::new(&original_name)))
+    {
+        Ok((actual_kind, corpus)) => {
+            let Some(version) = corpus_parser_version(actual_kind) else {
+                finish("error", Some("document kind has no text corpus"));
+                return;
+            };
             let saved = {
                 let mut storage = state.storage.lock().unwrap();
-                storage.save_page_texts(id, &pages, &qualities)
+                if actual_kind != kind {
+                    let _ = storage.set_document_kind(id, actual_kind);
+                }
+                storage.save_page_texts_versioned(id, &[(0, corpus)], &[(0, 1.0)], version)
             };
             match saved {
                 Ok(()) => finish("done", None),
@@ -369,8 +691,9 @@ fn hex_lower(bytes: &[u8]) -> String {
 
 pub const MAX_TEXT_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
-/// Word packages are ZIPs; the guarded parser additionally caps declared/inflated sizes.
-pub const MAX_DOCX_BYTES: u64 = 64 * 1024 * 1024;
+/// Office/EPUB packages are ZIPs; the guarded parser additionally caps
+/// declared/inflated sizes before anything is inflated.
+pub const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
 pub struct ExifInfo {
@@ -397,9 +720,12 @@ pub struct OpenFileResult {
     pub height: Option<u32>,
     pub file_size: u64,
     pub exif: Option<ExifInfo>,
-    /// Word (.docx) text blocks; empty for every other kind.
+    /// Word (.docx)/PowerPoint/EPUB/HTML text blocks; empty for other kinds.
     #[serde(default)]
     pub word_blocks: Vec<WordBlock>,
+    /// Spreadsheet/CSV table cells; `None` for every other kind.
+    #[serde(default)]
+    pub table: Option<TableData>,
 }
 
 enum Sniffed {
@@ -410,8 +736,8 @@ enum Sniffed {
     },
     Svg,
     Text,
-    /// PK ZIP container (Word .docx is the supported member; other
-    /// packages are rejected by the guarded parser at open/import).
+    /// PK ZIP container (Word/Excel/PowerPoint/EPUB packages; routed by
+    /// content in `parse_zip_package`, rejected if none parse).
     Zip,
 }
 
@@ -475,6 +801,251 @@ fn sniff_kind(head: &[u8]) -> Sniffed {
         return Sniffed::Svg;
     }
     Sniffed::Text
+}
+
+/// A parsed ZIP/text document package: viewer payload plus the plain
+/// corpus text stored for library search as one page-0 row.
+struct ParsedDocument {
+    kind: DocumentKind,
+    blocks: Vec<WordBlock>,
+    table: Option<TableData>,
+    corpus: String,
+}
+
+fn corpus_parser_version(kind: DocumentKind) -> Option<&'static str> {
+    match kind {
+        DocumentKind::Word => Some(hippo_storage::WORD_PARSER_VERSION),
+        DocumentKind::Csv => Some(hippo_storage::CSV_PARSER_VERSION),
+        DocumentKind::Xlsx => Some(hippo_storage::XLSX_PARSER_VERSION),
+        DocumentKind::Pptx => Some(hippo_storage::PPTX_PARSER_VERSION),
+        DocumentKind::Epub => Some(hippo_storage::EPUB_PARSER_VERSION),
+        DocumentKind::Html => Some(hippo_storage::HTML_PARSER_VERSION),
+        _ => None,
+    }
+}
+
+fn is_corpus_kind(kind: DocumentKind) -> bool {
+    corpus_parser_version(kind).is_some()
+}
+
+fn read_bounded(path: &Path, max_bytes: u64, label: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > max_bytes {
+        return Err(format!("{label} is too large (max {max_bytes} bytes)"));
+    }
+    let file = std::fs::File::open(path).map_err(|e| format!("cannot open file: {e}"))?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read file: {e}"))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!("{label} is too large (max {max_bytes} bytes)"));
+    }
+    Ok(bytes)
+}
+
+fn decode_utf8_text(bytes: Vec<u8>) -> Result<String, String> {
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        return Err(
+            "this file contains binary data, not text — it cannot be opened as a document"
+                .to_string(),
+        );
+    }
+    let stripped = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        bytes[3..].to_vec()
+    } else {
+        bytes
+    };
+    String::from_utf8(stripped).map_err(|_| "this file is not valid UTF-8 text".to_string())
+}
+
+fn table_has_text(table: &TableData) -> bool {
+    table
+        .sheets
+        .iter()
+        .flat_map(|s| s.rows.iter())
+        .flat_map(|r| r.iter())
+        .any(|c| !c.trim().is_empty())
+}
+
+fn try_parse_package_kind(bytes: &[u8], kind: DocumentKind) -> Result<ParsedDocument, String> {
+    match kind {
+        DocumentKind::Word => {
+            let blocks = hippo_document::parse_docx(bytes)?;
+            if blocks.is_empty() {
+                return Err("this Word document contains no readable text".to_string());
+            }
+            Ok(ParsedDocument {
+                kind,
+                corpus: hippo_document::blocks_to_text(&blocks),
+                blocks,
+                table: None,
+            })
+        }
+        DocumentKind::Xlsx => {
+            let table = hippo_document::parse_xlsx(bytes)?;
+            if !table_has_text(&table) {
+                return Err("this Excel document contains no readable cells".to_string());
+            }
+            Ok(ParsedDocument {
+                kind,
+                corpus: hippo_document::table_to_text(&table),
+                blocks: Vec::new(),
+                table: Some(table),
+            })
+        }
+        DocumentKind::Pptx => {
+            let blocks = hippo_document::parse_pptx(bytes)?;
+            if blocks.is_empty() {
+                return Err("this PowerPoint document contains no readable text".to_string());
+            }
+            Ok(ParsedDocument {
+                kind,
+                corpus: hippo_document::blocks_to_text(&blocks),
+                blocks,
+                table: None,
+            })
+        }
+        DocumentKind::Epub => {
+            let blocks = hippo_document::parse_epub(bytes)?;
+            if blocks.is_empty() {
+                return Err("this EPUB contains no readable text".to_string());
+            }
+            Ok(ParsedDocument {
+                kind,
+                corpus: hippo_document::blocks_to_text(&blocks),
+                blocks,
+                table: None,
+            })
+        }
+        _ => Err("unsupported document package".to_string()),
+    }
+}
+
+/// Parse a ZIP package by content. The hint path's extension only
+/// chooses the *first* parser tried; every other supported package
+/// parser is attempted before the file is rejected, so misnamed files
+/// still open as what they actually are.
+fn parse_zip_package(bytes: &[u8], hint: &Path) -> Result<ParsedDocument, String> {
+    let extension = hint
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let primary = match extension.as_str() {
+        "xlsx" => DocumentKind::Xlsx,
+        "pptx" => DocumentKind::Pptx,
+        "epub" => DocumentKind::Epub,
+        _ => DocumentKind::Word,
+    };
+    let mut attempts = vec![primary];
+    for kind in [
+        DocumentKind::Word,
+        DocumentKind::Xlsx,
+        DocumentKind::Pptx,
+        DocumentKind::Epub,
+    ] {
+        if !attempts.contains(&kind) {
+            attempts.push(kind);
+        }
+    }
+    let mut first_error: Option<String> = None;
+    for kind in attempts {
+        match try_parse_package_kind(bytes, kind) {
+            Ok(parsed) => return Ok(parsed),
+            Err(e) => {
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+    }
+    Err(first_error.unwrap_or_else(|| {
+        "this file is not a readable Word, Excel, PowerPoint, or EPUB document".to_string()
+    }))
+}
+
+fn parse_csv_document(text: &str, hint: &Path) -> ParsedDocument {
+    let is_tsv = hint
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("tsv"));
+    let table = if is_tsv {
+        hippo_document::parse_csv(text, '\t')
+    } else {
+        hippo_document::parse_csv_auto(text)
+    };
+    ParsedDocument {
+        kind: DocumentKind::Csv,
+        corpus: hippo_document::table_to_text(&table),
+        blocks: Vec::new(),
+        table: Some(table),
+    }
+}
+
+/// Extract the search corpus from document bytes. `hint` supplies
+/// the original filename (CSV delimiters and HTML routing need it).
+fn extract_corpus_from_bytes(bytes: &[u8], hint: &Path) -> Result<(DocumentKind, String), String> {
+    let head = &bytes[..bytes.len().min(512)];
+    match sniff_kind(head) {
+        Sniffed::Zip => {
+            if bytes.len() as u64 > MAX_PACKAGE_BYTES {
+                return Err(format!(
+                    "document package is too large (max {MAX_PACKAGE_BYTES} bytes)"
+                ));
+            }
+            let parsed = parse_zip_package(bytes, hint)?;
+            Ok((parsed.kind, parsed.corpus))
+        }
+        Sniffed::Text => {
+            let hint_kind = kind_for_path(hint);
+            if !matches!(hint_kind, DocumentKind::Csv | DocumentKind::Html) {
+                return Err("document kind has no text corpus".to_string());
+            }
+            if bytes.len() as u64 > MAX_TEXT_BYTES {
+                return Err(format!(
+                    "text file is too large (max {MAX_TEXT_BYTES} bytes)"
+                ));
+            }
+            let text = decode_utf8_text(bytes.to_vec())?;
+            let parsed = if hint_kind == DocumentKind::Csv {
+                parse_csv_document(&text, hint)
+            } else {
+                let blocks = hippo_document::parse_html_blocks(&text);
+                ParsedDocument {
+                    kind: DocumentKind::Html,
+                    corpus: hippo_document::blocks_to_text(&blocks),
+                    blocks,
+                    table: None,
+                }
+            };
+            if parsed.corpus.trim().is_empty() {
+                return Err("this document contains no readable text".to_string());
+            }
+            Ok((parsed.kind, parsed.corpus))
+        }
+        _ => Err("document kind has no text corpus".to_string()),
+    }
+}
+
+/// [`extract_corpus_from_bytes`] for a plain file on disk (batch
+/// import of picked files). Background backfill reads blob bytes
+/// through the vault-aware [`read_blob_bytes`] instead.
+fn extract_corpus_text(path: &Path, hint: &Path) -> Result<(DocumentKind, String), String> {
+    let bytes = read_bounded(path, MAX_PACKAGE_BYTES, "document package")?;
+    extract_corpus_from_bytes(&bytes, hint)
+}
+
+/// Search corpus carried by an open result: table text for spreadsheets,
+/// block text for Word/PowerPoint/EPUB/HTML, raw text otherwise.
+fn corpus_text_for_result(result: &OpenFileResult) -> Option<String> {
+    if let Some(table) = &result.table {
+        return Some(hippo_document::table_to_text(table));
+    }
+    if !result.word_blocks.is_empty() {
+        return Some(hippo_document::blocks_to_text(&result.word_blocks));
+    }
+    result.text.clone()
 }
 
 fn u16_be(b: &[u8], o: usize) -> Option<u16> {
@@ -708,15 +1279,15 @@ fn open_any_blocking(state: &Arc<AppState>, canonical: &Path) -> Result<OpenFile
     let path_string = canonical.to_string_lossy().into_owned();
     let title = file_title(canonical);
 
-    let mut head = Vec::new();
-    {
-        let file = std::fs::File::open(canonical).map_err(|e| format!("cannot open file: {e}"))?;
-        let _ = file.take(256 * 1024).read_to_end(&mut head);
-    }
-
     // Library identity is the content hash: found => read the managed copy;
-    // not found => external preview from the original, unregistered.
-    let hash = hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?;
+    // not found => external preview from the original, unregistered. A
+    // managed blob path carries its hash in the filename (vault blobs
+    // are ciphertext whose bytes hash to something else).
+    let blobs_early = blobs_dir_of(state);
+    let hash = match blob_hash_of_path(canonical).filter(|_| canonical.starts_with(&blobs_early)) {
+        Some(h) => h,
+        None => hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?,
+    };
     let in_library = {
         let storage = state.storage.lock().unwrap();
         storage
@@ -734,16 +1305,23 @@ fn open_any_blocking(state: &Arc<AppState>, canonical: &Path) -> Result<OpenFile
     } else {
         path_string.clone()
     };
-    let blobs = blobs_dir_of(state);
     let blob_hash = if in_library {
-        ensure_blob(&blobs, canonical)
+        ensure_blob_state(state, canonical)
     } else {
         None
     };
     let working = match &blob_hash {
-        Some(h) => blob_path(&blobs, h),
+        Some(h) => resolve_readable_blob_path(state, h)?,
         None => canonical.to_path_buf(),
     };
+    // Sniff the *working* copy: for a vault blob `canonical` is
+    // ciphertext, while `working` is the decrypted temp (or the plain
+    // blob / external original).
+    let mut head = Vec::new();
+    {
+        let file = std::fs::File::open(&working).map_err(|e| format!("cannot open file: {e}"))?;
+        let _ = file.take(256 * 1024).read_to_end(&mut head);
+    }
     if in_library && let Ok(mut storage) = state.storage.lock() {
         let _ = storage.touch_last_opened(&hash);
     }
@@ -782,6 +1360,7 @@ fn open_any_blocking(state: &Arc<AppState>, canonical: &Path) -> Result<OpenFile
         file_size,
         exif: None,
         word_blocks: Vec::new(),
+        table: None,
     };
 
     match sniff_kind(&head) {
@@ -818,72 +1397,55 @@ fn open_any_blocking(state: &Arc<AppState>, canonical: &Path) -> Result<OpenFile
             Ok(result)
         }
         Sniffed::Zip => {
-            if file_size > MAX_DOCX_BYTES {
-                return Err(format!(
-                    "Word document is too large ({file_size} bytes, max {MAX_DOCX_BYTES})"
-                ));
-            }
-            let mut bytes = Vec::new();
-            {
-                let file =
-                    std::fs::File::open(&working).map_err(|e| format!("cannot open file: {e}"))?;
-                file.take(MAX_DOCX_BYTES + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|e| format!("cannot read file: {e}"))?;
-            }
-            if bytes.len() as u64 > MAX_DOCX_BYTES {
-                return Err("Word document is too large".to_string());
-            }
-            let blocks = hippo_document::parse_docx(&bytes)?;
-            if blocks.is_empty() {
-                return Err("this Word document contains no readable text".to_string());
-            }
-            let mut result = base(DocumentKind::Word);
-            result.text = Some(hippo_document::blocks_to_text(&blocks));
-            result.word_blocks = blocks;
+            let bytes = read_bounded(&working, MAX_PACKAGE_BYTES, "document package")?;
+            let parsed = parse_zip_package(&bytes, &kind_path)?;
+            let mut result = base(parsed.kind);
+            result.text = Some(parsed.corpus);
+            result.word_blocks = parsed.blocks;
+            result.table = parsed.table;
             Ok(result)
         }
         Sniffed::Text => {
-            if file_size > MAX_TEXT_BYTES {
-                return Err(format!(
-                    "text file is too large ({file_size} bytes, max {MAX_TEXT_BYTES})"
-                ));
-            }
-            let mut bytes = Vec::new();
-            {
-                let file =
-                    std::fs::File::open(&working).map_err(|e| format!("cannot open file: {e}"))?;
-                file.take(MAX_TEXT_BYTES + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|e| format!("cannot read file: {e}"))?;
-            }
-            if bytes.len() as u64 > MAX_TEXT_BYTES {
-                return Err("text file is too large".to_string());
-            }
-            let probe_end = bytes.len().min(8192);
-            if bytes[..probe_end].contains(&0) {
-                return Err(
-                    "this file contains binary data, not text — it cannot be opened as a document"
-                        .to_string(),
-                );
-            }
-            let text = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-                String::from_utf8(bytes[3..].to_vec())
-            } else {
-                String::from_utf8(bytes)
-            }
-            .map_err(|_| "this file is not valid UTF-8 text".to_string())?;
+            let bytes = read_bounded(&working, MAX_TEXT_BYTES, "text file")?;
+            let text = decode_utf8_text(bytes)?;
             let path_kind = kind_for_path(&kind_path);
-            let (kind, language) = match path_kind {
-                DocumentKind::Markdown => (DocumentKind::Markdown, None),
-                DocumentKind::Code => (DocumentKind::Code, language_for_path(&kind_path)),
-                _ => (DocumentKind::Text, None),
-            };
             *state.current_file.lock().unwrap() = None;
-            let mut result = base(kind);
-            result.language = language.map(str::to_string);
-            result.text = Some(text);
-            Ok(result)
+            match path_kind {
+                DocumentKind::Csv => {
+                    let parsed = parse_csv_document(&text, &kind_path);
+                    let mut result = base(DocumentKind::Csv);
+                    result.table = parsed.table;
+                    // Corpus text stays server-side for indexing; the
+                    // table itself is the viewer payload.
+                    result.text = None;
+                    Ok(result)
+                }
+                DocumentKind::Html => {
+                    let blocks = hippo_document::parse_html_blocks(&text);
+                    if blocks.is_empty() {
+                        return Err("this HTML document contains no readable text".to_string());
+                    }
+                    let mut result = base(DocumentKind::Html);
+                    result.word_blocks = blocks;
+                    result.text = None;
+                    Ok(result)
+                }
+                DocumentKind::Markdown | DocumentKind::Code => {
+                    let kind = path_kind;
+                    let language = (kind == DocumentKind::Code)
+                        .then(|| language_for_path(&kind_path).map(str::to_string))
+                        .flatten();
+                    let mut result = base(kind);
+                    result.language = language;
+                    result.text = Some(text);
+                    Ok(result)
+                }
+                _ => {
+                    let mut result = base(DocumentKind::Text);
+                    result.text = Some(text);
+                    Ok(result)
+                }
+            }
         }
     }
 }
@@ -937,7 +1499,7 @@ async fn import_document(
         }
         let hash = hash_of_file(&canonical).ok_or_else(|| "cannot access file".to_string())?;
         let blobs = blobs_dir_of(&state);
-        ensure_blob(&blobs, &canonical)
+        ensure_blob_state(&state, &canonical)
             .ok_or_else(|| "could not copy the file into the library".to_string())?;
         let mut result = open_any_blocking(&state, &canonical)?;
         let original_name = canonical
@@ -968,22 +1530,21 @@ async fn import_document(
             storage
                 .upsert_document(&info, &hash, &original_name, byte_size)
                 .map_err(err_string)?;
-            if result.kind == DocumentKind::Word
-                && let Some(text) = &result.text
+            if is_corpus_kind(result.kind)
+                && let (Some(text), Some(version)) = (
+                    corpus_text_for_result(&result),
+                    corpus_parser_version(result.kind),
+                )
             {
                 storage
-                    .save_page_texts_versioned(
-                        &hash,
-                        &[(0, text.clone())],
-                        &[(0, 1.0)],
-                        hippo_storage::WORD_PARSER_VERSION,
-                    )
+                    .save_page_texts_versioned(&hash, &[(0, text)], &[(0, 1.0)], version)
                     .map_err(err_string)?;
             }
         }
         // Point the image protocol at the owned copy and report managed.
         if result.kind == DocumentKind::Image {
-            let blob = blob_path(&blobs, &hash);
+            let blob = resolve_readable_blob_path(&state, &hash)
+                .unwrap_or_else(|_| blob_path(&blobs, &hash));
             let mime = {
                 let current = state.current_file.lock().unwrap();
                 current
@@ -1129,29 +1690,21 @@ fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String,
             return Ok((existing.id, false));
         }
     }
-    let blobs = blobs_dir_of(state);
-    ensure_blob(&blobs, canonical)
+    ensure_blob_state(state, canonical)
         .ok_or_else(|| "could not copy the file into the library".to_string())?;
     let original_name = canonical
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("document")
         .to_string();
-    // Word packages are parsed (guarded) up front so their text can be
-    // indexed as a page-0 corpus row alongside registration.
-    let word_text: Option<String> = if matches!(sniffed, Sniffed::Zip) {
-        if metadata.len() > MAX_DOCX_BYTES {
-            return Err(format!(
-                "Word document is too large ({} bytes, max {MAX_DOCX_BYTES})",
-                metadata.len()
-            ));
-        }
-        let bytes = std::fs::read(canonical).map_err(|e| format!("cannot read file: {e}"))?;
-        let blocks = hippo_document::parse_docx(&bytes)?;
-        if blocks.is_empty() {
-            return Err("this Word document contains no readable text".to_string());
-        }
-        Some(hippo_document::blocks_to_text(&blocks))
+    // Corpus formats (ZIP packages, CSV, HTML) are parsed (guarded) up
+    // front so their text indexes as a page-0 corpus row alongside
+    // registration, and so unreadable packages fail before any row lands.
+    let path_kind = kind_for_path(canonical);
+    let corpus: Option<(DocumentKind, String)> = if matches!(sniffed, Sniffed::Zip)
+        || matches!(path_kind, DocumentKind::Csv | DocumentKind::Html)
+    {
+        Some(extract_corpus_text(canonical, canonical)?)
     } else {
         None
     };
@@ -1168,7 +1721,10 @@ fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String,
             )
         }
         Sniffed::Zip => (
-            DocumentKind::Word,
+            corpus
+                .as_ref()
+                .map(|(kind, _)| *kind)
+                .unwrap_or(DocumentKind::Word),
             file_title(canonical),
             None,
             1,
@@ -1204,6 +1760,8 @@ fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String,
             let kind = match k {
                 DocumentKind::Markdown => DocumentKind::Markdown,
                 DocumentKind::Code => DocumentKind::Code,
+                DocumentKind::Csv => DocumentKind::Csv,
+                DocumentKind::Html => DocumentKind::Html,
                 _ => DocumentKind::Text,
             };
             (kind, file_title(canonical), None, 1, Vec::new(), false)
@@ -1223,14 +1781,11 @@ fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String,
     let id = storage
         .upsert_document(&info, &hash, &original_name, Some(metadata.len() as i64))
         .map_err(err_string)?;
-    if let Some(text) = &word_text {
+    if let Some((corpus_kind, text)) = &corpus
+        && let Some(version) = corpus_parser_version(*corpus_kind)
+    {
         storage
-            .save_page_texts_versioned(
-                &id,
-                &[(0, text.clone())],
-                &[(0, 1.0)],
-                hippo_storage::WORD_PARSER_VERSION,
-            )
+            .save_page_texts_versioned(&id, &[(0, text.clone())], &[(0, 1.0)], version)
             .map_err(err_string)?;
     }
     Ok((id, true))
@@ -1263,32 +1818,12 @@ fn preview_one(state: &Arc<AppState>, raw_path: &str) -> ImportPreviewItem {
     let head = read_head(&canonical, 256 * 1024);
     let kind = match sniff_kind(&head) {
         Sniffed::Zip => {
-            // Validate as Word (guarded parse); other ZIP packages are unsupported here.
-            if metadata.len() > MAX_DOCX_BYTES {
-                return ImportPreviewItem {
-                    kind: None,
-                    size: Some(metadata.len()),
-                    status: "unsupported".to_string(),
-                    message: Some(format!(
-                        "Word document is too large (max {MAX_DOCX_BYTES} bytes)"
-                    )),
-                    ..base("unsupported", None)
-                };
-            }
-            match std::fs::read(&canonical)
-                .map_err(|e| e.to_string())
-                .and_then(|b| hippo_document::parse_docx(&b))
+            // Validate the package by content (guarded parse); unsupported
+            // ZIP containers are reported, never imported blind.
+            match read_bounded(&canonical, MAX_PACKAGE_BYTES, "document package")
+                .and_then(|b| parse_zip_package(&b, &canonical))
             {
-                Ok(blocks) if !blocks.is_empty() => DocumentKind::Word,
-                Ok(_) => {
-                    return ImportPreviewItem {
-                        kind: None,
-                        size: Some(metadata.len()),
-                        status: "unsupported".to_string(),
-                        message: Some("this Word document contains no readable text".to_string()),
-                        ..base("unsupported", None)
-                    };
-                }
+                Ok(parsed) => parsed.kind,
                 Err(e) => {
                     return ImportPreviewItem {
                         kind: None,
@@ -1316,6 +1851,8 @@ fn preview_one(state: &Arc<AppState>, raw_path: &str) -> ImportPreviewItem {
             match kind_for_path(&canonical) {
                 DocumentKind::Markdown => DocumentKind::Markdown,
                 DocumentKind::Code => DocumentKind::Code,
+                DocumentKind::Csv => DocumentKind::Csv,
+                DocumentKind::Html => DocumentKind::Html,
                 _ => DocumentKind::Text,
             }
         }
@@ -1396,8 +1933,8 @@ const IMPORT_SCAN_EXTENSIONS: &[&str] = &[
     "pdf", "md", "markdown", "mkd", "txt", "text", "log", "csv", "rs", "js", "mjs", "cjs", "ts",
     "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp", "cc", "cxx", "hpp", "cs", "go", "php", "sh",
     "bash", "zsh", "pl", "lua", "r", "sql", "swift", "kt", "scala", "hs", "css", "scss", "less",
-    "html", "xml", "json", "yaml", "yml", "toml", "ini", "png", "jpg", "jpeg", "gif", "webp",
-    "bmp", "svg", "docx",
+    "html", "htm", "xml", "json", "yaml", "yml", "toml", "ini", "png", "jpg", "jpeg", "gif",
+    "webp", "bmp", "svg", "docx", "xlsx", "pptx", "epub", "tsv",
 ];
 const MAX_IMPORT_FOLDER_FILES: usize = 512;
 const MAX_IMPORT_FOLDER_ENTRIES: usize = 10_000;
@@ -1503,7 +2040,8 @@ async fn export_document(
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::copy(&blob, &dest).map_err(|e| format!("cannot write file: {e}"))?;
+        let bytes = read_blob_bytes(&state, &id)?;
+        std::fs::write(&dest, bytes).map_err(|e| format!("cannot write file: {e}"))?;
         Ok(())
     })
     .await
@@ -1550,7 +2088,133 @@ fn workspace_paths(data_dir: &Path, id: &str) -> (PathBuf, PathBuf) {
     (root.join("hippocodex.db"), root.join("blobs"))
 }
 
-/// Create a workspace's database + blob store (idempotent).
+fn close_open_document(state: &Arc<AppState>) {
+    let rx = state.worker.submit_close();
+    let _ = rx.recv();
+}
+
+/// Drop the live database handle for an empty in-memory placeholder
+/// and reset per-document session state. Used before file-level vault
+/// surgery (releasing SQLite locks) and whenever a vault locks.
+fn swap_placeholder_storage(state: &Arc<AppState>) {
+    *state.storage.lock().unwrap() = Storage::in_memory().expect("in-memory storage");
+    *state.searcher.lock().unwrap() = InMemorySearcher::default();
+    *state.info.lock().unwrap() = None;
+    *state.open_document_id.lock().unwrap() = None;
+    *state.current_file.lock().unwrap() = None;
+    clear_vault_temp(state);
+}
+
+/// Encrypt any still-plaintext blob/attachment files of a workspace
+/// (idempotent: HCBL files are skipped). Runs before the database
+/// migration so an interrupted conversion is resumable: `vault.json`
+/// exists, some files are encrypted, the DB may still be plain.
+fn encrypt_workspace_files(
+    state: &Arc<AppState>,
+    workspace_id: &str,
+    key: &[u8; 32],
+) -> Result<(), String> {
+    let (_db_path, blobs) = workspace_paths(&state.data_dir, workspace_id);
+    let encrypt_file = |path: &Path, context: &[u8]| -> Result<(), String> {
+        if file_is_encrypted_blob(path) {
+            return Ok(());
+        }
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let encoded = hippo_storage::vault::encrypt_blob(key, workspace_id, context, &bytes)?;
+        let temp = PathBuf::from(format!("{}.part", path.display()));
+        std::fs::write(&temp, &encoded).map_err(|e| e.to_string())?;
+        std::fs::rename(&temp, path).map_err(|e| e.to_string())
+    };
+    if let Ok(shards) = std::fs::read_dir(&blobs) {
+        for shard in shards.flatten() {
+            if !shard.path().is_dir() {
+                continue;
+            }
+            if let Ok(files) = std::fs::read_dir(shard.path()) {
+                for file in files.flatten() {
+                    let path = file.path();
+                    let Some(hash) = blob_hash_of_path(&path) else {
+                        continue;
+                    };
+                    let digest = hippo_storage::vault::content_digest(&hash)
+                        .map_err(|_| "invalid content hash in blob store".to_string())?;
+                    encrypt_file(&path, &digest)?;
+                }
+            }
+        }
+    }
+    let attachments = state
+        .data_dir
+        .join("workspaces")
+        .join(workspace_id)
+        .join("attachments");
+    if let Ok(entries) = std::fs::read_dir(&attachments) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !valid_attachment_filename(&name) {
+                continue;
+            }
+            encrypt_file(&entry.path(), name.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+fn post_open_maintenance(storage: &mut Storage, blobs: &Path) {
+    match storage.purge_expired_trash_ids(hippo_storage::TRASH_RETENTION_SECS) {
+        Ok(ids) => remove_blob_files(blobs, &ids),
+        Err(e) => eprintln!("[workspace] trash purge failed: {e}"),
+    }
+    let repaired = repair_pdf_kinds(storage, blobs);
+    if repaired > 0 {
+        eprintln!("[workspace] repaired {repaired} document kind(s) to pdf");
+    }
+    // Attachment GC + indexer scan run after the caller installs the
+    // storage and clears the locked flag (both guard on it).
+}
+
+/// Make `id` the active workspace: swap storage/blobs roots, finishing
+/// any interrupted vault conversion when a data key is available, or
+/// entering locked state (placeholder storage) when the workspace is a
+/// vault without a cached key. Caller closes the open document first.
+fn activate_workspace(state: &Arc<AppState>, id: &str) -> Result<(), String> {
+    let (db_path, blobs) = workspace_paths(&state.data_dir, id);
+    std::fs::create_dir_all(&blobs).map_err(|e| e.to_string())?;
+    let is_vault = vault_json_path(&state.data_dir, id).exists();
+    let key = vault_key_for(state, id);
+    // Release the previous workspace's DB handle before any file-level
+    // work (vault conversion needs exclusive access for the swap).
+    swap_placeholder_storage(state);
+    *state.workspace_id.lock().unwrap() = id.to_string();
+    *state.blobs_dir.lock().unwrap() = blobs.clone();
+    if is_vault && key.is_none() {
+        *state.vault_locked.lock().unwrap() = true;
+        return Ok(());
+    }
+    // Locked until a real handle is installed below (conversion of a
+    // large library can take a moment; the UI shows the unlock screen).
+    *state.vault_locked.lock().unwrap() = true;
+    let mut storage = if is_vault {
+        let key = key.expect("checked above");
+        encrypt_workspace_files(state, id, &key)?;
+        if !hippo_storage::database_is_encrypted(&db_path) {
+            Storage::migrate_plain_to_encrypted(&db_path, &key, id).map_err(err_string)?;
+        }
+        Storage::open_encrypted(&db_path, &key, id).map_err(err_string)?
+    } else {
+        Storage::open(&db_path).map_err(err_string)?
+    };
+    post_open_maintenance(&mut storage, &blobs);
+    *state.storage.lock().unwrap() = storage;
+    *state.vault_locked.lock().unwrap() = false;
+    gc_attachments(state);
+    scan_unindexed(state);
+    Ok(())
+}
+
+/// Create a workspace's database + blob store (idempotent). Vault
+/// workspaces already exist encrypted — opening them plain here would
+/// fail, so existence of `vault.json` is enough.
 #[tauri::command]
 async fn ensure_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     if !valid_workspace_id(&id) {
@@ -1560,15 +2224,18 @@ async fn ensure_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result
     tauri::async_runtime::spawn_blocking(move || {
         let (db_path, blobs) = workspace_paths(&state.data_dir, &id);
         std::fs::create_dir_all(&blobs).map_err(|e| e.to_string())?;
-        let _ = Storage::open(&db_path).map_err(err_string)?;
+        if !vault_json_path(&state.data_dir, &id).exists() {
+            let _ = Storage::open(&db_path).map_err(err_string)?;
+        }
         Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Switch the active workspace: close the open document, then swap the
-/// storage/blobs roots. Workspaces are separate libraries (own DB + blobs).
+/// Switch the active workspace: close the open document, then activate
+/// the target (plain, unlocked vault, or locked vault awaiting a
+/// passphrase — the frontend shows the unlock screen).
 #[tauri::command]
 async fn switch_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     if !valid_workspace_id(&id) {
@@ -1576,29 +2243,124 @@ async fn switch_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result
     }
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
-        {
-            let rx = state.worker.submit_close();
-            let _ = rx.recv();
+        close_open_document(&state);
+        activate_workspace(&state, &id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Clone, Serialize)]
+pub struct VaultStatus {
+    pub is_vault: bool,
+    pub locked: bool,
+    pub workspace_id: String,
+}
+
+#[tauri::command]
+fn vault_status(state: State<'_, Arc<AppState>>) -> VaultStatus {
+    let workspace_id = state.workspace_id.lock().unwrap().clone();
+    VaultStatus {
+        is_vault: vault_json_path(&state.data_dir, &workspace_id).exists(),
+        locked: vault_is_locked(&state),
+        workspace_id,
+    }
+}
+
+/// Unlock the active vault workspace with its passphrase. A wrong
+/// passphrase leaves the (placeholder) locked state untouched.
+#[tauri::command]
+async fn unlock_vault(passphrase: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace_id = state.workspace_id.lock().unwrap().clone();
+        let envelope = read_vault_envelope(&state.data_dir, &workspace_id)
+            .ok_or_else(|| "this workspace is not an encrypted vault".to_string())?;
+        let key = envelope.unlock(&passphrase)?;
+        state
+            .vault_keys
+            .lock()
+            .unwrap()
+            .insert(workspace_id.clone(), key);
+        close_open_document(&state);
+        activate_workspace(&state, &workspace_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Lock the active vault: wipe decrypted temps and in-memory keys,
+/// swap in the placeholder. Plain workspaces are unaffected.
+#[tauri::command]
+async fn lock_vault(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace_id = state.workspace_id.lock().unwrap().clone();
+        if !vault_json_path(&state.data_dir, &workspace_id).exists() {
+            return Ok(());
         }
-        let (db_path, blobs) = workspace_paths(&state.data_dir, &id);
-        std::fs::create_dir_all(&blobs).map_err(|e| e.to_string())?;
-        let mut storage = Storage::open(&db_path).map_err(err_string)?;
-        match storage.purge_expired_trash_ids(hippo_storage::TRASH_RETENTION_SECS) {
-            Ok(ids) => remove_blob_files(&blobs, &ids),
-            Err(e) => eprintln!("[workspace] trash purge failed: {e}"),
-        }
-        let repaired = repair_pdf_kinds(&mut storage, &blobs);
-        if repaired > 0 {
-            eprintln!("[workspace] repaired {repaired} document kind(s) to pdf");
-        }
-        *state.searcher.lock().unwrap() = InMemorySearcher::default();
-        *state.info.lock().unwrap() = None;
-        *state.open_document_id.lock().unwrap() = None;
-        *state.current_file.lock().unwrap() = None;
-        *state.storage.lock().unwrap() = storage;
-        *state.blobs_dir.lock().unwrap() = blobs;
-        *state.workspace_id.lock().unwrap() = id;
+        close_open_document(&state);
+        state.vault_keys.lock().unwrap().clear();
+        swap_placeholder_storage(&state);
+        *state.vault_locked.lock().unwrap() = true;
         Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Encrypt the active (plain) workspace in place: write the key
+/// envelope first, then encrypt blob/attachment files and migrate
+/// the database — an interruption at any point resumes via unlock.
+#[tauri::command]
+async fn encrypt_current_workspace(
+    passphrase: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace_id = state.workspace_id.lock().unwrap().clone();
+        if vault_json_path(&state.data_dir, &workspace_id).exists() {
+            return Err("this workspace is already an encrypted vault".to_string());
+        }
+        let (envelope, key) = hippo_storage::vault::VaultKeyEnvelope::create(&passphrase)?;
+        write_vault_envelope(&state.data_dir, &workspace_id, &envelope)?;
+        state
+            .vault_keys
+            .lock()
+            .unwrap()
+            .insert(workspace_id.clone(), key);
+        close_open_document(&state);
+        activate_workspace(&state, &workspace_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Wipe session-decrypted blob copies before the window closes, so
+/// plaintext never outlives the unlocked session on disk.
+#[tauri::command]
+fn prepare_for_exit(state: State<'_, Arc<AppState>>) {
+    clear_vault_temp(&state);
+}
+
+/// Re-wrap the active vault's data key under a new passphrase.
+#[tauri::command]
+async fn change_vault_passphrase(
+    old_passphrase: String,
+    new_passphrase: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace_id = state.workspace_id.lock().unwrap().clone();
+        let envelope = read_vault_envelope(&state.data_dir, &workspace_id)
+            .ok_or_else(|| "this workspace is not an encrypted vault".to_string())?;
+        if vault_key_for(&state, &workspace_id).is_none() {
+            return Err("unlock the vault first".to_string());
+        }
+        let new_envelope = envelope.change_passphrase(&old_passphrase, &new_passphrase)?;
+        write_vault_envelope(&state.data_dir, &workspace_id, &new_envelope)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1620,6 +2382,7 @@ async fn delete_workspace(id: String, state: State<'_, Arc<AppState>>) -> Result
         if root.exists() {
             std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
         }
+        state.vault_keys.lock().unwrap().remove(&id);
         Ok(())
     })
     .await
@@ -1792,8 +2555,11 @@ fn open_document_blocking(
     // library (or `import` asks us to put it there), the managed blob copy
     // is the working copy; otherwise this is an external preview read
     // from the original and nothing is registered.
-    let hash = hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?;
     let blobs = blobs_dir_of(state);
+    let hash = match blob_hash_of_path(canonical).filter(|_| canonical.starts_with(&blobs)) {
+        Some(h) => h,
+        None => hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?,
+    };
     let in_library = {
         let storage = state.storage.lock().unwrap();
         storage
@@ -1803,7 +2569,7 @@ fn open_document_blocking(
     };
     let managed = in_library || import;
     let blob_hash = if managed {
-        ensure_blob(&blobs, canonical)
+        ensure_blob_state(state, canonical)
     } else {
         None
     };
@@ -1818,10 +2584,23 @@ fn open_document_blocking(
     };
     let mut outcome = match &blob_hash {
         Some(h) => {
-            let blob = blob_path(&blobs, h);
-            match try_open(&blob) {
+            let primary =
+                resolve_readable_blob_path(state, h).unwrap_or_else(|_| blob_path(&blobs, h));
+            match try_open(&primary) {
                 Ok(outcome) => outcome,
-                Err(_) => try_open(canonical)?,
+                Err(first_err) => {
+                    // Fall back to the original path — unless it is the
+                    // same managed blob (its readable form just failed).
+                    let fallback = if canonical.starts_with(&blobs) {
+                        primary.clone()
+                    } else {
+                        canonical.to_path_buf()
+                    };
+                    if fallback == primary {
+                        return Err(first_err);
+                    }
+                    try_open(&fallback).map_err(|_| first_err)?
+                }
             }
         }
         None => try_open(canonical)?,
@@ -2352,7 +3131,14 @@ fn write_attachment(state: &Arc<AppState>, id: &str, bytes: &[u8]) -> Result<Str
     let filename = format!("{id}.{ext}");
     let dest = dir.join(&filename);
     let temp = dir.join(format!("{filename}.part"));
-    std::fs::write(&temp, bytes).map_err(|e| format!("cannot write attachment: {e}"))?;
+    let payload: Vec<u8> = match active_vault(state) {
+        Some((workspace_id, key)) => {
+            hippo_storage::vault::encrypt_blob(&key, &workspace_id, filename.as_bytes(), bytes)
+                .map_err(|e| e.to_string())?
+        }
+        None => bytes.to_vec(),
+    };
+    std::fs::write(&temp, &payload).map_err(|e| format!("cannot write attachment: {e}"))?;
     std::fs::rename(&temp, &dest).map_err(|e| format!("cannot write attachment: {e}"))?;
     Ok(filename)
 }
@@ -2459,7 +3245,12 @@ fn referenced_attachments(state: &Arc<AppState>) -> std::collections::HashSet<St
 }
 
 /// Delete attachment files no note references (startup sweep).
+/// Never runs while locked: the placeholder storage has no notes, so
+/// the sweep would mistake every attachment for garbage.
 fn gc_attachments(state: &Arc<AppState>) {
+    if vault_is_locked(state) {
+        return;
+    }
     let dir = attachments_dir_of(state);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
@@ -2966,22 +3757,32 @@ pub fn run() {
             let pages_dir = cache_dir.join("pages");
             std::fs::create_dir_all(&pages_dir)?;
             // Per-workspace storage: workspaces/<id>/{hippocodex.db,blobs}.
+            // A vault workspace (vault.json present) starts locked: the
+            // placeholder storage is never the vault DB, and maintenance
+            // waits for unlock (see post_open_maintenance).
             let (db_path, blobs_dir) = workspace_paths(&data_dir, "default");
             std::fs::create_dir_all(&blobs_dir)?;
-            let mut storage = Storage::open(&db_path).map_err(|e| e.to_string())?;
-            // Permanently purge trash past the retention window at startup.
-            match storage.purge_expired_trash_ids(hippo_storage::TRASH_RETENTION_SECS) {
-                Ok(ids) => {
-                    if !ids.is_empty() {
-                        eprintln!("[startup] purged {} expired trashed documents", ids.len());
+            let locked = vault_json_path(&data_dir, "default").exists();
+            let mut storage = if locked {
+                Storage::in_memory().map_err(|e| e.to_string())?
+            } else {
+                Storage::open(&db_path).map_err(|e| e.to_string())?
+            };
+            if !locked {
+                // Permanently purge trash past the retention window at startup.
+                match storage.purge_expired_trash_ids(hippo_storage::TRASH_RETENTION_SECS) {
+                    Ok(ids) => {
+                        if !ids.is_empty() {
+                            eprintln!("[startup] purged {} expired trashed documents", ids.len());
+                        }
+                        remove_blob_files(&blobs_dir, &ids);
                     }
-                    remove_blob_files(&blobs_dir, &ids);
+                    Err(e) => eprintln!("[startup] trash purge failed: {e}"),
                 }
-                Err(e) => eprintln!("[startup] trash purge failed: {e}"),
-            }
-            let repaired = repair_pdf_kinds(&mut storage, &blobs_dir);
-            if repaired > 0 {
-                eprintln!("[startup] repaired {repaired} document kind(s) to pdf");
+                let repaired = repair_pdf_kinds(&mut storage, &blobs_dir);
+                if repaired > 0 {
+                    eprintln!("[startup] repaired {repaired} document kind(s) to pdf");
+                }
             }
             let mut pdf_engine = PdfEngine::new();
             let resource_dir = handle.path().resource_dir().ok();
@@ -3003,6 +3804,8 @@ pub fn run() {
                 workspace_id: Mutex::new("default".to_string()),
                 current_file: Mutex::new(None),
                 index_queue: Mutex::new(std::collections::VecDeque::new()),
+                vault_locked: Mutex::new(locked),
+                vault_keys: Mutex::new(std::collections::HashMap::new()),
                 open_document_id: Mutex::new(None),
                 info: Mutex::new(None),
                 epoch: AtomicU64::new(0),
@@ -3125,7 +3928,7 @@ pub fn run() {
                         _ => "application/octet-stream",
                     };
                     let too_big = std::fs::metadata(&path)
-                        .map(|m| m.len() as usize > MAX_ATTACHMENT_BYTES)
+                        .map(|m| m.len() as usize > MAX_ATTACHMENT_BYTES + 4096)
                         .unwrap_or(true);
                     if too_big {
                         Response::builder()
@@ -3133,12 +3936,16 @@ pub fn run() {
                             .body(Vec::new())
                             .unwrap()
                     } else {
-                        match std::fs::read(&path) {
-                            Ok(bytes) => Response::builder()
+                        match read_attachment_bytes(&shared, &filename) {
+                            Ok(bytes) if bytes.len() <= MAX_ATTACHMENT_BYTES => Response::builder()
                                 .status(StatusCode::OK)
                                 .header(header::CONTENT_TYPE, mime)
                                 .header(header::CACHE_CONTROL, "no-store")
                                 .body(bytes)
+                                .unwrap(),
+                            Ok(_) => Response::builder()
+                                .status(StatusCode::PAYLOAD_TOO_LARGE)
+                                .body(Vec::new())
                                 .unwrap(),
                             Err(_) => page_not_found(),
                         }
@@ -3174,6 +3981,12 @@ pub fn run() {
             ensure_workspace,
             switch_workspace,
             delete_workspace,
+            vault_status,
+            unlock_vault,
+            lock_vault,
+            encrypt_current_workspace,
+            change_vault_passphrase,
+            prepare_for_exit,
             close_document,
             get_document_info,
             page_url,
@@ -3281,7 +4094,13 @@ mod tests {
         assert!(!needs_indexing(Pdf, true, 10, 0)); // password-protected
         assert!(!needs_indexing(Pdf, false, 0, 0)); // unknown page count
         assert!(!needs_indexing(Text, false, 1, 0));
-        assert!(!needs_indexing(Word, false, 1, 0)); // Word indexes at import
+        assert!(needs_indexing(Word, false, 1, 0)); // corpus backfill when import stored none
+        assert!(!needs_indexing(Word, false, 1, 1));
+        assert!(needs_indexing(Csv, false, 1, 0));
+        assert!(needs_indexing(Xlsx, false, 1, 0));
+        assert!(needs_indexing(Pptx, false, 1, 0));
+        assert!(needs_indexing(Epub, false, 1, 0));
+        assert!(needs_indexing(Html, false, 1, 0));
     }
 
     #[test]
@@ -3552,6 +4371,8 @@ mod file_tests {
             workspace_id: Mutex::new("default".to_string()),
             current_file: Mutex::new(None),
             index_queue: Mutex::new(std::collections::VecDeque::new()),
+            vault_locked: Mutex::new(false),
+            vault_keys: Mutex::new(std::collections::HashMap::new()),
             open_document_id: Mutex::new(None),
             info: Mutex::new(None),
             epoch: AtomicU64::new(0),
@@ -3596,6 +4417,63 @@ mod file_tests {
         let (id2, inserted2) = import_to_library(&state, &path).unwrap();
         assert_eq!(id2, id);
         assert!(!inserted2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn vault_encrypt_lock_unlock_round_trip() {
+        let root = std::env::temp_dir().join(format!("hippo-vault-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let state = test_state(&root);
+        // Point the state at the real workspace layout activate uses.
+        let (db_path, ws_blobs) = workspace_paths(&root, "default");
+        std::fs::create_dir_all(&ws_blobs).unwrap();
+        *state.blobs_dir.lock().unwrap() = ws_blobs.clone();
+
+        let path = root.join("notes.txt");
+        std::fs::write(&path, b"hello vault").unwrap();
+        let (id, inserted) = import_to_library(&state, &path).unwrap();
+        assert!(inserted);
+        let blob = blob_path(&ws_blobs, &id);
+        assert_eq!(std::fs::read(&blob).unwrap(), b"hello vault");
+
+        // Encrypt the workspace in place (envelope first, then activate).
+        let (envelope, key) =
+            hippo_storage::vault::VaultKeyEnvelope::create("correct horse battery staple").unwrap();
+        write_vault_envelope(&root, "default", &envelope).unwrap();
+        state
+            .vault_keys
+            .lock()
+            .unwrap()
+            .insert("default".to_string(), key);
+        activate_workspace(&state, "default").unwrap();
+
+        assert!(!vault_is_locked(&state));
+        assert!(hippo_storage::database_is_encrypted(&db_path));
+        let raw = std::fs::read(&blob).unwrap();
+        assert!(hippo_storage::vault::is_encrypted_blob(&raw));
+        assert_eq!(read_blob_bytes(&state, &id).unwrap(), b"hello vault");
+
+        // Lock: keys wiped, placeholder storage, blob unreadable.
+        state.vault_keys.lock().unwrap().clear();
+        swap_placeholder_storage(&state);
+        *state.vault_locked.lock().unwrap() = true;
+        assert!(read_blob_bytes(&state, &id).is_err());
+
+        // Wrong passphrase cannot unlock; the right one resumes.
+        let envelope = read_vault_envelope(&root, "default").unwrap();
+        assert!(envelope.unlock("wrong passphrase......").is_err());
+        let key = envelope.unlock("correct horse battery staple").unwrap();
+        state
+            .vault_keys
+            .lock()
+            .unwrap()
+            .insert("default".to_string(), key);
+        activate_workspace(&state, "default").unwrap();
+        assert!(!vault_is_locked(&state));
+        assert_eq!(read_blob_bytes(&state, &id).unwrap(), b"hello vault");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

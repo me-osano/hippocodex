@@ -6,5 +6,17 @@ license.workspace = true
 
 [dependencies]
 hippo-core = { path = "../core" }
-rusqlite = { version = "0.32", features = ["bundled"] }
+# SQLCipher build: the same binary can open plain workspaces (no key
+# pragma) and encrypted vaults (PRAGMA key) — see vault.rs. Vendored
+# OpenSSL keeps the build hermetic across platforms.
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+argon2 = { version = "0.5", features = ["zeroize"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+zeroize = "1"
+getrandom = "0.2"

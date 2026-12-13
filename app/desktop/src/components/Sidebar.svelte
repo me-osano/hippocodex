@@ -35,6 +35,8 @@
 		onDeleteWorkspace: (id: string) => void;
 		onRenameWorkspace: (id: string, name: string) => void;
 		onRenameUser: (name: string) => void;
+		showLockVault?: boolean;
+		onLockVault?: () => void;
 	}
 
 	let {
@@ -63,7 +65,9 @@
 		onCreateWorkspace,
 		onDeleteWorkspace,
 		onRenameWorkspace,
-		onRenameUser
+		onRenameUser,
+		showLockVault = false,
+		onLockVault
 	}: SidebarProps = $props();
 
 	let menuOpen = $state(false);
@@ -380,6 +384,16 @@
 					</div>
 				{/if}
 			</div>
+			{#if showLockVault && onLockVault}
+				<TooltipButton
+					class="sidebar-utility-button"
+					onclick={onLockVault}
+					aria-label="Lock vault"
+					label="Lock vault"
+				>
+					<Icon name="lock" size={16} />
+				</TooltipButton>
+			{/if}
 			<TooltipButton
 				class={`sidebar-utility-button ${shortcutsOpen ? "is-active" : ""}`}
 				onclick={onToggleShortcuts}

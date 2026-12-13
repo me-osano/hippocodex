@@ -6,6 +6,7 @@
 	import { THEME_OPTIONS } from "../lib/theme";
 	import type { Appearance, NotesSettings } from "../lib/theme";
 	import type { LocalIdentity, Workspace } from "../lib/identity";
+	import type { VaultStatus } from "../lib/api";
 
 	type SettingsTab = "appearance" | "editor" | "reading" | "workspaces" | "account" | "about";
 
@@ -124,6 +125,10 @@
 		onWorkspaceDelete: (id: string) => Promise<void>;
 		onWorkspaceActivate: (id: string) => Promise<void>;
 		onRebuildSearchIndex?: () => Promise<number>;
+		vaultStatus?: VaultStatus | null;
+		onLockVault?: () => Promise<void>;
+		onEncryptWorkspace?: (passphrase: string) => Promise<void>;
+		onChangeVaultPassphrase?: (oldPassphrase: string, newPassphrase: string) => Promise<void>;
 	}
 
 	let {
@@ -145,7 +150,11 @@
 		onWorkspaceRename,
 		onWorkspaceDelete,
 		onWorkspaceActivate,
-		onRebuildSearchIndex
+		onRebuildSearchIndex,
+		vaultStatus = null,
+		onLockVault,
+		onEncryptWorkspace,
+		onChangeVaultPassphrase
 	}: SettingsPanelProps = $props();
 
 	let tab = $state<SettingsTab>("appearance");
@@ -159,6 +168,9 @@
 	let closeRef: HTMLButtonElement | null = $state(null);
 	let skipRenameBlur = false;
 	let workspaceMenuId = $state<string | null>(null);
+	let vaultNewPassphrase = $state("");
+	let vaultOldPassphrase = $state("");
+	let vaultConfirmPassphrase = $state("");
 
 	function activeWorkspace(identity: LocalIdentity): Workspace {
 		return identity.workspaces.find((w) => w.id === identity.activeWorkspaceId) ?? identity.workspaces[0];
@@ -624,6 +636,115 @@
 									<Icon name="plus" size={14} /> New workspace
 								</button>
 							</div>
+
+							<div class="settings-row">
+								<div>
+									<span class="settings-row-label">Encrypted vault</span>
+									<p class="settings-help">
+										{#if vaultStatus?.is_vault}
+											This workspace is encrypted at rest (database, documents, and note
+											attachments). It {vaultStatus.locked ? "is locked" : "is unlocked"}.
+										{:else}
+											This workspace is stored unencrypted. Encrypting protects its database and
+											files with a passphrase — lose the passphrase and the workspace cannot
+											be recovered.
+										{/if}
+									</p>
+								</div>
+							</div>
+
+							{#if vaultStatus?.is_vault}
+								{#if onChangeVaultPassphrase && !vaultStatus.locked}
+									<div class="settings-field">
+										<label for="settings-vault-old">Current passphrase</label>
+										<input
+											id="settings-vault-old"
+											type="password"
+											bind:value={vaultOldPassphrase}
+											class="settings-text-input"
+											autocomplete="current-password"
+										/>
+									</div>
+									<div class="settings-field">
+										<label for="settings-vault-new">New passphrase</label>
+										<input
+											id="settings-vault-new"
+											type="password"
+											bind:value={vaultConfirmPassphrase}
+											class="settings-text-input"
+											placeholder="12+ characters"
+											autocomplete="new-password"
+										/>
+										<input
+											type="password"
+											bind:value={vaultNewPassphrase}
+											class="settings-text-input"
+											placeholder="Confirm new passphrase"
+											aria-label="Confirm new passphrase"
+											autocomplete="new-password"
+										/>
+										<button
+											type="button"
+											class="tool-button"
+											disabled={busy ||
+												vaultOldPassphrase.length === 0 ||
+												vaultConfirmPassphrase.length < 12 ||
+												vaultNewPassphrase !== vaultConfirmPassphrase}
+											onclick={async () => {
+												await run(async () => {
+													await onChangeVaultPassphrase(
+														vaultOldPassphrase,
+														vaultConfirmPassphrase,
+													);
+													vaultOldPassphrase = "";
+													vaultNewPassphrase = "";
+													vaultConfirmPassphrase = "";
+												});
+											}}
+										>
+											{busy ? "Changing…" : "Change passphrase"}
+										</button>
+									</div>
+								{/if}
+								{#if onLockVault && !vaultStatus.locked}
+									<div class="settings-row">
+										<button
+											type="button"
+											class="tool-button"
+											disabled={busy}
+											onclick={async () => { await run(async () => { await onLockVault(); }); }}
+										>
+											<Icon name="lock" size={14} /> Lock vault now
+										</button>
+									</div>
+								{/if}
+							{:else if onEncryptWorkspace}
+								<div class="settings-field">
+									<label for="settings-vault-encrypt">Vault passphrase</label>
+									<input
+										id="settings-vault-encrypt"
+										type="password"
+										bind:value={vaultNewPassphrase}
+										class="settings-text-input"
+										placeholder="12+ characters — remember it; there is no recovery"
+										autocomplete="new-password"
+									/>
+									<button
+										type="button"
+										class="tool-button tool-button-primary"
+										disabled={busy || vaultNewPassphrase.length < 12}
+										onclick={async () => {
+											await run(async () => {
+												await onEncryptWorkspace(vaultNewPassphrase);
+												vaultNewPassphrase = "";
+											});
+										}}
+									>
+										<Icon name="lock" size={14} />
+										{busy ? "Encrypting…" : "Encrypt this workspace"}
+									</button>
+								</div>
+							{/if}
 						</section>
 					{:else if tab === "account"}
 						<section class="settings-section" aria-labelledby="settings-account-heading">

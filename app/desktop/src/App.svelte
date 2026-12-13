@@ -46,7 +46,14 @@
 		pickAvatarDialog,
 		rebuildSearchIndex,
 		switchWorkspace as switchWorkspaceCmd,
+		changeVaultPassphrase as changeVaultPassphraseCmd,
+		encryptCurrentWorkspace as encryptCurrentWorkspaceCmd,
+		lockVault as lockVaultCmd,
+		prepareForExit,
+		unlockVault as unlockVaultCmd,
+		vaultStatus as vaultStatusCmd,
 		trashDocument,
+		type VaultStatus,
 		type DocumentInfo,
 		type ImportPreviewItem,
 		type ImportReport,
@@ -369,6 +376,18 @@
 	);
 	const trashCount = $derived(libraryDocs.length - libraryCount);
 
+	let focusMode = $state(false);
+	let vault = $state<VaultStatus | null>(null);
+	let vaultPassphrase = $state("");
+	let vaultError = $state<string | null>(null);
+	let vaultBusy = $state(false);
+	let vaultInputEl: HTMLInputElement | null = $state(null);
+	const vaultLocked = $derived(!!vault?.locked);
+	$effect(() => {
+		if (!vaultLocked) return;
+		const frame = requestAnimationFrame(() => vaultInputEl?.focus());
+		return () => cancelAnimationFrame(frame);
+	});
 	let sidebarOpen = $state(readStoredBool(SIDEBAR_OPEN_KEY, true));
 	let sidebarWidth = $state(
 		Math.min(480, Math.max(240, readStoredNumber(SIDEBAR_WIDTH_KEY, 286))),
@@ -434,6 +453,20 @@
 		} catch {
 			/* storage may be unavailable */
 		}
+	}
+
+	const focusEligible = $derived(
+		view === "notes" || (view === "reader" && !!doc) || (view === "document" && !!fileDoc),
+	);
+	// Focus mode only makes sense on a document surface; leaving one
+	// (close, palette navigation, tab switch) always exits it.
+	$effect(() => {
+		if (focusMode && !focusEligible) focusMode = false;
+	});
+
+	function toggleFocusMode() {
+		if (!focusMode && !focusEligible) return;
+		focusMode = !focusMode;
 	}
 
 	function toggleSidebar() {
@@ -839,8 +872,70 @@
 		void runLibraryMutation(() => renameDocument(id, title), "Renamed.");
 	}
 
+	async function refreshVaultStatus() {
+		try {
+			vault = await vaultStatusCmd();
+			identity = {
+				...identity,
+				workspaces: identity.workspaces.map((w) =>
+					w.id === identity.activeWorkspaceId
+						? { ...w, encrypted: vault?.is_vault ?? false, locked: vault?.locked ?? false }
+						: w,
+				),
+			};
+			persistIdentity(identity);
+		} catch {
+			vault = null;
+		}
+	}
+
+	async function submitVaultUnlock() {
+		if (vaultBusy || !vaultPassphrase) return;
+		vaultBusy = true;
+		vaultError = null;
+		try {
+			await unlockVaultCmd(vaultPassphrase);
+			vaultPassphrase = "";
+			await refreshVaultStatus();
+			await refreshLibrary();
+			await refreshRecent();
+			showToast("Vault unlocked.");
+		} catch (cause) {
+			vaultError = String(cause);
+		} finally {
+			vaultBusy = false;
+		}
+	}
+
+	async function lockActiveVault() {
+		try {
+			await lockVaultCmd();
+			await refreshVaultStatus();
+			showToast("Vault locked.");
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	async function encryptActiveWorkspace(passphrase: string) {
+		await encryptCurrentWorkspaceCmd(passphrase);
+		identity = {
+			...identity,
+			workspaces: identity.workspaces.map((w) =>
+				w.id === identity.activeWorkspaceId ? { ...w, encrypted: true } : w,
+			),
+		};
+		persistIdentity(identity);
+		await refreshVaultStatus();
+	}
+
+	async function changeActiveVaultPassphrase(oldPassphrase: string, newPassphrase: string) {
+		await changeVaultPassphraseCmd(oldPassphrase, newPassphrase);
+	}
+
 	async function doSwitchWorkspace(id: string) {
 		await switchWorkspaceCmd(id);
+		await refreshVaultStatus();
 		doc = null;
 		fileDoc = null;
 		docInLibrary = false;
@@ -863,7 +958,7 @@
 		}
 	}
 
-	async function createWorkspace(name: string) {
+	async function createWorkspace(name: string, passphrase?: string) {
 		const id = `ws-${crypto.randomUUID().slice(0, 8)}`;
 		try {
 			await ensureWorkspaceCmd(id);
@@ -871,11 +966,15 @@
 				...identity,
 				workspaces: [
 					...identity.workspaces,
-					{ id, name, isDefault: false, encrypted: false, locked: false },
+					{ id, name, isDefault: false, encrypted: !!passphrase, locked: false },
 				],
 			};
 			persistIdentity(identity);
 			await activateWorkspace(id);
+			if (passphrase) {
+				await encryptActiveWorkspace(passphrase);
+				showToast(`Workspace "${name}" created and encrypted.`);
+			}
 		} catch (cause) {
 			showToast(String(cause), "error");
 		}
@@ -1068,8 +1167,8 @@
 	}
 
 	const SUPPORTED_EXTENSIONS = new Set([
-		"pdf", "md", "markdown", "mkd", "txt", "text", "log", "csv",
-		"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "docx",
+		"pdf", "md", "markdown", "mkd", "txt", "text", "log", "csv", "tsv",
+		"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "docx", "xlsx", "pptx", "epub", "htm",
 		"rs", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp",
 		"cc", "cxx", "hpp", "cs", "go", "php", "sh", "bash", "zsh", "pl", "lua", "r", "sql",
 		"swift", "kt", "scala", "hs", "css", "scss", "less", "html", "xml", "json", "yaml",
@@ -1258,6 +1357,11 @@
 			void toggleFullscreen();
 			return;
 		}
+		if (mod && event.shiftKey && event.key.toLowerCase() === "f") {
+			event.preventDefault();
+			toggleFocusMode();
+			return;
+		}
 		if (mod && event.key.toLowerCase() === "o") {
 			event.preventDefault();
 			void pickAndOpen();
@@ -1306,6 +1410,7 @@
 			.catch(() => undefined);
 		void refreshRecent();
 		void refreshLibrary();
+		void refreshVaultStatus();
 
 		if (!("__TAURI_INTERNALS__" in window)) return;
 
@@ -1376,7 +1481,11 @@
 				clearTimeout(windowStateTimer);
 				// Flush, but never let a hung IPC keep the window open.
 				await Promise.race([
-					persistWindowStateNow(win),
+					Promise.all([
+						persistWindowStateNow(win),
+						// Wipe session-decrypted vault blobs before exit.
+						prepareForExit().catch(() => undefined),
+					]),
 					new Promise((resolve) => setTimeout(resolve, 1000)),
 				]).catch(() => undefined);
 				await win.destroy().catch(() => undefined);
@@ -1423,7 +1532,7 @@
 <svelte:window onkeydown={handleKeys} oncontextmenu={(event) => event.preventDefault()} />
 
 <div
-	class={`app-shell ${sidebarOpen ? "is-sidebar-open" : ""} ${dropActive ? "is-drop-target" : ""}`}
+	class={`app-shell ${sidebarOpen ? "is-sidebar-open" : ""} ${focusMode ? "is-focus-mode" : ""} ${dropActive ? "is-drop-target" : ""}`}
 	data-platform="desktop"
 	style={`--sidebar-width: ${sidebarWidth}px;`}
 >
@@ -1467,6 +1576,8 @@
 		onDeleteWorkspace={(id) => void deleteWorkspace(id)}
 		onRenameWorkspace={renameWorkspace}
 		onRenameUser={renameUser}
+		showLockVault={!!vault?.is_vault && !vault.locked}
+		onLockVault={() => void lockActiveVault()}
 		{libraryCount}
 		{trashCount}
 		onOpenRecent={openRecent}
@@ -1495,6 +1606,8 @@
 						onAddToLibrary={() => void importCurrentExternal()}
 						onClose={() => void closeCurrent()}
 						onToast={showToast}
+						{focusMode}
+						onToggleFocusMode={toggleFocusMode}
 					/>
 				{/key}
 			{:else if view === "document" && fileDoc}
@@ -1502,11 +1615,19 @@
 					result={fileDoc}
 					onAddToLibrary={() => void importCurrentExternal()}
 					onClose={() => void closeCurrent()}
+					{focusMode}
+					onToggleFocusMode={toggleFocusMode}
 				/>
 			{:else if view === "tools"}
 				<ToolsView documents={libraryDocs} onToast={showToast} />
 			{:else if view === "notes"}
-				<NotesView onToast={showToast} {notesSettings} focusNote={pendingNoteFocus} />
+				<NotesView
+					onToast={showToast}
+					{notesSettings}
+					focusNote={pendingNoteFocus}
+					{focusMode}
+					onToggleFocusMode={toggleFocusMode}
+				/>
 			{:else if view === "library" || view === "trash"}
 				<LibraryView
 					documents={libraryDocs}
@@ -1617,6 +1738,12 @@
 		onWorkspaceActivate={async (id) => {
 			await activateWorkspace(id);
 		}}
+		vaultStatus={vault}
+		onLockVault={async () => { await lockActiveVault(); }}
+		onEncryptWorkspace={async (passphrase) => { await encryptActiveWorkspace(passphrase); }}
+		onChangeVaultPassphrase={async (oldPassphrase, newPassphrase) => {
+			await changeActiveVaultPassphrase(oldPassphrase, newPassphrase);
+		}}
 	/>
 
 	{#if hippobundleOpen}
@@ -1629,6 +1756,48 @@
 			onExport={handleExportHippobundle}
 			onImport={handleImportHippobundle}
 		/>
+	{/if}
+
+	{#if vaultLocked}
+		<div class="password-backdrop" role="presentation">
+			<div
+				class="password-dialog"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="vault-heading"
+			>
+				<form
+					class="password-form"
+					onsubmit={(event) => {
+						event.preventDefault();
+						void submitVaultUnlock();
+					}}
+				>
+					<h2 id="vault-heading">Vault locked</h2>
+					<p class="password-hint">
+						This workspace is encrypted at rest. Enter its passphrase to unlock it on
+						this device. Nothing is uploaded or shared.
+					</p>
+					<label for="vault-passphrase">Passphrase</label>
+					<input
+						id="vault-passphrase"
+						bind:this={vaultInputEl}
+						bind:value={vaultPassphrase}
+						type="password"
+						autocomplete="current-password"
+						aria-label="Vault passphrase"
+					/>
+					{#if vaultError}
+						<p class="password-error">{vaultError}</p>
+					{/if}
+					<div class="password-actions">
+						<button type="submit" class="btn-primary" disabled={vaultBusy || !vaultPassphrase}>
+							{vaultBusy ? "Unlocking…" : "Unlock"}
+						</button>
+					</div>
+				</form>
+			</div>
+		</div>
 	{/if}
 
 	{#if passwordPath || passwordLibraryId}

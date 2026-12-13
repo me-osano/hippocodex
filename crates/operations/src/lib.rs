@@ -11,4 +11,7 @@
 pub mod bundle;
 pub mod crypto;
 
-pub use bundle::{ExportReport, ImportReport, export_bundle, import_bundle};
+pub use bundle::{
+    BlobHooks, BlobReadFn, BlobWriteFn, ExportReport, ImportReport, export_bundle,
+    export_bundle_with_hooks, import_bundle, import_bundle_with_hooks,
+};

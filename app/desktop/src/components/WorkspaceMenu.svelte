@@ -6,7 +6,7 @@
 	interface WorkspaceMenuProps {
 		identity: LocalIdentity;
 		onActivate: (id: string) => void;
-		onCreateWorkspace: (name: string) => void;
+		onCreateWorkspace: (name: string, passphrase?: string) => void;
 		onDeleteWorkspace: (id: string) => void;
 		onRenameWorkspace: (id: string, name: string) => void;
 		onRenameUser: (name: string) => void;
@@ -25,6 +25,8 @@
 
 	let usernameDraft = $state(untrack(() => identity.account.username));
 	let newWorkspaceName = $state("");
+	let encryptNew = $state(false);
+	let newVaultPassphrase = $state("");
 	let renamingId = $state<string | null>(null);
 	let renameDraft = $state("");
 	let confirmDeleteId = $state<string | null>(null);
@@ -165,8 +167,10 @@
 			event.preventDefault();
 			const name = newWorkspaceName.trim();
 			if (!name) return;
-			onCreateWorkspace(name);
+			onCreateWorkspace(name, encryptNew ? newVaultPassphrase : undefined);
 			newWorkspaceName = "";
+			encryptNew = false;
+			newVaultPassphrase = "";
 		}}
 	>
 		<input
@@ -175,8 +179,29 @@
 			placeholder="New workspace"
 			maxlength={40}
 		/>
-		<button type="submit" disabled={!newWorkspaceName.trim()}>Create</button>
+		<button
+			type="submit"
+			disabled={!newWorkspaceName.trim() ||
+				(encryptNew && newVaultPassphrase.length < 12)}
+		>
+			Create
+		</button>
 	</form>
+	<label class="ws-encrypt-toggle">
+		<input type="checkbox" bind:checked={encryptNew} />
+		Encrypt this workspace (passphrase-protected vault)
+	</label>
+	{#if encryptNew}
+		<input
+			class="ws-encrypt-passphrase"
+			type="password"
+			bind:value={newVaultPassphrase}
+			aria-label="Vault passphrase"
+			placeholder="Passphrase (12+ characters)"
+			autocomplete="new-password"
+		/>
+		<p class="ws-note">Lose this passphrase and the workspace cannot be recovered.</p>
+	{/if}
 
 	<p class="ws-note">Each workspace is a separate library on this device.</p>
 </div>
@@ -271,6 +296,29 @@
 		height: 28px;
 		padding: 0 8px;
 		border: 1px solid var(--accent);
+		border-radius: 6px;
+		background: var(--surface);
+		color: var(--ink);
+		font-size: 12px;
+		outline: none;
+	}
+
+	.ws-encrypt-toggle {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		margin: 6px 8px 0;
+		color: var(--ink-soft);
+		font-size: 11.5px;
+		cursor: pointer;
+	}
+
+	.ws-encrypt-passphrase {
+		width: calc(100% - 16px);
+		height: 28px;
+		margin: 6px 8px 0;
+		padding: 0 8px;
+		border: 1px solid var(--line);
 		border-radius: 6px;
 		background: var(--surface);
 		color: var(--ink);

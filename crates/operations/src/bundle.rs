@@ -200,6 +200,54 @@ pub fn blob_path(blobs_dir: &Path, hash: &str) -> PathBuf {
     blobs_dir.join(shard).join(format!("{hash}.bin"))
 }
 
+/// Byte-level access to the managed stores, abstracted so the desktop
+/// shell can supply vault-aware hooks (decrypt on read, encrypt on
+/// write) while bundle code stays format-only. All hooks move
+/// *plaintext* bytes: document hooks are keyed by content hash,
+/// attachment hooks by stored filename.
+pub type BlobReadFn<'a> = &'a (dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync);
+pub type BlobWriteFn<'a> = &'a (dyn Fn(&str, &[u8]) -> Result<(), String> + Send + Sync);
+
+pub struct BlobHooks<'a> {
+    pub read_document: BlobReadFn<'a>,
+    pub write_document: BlobWriteFn<'a>,
+    pub read_attachment: BlobReadFn<'a>,
+    pub write_attachment: BlobWriteFn<'a>,
+}
+
+/// Plain-filesystem document read (the pre-vault store layout).
+pub fn plain_read_document(blobs_dir: &Path, hash: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(blob_path(blobs_dir, hash)).map_err(|e| e.to_string())
+}
+
+/// Plain-filesystem document store: atomic temp+rename, skipped when
+/// the blob already exists (content-addressed — same hash, same bytes).
+pub fn plain_write_document(blobs_dir: &Path, hash: &str, bytes: &[u8]) -> Result<(), String> {
+    let dest = blob_path(blobs_dir, hash);
+    if dest.exists() {
+        return Ok(());
+    }
+    let shard = dest.parent().expect("blob shard dir");
+    std::fs::create_dir_all(shard).map_err(|e| e.to_string())?;
+    let temp = shard.join(format!("{hash}.bin.part"));
+    std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, &dest).map_err(|e| e.to_string())
+}
+
+/// Plain-filesystem attachment read.
+pub fn plain_read_attachment(blobs_dir: &Path, name: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(attachments_dir(blobs_dir).join(name)).map_err(|e| e.to_string())
+}
+
+/// Plain-filesystem attachment store: atomic temp+rename.
+pub fn plain_write_attachment(blobs_dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let dir = attachments_dir(blobs_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let temp = dir.join(format!("{name}.part"));
+    std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, dir.join(name)).map_err(|e| e.to_string())
+}
+
 fn sha256_hex(data: &[u8]) -> String {
     let digest = Sha256::digest(data);
     let mut out = String::with_capacity(64);
@@ -272,14 +320,49 @@ fn encrypted_manifest_hash() -> String {
 }
 
 /// Export the library (or one collection of it, when `collection` is
-/// given) to `dest`. With a passphrase the archive is encrypted (envelope
-/// + encrypted manifest/blobs); without, it is the plain v1 container.
+/// given) to `dest`. With a passphrase the archive is encrypted
+/// (envelope plus encrypted manifest/blobs); without, it is the plain
+/// v1 container. Reads go through the plain-filesystem hooks;
+/// vault-aware callers use [`export_bundle_with_hooks`].
 pub fn export_bundle(
     storage: &mut Storage,
     blobs_dir: &Path,
     dest: &Path,
     passphrase: Option<&str>,
     collection: Option<&str>,
+) -> Result<ExportReport, String> {
+    let blobs = blobs_dir.to_path_buf();
+    let read_document = move |hash: &str| plain_read_document(&blobs, hash);
+    let blobs = blobs_dir.to_path_buf();
+    let write_document = move |hash: &str, bytes: &[u8]| plain_write_document(&blobs, hash, bytes);
+    let blobs = blobs_dir.to_path_buf();
+    let read_attachment = move |name: &str| plain_read_attachment(&blobs, name);
+    let blobs = blobs_dir.to_path_buf();
+    let write_attachment =
+        move |name: &str, bytes: &[u8]| plain_write_attachment(&blobs, name, bytes);
+    export_bundle_with_hooks(
+        storage,
+        blobs_dir,
+        dest,
+        passphrase,
+        collection,
+        &BlobHooks {
+            read_document: &read_document,
+            write_document: &write_document,
+            read_attachment: &read_attachment,
+            write_attachment: &write_attachment,
+        },
+    )
+}
+
+/// [`export_bundle`] with caller-supplied blob hooks (see [`BlobHooks`]).
+pub fn export_bundle_with_hooks(
+    storage: &mut Storage,
+    blobs_dir: &Path,
+    dest: &Path,
+    passphrase: Option<&str>,
+    collection: Option<&str>,
+    hooks: &BlobHooks<'_>,
 ) -> Result<ExportReport, String> {
     let snapshots = snapshot(storage, blobs_dir, collection)?;
     if snapshots.len() > MAX_DOCS {
@@ -338,21 +421,21 @@ pub fn export_bundle(
         Vec::new()
     };
     // Attachment files (whole-library exports only, like notes).
-    let attachment_files: Vec<(String, PathBuf, String)> = if collection.is_none() {
+    let attachment_files: Vec<(String, String)> = if collection.is_none() {
         let dir = attachments_dir(blobs_dir);
-        let mut found: Vec<(String, PathBuf, String)> = Vec::new();
+        let mut found: Vec<(String, String)> = Vec::new();
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if !is_attachment_name(&name) {
                     continue;
                 }
-                let bytes = std::fs::read(entry.path())
+                let bytes = (hooks.read_attachment)(&name)
                     .map_err(|e| format!("Could not read an attachment: {e}"))?;
                 if bytes.len() as u64 > MAX_BLOB_BYTES {
                     return Err("An attachment is too large to export.".into());
                 }
-                found.push((name, entry.path(), sha256_hex(&bytes)));
+                found.push((name, sha256_hex(&bytes)));
             }
         }
         found.sort();
@@ -381,7 +464,7 @@ pub fn export_bundle(
 
     manifest.attachments = attachment_files
         .iter()
-        .map(|(name, _, sha)| -> Result<BundleAttachment, String> {
+        .map(|(name, sha)| -> Result<BundleAttachment, String> {
             Ok(BundleAttachment {
                 id: name.clone(),
                 sha256: sha.clone(),
@@ -424,11 +507,11 @@ pub fn export_bundle(
     }
 
     for snap in &snapshots {
-        let (Some(hash), Some(path)) = (&snap.document.blob_hash, &snap.blob_file) else {
+        let (Some(hash), Some(_path)) = (&snap.document.blob_hash, &snap.blob_file) else {
             continue;
         };
-        let plaintext =
-            std::fs::read(path).map_err(|e| format!("Could not read a stored original: {e}"))?;
+        let plaintext = (hooks.read_document)(hash)
+            .map_err(|e| format!("Could not read a stored original: {e}"))?;
         let next = total.saturating_add(plaintext.len() as u64);
         if next > MAX_TOTAL_BYTES {
             return Err("This library is too large to export in one backup.".into());
@@ -452,9 +535,9 @@ pub fn export_bundle(
             .map_err(|e| format!("Could not write a stored original: {e}"))?;
     }
 
-    for (name, path, sha) in &attachment_files {
-        let plaintext =
-            std::fs::read(path).map_err(|e| format!("Could not read an attachment: {e}"))?;
+    for (name, sha) in &attachment_files {
+        let plaintext = (hooks.read_attachment)(name)
+            .map_err(|e| format!("Could not read an attachment: {e}"))?;
         if sha256_hex(&plaintext) != *sha {
             return Err("An attachment changed while the backup was being written.".into());
         }
@@ -556,11 +639,45 @@ fn entry_names<R: Read + std::io::Seek>(
 /// Import a bundle (plain or passphrase-encrypted). Validation of the
 /// whole archive (entries, caps, blob hashes) completes before any rows
 /// are written; blob bytes are then stored deduplicated before rows.
+/// Stores go through the plain-filesystem hooks; vault-aware callers
+/// use [`import_bundle_with_hooks`].
 pub fn import_bundle(
     storage: &mut Storage,
     blobs_dir: &Path,
     src: &Path,
     passphrase: Option<&str>,
+) -> Result<ImportReport, String> {
+    let blobs = blobs_dir.to_path_buf();
+    let read_document = move |hash: &str| plain_read_document(&blobs, hash);
+    let blobs = blobs_dir.to_path_buf();
+    let write_document = move |hash: &str, bytes: &[u8]| plain_write_document(&blobs, hash, bytes);
+    let blobs = blobs_dir.to_path_buf();
+    let read_attachment = move |name: &str| plain_read_attachment(&blobs, name);
+    let blobs = blobs_dir.to_path_buf();
+    let write_attachment =
+        move |name: &str, bytes: &[u8]| plain_write_attachment(&blobs, name, bytes);
+    import_bundle_with_hooks(
+        storage,
+        blobs_dir,
+        src,
+        passphrase,
+        &BlobHooks {
+            read_document: &read_document,
+            write_document: &write_document,
+            read_attachment: &read_attachment,
+            write_attachment: &write_attachment,
+        },
+    )
+}
+
+/// [`import_bundle`] with caller-supplied blob hooks (see [`BlobHooks`]).
+#[allow(clippy::too_many_arguments)]
+pub fn import_bundle_with_hooks(
+    storage: &mut Storage,
+    _blobs_dir: &Path,
+    src: &Path,
+    passphrase: Option<&str>,
+    hooks: &BlobHooks<'_>,
 ) -> Result<ImportReport, String> {
     let file = std::fs::File::open(src).map_err(|e| format!("Could not read the backup: {e}"))?;
     let mut archive =
@@ -753,14 +870,8 @@ pub fn import_bundle(
         if sha256_hex(&plaintext) != *hash {
             return Err("A stored original does not match its content hash.".into());
         }
-        let dest = blob_path(blobs_dir, hash);
-        if !dest.exists() {
-            let shard = dest.parent().expect("blob shard dir");
-            std::fs::create_dir_all(shard).map_err(|e| e.to_string())?;
-            let temp = shard.join(format!("{hash}.bin.part"));
-            std::fs::write(&temp, &plaintext).map_err(|e| e.to_string())?;
-            std::fs::rename(&temp, &dest).map_err(|e| e.to_string())?;
-        }
+        (hooks.write_document)(hash, &plaintext)
+            .map_err(|e| format!("Could not store a restored original: {e}"))?;
     }
 
     // Attachment phase: verify hashes, store (replace-by-content).
@@ -785,16 +896,12 @@ pub fn import_bundle(
         if sha256_hex(&plaintext) != att.sha256 {
             return Err("An attachment does not match its content hash.".into());
         }
-        let dir = attachments_dir(blobs_dir);
-        let dest = dir.join(&att.id);
-        let current_matches = std::fs::read(&dest)
+        let current_matches = (hooks.read_attachment)(&att.id)
             .map(|b| sha256_hex(&b) == att.sha256)
             .unwrap_or(false);
         if !current_matches {
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let temp = dir.join(format!("{}.part", att.id));
-            std::fs::write(&temp, &plaintext).map_err(|e| e.to_string())?;
-            std::fs::rename(&temp, &dest).map_err(|e| e.to_string())?;
+            (hooks.write_attachment)(&att.id, &plaintext)
+                .map_err(|e| format!("Could not store a restored attachment: {e}"))?;
         }
         report.attachments += 1;
     }

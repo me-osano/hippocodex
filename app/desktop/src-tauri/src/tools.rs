@@ -58,7 +58,8 @@ fn resolve_source(state: &Arc<AppState>, source: &ToolSource) -> Result<Resolved
             if !blob.exists() {
                 return Err("the library copy of this document is missing".to_string());
             }
-            let bytes = read_capped(&blob, hippo_tools::MAX_INPUT_BYTES)?;
+            let bytes =
+                crate::read_blob_bytes_capped(state, &row.id, hippo_tools::MAX_INPUT_BYTES)?;
             Ok(Resolved {
                 bytes,
                 original_name: row.original_name,
