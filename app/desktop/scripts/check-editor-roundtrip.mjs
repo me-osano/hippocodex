@@ -1,0 +1,34 @@
+// Headless Markdown <-> ProseMirror round-trip checks for lib/editor.ts.
+// Run: node scripts/check-editor-roundtrip.mjs   (from app/desktop)
+import { parseMarkdown, serializeMarkdown } from "../src/lib/editor.ts";
+
+let failures = 0;
+function check(name, input, mustContain) {
+	const doc = parseMarkdown(input);
+	const out = serializeMarkdown(doc);
+	const ok = mustContain.every((s) => out.includes(s));
+	console.log(`${ok ? "PASS" : "FAIL"} ${name}\n--- output ---\n${out}\n--------------`);
+	if (!ok) failures += 1;
+}
+
+check(
+	"headings/marks/lists",
+	"# Title\n\nSome **bold** and *italic* and ~~strike~~ and `code` text with a [link](https://example.com).\n\n- one\n- two\n\n1. first\n2. second\n\n> quoted\n\n```js\nconst x = 1;\n```\n\n---\n",
+	["# Title", "**bold**", "*italic*", "~~strike~~", "`code`", "[link](https://example.com)", "* one", "1. first", "> quoted", "```js", "---"],
+);
+
+check(
+	"gfm table",
+	"| Name | Value |\n| --- | --- |\n| alpha | 1 |\n| beta | 2 |\n",
+	["| Name | Value |", "| --- | --- |", "| alpha | 1 |", "| beta | 2 |"],
+);
+
+check("empty", "", []);
+
+check("plain paragraphs", "First para.\n\nSecond para.\n", ["First para.", "Second para."]);
+
+if (failures > 0) {
+	console.error(`${failures} round-trip check(s) failed`);
+	process.exit(1);
+}
+console.log("all round-trip checks passed");
