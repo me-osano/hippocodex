@@ -21,6 +21,7 @@
     /** Annotations on this page (normalized rects, rendered as overlays). */
     annotations: Annotation[];
     annotateMode: boolean;
+    annotateLabel?: string;
     onCreateAnnotation: (rect: NormalizedRect, text: string | null) => void;
     /** Worker priority: 1 = in core viewport, 2 = overscan. */
     priority?: number;
@@ -47,6 +48,7 @@
     epoch = 0,
     textLines = [],
     highlightQuery = "",
+    annotateLabel = "Highlight",
   }: Props = $props();
 
   let loUrl = $state<string | null>(null);
@@ -299,7 +301,7 @@
           if (e.key === "Escape") cancelDraft();
         }}
       />
-      <button onclick={saveDraft}>Highlight</button>
+      <button onclick={saveDraft}>{annotateLabel}</button>
       <button onclick={cancelDraft}>Cancel</button>
     </div>
   {/if}

@@ -19,6 +19,8 @@
     twoPage: boolean;
     annotations: Annotation[];
     annotateMode: boolean;
+    /** Button label for the annotation draft editor (e.g. "Highlight"). */
+    annotateLabel?: string;
     gotoSignal: { page: number; nonce: number } | null;
     initialPage: number;
     initialOffset: number;
@@ -38,6 +40,7 @@
     twoPage,
     annotations,
     annotateMode,
+    annotateLabel = "Highlight",
     gotoSignal,
     initialPage,
     initialOffset,
@@ -292,6 +295,7 @@
           left={pl.left}
           annotations={annByPage.get(page) ?? []}
           {annotateMode}
+          {annotateLabel}
           priority={corePageSet.has(page) ? 1 : 2}
           {epoch}
           textLines={linesCache[page] ?? []}

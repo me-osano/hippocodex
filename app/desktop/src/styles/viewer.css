@@ -106,8 +106,16 @@
 	background: transparent !important;
 }
 .kind-strikethrough {
-	border-top: 3px solid;
 	background: transparent !important;
+}
+.kind-strikethrough::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 55%;
+	border-top: 3px solid;
+	border-color: inherit;
 }
 .ann-editor {
 	position: absolute;

@@ -86,6 +86,30 @@
 	let rotation = $state(0);
 	let twoPage = $state(false);
 	let annotateMode = $state(false);
+	const MARK_KINDS = [
+		{ id: "highlight", label: "Highlight", color: "#F5D76E" },
+		{ id: "underline", label: "Underline", color: "#6BA8E8" },
+		{ id: "strikethrough", label: "Strikeout", color: "#E56B6F" },
+	] as const;
+	type MarkKind = (typeof MARK_KINDS)[number]["id"];
+	const MARK_LABELS: Record<string, string> = {
+		highlight: "Highlight",
+		underline: "Underline",
+		strikethrough: "Strikeout",
+		note: "Note",
+		sticky_note: "Sticky note",
+		drawing: "Drawing",
+	};
+	let markKind = $state<MarkKind>("highlight");
+
+	function setMarkKind(kind: MarkKind) {
+		if (markKind === kind && annotateMode) {
+			annotateMode = false;
+		} else {
+			markKind = kind;
+			annotateMode = true;
+		}
+	}
 	let pane = $state<PaneId | null>(null);
 	let viewportW = $state(0);
 	let viewportH = $state(0);
@@ -278,9 +302,9 @@
 			id: crypto.randomUUID(),
 			document_id: info.id,
 			page,
-			kind: "highlight",
+			kind: markKind,
 			rect,
-			color: "#F5D76E",
+			color: MARK_KINDS.find((k) => k.id === markKind)?.color ?? "#F5D76E",
 			text,
 			created_at: now,
 			updated_at: now,
@@ -475,15 +499,17 @@
 				<span class="pdf-toolbar-divider" aria-hidden="true"></span>
 
 				<div class="toolbar-group annotation-tools" role="group" aria-label="PDF annotations">
-					<TooltipButton
-						class={`tool-text-button ${annotateMode ? "is-active" : ""}`}
-						onclick={() => (annotateMode = !annotateMode)}
-						aria-label="Highlight text"
-						aria-pressed={annotateMode}
-						label="Highlight: drag on a page"
-					>
-						<Icon name="highlight" size={14} /> Highlight
-					</TooltipButton>
+					{#each MARK_KINDS as mark (mark.id)}
+						<TooltipButton
+							class={`tool-text-button ${annotateMode && markKind === mark.id ? "is-active" : ""}`}
+							onclick={() => setMarkKind(mark.id)}
+							aria-label={`${mark.label} text`}
+							aria-pressed={annotateMode && markKind === mark.id}
+							label={`${mark.label}: drag on a page`}
+						>
+							<Icon name="highlight" size={14} /> {mark.label}
+						</TooltipButton>
+					{/each}
 				</div>
 
 				<span class="pdf-toolbar-divider" aria-hidden="true"></span>
@@ -780,7 +806,7 @@
 										<span class="annotation-swatch" style="background: {annotation.color}"></span>
 										<span class="annotation-row-body">
 											<span class="annotation-row-kind">Page {annotation.page + 1} · {annotation.kind}</span>
-											<span class="annotation-row-text">{annotation.text ?? "Highlight"}</span>
+											<span class="annotation-row-text">{annotation.text ?? MARK_LABELS[annotation.kind] ?? "Mark"}</span>
 										</span>
 									</button>
 									<button
@@ -808,6 +834,7 @@
 				{twoPage}
 				{annotations}
 				{annotateMode}
+				annotateLabel={MARK_LABELS[markKind]}
 				{gotoSignal}
 				initialPage={position?.page ?? 0}
 				initialOffset={position?.scroll_offset ?? 0}
