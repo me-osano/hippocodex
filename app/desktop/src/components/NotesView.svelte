@@ -61,6 +61,7 @@
 		type LinkedDocumentMeta,
 	} from "./NotePropertiesDialog.svelte";
 	import NoteVersionsDialog from "./NoteVersionsDialog.svelte";
+	import UnsavedChangesDialog from "./UnsavedChangesDialog.svelte";
 	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import Icon, { type IconName } from "./Icons.svelte";
@@ -99,6 +100,14 @@
 		onOpenDocumentSplit?: (documentId: string) => void;
 		/** Open this note in its own titlebar tab. */
 		onOpenNoteInNewTab?: (noteId: string, label: string) => void;
+		/** Report unsaved-changes state so the shell can guard navigation
+		 *  away from the Notes workspace (previous-build parity). */
+		onDirtyChange?: (dirty: boolean, label?: string) => void;
+		/** Register save/discard handlers for the shell's unsaved-close
+		 *  dialog; unregistered (null) on destroy. */
+		registerSaver?: (
+			saver: { save: () => Promise<boolean>; discard: () => void } | null,
+		) => void;
 	}
 
 	let {
@@ -112,6 +121,8 @@
 		documentMeta = {},
 		onOpenDocumentSplit,
 		onOpenNoteInNewTab,
+		onDirtyChange,
+		registerSaver,
 	}: NotesViewProps = $props();
 
 	// Rich-text (ProseMirror) editing with Markdown as canonical storage:
@@ -404,6 +415,45 @@
 	);
 
 	const dirty = $derived(selectedId !== null && draft !== savedBody);
+	// Unsaved-changes confirmation (previous-build parity): closing the
+	// current note (switching or creating) while dirty asks first.
+	let pendingNoteNav = $state<(() => Promise<void>) | null>(null);
+	const unsavedSources = $derived([
+		notes.find((n) => n.id === selectedId)?.title || "Untitled note",
+	]);
+
+	async function closeCurrentNote(action: () => Promise<void>): Promise<void> {
+		if (!dirty) {
+			await action();
+			return;
+		}
+		pendingNoteNav = action;
+	}
+
+	async function saveAndContinueNote() {
+		const action = pendingNoteNav;
+		if (!action) return;
+		if (await persist()) {
+			pendingNoteNav = null;
+			await action();
+		}
+	}
+
+	function discardAndContinueNote() {
+		const action = pendingNoteNav;
+		pendingNoteNav = null;
+		discardChanges();
+		void action?.();
+	}
+
+	// Report dirty state + save handlers to the shell for navigation guards.
+	$effect(() => {
+		onDirtyChange?.(dirty, unsavedSources[0]);
+	});
+
+	onMount(() => {
+		registerSaver?.({ save: persist, discard: discardChanges });
+	});
 	const wordCount = $derived(draft.trim() ? draft.trim().split(/\s+/).length : 0);
 	const collectionNames = $derived.by(() => {
 		const names = new Set<string>();
@@ -574,29 +624,33 @@
 
 	async function selectNote(id: string) {
 		if (id === selectedId) return;
-		if (saveTimer) clearTimeout(saveTimer);
-		if (dirty) await persist();
-		try {
-			await loadSelected(id);
-		} catch (cause) {
-			toastError(cause);
-		}
+		await closeCurrentNote(async () => {
+			if (saveTimer) clearTimeout(saveTimer);
+			saveTimer = null;
+			try {
+				await loadSelected(id);
+			} catch (cause) {
+				toastError(cause);
+			}
+		});
 	}
 
 	async function createNew() {
-		if (saveTimer) clearTimeout(saveTimer);
-		if (dirty) await persist();
-		const id = typeof crypto !== "undefined" && "randomUUID" in crypto
-			? crypto.randomUUID()
-			: `note-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-		try {
-			const note = await createNote(id, "# Untitled\n\n");
-			await refreshList();
-			await loadSelected(note.id);
-			editing = notesSettings.defaultMode !== "reading";
-		} catch (cause) {
-			toastError(cause);
-		}
+		await closeCurrentNote(async () => {
+			if (saveTimer) clearTimeout(saveTimer);
+			saveTimer = null;
+			const id = typeof crypto !== "undefined" && "randomUUID" in crypto
+				? crypto.randomUUID()
+				: `note-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+			try {
+				const note = await createNote(id, "# Untitled\n\n");
+				await refreshList();
+				await loadSelected(note.id);
+				editing = notesSettings.defaultMode !== "reading";
+			} catch (cause) {
+				toastError(cause);
+			}
+		});
 	}
 
 	async function deleteNoteById(id: string) {
@@ -782,6 +836,9 @@
 				handleKeyDown(view, event) {
 					const menu = slashMenu;
 					if (!menu) return false;
+					// Leave modified keys to the keymaps below (word jumps,
+					// Shift+Enter hard breaks, …).
+					if (event.ctrlKey || event.metaKey || event.altKey) return false;
 					const items = filteredSlashItems(menu.query);
 					if (event.key === "ArrowDown" && items.length) {
 						event.preventDefault();
@@ -796,7 +853,7 @@
 						};
 						return true;
 					}
-					if (event.key === "Enter" && items.length) {
+					if (event.key === "Enter" && !event.shiftKey && items.length) {
 						event.preventDefault();
 						applySlashItem(items[Math.min(menu.active, items.length - 1)]);
 						return true;
@@ -1151,6 +1208,10 @@
 						return true;
 					},
 				}),
+				// Slash menu before the Enter keymaps: ProseMirror tries
+				// handleKeyDown props in plugin order, so the keymaps
+				// below would otherwise consume Enter (newline) first.
+				slashMenuPlugin(),
 				keymap({
 					Enter: chainCommands(splitListItem(schema.nodes.list_item), splitBlock),
 					Tab: chainCommands(tabThroughTable, sinkListItem(schema.nodes.list_item)),
@@ -1158,7 +1219,6 @@
 				}),
 				keymap(baseKeymap),
 				taskCheckboxPlugin(),
-				slashMenuPlugin(),
 				gapCursor(),
 				columnResizing({ View: NotesTableView }),
 				tableEditing(),
@@ -1618,6 +1678,8 @@
 
 	onDestroy(() => {
 		if (saveTimer) clearTimeout(saveTimer);
+		registerSaver?.(null);
+		onDirtyChange?.(false);
 		editorView?.destroy();
 		editorView = null;
 	});
@@ -2448,6 +2510,15 @@
 		{/if}
 	</section>
 </div>
+
+<UnsavedChangesDialog
+	open={pendingNoteNav !== null}
+	sources={unsavedSources}
+	busy={saving}
+	onSave={() => void saveAndContinueNote()}
+	onDiscard={discardAndContinueNote}
+	onCancel={() => (pendingNoteNav = null)}
+/>
 
 <NotePropertiesDialog
 	open={!!propertiesNote}

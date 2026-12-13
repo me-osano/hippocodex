@@ -83,6 +83,7 @@
 	import ShortcutHelp from "./components/ShortcutHelp.svelte";
 	import { MAX_NOTIFICATIONS, type AppNotification } from "./lib/notifications";
 	import CommandPalette from "./components/CommandPalette.svelte";
+	import UnsavedChangesDialog from "./components/UnsavedChangesDialog.svelte";
 	import type { PaletteEntry } from "./components/CommandPalette.svelte";
 	import {
 		activeWorkspace as resolveActiveWorkspace,
@@ -405,6 +406,52 @@
 	let paletteOpen = $state(false);
 	let shortcutsOpen = $state(false);
 	let pendingNoteFocus = $state<{ id: string; nonce: number } | null>(null);
+
+	// Unsaved-note guard (previous-build parity): leaving the Notes
+	// workspace, opening a document, switching workspace, or closing
+	// the window with a dirty draft asks Save / Don't save / Cancel.
+	let notesDirty = $state(false);
+	let notesDirtyLabel = $state("Untitled note");
+	let noteSaver = $state<{ save: () => Promise<boolean>; discard: () => void } | null>(null);
+	let pendingNoteClose = $state<(() => void) | null>(null);
+	let noteSaveBusy = $state(false);
+
+	/** True when the action must wait for the unsaved-changes dialog. */
+	function deferForUnsaved(action: () => void): boolean {
+		if (view === "notes" && notesDirty && noteSaver) {
+			if (!pendingNoteClose) pendingNoteClose = action;
+			return true;
+		}
+		return false;
+	}
+
+	function guardNoteClose(action: () => void) {
+		if (!deferForUnsaved(action)) action();
+	}
+
+	async function savePendingNoteClose() {
+		const action = pendingNoteClose;
+		const saver = noteSaver;
+		if (!action || !saver) return;
+		noteSaveBusy = true;
+		try {
+			if (await saver.save()) {
+				pendingNoteClose = null;
+				notesDirty = false;
+				action();
+			}
+		} finally {
+			noteSaveBusy = false;
+		}
+	}
+
+	function discardPendingNoteClose() {
+		const action = pendingNoteClose;
+		pendingNoteClose = null;
+		noteSaver?.discard();
+		notesDirty = false;
+		action?.();
+	}
 
 	function openNoteById(id: string) {
 		pendingNoteFocus = { id, nonce: Date.now() };
@@ -1038,6 +1085,7 @@
 
 	async function activateWorkspace(id: string) {
 		if (id === identity.activeWorkspaceId) return;
+		if (deferForUnsaved(() => void activateWorkspace(id))) return;
 		try {
 			await doSwitchWorkspace(id);
 			identity = { ...identity, activeWorkspaceId: id };
@@ -1129,11 +1177,11 @@
 	// query syntax arrives with SEARCH.md Stage 2.
 	const paletteEntries = $derived.by<PaletteEntry[]>(() => [
 		{ id: "open-file", label: "Open file…", hint: "Ctrl O", group: "Actions", run: () => void pickAndOpen() },
-		{ id: "go-home", label: "Go to Home", hint: "", group: "Navigate", run: () => (view = "home") },
-		{ id: "go-library", label: "Go to Library", hint: "", group: "Navigate", run: () => (view = "library") },
-		{ id: "go-tools", label: "Go to Tools", hint: "", group: "Navigate", run: () => (view = "tools") },
+		{ id: "go-home", label: "Go to Home", hint: "", group: "Navigate", run: () => guardNoteClose(() => (view = "home")) },
+		{ id: "go-library", label: "Go to Library", hint: "", group: "Navigate", run: () => guardNoteClose(() => (view = "library")) },
+		{ id: "go-tools", label: "Go to Tools", hint: "", group: "Navigate", run: () => guardNoteClose(() => (view = "tools")) },
 		{ id: "go-notes", label: "Go to Notes", hint: "", group: "Navigate", run: () => (view = "notes") },
-		{ id: "go-trash", label: "Go to Trash", hint: "", group: "Navigate", run: () => (view = "trash") },
+		{ id: "go-trash", label: "Go to Trash", hint: "", group: "Navigate", run: () => guardNoteClose(() => (view = "trash")) },
 		{ id: "import-files", label: "Import files into library…", hint: "", group: "Actions", run: () => openImportDialog() },
 		{ id: "hippobundle", label: "Hippobundle export / import…", hint: "", group: "Actions", run: () => (hippobundleOpen = true) },
 		{ id: "toggle-sidebar", label: "Toggle sidebar", hint: "", group: "Actions", run: () => toggleSidebar() },
@@ -1217,6 +1265,7 @@
 	/** Make a tab primary. PDF tabs reload into the single-document
 	 *  worker when needed (fresh position from the backend). */
 	async function activateDocTab(id: string, forceReload = false) {
+		if (deferForUnsaved(() => void activateDocTab(id, forceReload))) return;
 		const tab = docTabs.find((t) => t.id === id);
 		if (!tab) return;
 		if (tab.kind === "pdf" && (forceReload || workerDocId !== tab.info.id)) {
@@ -1288,6 +1337,7 @@
 	}
 
 	function adoptFile(result: OpenFileResult) {
+		if (deferForUnsaved(() => adoptFile(result))) return;
 		unhideRecentIds([result.document_id, result.document_id.replace(/^external:/, "")]);
 		if (!result.in_library) {
 			recordExternalRecent(
@@ -1315,6 +1365,7 @@
 	}
 
 	async function adopt(result: OpenResult) {
+		if (deferForUnsaved(() => void adopt(result))) return;
 		unhideRecentIds([result.info.id, result.info.id.replace(/^external:/, "")]);
 		if (!result.in_library && result.info.source_path) {
 			recordExternalRecent(
@@ -1443,6 +1494,7 @@
 	}
 
 	function adoptSplit(result: LibraryOpenResult) {
+		if (deferForUnsaved(() => adoptSplit(result))) return;
 		if (result.kind === "pdf" && result.pdf) {
 			if (doc) {
 				showToast(
@@ -1631,7 +1683,7 @@
 		else if (tab.kind === "note" && tab.noteId) {
 			activeNoteTabId = tab.id;
 			openNoteById(tab.noteId);
-		} else view = "home";
+		} else guardNoteClose(() => (view = "home"));
 	}
 
 	function handleTabClose(tabId: string) {
@@ -1810,22 +1862,29 @@
 		// Flush window state on close: without this, unmaximizing and
 		// closing within the 400 ms debounce window loses the save and
 		// the next launch restores maximized=true again.
+		async function finishWindowClose() {
+			if (windowCloseFlushed) return;
+			windowCloseFlushed = true;
+			clearTimeout(windowStateTimer);
+			// Flush, but never let a hung IPC keep the window open.
+			await Promise.race([
+				Promise.all([
+					persistWindowStateNow(win),
+					// Wipe session-decrypted vault blobs before exit.
+					prepareForExit().catch(() => undefined),
+				]),
+				new Promise((resolve) => setTimeout(resolve, 1000)),
+			]).catch(() => undefined);
+			await win.destroy().catch(() => undefined);
+		}
 		void win
 			.onCloseRequested(async (event) => {
 				if (windowCloseFlushed) return;
-				windowCloseFlushed = true;
 				event.preventDefault();
-				clearTimeout(windowStateTimer);
-				// Flush, but never let a hung IPC keep the window open.
-				await Promise.race([
-					Promise.all([
-						persistWindowStateNow(win),
-						// Wipe session-decrypted vault blobs before exit.
-						prepareForExit().catch(() => undefined),
-					]),
-					new Promise((resolve) => setTimeout(resolve, 1000)),
-				]).catch(() => undefined);
-				await win.destroy().catch(() => undefined);
+				// Unsaved note draft: ask first (previous-build parity);
+				// Save/Discard run the pending close, Cancel keeps it open.
+				if (deferForUnsaved(() => void finishWindowClose())) return;
+				await finishWindowClose();
 			})
 			.then((unlisten) => cleanups.push(unlisten))
 			.catch(() => undefined);
@@ -1902,10 +1961,10 @@
 		{identity}
 		{activeWorkspace}
 		onOpenFile={() => void pickAndOpen()}
-		onGoHome={() => (view = "home")}
-		onGoLibrary={() => (view = "library")}
-		onGoTrash={() => (view = "trash")}
-		onGoTools={() => (view = "tools")}
+		onGoHome={() => guardNoteClose(() => (view = "home"))}
+		onGoLibrary={() => guardNoteClose(() => (view = "library"))}
+		onGoTrash={() => guardNoteClose(() => (view = "trash"))}
+		onGoTools={() => guardNoteClose(() => (view = "tools"))}
 		onGoNotes={() => (view = "notes")}
 		onOpenSettings={() => (settingsOpen = true)}
 		onActivateWorkspace={(id) => void activateWorkspace(id)}
@@ -2022,6 +2081,11 @@
 					documentMeta={noteDocumentMeta}
 					onOpenDocumentSplit={(id) => void openSplitFromLibrary(id)}
 					onOpenNoteInNewTab={(noteId, label) => openNoteInNewTab(noteId, label)}
+					onDirtyChange={(dirtyFlag, label) => {
+						notesDirty = dirtyFlag;
+						if (label) notesDirtyLabel = label;
+					}}
+					registerSaver={(saver) => (noteSaver = saver)}
 				/>
 			{:else if view === "library" || view === "trash"}
 				<LibraryView
@@ -2108,6 +2172,15 @@
 	/>
 
 	<ShortcutHelp open={shortcutsOpen} onClose={() => (shortcutsOpen = false)} />
+
+	<UnsavedChangesDialog
+		open={pendingNoteClose !== null}
+		sources={[notesDirtyLabel]}
+		busy={noteSaveBusy}
+		onSave={() => void savePendingNoteClose()}
+		onDiscard={discardPendingNoteClose}
+		onCancel={() => (pendingNoteClose = null)}
+	/>
 
 	<AddWorkspaceDialog
 		open={addWorkspaceOpen}
