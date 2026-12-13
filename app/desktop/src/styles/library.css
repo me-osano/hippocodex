@@ -320,8 +320,20 @@
 
 /* Title block (reference build's library heading): eyebrow, serif
    display heading, and a one-line explainer above the toolbar. */
+/* Heading row (previous-build parity): copy left, actions right. */
 .library-titleblock {
-  padding: 20px 22px 2px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px 22px 12px;
+}
+
+.library-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
 }
 
 .library-title-eyebrow {
@@ -398,13 +410,6 @@
   background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink-soft);
   line-height: 1;
-}
-
-.library-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
 }
 
 .library-action {
@@ -484,23 +489,89 @@
 
 /* -------------------------------- bulk bar -------------------------------- */
 
+/* Bulk selection bar (previous-build BulkSelectionActions parity). */
 .bulk-bar {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  flex: 0 0 auto;
+}
+
+.bulk-selection-leading {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 18px;
-  border-bottom: 1px solid var(--line);
-  background: var(--accent-soft);
-  font-size: 12px;
 }
 
-.bulk-bar-count {
-  font-weight: 600;
-  color: var(--accent-strong);
+.bulk-selection-sep {
+  color: var(--ink-faint);
+  font-size: 11px;
 }
 
-.bulk-bar .library-action {
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
+.bulk-selection-count {
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.bulk-selection-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.bulk-selection-controls .menu-select-main,
+.bulk-selection-controls > button {
+  min-height: 30px;
+}
+
+.bulk-selection-controls .menu-select-main {
+  font-size: 11px;
+}
+
+.bulk-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bulk-select-all input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Row/card checkboxes: hidden until hover/focus, always visible once
+   anything is selected (previous-build parity). Space stays reserved,
+   so rows never shift. */
+.library-row-select,
+.library-card-select {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.library-row:hover .library-row-select,
+.library-row:focus-within .library-row-select,
+.library-card:hover .library-card-select,
+.library-card:focus-within .library-card-select,
+.library-row-select:checked,
+.library-card-select:checked,
+.library-list.is-selection-active .library-row-select,
+.library-grid.is-selection-active .library-card-select {
+  opacity: 1;
 }
 
 /* --------------------------------- body ----------------------------------- */

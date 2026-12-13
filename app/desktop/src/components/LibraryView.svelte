@@ -35,6 +35,7 @@
 		onDeleteForever: (id: string) => void;
 		onEmptyTrash: () => void;
 		onBulkTrash: (ids: string[]) => void;
+		onBulkAddLabel?: (ids: string[], kind: "collection" | "tag", labelId: string) => Promise<void>;
 		onBulkRestore: (ids: string[]) => void;
 		onBulkDeleteForever: (ids: string[]) => void;
 		onCreateCollection: (name: string) => void;
@@ -69,6 +70,7 @@
 		onDeleteForever,
 		onEmptyTrash,
 		onBulkTrash,
+		onBulkAddLabel,
 		onBulkRestore,
 		onBulkDeleteForever,
 		onCreateCollection,
@@ -128,17 +130,13 @@
 		if (!pending) return;
 		if (pending.kind === "trash") {
 			if (pending.ids.length === 1) onTrashDocument(pending.ids[0]);
-			else {
-				onBulkTrash(pending.ids);
-				checkedIds = new Set();
-			}
+			else onBulkTrash(pending.ids);
+			checkedIds = new Set([...checkedIds].filter((id) => !pending.ids.includes(id)));
 			if (pending.ids.includes(selectedId ?? "")) selectedId = null;
 		} else if (pending.kind === "delete") {
 			if (pending.ids.length === 1) onDeleteForever(pending.ids[0]);
-			else {
-				onBulkDeleteForever(pending.ids);
-				checkedIds = new Set();
-			}
+			else onBulkDeleteForever(pending.ids);
+			checkedIds = new Set([...checkedIds].filter((id) => !pending.ids.includes(id)));
 			if (pending.ids.includes(selectedId ?? "")) selectedId = null;
 		} else {
 			selectedId = null;
@@ -292,6 +290,31 @@
 		scoped.find((doc) => doc.id === selectedId) ?? null,
 	);
 	const checkedCount = $derived(checkedIds.size);
+	const allFilteredSelected = $derived(
+		filtered.length > 0 && filtered.every((d) => checkedIds.has(d.id)),
+	);
+	const someFilteredSelected = $derived(
+		!allFilteredSelected && filtered.some((d) => checkedIds.has(d.id)),
+	);
+	let selectAllEl: HTMLInputElement | null = $state(null);
+	$effect(() => {
+		if (selectAllEl) selectAllEl.indeterminate = someFilteredSelected;
+	});
+
+	function toggleSelectAll(checked: boolean) {
+		const next = new Set(checkedIds);
+		for (const d of filtered) {
+			if (checked) next.add(d.id);
+			else next.delete(d.id);
+		}
+		checkedIds = next;
+	}
+
+	async function bulkAdd(kind: "collection" | "tag", labelId: string) {
+		if (!onBulkAddLabel || !labelId) return;
+		await onBulkAddLabel([...checkedIds], kind, labelId);
+		checkedIds = new Set();
+	}
 
 	const collectionCounts = $derived.by(() => {
 		const counts = new Map<string, number>();
@@ -473,17 +496,38 @@
 
 <div class="library-view">
 	<div class="library-titleblock">
-		<span class="library-title-eyebrow">
-			<Icon name={view === "trash" ? "trash" : "book"} size={14} />
-			{view === "trash" ? "Trash" : "Local library"} · {scoped.length}
-			{scoped.length === 1 ? "document" : "documents"}
-		</span>
-		<h1>{view === "trash" ? "Trash" : "Your library, organised."}</h1>
-		<p>
-			{view === "trash"
-				? "Removed records stay here until you restore them. Trashing keeps originals; permanent deletion removes the record and any stored copy no longer used by this workspace."
-				: "Imported originals are stored once by content hash on this device. Nothing is uploaded."}
-		</p>
+		<div>
+			<span class="library-title-eyebrow">
+				<Icon name={view === "trash" ? "trash" : "book"} size={14} />
+				{view === "trash" ? "Trash" : "Local library"} · {scoped.length}
+				{scoped.length === 1 ? "document" : "documents"}
+			</span>
+			<h1>{view === "trash" ? "Trash" : "Your library, organised."}</h1>
+			<p>
+				{view === "trash"
+					? "Removed records stay here until you restore them. Trashing keeps originals; permanent deletion removes the record and any stored copy no longer used by this workspace."
+					: "Imported originals are stored once by content hash on this device. Nothing is uploaded."}
+			</p>
+		</div>
+		<div class="library-heading-actions">
+			{#if view === "trash"}
+				<button
+					type="button"
+					class="btn-danger"
+					disabled={busy || scoped.length === 0}
+					onclick={() => (confirmDialog = { kind: "emptyTrash", count: scoped.length })}
+				>
+					<Icon name="trash" size={15} /> Empty trash
+				</button>
+			{:else}
+				<button type="button" class="btn-secondary" disabled={busy} onclick={onImportFile}>
+					<Icon name="plus" size={15} /> Import
+				</button>
+				<button type="button" class="btn-secondary" disabled={busy} onclick={onHippobundle}>
+					<Icon name="vault" size={15} /> Hippobundle
+				</button>
+			{/if}
+		</div>
 	</div>
 
 	<div class="library-body">
@@ -777,63 +821,88 @@
 				</button>
 			</div>
 
-			<div class="library-toolbar-actions">
-				{#if view === "library"}
-					<button type="button" class="library-action" disabled={busy} onclick={onImportFile}>
-						<Icon name="open" size={14} /> Import file
-					</button>
-					<button type="button" class="library-action" disabled={busy} onclick={onHippobundle}>
-						<Icon name="vault" size={14} /> Hippobundle
-					</button>
-				{:else}
-					<button
-						type="button"
-						class="library-action is-danger"
-						disabled={busy || scoped.length === 0}
-						onclick={() => (confirmDialog = { kind: "emptyTrash", count: scoped.length })}
-					>
-						<Icon name="trash" size={14} /> Empty trash
-					</button>
-				{/if}
-			</div>
 		</header>
 
 		{#if checkedCount > 0}
-			<div class="bulk-bar" role="status">
-				<span class="bulk-bar-count">{checkedCount} selected</span>
-				{#if view === "library"}
+			<div class="bulk-bar" role="region" aria-label="Bulk actions">
+				<div class="bulk-selection-leading">
+					<label class="bulk-select-all">
+						<input
+							bind:this={selectAllEl}
+							type="checkbox"
+							checked={allFilteredSelected}
+							aria-label="Select all"
+							onchange={(event) => toggleSelectAll(event.currentTarget.checked)}
+						/>
+						<span>Select all</span>
+					</label>
+					<span class="bulk-selection-sep" aria-hidden="true">|</span>
+					<span class="bulk-selection-count" role="status">{checkedCount} selected</span>
+				</div>
+				<div class="bulk-selection-controls">
+					{#if onBulkAddLabel && collections.length > 0}
+						<MenuSelect
+							value=""
+							options={[
+								{ value: "", label: "Add to collection…" },
+								...collections.map((c) => ({ value: c.id, label: c.name })),
+							]}
+							label="Add selected to collection"
+							disabled={busy}
+							onChange={(labelId) => void bulkAdd("collection", labelId)}
+						/>
+					{/if}
+					{#if onBulkAddLabel && tags.length > 0}
+						<MenuSelect
+							value=""
+							options={[
+								{ value: "", label: "Add tag…" },
+								...tags.map((t) => ({ value: t.id, label: `#${t.name}` })),
+							]}
+							label="Add tag to selected"
+							disabled={busy}
+							onChange={(labelId) => void bulkAdd("tag", labelId)}
+						/>
+					{/if}
+					{#if view === "library"}
+						<button
+							type="button"
+							class="btn-danger"
+							disabled={busy}
+							onclick={() => requestTrash([...checkedIds])}
+						>
+							<Icon name="trash" size={14} /> Move to trash
+						</button>
+					{:else}
+						<button
+							type="button"
+							class="btn-secondary"
+							disabled={busy}
+							onclick={() => {
+								onBulkRestore([...checkedIds]);
+								checkedIds = new Set();
+							}}
+						>
+							<Icon name="restore" size={14} /> Restore
+						</button>
+						<button
+							type="button"
+							class="btn-danger"
+							disabled={busy}
+							onclick={() => requestDeleteForever([...checkedIds])}
+						>
+							<Icon name="trash" size={14} /> Delete forever
+						</button>
+					{/if}
 					<button
 						type="button"
-						class="library-action"
+						class="btn-secondary"
 						disabled={busy}
-						onclick={() => requestTrash([...checkedIds])}
+						onclick={() => (checkedIds = new Set())}
 					>
-						<Icon name="trash" size={13} /> Trash selected
+						Clear selection
 					</button>
-				{:else}
-					<button
-						type="button"
-						class="library-action"
-						disabled={busy}
-						onclick={() => {
-							onBulkRestore([...checkedIds]);
-							checkedIds = new Set();
-						}}
-					>
-						Restore selected
-					</button>
-					<button
-						type="button"
-						class="library-action is-danger"
-						disabled={busy}
-						onclick={() => requestDeleteForever([...checkedIds])}
-					>
-						<Icon name="trash" size={13} /> Delete forever
-					</button>
-				{/if}
-				<button type="button" class="library-action" onclick={() => (checkedIds = new Set())}>
-					Clear selection
-				</button>
+				</div>
 			</div>
 		{/if}
 
@@ -886,7 +955,7 @@
 					{/if}
 				</div>
 			{:else if layout === "list"}
-				<ul class="library-list">
+				<ul class={`library-list ${checkedCount > 0 ? "is-selection-active" : ""}`}>
 					{#each filtered as doc (doc.id)}
 						<li class={`library-row ${selectedId === doc.id ? "is-selected" : ""}`}>
 							<input
@@ -999,7 +1068,7 @@
 					{/each}
 				</ul>
 			{:else}
-				<div class="library-grid">
+				<div class={`library-grid ${checkedCount > 0 ? "is-selection-active" : ""}`}>
 					{#each filtered as doc (doc.id)}
 						<article class={`library-card ${selectedId === doc.id ? "is-selected" : ""}`}>
 							<input

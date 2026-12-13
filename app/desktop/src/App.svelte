@@ -776,6 +776,16 @@
 		);
 	}
 
+	/** Bulk add one collection/tag to many documents (bulk selection bar). */
+	async function bulkAddLabel(ids: string[], kind: "collection" | "tag", labelId: string) {
+		await runLibraryMutation(async () => {
+			for (const id of ids) {
+				if (kind === "collection") await addDocumentToCollection(id, labelId);
+				else await addTagToDocument(id, labelId);
+			}
+		});
+	}
+
 	// Hippobundle dialog handlers (ported from the previous build): the
 	// dialog owns passphrase/collection state and shows inline errors and
 	// reports; these throw on failure so the dialog can display them.
@@ -2107,6 +2117,7 @@
 					onDeleteForever={deleteForeverDocument}
 					onEmptyTrash={emptyTrashDocuments}
 					onBulkTrash={bulkTrashDocuments}
+					onBulkAddLabel={bulkAddLabel}
 					onBulkRestore={bulkRestoreDocuments}
 					onBulkDeleteForever={bulkDeleteForeverDocuments}
 					onCreateCollection={(name) => createNamedLabel("collection", name)}
