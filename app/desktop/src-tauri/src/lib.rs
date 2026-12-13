@@ -439,23 +439,44 @@ fn repair_pdf_kinds(storage: &mut Storage, blobs_dir: &Path) -> usize {
 /// CSV, Excel, PowerPoint, EPUB, HTML) with no stored corpus row yet.
 /// Corpus formats index at import; this backfills rows that arrived
 /// without one (older libraries, bundles) instead of assuming.
+fn expected_text_version(kind: DocumentKind) -> Option<&'static str> {
+    match kind {
+        DocumentKind::Pdf => Some(hippo_storage::PARSER_VERSION),
+        _ => corpus_parser_version(kind),
+    }
+}
+
+fn version_is_current(
+    storage: &hippo_storage::Storage,
+    document_id: &str,
+    kind: DocumentKind,
+) -> bool {
+    match expected_text_version(kind) {
+        Some(v) => storage.stored_parser_version(document_id).ok().flatten().as_deref() == Some(v),
+        None => false,
+    }
+}
+
 fn needs_indexing(
     kind: DocumentKind,
     needs_password: bool,
     page_count: u32,
     stored_texts: usize,
+    version_current: bool,
 ) -> bool {
     if needs_password {
         return false;
     }
     match kind {
-        DocumentKind::Pdf => page_count > 0 && stored_texts != page_count as usize,
+        DocumentKind::Pdf => {
+            page_count > 0 && (stored_texts != page_count as usize || !version_current)
+        }
         DocumentKind::Word
         | DocumentKind::Csv
         | DocumentKind::Xlsx
         | DocumentKind::Pptx
         | DocumentKind::Epub
-        | DocumentKind::Html => stored_texts == 0,
+        | DocumentKind::Html => stored_texts == 0 || !version_current,
         _ => false,
     }
 }
@@ -488,6 +509,7 @@ fn scan_unindexed(state: &Arc<AppState>) {
                         d.needs_password,
                         d.page_count,
                         storage.get_page_texts(&d.id).map(|t| t.len()).unwrap_or(0),
+                        version_is_current(&storage, &d.id, d.kind),
                     )
             })
             .map(|d| d.id)
@@ -542,7 +564,7 @@ fn extract_pdf_texts(path: &Path, on_progress: &dyn Fn(usize)) -> Result<Extract
                 h = y2 - y1;
             }
         }
-        let quality = hippo_storage::extraction_quality(text.chars().count(), w, h);
+        let quality = hippo_storage::extraction_quality_of(&text, w, h);
         pages.push((i as u32, text));
         qualities.push((i as u32, quality));
         if (i + 1) % 16 == 0 {
@@ -568,6 +590,7 @@ fn index_document_blocking(state: &Arc<AppState>, id: &str) {
             doc.needs_password,
             doc.page_count,
             storage.get_page_texts(id).map(|t| t.len()).unwrap_or(0),
+            version_is_current(&storage, id, doc.kind),
         ) {
             return;
         }
@@ -2826,8 +2849,8 @@ fn spawn_indexer(
                                 let size = page_sizes.get(*page as usize);
                                 (
                                     *page,
-                                    hippo_storage::extraction_quality(
-                                        text.chars().count(),
+                                    hippo_storage::extraction_quality_of(
+                                        text,
                                         size.map(|s| s.width).unwrap_or(612.0),
                                         size.map(|s| s.height).unwrap_or(792.0),
                                     ),
@@ -4259,19 +4282,22 @@ mod tests {
     #[test]
     fn needs_indexing_logic() {
         use DocumentKind::*;
-        assert!(needs_indexing(Pdf, false, 10, 0));
-        assert!(needs_indexing(Pdf, false, 10, 4));
-        assert!(!needs_indexing(Pdf, false, 10, 10));
-        assert!(!needs_indexing(Pdf, true, 10, 0)); // password-protected
-        assert!(!needs_indexing(Pdf, false, 0, 0)); // unknown page count
-        assert!(!needs_indexing(Text, false, 1, 0));
-        assert!(needs_indexing(Word, false, 1, 0)); // corpus backfill when import stored none
-        assert!(!needs_indexing(Word, false, 1, 1));
-        assert!(needs_indexing(Csv, false, 1, 0));
-        assert!(needs_indexing(Xlsx, false, 1, 0));
-        assert!(needs_indexing(Pptx, false, 1, 0));
-        assert!(needs_indexing(Epub, false, 1, 0));
-        assert!(needs_indexing(Html, false, 1, 0));
+        // (kind, needs_password, page_count, stored_texts, version_current)
+        assert!(needs_indexing(Pdf, false, 10, 0, true));
+        assert!(needs_indexing(Pdf, false, 10, 4, true));
+        assert!(!needs_indexing(Pdf, false, 10, 10, true));
+        assert!(needs_indexing(Pdf, false, 10, 10, false)); // stale parser version
+        assert!(!needs_indexing(Pdf, true, 10, 0, true)); // password-protected
+        assert!(!needs_indexing(Pdf, false, 0, 0, true)); // unknown page count
+        assert!(!needs_indexing(Text, false, 1, 0, true));
+        assert!(needs_indexing(Word, false, 1, 0, true)); // corpus backfill when import stored none
+        assert!(!needs_indexing(Word, false, 1, 1, true));
+        assert!(needs_indexing(Word, false, 1, 1, false)); // stale corpus version
+        assert!(needs_indexing(Csv, false, 1, 0, true));
+        assert!(needs_indexing(Xlsx, false, 1, 0, true));
+        assert!(needs_indexing(Pptx, false, 1, 0, true));
+        assert!(needs_indexing(Epub, false, 1, 0, true));
+        assert!(needs_indexing(Html, false, 1, 0, true));
     }
 
     #[test]

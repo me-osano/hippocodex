@@ -151,7 +151,10 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// selection-driven mark together (null for single-rectangle marks).
 pub(crate) const SCHEMA_VERSION: i64 = 8;
 /// Parser/extractor version recorded with every indexed page text.
-pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
+/// v2: PDFium-layout-first extraction (column-major order) and the
+/// saturating extraction-quality curve; stored texts with older
+/// versions are reindexed in the background (version-gated).
+pub const PARSER_VERSION: &str = "pdfium-layout-v2";
 /// Parser version recorded for extracted Word (.docx) text (stored as
 /// a single page-0 text for FTS; Word has no pages).
 pub const WORD_PARSER_VERSION: &str = "docx-v1";

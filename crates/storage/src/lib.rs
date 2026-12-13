@@ -29,7 +29,7 @@ pub use schema::{
     CSV_PARSER_VERSION, EPUB_PARSER_VERSION, HTML_PARSER_VERSION, PARSER_VERSION,
     PPTX_PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION, XLSX_PARSER_VERSION,
 };
-pub use texts::extraction_quality;
+pub use texts::{extraction_quality, extraction_quality_of};
 pub use vault::VaultKeyEnvelope;
 
 pub struct Storage {
@@ -438,8 +438,17 @@ mod tests {
         // ~3000 chars on an A4 page (595x842pt) is a full text page.
         assert!(extraction_quality(3000, 595.0, 842.0) > 0.95);
         assert_eq!(extraction_quality(0, 595.0, 842.0), 0.0);
-        assert!(extraction_quality(150, 595.0, 842.0) < 0.2);
+        // Sparse but real text (150 chars: title page / figure caption)
+        // now earns partial credit instead of ~0.
+        let sparse = extraction_quality(150, 595.0, 842.0);
+        assert!(sparse > 0.2 && sparse < 0.45, "sparse={sparse}");
         assert_eq!(extraction_quality(999_999, 595.0, 842.0), 1.0);
+        // Private-use gibberish (CID without ToUnicode) discounts to ~0
+        // despite full density.
+        let pua = "\u{E001}".repeat(3000);
+        assert!(extraction_quality_of(&pua, 595.0, 842.0) < 0.05);
+        let good = "word ".repeat(600);
+        assert!(extraction_quality_of(&good, 595.0, 842.0) > 0.95);
     }
 
     #[test]

@@ -3,16 +3,42 @@
 use super::schema::PARSER_VERSION;
 use super::{Storage, db_err};
 use hippo_core::*;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
-/// Extraction-quality heuristic (0.0–1.0): character density relative to
-/// page area. A full A4 text page (~3,000 chars over ~500k pt²) scores
-/// ≈1.0; a scanned/image page (0 chars) scores 0.0. This is a density
-/// proxy, not a semantic judgement — surfaced in the UI as stars + %.
+/// Extraction-quality heuristic (0.0–1.0): saturating character-density
+/// curve. The previous linear density/60 saturated only at ~3,000
+/// chars/A4 page, so perfectly extracted sparse pages (figures, slides,
+/// title pages) scored near zero and most real documents averaged low.
+/// `1 - exp(-density/8)` credits any substantial text layer: ~500 chars
+/// on A4 (density 10) scores ≈0.71, a full text page saturates at 1.0,
+/// and only genuinely empty pages score 0. Density is still a proxy —
+/// surfaced in the UI as stars + %.
 pub fn extraction_quality(chars: usize, width_pt: f32, height_pt: f32) -> f64 {
+    if chars == 0 {
+        return 0.0;
+    }
     let area = (width_pt as f64 * height_pt as f64).max(1.0);
     let density = chars as f64 / (area / 10_000.0); // chars per 10k pt²
-    (density / 60.0).clamp(0.0, 1.0)
+    1.0 - (-density / 8.0).exp()
+}
+
+/// Density score discounted by unusable characters: control chars and
+/// Private Use Area codepoints (the signature of CID fonts without a
+/// ToUnicode map, which extract at full density as gibberish).
+pub fn extraction_quality_of(text: &str, width_pt: f32, height_pt: f32) -> f64 {
+    let total = text.chars().count();
+    if total == 0 {
+        return 0.0;
+    }
+    let bad = text
+        .chars()
+        .filter(|c| {
+            (c.is_control() && *c != '\n' && *c != '\t' && *c != '\r')
+                || ('\u{E000}'..='\u{F8FF}').contains(c)
+        })
+        .count();
+    let usable = 1.0 - bad as f64 / total as f64;
+    extraction_quality(total, width_pt, height_pt) * usable
 }
 
 impl Storage {
@@ -89,6 +115,21 @@ impl Storage {
         }
         Ok(out)
     }
+    /// Parser version stamped on the stored texts, if any (all rows of
+    /// a document share one version: saves replace atomically).
+    pub fn stored_parser_version(&self, document_id: &str) -> CoreResult<Option<String>> {
+        let version = self
+            .conn
+            .query_row(
+                "SELECT parser_version FROM page_texts WHERE document_id=?1 LIMIT 1",
+                params![document_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        Ok(version)
+    }
+
     /// Per-page extraction quality scores ordered by page.
     pub fn get_page_qualities(&self, document_id: &str) -> CoreResult<Vec<(u32, f64)>> {
         let mut stmt = self
