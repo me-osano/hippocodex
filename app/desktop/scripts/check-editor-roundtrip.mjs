@@ -23,6 +23,12 @@ check(
 	["| Name | Value |", "| --- | --- |", "| alpha | 1 |", "| beta | 2 |"],
 );
 
+check(
+	"task list",
+	"- [ ] first task\n- [x] done task\n\n- plain item\n",
+	["- [ ] first task", "- [x] done task", "* plain item"],
+);
+
 check("empty", "", []);
 
 check("plain paragraphs", "First para.\n\nSecond para.\n", ["First para.", "Second para."]);

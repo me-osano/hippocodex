@@ -1,4 +1,12 @@
-import { Schema, type Attrs, type Node as PMNode, type NodeType } from "prosemirror-model";
+import {
+	Schema,
+	type Attrs,
+	type Node as PMNode,
+	type NodeSpec,
+	type NodeType,
+} from "prosemirror-model";
+import { Plugin } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import { schema as basicSchema } from "prosemirror-schema-basic";
 import { addListNodes } from "prosemirror-schema-list";
 import { tableNodes } from "prosemirror-tables";
@@ -20,7 +28,45 @@ const baseNodes = basicSchema.spec.nodes.update("code_block", {
 	attrs: { language: { default: null } },
 });
 
-const nodes = baseNodes.append(addListNodes(baseNodes, "paragraph block*", "block"))
+const taskNodes: Record<string, NodeSpec> = {
+	task_list: {
+		content: "task_item+",
+		group: "block",
+		defining: true,
+		parseDOM: [{ tag: "ul[data-type='taskList']" }],
+		toDOM: () => ["ul", { class: "task-list", "data-type": "taskList" }, 0],
+	},
+	task_item: {
+		content: "block+",
+		defining: true,
+		attrs: { checked: { default: false } },
+		parseDOM: [
+			{
+				tag: "li[data-checked]",
+				getAttrs: (dom: HTMLElement) => ({
+					checked: dom.getAttribute("data-checked") === "true",
+				}),
+			},
+		],
+		toDOM: (node: PMNode) => [
+			"li",
+			{ class: "task-item", "data-checked": String(node.attrs.checked) },
+			[
+				"input",
+				{
+					type: "checkbox",
+					class: "task-checkbox",
+					...(node.attrs.checked ? { checked: "checked" } : {}),
+				},
+			],
+			0,
+		],
+	},
+};
+
+const nodes = baseNodes
+	.append(addListNodes(baseNodes, "paragraph block*", "block"))
+	.append(taskNodes)
 	.append(
 		tableNodes({
 			tableGroup: "block",
@@ -100,8 +146,131 @@ for (const kind of ["th", "td"] as const) {
 	};
 }
 
+type JsonNode = {
+	type?: string;
+	attrs?: Record<string, unknown>;
+	content?: JsonNode[];
+	text?: string;
+	[key: string]: unknown;
+};
+
+function firstTextNode(node: JsonNode): JsonNode | null {
+	const firstPara = node.content?.[0];
+	if (!firstPara || firstPara.type !== "paragraph") return null;
+	return firstPara.content?.find((c) => c.type === "text") ?? null;
+}
+
+function taskInfoOf(item: JsonNode): { checked: boolean; stripped: JsonNode } | null {
+	const firstPara = item.content?.[0];
+	if (!firstPara || firstPara.type !== "paragraph") return null;
+	const textNode = firstTextNode(item);
+	const text = textNode?.text ?? "";
+	const m = /^\[( |x|X)\]( |\t|$)/.exec(text) ?? /^\[( |x|X)\]$/.exec(text);
+	if (!m || !textNode) return null;
+	const checked = m[1].toLowerCase() === "x";
+	const strippedText = text.slice(m[0].length);
+	const strippedPara: JsonNode = {
+		...firstPara,
+		content: strippedText
+			? [{ ...textNode, text: strippedText }, ...(firstPara.content ?? []).filter((c) => c !== textNode)]
+			: (firstPara.content ?? []).filter((c) => c !== textNode),
+	};
+	return {
+		checked,
+		stripped: {
+			...item,
+			content: [strippedPara, ...(item.content ?? []).slice(1)],
+		},
+	};
+}
+
+function convertBulletList(node: JsonNode): JsonNode[] {
+	const items = node.content ?? [];
+	const out: JsonNode[] = [];
+	let taskRun: JsonNode[] = [];
+	let plainRun: JsonNode[] = [];
+	const flushTasks = () => {
+		if (taskRun.length) {
+			out.push({ type: "task_list", content: taskRun });
+			taskRun = [];
+		}
+	};
+	const flushPlain = () => {
+		if (plainRun.length) {
+			out.push({ type: "bullet_list", attrs: node.attrs, content: plainRun });
+			plainRun = [];
+		}
+	};
+	for (const item of items) {
+		const info = taskInfoOf(item);
+		if (info) {
+			flushPlain();
+			taskRun.push({
+				type: "task_item",
+				attrs: { checked: info.checked },
+				content: info.stripped.content ?? [],
+			});
+		} else {
+			flushTasks();
+			plainRun.push(item);
+		}
+	}
+	flushTasks();
+	flushPlain();
+	return out;
+}
+
+function convertTasks(node: JsonNode): JsonNode[] {
+	if (node.type === "bullet_list") {
+		const converted = convertBulletList(node);
+		for (const child of converted) {
+			if (child.content) {
+				child.content = child.content.flatMap((c) => convertTasks(c));
+			}
+		}
+		return converted;
+	}
+	if (node.content) {
+		node.content = node.content.flatMap((c) => convertTasks(c));
+	}
+	return [node];
+}
+
 export function parseMarkdown(markdown: string): PMNode {
-	return parser.parse(markdown);
+	const doc = parser.parse(markdown);
+	const json = convertTasks(doc.toJSON() as JsonNode)[0] as JsonNode;
+	return editorSchema.nodeFromJSON(json);
+}
+
+/// Clicking a task checkbox toggles its `checked` attr (without
+/// moving the selection into the item).
+export function taskCheckboxPlugin(): Plugin {
+	return new Plugin({
+		props: {
+			handleDOMEvents: {
+				mousedown(view: EditorView, event: MouseEvent) {
+					const target = event.target as HTMLElement | null;
+					if (!target?.classList?.contains("task-checkbox")) return false;
+					event.preventDefault();
+					const pos = view.posAtDOM(target, 0);
+					const $pos = view.state.doc.resolve(pos);
+					for (let depth = $pos.depth; depth > 0; depth--) {
+						const node = $pos.node(depth);
+						if (node.type.name === "task_item") {
+							view.dispatch(
+								view.state.tr.setNodeMarkup($pos.before(depth), undefined, {
+									...node.attrs,
+									checked: !node.attrs.checked,
+								}),
+							);
+							return true;
+						}
+					}
+					return false;
+				},
+			},
+		},
+	});
 }
 
 function inlineText(node: PMNode): string {
@@ -180,6 +349,12 @@ const serializer = new MarkdownSerializer(
 			state.ensureNewLine();
 		},
 		table: renderTable,
+		task_list: (state, node) => {
+			state.renderList(node, "      ", (i) =>
+				node.child(i).attrs.checked ? "- [x] " : "- [ ] ",
+			);
+		},
+		task_item: (state, node) => state.renderContent(node),
 		table_row: (state, node) => state.renderContent(node),
 		table_cell: (state, node) => state.renderContent(node),
 		table_header: (state, node) => state.renderContent(node),

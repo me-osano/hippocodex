@@ -38,7 +38,12 @@
 		deleteTable,
 	} from "prosemirror-tables";
 	import { TableView } from "prosemirror-tables";
-	import { editorSchema, parseMarkdown, serializeMarkdown } from "../lib/editor";
+	import {
+		editorSchema,
+		parseMarkdown,
+		serializeMarkdown,
+		taskCheckboxPlugin,
+	} from "../lib/editor";
 	import Icon from "./Icons.svelte";
 	import {
 		createNote,
@@ -295,6 +300,7 @@
 					"Shift-Tab": liftListItem(schema.nodes.list_item),
 				}),
 				keymap(baseKeymap),
+				taskCheckboxPlugin(),
 				gapCursor(),
 				columnResizing({}),
 				tableEditing(),
@@ -439,6 +445,42 @@
 		runCommand((state, dispatch) =>
 			toggleMark(schema.marks.link, { href })(state, dispatch),
 		);
+	}
+
+	function toggleTaskList() {
+		const view = editorView;
+		if (!view) return;
+		runCommand((state, dispatch) => {
+			const schema = editorSchema;
+			const fromPos = state.selection.$from;
+			for (let depth = fromPos.depth; depth > 0; depth--) {
+				const node = fromPos.node(depth);
+				const name = node.type.name;
+				if (name === "task_list" || name === "bullet_list") {
+					const toTask = name === "bullet_list";
+					const items: import("prosemirror-model").Node[] = [];
+					node.forEach((child) => {
+						items.push(
+							toTask
+								? schema.nodes.task_item.create({ checked: false }, child.content)
+								: schema.nodes.list_item.create(null, child.content),
+						);
+					});
+					dispatch(
+						state.tr.replaceWith(
+							fromPos.before(depth),
+							fromPos.after(depth),
+							(toTask ? schema.nodes.task_list : schema.nodes.bullet_list).create(
+								null,
+								items,
+							),
+						),
+					);
+					return true;
+				}
+			}
+			return wrapInList(schema.nodes.task_list)(state, dispatch);
+		});
 	}
 
 	function insertTable() {
@@ -611,6 +653,7 @@
 						<span class="notes-tool-sep" aria-hidden="true"></span>
 						<button type="button" class="notes-tool-button" title="Bullet list" onclick={() => toggleList("bullet")}>•</button>
 						<button type="button" class="notes-tool-button" title="Numbered list" onclick={() => toggleList("ordered")}>1.</button>
+						<button type="button" class="notes-tool-button" title="Task list" onclick={toggleTaskList}>☑</button>
 						<button type="button" class={`notes-tool-button ${blockActive("blockquote") ? "is-active" : ""}`} title="Quote" aria-pressed={blockActive("blockquote")} onclick={toggleBlockquote}>❝</button>
 						<button type="button" class={`notes-tool-button ${blockActive("code_block") ? "is-active" : ""}`} title="Code block" aria-pressed={blockActive("code_block")} onclick={() => runCommand((st, di) => blockActive("code_block") ? setBlockType(editorSchema.nodes.paragraph)(st, di) : setBlockType(editorSchema.nodes.code_block)(st, di))}>&lt;&gt;</button>
 						<button type="button" class="notes-tool-button" title="Divider" onclick={() => runCommand((st, di) => { di(st.tr.replaceSelectionWith(editorSchema.nodes.horizontal_rule.create())); return true; })}>—</button>
