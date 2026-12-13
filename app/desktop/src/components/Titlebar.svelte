@@ -4,13 +4,14 @@
 	import type { DocumentInfo } from "../lib/api";
 	import type { AppNotification } from "../lib/notifications";
 
-	type TabKind = "home" | "document";
+	type TabKind = "home" | "document" | "note";
 
 	interface AppTab {
 		id: string;
 		kind: TabKind;
 		label: string;
 		document?: DocumentInfo;
+		noteId?: string;
 	}
 
 	interface TitlebarProps {
@@ -73,8 +74,8 @@
 		};
 	});
 
-	function tabIcon(tab: AppTab): "file-pdf" | "home" {
-		return tab.kind === "document" ? "file-pdf" : "home";
+	function tabIcon(tab: AppTab): "file-pdf" | "home" | "note" {
+		return tab.kind === "document" ? "file-pdf" : tab.kind === "note" ? "note" : "home";
 	}
 </script>
 
@@ -114,7 +115,9 @@
 							aria-controls="document-panel"
 							aria-label={tab.kind === "document" && tab.document
 								? `Document: ${tab.document.title ?? tab.label}`
-								: `${tab.label} section`}
+								: tab.kind === "note"
+									? `Note: ${tab.label}`
+									: `${tab.label} section`}
 							tabindex={tab.id === activeTabId ? 0 : -1}
 							onclick={() => onTabClick(tab)}
 							onauxclick={(event) => {

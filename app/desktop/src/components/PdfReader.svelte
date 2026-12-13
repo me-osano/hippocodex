@@ -43,6 +43,7 @@
 		onToast: (message: string, tone?: ToastTone) => void;
 		focusMode?: boolean;
 		onToggleFocusMode?: () => void;
+		onPositionChange?: (position: ReadingPosition) => void;
 	}
 
 	let {
@@ -54,6 +55,7 @@
 		onToast,
 		focusMode = false,
 		onToggleFocusMode,
+		onPositionChange,
 	}: PdfReaderProps = $props();
 
 	// Kept in sync with hippo-document's SCALE_LADDER (round-up bucketing).
@@ -355,6 +357,7 @@
 	}
 
 	function savePosition(page: number, within: number) {
+		onPositionChange?.({ page, zoom: effectiveZoom, scroll_offset: within });
 		if (!managed) return;
 		void saveReadingPosition(info.id, page, effectiveZoom, within).catch(() => undefined);
 	}

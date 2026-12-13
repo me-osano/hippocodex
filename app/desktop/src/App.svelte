@@ -121,9 +121,10 @@
 
 	interface AppTab {
 		id: string;
-		kind: "home" | "document";
+		kind: "home" | "document" | "note";
 		label: string;
 		document?: DocumentInfo;
+		noteId?: string;
 	}
 
 	const SIDEBAR_WIDTH_KEY = "hippocodex.sidebar.width.v1";
@@ -297,10 +298,32 @@
 	let activeWorkspace = $derived(resolveActiveWorkspace(identity));
 
 	let view = $state<View>("home");
-	let doc = $state<DocumentInfo | null>(null);
-	let fileDoc = $state<OpenFileResult | null>(null);
-	let docInLibrary = $state(false);
-	let position = $state<ReadingPosition | null>(null);
+	// Multi-tab documents (previous-build parity): every opened document
+	// lives in docTabs; doc/fileDoc/position are projections of the
+	// active tab. splitTabId references the tab shown in the split pane.
+	type DocTab =
+		| { id: string; kind: "pdf"; info: DocumentInfo; position: ReadingPosition | null; managed: boolean }
+		| { id: string; kind: "file"; file: OpenFileResult };
+	let docTabs = $state<DocTab[]>([]);
+	let activeDocTabId = $state<string | null>(null);
+	let splitTabId = $state<string | null>(null);
+	// Note tabs (previous-build parity): "Open in new tab" on a note row
+	// opens a titlebar tab targeted at that note.
+	let noteTabs = $state<Array<{ id: string; noteId: string; label: string }>>([]);
+	let activeNoteTabId = $state<string | null>(null);
+	let workerDocId: string | null = null;
+	const activeDocTab = $derived(docTabs.find((t) => t.id === activeDocTabId) ?? null);
+	const splitTab = $derived(docTabs.find((t) => t.id === splitTabId) ?? null);
+	const doc = $derived(activeDocTab?.kind === "pdf" ? activeDocTab.info : null);
+	const fileDoc = $derived(activeDocTab?.kind === "file" ? activeDocTab.file : null);
+	const docInLibrary = $derived(
+		activeDocTab
+			? activeDocTab.kind === "pdf"
+				? activeDocTab.managed
+				: activeDocTab.file.in_library
+			: false,
+	);
+	const position = $derived(activeDocTab?.kind === "pdf" ? activeDocTab.position : null);
 	let hiddenRecentIds = $state<string[]>(readHiddenRecents());
 	// Recents = library documents (by last_opened_at) merged with
 	// external opens tracked in localStorage (see lib/recents.ts).
@@ -451,29 +474,53 @@
 
 	const tabs = $derived.by<AppTab[]>(() => {
 		const next: AppTab[] = [{ id: "home", kind: "home", label: "Home" }];
-		if (doc) {
-			next.push({
-				id: `doc-${doc.id}`,
-				kind: "document",
-				label: doc.title ?? doc.source_path?.split("/").pop() ?? "Document",
-				document: doc,
-			});
-		} else if (fileDoc) {
-			next.push({
-				id: `file-${fileDoc.path}`,
-				kind: "document",
-				label: fileDoc.title ?? fileDoc.path.split("/").pop() ?? "Document",
-			});
+		for (const t of docTabs) {
+			if (t.kind === "pdf") {
+				next.push({
+					id: t.id,
+					kind: "document",
+					label: t.info.title ?? t.info.source_path?.split("/").pop() ?? "Document",
+					document: t.info,
+				});
+			} else {
+				next.push({
+					id: t.id,
+					kind: "document",
+					label: t.file.title ?? t.file.path.split("/").pop() ?? "Document",
+				});
+			}
+		}
+		for (const t of noteTabs) {
+			next.push({ id: t.id, kind: "note", label: t.label, noteId: t.noteId });
 		}
 		return next;
 	});
 	const activeTabId = $derived(
-		view === "reader" && doc
-			? `doc-${doc.id}`
-			: view === "document" && fileDoc
-				? `file-${fileDoc.path}`
-				: "home",
+		view === "reader" || view === "document"
+			? (activeDocTabId ?? "home")
+			: view === "home"
+				? "home"
+				: view === "notes"
+					? (activeNoteTabId ?? "")
+					: "",
 	);
+
+	/** Explicit "Open in new tab" / "Open in split view" actions enable
+	 *  the tab strip so the resulting tab is visible and reachable. */
+	function ensureTabsEnabled() {
+		if (!appearance.showTabs) changeAppearance({ ...appearance, showTabs: true });
+	}
+
+	/** Open a note in its own titlebar tab (previous-build parity). */
+	function openNoteInNewTab(noteId: string, label: string) {
+		ensureTabsEnabled();
+		const id = `note-${noteId}`;
+		noteTabs = noteTabs.some((t) => t.id === id)
+			? noteTabs.map((t) => (t.id === id ? { ...t, label } : t))
+			: [...noteTabs, { id, noteId, label }];
+		activeNoteTabId = id;
+		openNoteById(noteId);
+	}
 	const accountName = $derived(identity.account.username);
 
 	function setSidebarOpen(value: boolean) {
@@ -739,6 +786,18 @@
 		void openLibraryById(document.id);
 	}
 
+	/** Open (or re-activate) a library document in its own tab. */
+	async function openLibraryDocumentNewTab(id: string) {
+		ensureTabsEnabled();
+		try {
+			const result = await openLibraryDocumentCmd(id);
+			if (result.kind === "pdf" && result.pdf) await adopt(result.pdf);
+			else if (result.file) adoptFile(result.file);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
 	// Unified import dialog (mirrors the previous Hippocodex build): pick
 	// files/folders in rounds, review with dedup status, optionally assign
 	// a collection, then import in batches with progress.
@@ -964,13 +1023,14 @@
 	}
 
 	async function doSwitchWorkspace(id: string) {
-		splitDoc = null;
+		docTabs = [];
+		activeDocTabId = null;
+		splitTabId = null;
+		noteTabs = [];
+		activeNoteTabId = null;
+		workerDocId = null;
 		await switchWorkspaceCmd(id);
 		await refreshVaultStatus();
-		doc = null;
-		fileDoc = null;
-		docInLibrary = false;
-		position = null;
 		view = "home";
 		await refreshLibrary();
 		await refreshRecent();
@@ -1141,6 +1201,92 @@
 		return entries;
 	}
 
+	function upsertTab(tab: DocTab): DocTab {
+		docTabs = docTabs.some((t) => t.id === tab.id)
+			? docTabs.map((t) => (t.id === tab.id ? tab : t))
+			: [...docTabs, tab];
+		return tab;
+	}
+
+	function updateTabPosition(id: string, pos: ReadingPosition) {
+		docTabs = docTabs.map((t) =>
+			t.id === id && t.kind === "pdf" ? { ...t, position: pos } : t,
+		);
+	}
+
+	/** Make a tab primary. PDF tabs reload into the single-document
+	 *  worker when needed (fresh position from the backend). */
+	async function activateDocTab(id: string, forceReload = false) {
+		const tab = docTabs.find((t) => t.id === id);
+		if (!tab) return;
+		if (tab.kind === "pdf" && (forceReload || workerDocId !== tab.info.id)) {
+			try {
+				const opened: OpenResult | null =
+					tab.managed && !tab.info.id.startsWith("external:")
+						? ((await openLibraryDocumentCmd(tab.info.id)).pdf ?? null)
+						: tab.info.source_path
+							? await openDocument(tab.info.source_path)
+							: null;
+				if (!opened) {
+					showToast("Could not reopen this PDF in its tab.", "error");
+					return;
+				}
+				const newTab: DocTab = {
+					id: `doc-${opened.info.id}`,
+					kind: "pdf",
+					info: opened.info,
+					position: appearance.resumeReading ? opened.position : tab.position,
+					managed: opened.in_library,
+				};
+				docTabs = docTabs.map((t) => (t.id === id ? newTab : t));
+				// Promoting the split tab to primary clears the split pane.
+				if (splitTabId === id) splitTabId = null;
+				activeDocTabId = newTab.id;
+				workerDocId = opened.info.id;
+				view = "reader";
+				return;
+			} catch (cause) {
+				showToast(String(cause), "error");
+				return;
+			}
+		}
+		// Promoting the split tab to primary clears the split pane.
+		if (splitTabId === id) splitTabId = null;
+		activeDocTabId = id;
+		view = tab.kind === "pdf" ? "reader" : "document";
+	}
+
+	/** Close a tab (primary or split). Activates a neighbour when the
+	 *  closed tab was primary; the split reference clears with its tab. */
+	async function closeTabById(id: string) {
+		const idx = docTabs.findIndex((t) => t.id === id);
+		if (idx < 0) return;
+		const closed = docTabs[idx];
+		const wasActive = id === activeDocTabId;
+		const wasSplit = id === splitTabId;
+		docTabs = docTabs.filter((t) => t.id !== id);
+		if (wasSplit) splitTabId = null;
+		if (wasActive) {
+			const next = docTabs[Math.min(idx, docTabs.length - 1)] ?? null;
+			if (next) {
+				await activateDocTab(next.id);
+			} else {
+				activeDocTabId = null;
+				if (closed.kind === "pdf") {
+					await closeDocument().catch(() => undefined);
+					workerDocId = null;
+				}
+				view = "home";
+			}
+		} else if (closed.kind === "pdf" && workerDocId === closed.info.id) {
+			await closeDocument().catch(() => undefined);
+			workerDocId = null;
+			if (activeDocTab?.kind === "pdf") await activateDocTab(activeDocTab.id, true);
+		}
+		void refreshRecent();
+		void refreshLibrary();
+	}
+
 	function adoptFile(result: OpenFileResult) {
 		unhideRecentIds([result.document_id, result.document_id.replace(/^external:/, "")]);
 		if (!result.in_library) {
@@ -1152,10 +1298,13 @@
 				1,
 			);
 		}
-		fileDoc = result;
-		doc = null;
-		docInLibrary = result.in_library;
-		position = null;
+		const tab: DocTab = {
+			id: `file-${result.document_id}`,
+			kind: "file",
+			file: result,
+		};
+		upsertTab(tab);
+		activeDocTabId = tab.id;
 		passwordPath = null;
 		passwordLibraryId = null;
 		passwordInput = "";
@@ -1176,11 +1325,9 @@
 				result.info.page_count,
 			);
 		}
-		fileDoc = null;
-		docInLibrary = result.in_library;
-		doc = result.info;
+		let tabPosition: ReadingPosition | null;
 		if (pendingGotoPage !== null) {
-			position = {
+			tabPosition = {
 				page: pendingGotoPage,
 				zoom: result.position?.zoom ?? 1.5,
 				scroll_offset: result.position?.scroll_offset ?? 0,
@@ -1189,7 +1336,22 @@
 		} else {
 			// Settings → Reading: when resume is off, opens start at
 			// the first page instead of the stored position.
-			position = appearance.resumeReading ? result.position : null;
+			tabPosition = appearance.resumeReading ? result.position : null;
+		}
+		const tab: DocTab = {
+			id: `doc-${result.info.id}`,
+			kind: "pdf",
+			info: result.info,
+			position: tabPosition,
+			managed: result.in_library,
+		};
+		upsertTab(tab);
+		activeDocTabId = tab.id;
+		workerDocId = result.info.id;
+		// A PDF primary cannot coexist with a PDF split (single-doc worker).
+		if (splitTab?.kind === "pdf" && splitTab.id !== tab.id) {
+			docTabs = docTabs.filter((t) => t.id !== splitTab.id);
+			splitTabId = null;
 		}
 		passwordPath = null;
 		passwordInput = "";
@@ -1261,28 +1423,22 @@
 		}
 	}
 
-	// Split view (previous-build parity): a second document pane beside
-	// the primary viewer. The PDFium worker is single-document, so a
-	// PDF split is refused while the primary pane shows a PDF.
-	type SplitDocument =
-		| { kind: "pdf"; info: DocumentInfo; position: ReadingPosition | null; managed: boolean }
-		| { kind: "file"; file: OpenFileResult };
-	let splitDoc = $state<SplitDocument | null>(null);
+	// Split view (previous-build parity): splitTabId references the tab
+	// shown in the second pane beside the primary viewer. The PDFium
+	// worker is single-document, so a PDF split is refused while the
+	// primary pane shows a PDF (and opening a PDF primary drops a PDF split).
 	// A primary document counts as loaded even while the user browses
 	// Library/Home — split opens against it and returns to its tab.
 	const hasPrimaryDocument = $derived(!!doc || !!fileDoc);
 	const splitTitle = $derived.by(() => {
-		if (!splitDoc) return "";
-		return splitDoc.kind === "pdf"
-			? (splitDoc.info.title ?? splitDoc.info.source_path?.split("/").pop() ?? "Document")
-			: (splitDoc.file.title ?? splitDoc.file.path.split("/").pop() ?? "Document");
+		if (!splitTab) return "";
+		return splitTab.kind === "pdf"
+			? (splitTab.info.title ?? splitTab.info.source_path?.split("/").pop() ?? "Document")
+			: (splitTab.file.title ?? splitTab.file.path.split("/").pop() ?? "Document");
 	});
 
 	function canSplitOpen(): boolean {
-		if (!appearance.showTabs) {
-			showToast("Enable tabs in Settings → Appearance to use split view.", "info");
-			return false;
-		}
+		ensureTabsEnabled();
 		return true;
 	}
 
@@ -1299,12 +1455,19 @@
 				void adopt(result.pdf);
 				return;
 			}
-			splitDoc = {
+			if (splitTab?.kind === "pdf") {
+				docTabs = docTabs.filter((t) => t.id !== splitTab.id);
+			}
+			const tab: DocTab = {
+				id: `doc-${result.pdf.info.id}`,
 				kind: "pdf",
 				info: result.pdf.info,
 				position: result.pdf.position,
 				managed: result.pdf.in_library,
 			};
+			upsertTab(tab);
+			splitTabId = tab.id;
+			workerDocId = result.pdf.info.id;
 			view = "document";
 			return;
 		}
@@ -1317,7 +1480,13 @@
 				view = "document";
 				return;
 			}
-			splitDoc = { kind: "file", file: result.file };
+			const tab: DocTab = {
+				id: `file-${result.file.document_id}`,
+				kind: "file",
+				file: result.file,
+			};
+			upsertTab(tab);
+			splitTabId = tab.id;
 			view = doc ? "reader" : "document";
 		}
 	}
@@ -1348,17 +1517,30 @@
 					void adopt(opened);
 					return;
 				}
-				splitDoc = {
+				if (splitTab?.kind === "pdf") {
+					docTabs = docTabs.filter((t) => t.id !== splitTab.id);
+				}
+				const tab: DocTab = {
+					id: `doc-${opened.info.id}`,
 					kind: "pdf",
 					info: opened.info,
 					position: opened.position,
 					managed: opened.in_library,
 				};
+				upsertTab(tab);
+				splitTabId = tab.id;
+				workerDocId = opened.info.id;
 				view = "document";
 			} else if (!hasPrimaryDocument) {
 				adoptFile(file);
 			} else {
-				splitDoc = { kind: "file", file };
+				const tab: DocTab = {
+					id: `file-${file.document_id}`,
+					kind: "file",
+					file,
+				};
+				upsertTab(tab);
+				splitTabId = tab.id;
 				view = doc ? "reader" : "document";
 			}
 		} catch (cause) {
@@ -1372,21 +1554,12 @@
 	}
 
 	async function closeSplit() {
-		const was = splitDoc;
-		splitDoc = null;
-		if (was?.kind === "pdf") await closeDocument().catch(() => undefined);
+		if (splitTabId) await closeTabById(splitTabId);
 	}
 
 	async function closeCurrent() {
-		splitDoc = null;
-		await closeDocument().catch(() => undefined);
-		doc = null;
-		fileDoc = null;
-		docInLibrary = false;
-		position = null;
-		view = "home";
-		void refreshRecent();
-		void refreshLibrary();
+		if (activeDocTab) await closeTabById(activeDocTab.id);
+		else view = "home";
 	}
 
 	function openRecent(document: DocumentInfo) {
@@ -1425,11 +1598,17 @@
 		const path =
 			view === "document" && fileDoc ? fileDoc.path : (doc?.source_path ?? null);
 		if (!path || docInLibrary) return;
+		const oldTabId = activeDocTabId;
 		busy = true;
 		try {
 			const result = await importDocument(path);
 			if (result.kind === "pdf" && result.pdf) await adopt(result.pdf);
 			else if (result.file) adoptFile(result.file);
+			// The managed copy gets a new tab id; drop the external preview tab.
+			if (oldTabId && activeDocTabId !== oldTabId) {
+				docTabs = docTabs.filter((t) => t.id !== oldTabId);
+				if (splitTabId === oldTabId) splitTabId = activeDocTabId;
+			}
 			showToast("Added to library.");
 		} catch (cause) {
 			showToast(String(cause), "error");
@@ -1448,17 +1627,25 @@
 	}
 
 	function handleTabClick(tab: AppTab) {
-		if (tab.id.startsWith("file-") && fileDoc) view = "document";
-		else if (tab.kind === "document" && doc) view = "reader";
-		else view = "home";
+		if (tab.kind === "document") void activateDocTab(tab.id);
+		else if (tab.kind === "note" && tab.noteId) {
+			activeNoteTabId = tab.id;
+			openNoteById(tab.noteId);
+		} else view = "home";
 	}
 
 	function handleTabClose(tabId: string) {
-		if (tabId.startsWith("doc-") || tabId.startsWith("file-")) void closeCurrent();
+		if (tabId === "home") return;
+		if (tabId.startsWith("note-")) {
+			noteTabs = noteTabs.filter((t) => t.id !== tabId);
+			if (activeNoteTabId === tabId) activeNoteTabId = null;
+			return;
+		}
+		void closeTabById(tabId);
 	}
 
 	function handleNewTab() {
-		view = "home";
+		void pickAndOpen();
 	}
 
 	async function minimizeWindow() {
@@ -1746,7 +1933,7 @@
 			tabindex={0}
 		>
 			{#if (view === "reader" && doc) || (view === "document" && fileDoc)}
-				<div class={`document-split ${splitDoc ? "is-split" : ""}`}>
+				<div class={`document-split ${splitTab ? "is-split" : ""}`}>
 					<div class="document-pane">
 						{#if view === "reader" && doc}
 							{#key doc.id}
@@ -1759,6 +1946,8 @@
 									onToast={showToast}
 									{focusMode}
 									onToggleFocusMode={toggleFocusMode}
+									onPositionChange={(p) =>
+										activeDocTab && updateTabPosition(activeDocTab.id, p)}
 								/>
 							{/key}
 						{:else if fileDoc}
@@ -1773,7 +1962,7 @@
 							/>
 						{/if}
 					</div>
-					{#if splitDoc}
+					{#if splitTab}
 						<div class="document-pane document-pane-split">
 							<div class="document-pane-bar">
 								<span class="document-pane-title" title={splitTitle}>{splitTitle}</span>
@@ -1793,21 +1982,22 @@
 									</TooltipButton>
 								</div>
 							</div>
-							{#if splitDoc.kind === "pdf"}
-								{#key splitDoc.info.id}
+							{#if splitTab.kind === "pdf"}
+								{#key splitTab.info.id}
 									<PdfReader
-										info={splitDoc.info}
-										position={splitDoc.position}
-										managed={splitDoc.managed}
+										info={splitTab.info}
+										position={splitTab.position}
+										managed={splitTab.managed}
 										onClose={() => void closeSplit()}
 										onToast={showToast}
 										{focusMode}
 										onToggleFocusMode={toggleFocusMode}
+										onPositionChange={(p) => updateTabPosition(splitTab.id, p)}
 									/>
 								{/key}
 							{:else}
 								<DocumentView
-									result={splitDoc.file}
+									result={splitTab.file}
 									onClose={() => void closeSplit()}
 									{focusMode}
 									onToggleFocusMode={toggleFocusMode}
@@ -1830,6 +2020,8 @@
 					onNotesSettingsChange={changeNotesSettings}
 					documentCollections={noteDocumentCollections}
 					documentMeta={noteDocumentMeta}
+					onOpenDocumentSplit={(id) => void openSplitFromLibrary(id)}
+					onOpenNoteInNewTab={(noteId, label) => openNoteInNewTab(noteId, label)}
 				/>
 			{:else if view === "library" || view === "trash"}
 				<LibraryView
@@ -1841,6 +2033,7 @@
 					onOpenDocument={openLibraryDocument}
 					onOpenDocumentAtPage={openLibraryDocumentAtPage}
 					onOpenDocumentSplit={(doc) => void openSplitFromLibrary(doc.id)}
+					onOpenDocumentNewTab={(doc) => void openLibraryDocumentNewTab(doc.id)}
 					onImportFile={openImportDialog}
 					onExportDocument={(document) => void exportLibraryDocument(document)}
 					onListJobs={(id) => listJobs(id)}
