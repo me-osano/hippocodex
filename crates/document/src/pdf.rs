@@ -304,53 +304,19 @@ impl DocumentRenderer for PdfEngine {
                 .text()
                 .map_err(|e| Self::render_err("text extraction failed", e))?;
             // (top, bottom, left, right, char) in PDF points, y-up.
-            let mut chars: Vec<(f32, f32, f32, f32, char)> = Vec::new();
+            let mut chars: Vec<CharBox> = Vec::new();
             for ch in text.chars().iter() {
                 let Some(c) = ch.unicode_char() else { continue };
                 let Ok(b) = ch.loose_bounds() else { continue };
-                chars.push((
-                    b.top().value,
-                    b.bottom().value,
-                    b.left().value,
-                    b.right().value,
-                    c,
-                ));
+                chars.push(CharBox {
+                    top: b.top().value,
+                    bottom: b.bottom().value,
+                    left: b.left().value,
+                    right: b.right().value,
+                    ch: c,
+                });
             }
-            chars.sort_by(|a, b| {
-                b.0.partial_cmp(&a.0)
-                    .unwrap()
-                    .then(a.2.partial_cmp(&b.2).unwrap())
-            });
-            let mut lines: Vec<TextLine> = Vec::new();
-            let mut cur: Option<(f32, f32, f32, f32, String)> = None; // top,bottom,left,right,text
-            for (top, bottom, left, right, c) in chars {
-                let same_line = match &cur {
-                    Some((lt, lb, _, _, _)) => top > *lb && bottom < *lt,
-                    None => false,
-                };
-                if same_line {
-                    let cur = cur.as_mut().unwrap();
-                    let gap = left - cur.3;
-                    let height = (cur.0 - cur.1).max(1.0);
-                    if gap > height * 0.3 && !cur.4.ends_with(' ') && c != ' ' {
-                        cur.4.push(' ');
-                    }
-                    cur.4.push(c);
-                    cur.0 = cur.0.max(top);
-                    cur.1 = cur.1.min(bottom);
-                    cur.2 = cur.2.min(left);
-                    cur.3 = cur.3.max(right);
-                } else {
-                    if let Some((t, b, l, r, txt)) = cur.take() {
-                        lines.push(line_from(pw, ph, t, b, l, r, txt));
-                    }
-                    cur = Some((top, bottom, left, right, c.to_string()));
-                }
-            }
-            if let Some((t, b, l, r, txt)) = cur.take() {
-                lines.push(line_from(pw, ph, t, b, l, r, txt));
-            }
-            return Ok(lines);
+            return Ok(layout_text_lines(chars, pw, ph));
         }
         #[cfg(not(feature = "pdfium"))]
         {
@@ -452,7 +418,273 @@ impl DocumentRenderer for PdfEngine {
     }
 }
 
-#[cfg(feature = "pdfium")]
+/// One glyph with its loose bounds, in PDF points (y-up: top > bottom).
+struct CharBox {
+    top: f32,
+    bottom: f32,
+    left: f32,
+    right: f32,
+    ch: char,
+}
+
+impl CharBox {
+    fn center_y(&self) -> f32 {
+        (self.top + self.bottom) / 2.0
+    }
+    fn height(&self) -> f32 {
+        (self.top - self.bottom).max(0.1)
+    }
+}
+
+/// A run of characters on one visual row, split at large horizontal gaps
+/// (column gutters) so columns never merge into a single line.
+struct Segment {
+    top: f32,
+    bottom: f32,
+    left: f32,
+    right: f32,
+    text: String,
+}
+
+impl Segment {
+    fn center_y(&self) -> f32 {
+        (self.top + self.bottom) / 2.0
+    }
+    fn center_x(&self) -> f32 {
+        (self.left + self.right) / 2.0
+    }
+    fn height(&self) -> f32 {
+        (self.top - self.bottom).max(0.1)
+    }
+}
+
+/// Reconstruct selectable lines from PDFium char boxes in reading order.
+///
+/// Approach (the geometry-based layout analysis used by MuPDF's `stext`
+/// and similar extractors, rather than PDF.js's content-stream order):
+/// group chars into rows by vertical overlap, split rows into segments
+/// at gaps wider than a word space (column gutters), detect column
+/// channels from the segments' x-projection, then emit column-major
+/// order with full-width ("spanning") segments — titles, abstracts,
+/// footers — placed at their vertical position. The frontend renders
+/// each line as its own block-level span in this order, so dragging a
+/// selection inside one column only ever selects that column, and copy
+/// comes out column-by-column instead of interleaved row-by-row.
+fn layout_text_lines(mut chars: Vec<CharBox>, pw: f32, ph: f32) -> Vec<TextLine> {
+    chars.sort_by(|a, b| {
+        b.center_y()
+            .partial_cmp(&a.center_y())
+            .unwrap()
+            .then(a.left.partial_cmp(&b.left).unwrap())
+    });
+
+    // Rows: a char joins the current row when its vertical span overlaps
+    // the row band by more than half the smaller height (tolerates
+    // superscripts/subscripts and slight baseline drift, unlike strict
+    // containment).
+    let mut rows: Vec<Vec<CharBox>> = Vec::new();
+    let mut row_band: Option<(f32, f32)> = None; // (top, bottom)
+    for c in chars {
+        let joins = match row_band {
+            Some((rt, rb)) => {
+                let overlap = c.top.min(rt) - c.bottom.max(rb);
+                overlap > 0.5 * c.height().min(rt - rb)
+            }
+            None => false,
+        };
+        if joins {
+            let (rt, rb) = row_band.as_mut().unwrap();
+            *rt = rt.max(c.top);
+            *rb = rb.min(c.bottom);
+            rows.last_mut().unwrap().push(c);
+        } else {
+            row_band = Some((c.top, c.bottom));
+            rows.push(vec![c]);
+        }
+    }
+
+    // Segments: within a row (left-to-right), split where the horizontal
+    // gap is far wider than a word space — that is a column gutter.
+    let mut segments: Vec<Segment> = Vec::new();
+    for mut row in rows {
+        row.sort_by(|a, b| a.left.partial_cmp(&b.left).unwrap());
+        let row_height = row
+            .iter()
+            .map(|c| c.height())
+            .fold(0.0f32, f32::max)
+            .max(1.0);
+        let split_gap = (row_height * 1.05).max(5.0);
+        let mut cur: Option<Segment> = None;
+        for c in row {
+            let split = match &cur {
+                Some(s) => c.left - s.right > split_gap && c.ch != ' ',
+                None => false,
+            };
+            if split {
+                segments.push(cur.take().unwrap());
+            }
+            match &mut cur {
+                None => {
+                    cur = Some(Segment {
+                        top: c.top,
+                        bottom: c.bottom,
+                        left: c.left,
+                        right: c.right,
+                        text: c.ch.to_string(),
+                    });
+                }
+                Some(s) => {
+                    let gap = c.left - s.right;
+                    if gap > row_height * 0.28 && !s.text.ends_with(' ') && c.ch != ' ' {
+                        s.text.push(' ');
+                    }
+                    s.text.push(c.ch);
+                    s.top = s.top.max(c.top);
+                    s.bottom = s.bottom.min(c.bottom);
+                    s.left = s.left.min(c.left);
+                    s.right = s.right.max(c.right);
+                }
+            }
+        }
+        if let Some(s) = cur {
+            segments.push(s);
+        }
+    }
+    segments.retain(|s| !s.text.trim().is_empty());
+    if segments.is_empty() {
+        return Vec::new();
+    }
+
+    let median_h = {
+        let mut hs: Vec<f32> = segments.iter().map(|s| s.height()).collect();
+        hs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        hs[hs.len() / 2].max(0.1)
+    };
+
+    // Reading order via recursive XY-cut (see `order_segments`).
+    let ordered = order_segments(segments, pw, median_h);
+
+    ordered
+        .into_iter()
+        .map(|s| line_from(pw, ph, s.top, s.bottom, s.left, s.right, s.text))
+        .collect()
+}
+
+/// Recursive XY-cut reading order over strict whitespace channels
+/// (projection gaps no segment crosses): peel a small horizontal slice
+/// (title/abstract/footer band) when a wide y-gap isolates one, else cut
+/// the widest qualifying vertical gutter (column-major), else the
+/// widest y-gap; leaves sort top-to-bottom, left-to-right. Any strict
+/// cut preserves order, so the result is stable for single-column pages
+/// while multi-column bodies come out column-by-column.
+fn order_segments(segs: Vec<Segment>, pw: f32, median_h: f32) -> Vec<Segment> {
+    if segs.len() <= 1 {
+        return segs;
+    }
+    /// Whitespace gaps in the merged projection of `intervals`.
+    fn gaps(mut intervals: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+        intervals.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let mut merged: Vec<(f32, f32)> = Vec::new();
+        for (l, r) in intervals {
+            match merged.last_mut() {
+                Some((_, mr)) if l <= *mr => *mr = mr.max(r),
+                _ => merged.push((l, r)),
+            }
+        }
+        merged
+            .windows(2)
+            .filter_map(|w| (w[1].0 > w[0].1).then_some((w[0].1, w[1].0)))
+            .collect()
+    }
+    let total = segs.len();
+    fn widest(gs: &[(f32, f32)]) -> Option<&(f32, f32)> {
+        gs.iter()
+            .max_by(|a, b| (a.1 - a.0).partial_cmp(&(b.1 - b.0)).unwrap())
+    }
+    let y_gaps = gaps(segs.iter().map(|s| (s.bottom, s.top)).collect());
+
+    // 1. Peel a horizontal slice (title/footer band) at a wide y-gap
+    //    when one side holds at most a third of the segments.
+    let peel_min = (median_h * 2.2).max(14.0);
+    if let Some(&(lo, hi)) = widest(&y_gaps).filter(|&&(lo, hi)| {
+        hi - lo >= peel_min && {
+            let mid = (lo + hi) / 2.0;
+            let above = segs.iter().filter(|s| s.center_y() > mid).count();
+            let small = above.min(total - above) as f32 / total as f32;
+            small <= 0.34 && above > 0 && above < total
+        }
+    }) {
+        let mid = (lo + hi) / 2.0;
+        let (mut above, mut below) = (Vec::new(), Vec::new());
+        for s in segs {
+            if s.center_y() > mid {
+                above.push(s);
+            } else {
+                below.push(s);
+            }
+        }
+        let mut out = order_segments(above, pw, median_h);
+        out.extend(order_segments(below, pw, median_h));
+        return out;
+    }
+
+    // 2. Vertical gutter: widest x-gap in the central page area with
+    //    substantial segments on both sides.
+    let x_gaps = gaps(segs.iter().map(|s| (s.left, s.right)).collect());
+    let min_side = if total >= 4 { 2 } else { 1 };
+    if let Some(&(gl, gr)) = widest(&x_gaps).filter(|&&(gl, gr)| {
+        gr - gl >= (median_h * 1.25).max(10.0)
+            && gl >= pw * 0.05
+            && gr <= pw * 0.95
+            && segs.iter().filter(|s| s.right <= gl).count() >= min_side
+            && segs.iter().filter(|s| s.left >= gr).count() >= min_side
+    }) {
+        let mid = (gl + gr) / 2.0;
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for s in segs {
+            if s.center_x() < mid {
+                left.push(s);
+            } else {
+                right.push(s);
+            }
+        }
+        let mut out = order_segments(left, pw, median_h);
+        out.extend(order_segments(right, pw, median_h));
+        return out;
+    }
+
+    // 3. Any remaining wide y-gap (spanning subheadings and the like).
+    if let Some(&(lo, hi)) =
+        widest(&y_gaps).filter(|&&(lo, hi)| hi - lo >= (median_h * 1.6).max(10.0))
+    {
+        let mid = (lo + hi) / 2.0;
+        let above_count = segs.iter().filter(|s| s.center_y() > mid).count();
+        if above_count > 0 && above_count < total {
+            let (mut above, mut below) = (Vec::new(), Vec::new());
+            for s in segs {
+                if s.center_y() > mid {
+                    above.push(s);
+                } else {
+                    below.push(s);
+                }
+            }
+            let mut out = order_segments(above, pw, median_h);
+            out.extend(order_segments(below, pw, median_h));
+            return out;
+        }
+    }
+
+    // Leaf: top-to-bottom, left-to-right.
+    let mut segs = segs;
+    segs.sort_by(|a, b| {
+        b.center_y()
+            .partial_cmp(&a.center_y())
+            .unwrap()
+            .then(a.left.partial_cmp(&b.left).unwrap())
+    });
+    segs
+}
+
 fn line_from(
     pw: f32,
     ph: f32,
@@ -533,5 +765,70 @@ mod tests {
         }
         drop(engine);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Build glyphs for `text` on one row: 6pt advance, 10pt tall.
+    fn glyphs(text: &str, top: f32, left: f32) -> Vec<CharBox> {
+        text.chars()
+            .enumerate()
+            .map(|(i, c)| CharBox {
+                top,
+                bottom: top - 10.0,
+                left: left + i as f32 * 6.0,
+                right: left + (i as f32 + 1.0) * 6.0,
+                ch: c,
+            })
+            .collect()
+    }
+
+    fn texts(lines: &[TextLine]) -> Vec<&str> {
+        lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    #[test]
+    fn two_columns_read_column_by_column() {
+        // Rows interleave the columns (same tops); input order is shuffled
+        // like a real content stream. Output must be all of the left
+        // column, then all of the right — never merged across the gutter.
+        let mut chars = Vec::new();
+        for (i, top) in [700.0, 680.0, 660.0].iter().enumerate() {
+            chars.extend(glyphs(&format!("R{}", i + 1), *top, 320.0));
+            chars.extend(glyphs(&format!("L{}", i + 1), *top, 60.0));
+        }
+        let lines = layout_text_lines(chars, 612.0, 792.0);
+        assert_eq!(texts(&lines), ["L1", "L2", "L3", "R1", "R2", "R3"]);
+    }
+
+    #[test]
+    fn spanning_title_and_footer_wrap_columns() {
+        let mut chars = Vec::new();
+        chars.extend(glyphs("FULL WIDTH TITLE", 760.0, 80.0));
+        for (i, top) in [700.0, 680.0].iter().enumerate() {
+            chars.extend(glyphs(&format!("L{}", i + 1), *top, 60.0));
+            chars.extend(glyphs(&format!("R{}", i + 1), *top, 320.0));
+        }
+        chars.extend(glyphs("PAGE FOOTER", 40.0, 80.0));
+        let lines = layout_text_lines(chars, 612.0, 792.0);
+        assert_eq!(
+            texts(&lines),
+            ["FULL WIDTH TITLE", "L1", "L2", "R1", "R2", "PAGE FOOTER"]
+        );
+    }
+
+    #[test]
+    fn single_column_lines_stay_intact_and_ordered() {
+        // Word gaps without space glyphs get a space inserted, but
+        // justified gaps must not split the line.
+        let mut chars = glyphs("AA", 700.0, 60.0);
+        chars.extend(glyphs("BB", 700.0, 60.0 + 14.0)); // 2pt gap after AA(12 wide)+... left edge 74, AA right 72 → gap 2... widen below
+        let lines = layout_text_lines(chars, 612.0, 792.0);
+        // Gap 2 <= 2.8 (0.28*10) → no space inserted, single segment.
+        assert_eq!(texts(&lines), ["AABB"]);
+
+        let mut chars = glyphs("AA", 700.0, 60.0);
+        chars.extend(glyphs("BB", 700.0, 60.0 + 16.0)); // gap 4 → space, no split
+        chars.extend(glyphs("CC", 680.0, 60.0));
+        let lines = layout_text_lines(chars, 612.0, 792.0);
+        assert_eq!(texts(&lines), ["AA BB", "CC"]);
     }
 }
