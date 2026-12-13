@@ -75,10 +75,72 @@ const nodes = baseNodes
 		}),
 	);
 
-const marks = basicSchema.spec.marks.addToEnd("strike", {
-	parseDOM: [{ tag: "s" }, { tag: "del" }, { style: "text-decoration=line-through" }],
-	toDOM: () => ["s"],
-});
+// Text color / highlight palettes (previous-build parity): marks store
+// palette keys; rendering is via hc-color-*/hc-highlight-* CSS classes
+// and Markdown serializes them as raw-HTML spans (parsed back through
+// the marks' parseDOM rules).
+export const NOTE_COLOR_VALUES = [
+	"ink",
+	"accent",
+	"warm",
+	"muted",
+	"red",
+	"green",
+	"blue",
+	"purple",
+	"orange",
+] as const;
+export const NOTE_HIGHLIGHT_VALUES = [
+	"yellow",
+	"green",
+	"blue",
+	"pink",
+	"orange",
+	"purple",
+	"teal",
+	"gray",
+] as const;
+
+function classSuffix(dom: HTMLElement, prefix: string, allowed: readonly string[]): string | null {
+	for (const className of Array.from(dom.classList)) {
+		if (!className.startsWith(prefix)) continue;
+		const suffix = className.slice(prefix.length);
+		if ((allowed as readonly string[]).includes(suffix)) return suffix;
+	}
+	return null;
+}
+
+function classMark(
+	prefix: string,
+	attribute: string,
+	allowed: readonly string[],
+): import("prosemirror-model").MarkSpec {
+	return {
+		attrs: { [attribute]: { default: null } },
+		parseDOM: [
+			{
+				tag: `span[class*="${prefix}"]`,
+				consuming: false,
+				getAttrs(dom) {
+					const value = classSuffix(dom as HTMLElement, prefix, allowed);
+					return value ? { [attribute]: value } : false;
+				},
+			},
+		],
+		toDOM(mark) {
+			const value = mark.attrs[attribute] as string | null;
+			return value ? ["span", { class: `${prefix}${value}` }, 0] : ["span", 0];
+		},
+	};
+}
+
+const marks = basicSchema.spec.marks
+	.addToEnd("strike", {
+		parseDOM: [{ tag: "s" }, { tag: "del" }, { style: "text-decoration=line-through" }],
+		toDOM: () => ["s"],
+	})
+	.addToEnd("textColor", classMark("hc-color-", "color", NOTE_COLOR_VALUES))
+	.addToEnd("highlight", classMark("hc-highlight-", "color", NOTE_HIGHLIGHT_VALUES));
 
 export const editorSchema: Schema = new Schema({ nodes, marks });
 
@@ -109,10 +171,11 @@ const tokens: Record<string, unknown> = {
 	},
 };
 
-// html:false — raw HTML in Markdown is dropped on import into the rich
-// editor (it stays available verbatim in Source mode; nothing is
-// injected into the editor DOM from markup).
-const tokenizer = new MarkdownIt("default", { html: false, linkify: true, typographer: false });
+// html:true so our own hc-color-*/hc-highlight-* spans round-trip as
+// marks (parsed via the marks' parseDOM rules). Other raw HTML is
+// still only ever rendered through schema toDOM specs — ProseMirror
+// builds the DOM from the schema, never from markup strings.
+const tokenizer = new MarkdownIt("default", { html: true, linkify: true, typographer: false });
 tokenizer.enable(["table", "strikethrough"]);
 
 const parser = new MarkdownParser(editorSchema, tokenizer, tokens as never);
@@ -123,6 +186,8 @@ const parser = new MarkdownParser(editorSchema, tokenizer, tokens as never);
 type ParseStateLike = {
 	openNode: (type: NodeType, attrs: Attrs | null) => void;
 	closeNode: () => PMNode | null;
+	openMark: (mark: import("prosemirror-model").Mark) => void;
+	closeMark: (mark: import("prosemirror-model").Mark) => void;
 };
 type TokenHandler = (
 	state: ParseStateLike,
@@ -133,6 +198,44 @@ type TokenHandler = (
 const tokenHandlers = (
 	parser as unknown as { tokenHandlers: Record<string, TokenHandler> }
 ).tokenHandlers;
+// Inline HTML: only our hc-color-*/hc-highlight-* spans become marks;
+// every other tag is dropped (inner text tokens still parse normally).
+type SpanState = ParseStateLike & { spanMarks?: import("prosemirror-model").Mark[] };
+tokenHandlers.html_inline = (state, tok) => {
+	const content = tok.content.trim();
+	const open = /^<span\s+class="([^"]*)"\s*>$/i.exec(content);
+	if (open) {
+		const classes = open[1].split(/\s+/);
+		const colorClass = classes.find((c) => c.startsWith("hc-color-"));
+		const hlClass = classes.find((c) => c.startsWith("hc-highlight-"));
+		const push = (mark: import("prosemirror-model").Mark) => {
+			(state as SpanState).spanMarks = [
+				...((state as SpanState).spanMarks ?? []),
+				mark,
+			];
+			state.openMark(mark);
+		};
+		if (colorClass) {
+			const value = colorClass.slice("hc-color-".length);
+			if ((NOTE_COLOR_VALUES as readonly string[]).includes(value)) {
+				push(editorSchema.marks.textColor.create({ color: value }));
+			}
+		}
+		if (hlClass) {
+			const value = hlClass.slice("hc-highlight-".length);
+			if ((NOTE_HIGHLIGHT_VALUES as readonly string[]).includes(value)) {
+				push(editorSchema.marks.highlight.create({ color: value }));
+			}
+		}
+		return;
+	}
+	if (/^<\/span\s*>$/i.test(content)) {
+		const mark = (state as SpanState).spanMarks?.pop();
+		if (mark) state.closeMark(mark);
+	}
+};
+tokenHandlers.html_block = () => {};
+
 for (const kind of ["th", "td"] as const) {
 	const open = tokenHandlers[`${kind}_open`];
 	const close = tokenHandlers[`${kind}_close`];
@@ -285,6 +388,10 @@ function inlineText(node: PMNode): string {
 				if (markNames.has("strong")) t = `**${t}**`;
 				if (markNames.has("em")) t = `*${t}*`;
 				if (markNames.has("strike")) t = `~~${t}~~`;
+				const hl = child.marks.find((m) => m.type.name === "highlight");
+				if (hl) t = `<span class="hc-highlight-${String(hl.attrs.color)}">${t}</span>`;
+				const tc = child.marks.find((m) => m.type.name === "textColor");
+				if (tc) t = `<span class="hc-color-${String(tc.attrs.color)}">${t}</span>`;
 				const link = child.marks.find((m) => m.type.name === "link");
 				if (link) t = `[${t}](${String(link.attrs.href ?? "")})`;
 				out += t;
@@ -338,6 +445,26 @@ function renderTable(state: MarkdownSerializerState, node: PMNode) {
 	state.ensureNewLine();
 }
 
+function escapeAttribute(value: string): string {
+	return value.replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function spanMark(prefix: string, attribute: string) {
+	return {
+		open(_state: unknown, mark: { attrs: Record<string, unknown> }) {
+			const value = mark.attrs[attribute];
+			return typeof value === "string"
+				? `<span class="${escapeAttribute(`${prefix}${value}`)}">`
+				: "";
+		},
+		close(_state: unknown, mark: { attrs: Record<string, unknown> }) {
+			return typeof mark.attrs[attribute] === "string" ? "</span>" : "";
+		},
+		mixable: true,
+		expelEnclosingWhitespace: true,
+	};
+}
+
 const serializer = new MarkdownSerializer(
 	{
 		...defaultMarkdownSerializer.nodes,
@@ -362,6 +489,8 @@ const serializer = new MarkdownSerializer(
 	{
 		...defaultMarkdownSerializer.marks,
 		strike: { open: "~~", close: "~~", expelEnclosingWhitespace: true },
+		textColor: spanMark("hc-color-", "color"),
+		highlight: spanMark("hc-highlight-", "color"),
 	},
 );
 

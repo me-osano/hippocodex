@@ -29,6 +29,12 @@ check(
 	["- [ ] first task", "- [x] done task", "* plain item"],
 );
 
+check(
+	"color and highlight spans",
+	'A <span class="hc-color-red">red</span> and <span class="hc-highlight-yellow">highlighted</span> words.\n',
+	['<span class="hc-color-red">red</span>', '<span class="hc-highlight-yellow">highlighted</span>'],
+);
+
 check("empty", "", []);
 
 check("plain paragraphs", "First para.\n\nSecond para.\n", ["First para.", "Second para."]);
