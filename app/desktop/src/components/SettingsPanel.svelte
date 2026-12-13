@@ -120,7 +120,7 @@
 		canChoosePicture?: boolean;
 		onChoosePicture: () => Promise<void>;
 		onClearPicture: () => Promise<void>;
-		onCreateWorkspace: (name: string) => void | Promise<void>;
+		onAddWorkspaceRequest?: () => void;
 		onWorkspaceRename: (id: string, name: string) => Promise<void>;
 		onWorkspaceDelete: (id: string) => Promise<void>;
 		onWorkspaceActivate: (id: string) => Promise<void>;
@@ -146,7 +146,7 @@
 		canChoosePicture = true,
 		onChoosePicture,
 		onClearPicture,
-		onCreateWorkspace,
+		onAddWorkspaceRequest,
 		onWorkspaceRename,
 		onWorkspaceDelete,
 		onWorkspaceActivate,
@@ -631,7 +631,7 @@
 								<button
 									type="button"
 									class="tool-button tool-button-primary"
-									onclick={() => { const name = prompt("New workspace name:"); if (name) onCreateWorkspace(name); }}
+									onclick={() => onAddWorkspaceRequest?.()}
 								>
 									<Icon name="plus" size={14} /> New workspace
 								</button>

@@ -6,7 +6,7 @@
 	interface WorkspaceMenuProps {
 		identity: LocalIdentity;
 		onActivate: (id: string) => void;
-		onCreateWorkspace: (name: string, passphrase?: string) => void;
+		onAddWorkspace: () => void;
 		onDeleteWorkspace: (id: string) => void;
 		onRenameWorkspace: (id: string, name: string) => void;
 		onRenameUser: (name: string) => void;
@@ -16,7 +16,7 @@
 	let {
 		identity,
 		onActivate,
-		onCreateWorkspace,
+		onAddWorkspace,
 		onDeleteWorkspace,
 		onRenameWorkspace,
 		onRenameUser,
@@ -24,9 +24,6 @@
 	}: WorkspaceMenuProps = $props();
 
 	let usernameDraft = $state(untrack(() => identity.account.username));
-	let newWorkspaceName = $state("");
-	let encryptNew = $state(false);
-	let newVaultPassphrase = $state("");
 	let renamingId = $state<string | null>(null);
 	let renameDraft = $state("");
 	let confirmDeleteId = $state<string | null>(null);
@@ -161,47 +158,18 @@
 		{/each}
 	</div>
 
-	<form
-		class="workspace-menu-create"
-		onsubmit={(event) => {
-			event.preventDefault();
-			const name = newWorkspaceName.trim();
-			if (!name) return;
-			onCreateWorkspace(name, encryptNew ? newVaultPassphrase : undefined);
-			newWorkspaceName = "";
-			encryptNew = false;
-			newVaultPassphrase = "";
-		}}
-	>
-		<input
-			bind:value={newWorkspaceName}
-			aria-label="New workspace name"
-			placeholder="New workspace"
-			maxlength={40}
-		/>
+	<div class="workspace-add-row">
 		<button
-			type="submit"
-			disabled={!newWorkspaceName.trim() ||
-				(encryptNew && newVaultPassphrase.length < 12)}
+			type="button"
+			class="workspace-add-button"
+			onclick={() => {
+				onAddWorkspace();
+				onClose();
+			}}
 		>
-			Create
+			<Icon name="plus" size={14} /> Add workspace
 		</button>
-	</form>
-	<label class="ws-encrypt-toggle">
-		<input type="checkbox" bind:checked={encryptNew} />
-		Encrypt this workspace (passphrase-protected vault)
-	</label>
-	{#if encryptNew}
-		<input
-			class="ws-encrypt-passphrase"
-			type="password"
-			bind:value={newVaultPassphrase}
-			aria-label="Vault passphrase"
-			placeholder="Passphrase (12+ characters)"
-			autocomplete="new-password"
-		/>
-		<p class="ws-note">Lose this passphrase and the workspace cannot be recovered.</p>
-	{/if}
+	</div>
 
 	<p class="ws-note">Each workspace is a separate library on this device.</p>
 </div>
@@ -303,27 +271,31 @@
 		outline: none;
 	}
 
-	.ws-encrypt-toggle {
+	.workspace-add-row {
 		display: flex;
-		align-items: center;
-		gap: 7px;
-		margin: 6px 8px 0;
-		color: var(--ink-soft);
-		font-size: 11.5px;
-		cursor: pointer;
+		justify-content: flex-end;
+		margin-top: 10px;
+		padding: 0 8px;
 	}
 
-	.ws-encrypt-passphrase {
-		width: calc(100% - 16px);
-		height: 28px;
-		margin: 6px 8px 0;
-		padding: 0 8px;
+	.workspace-add-button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 29px;
+		padding: 0 11px;
 		border: 1px solid var(--line);
 		border-radius: 6px;
 		background: var(--surface);
-		color: var(--ink);
-		font-size: 12px;
-		outline: none;
+		color: var(--ink-soft);
+		font-size: 11.5px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.workspace-add-button:hover {
+		background: var(--accent-soft);
+		color: var(--accent-strong);
 	}
 
 	.ws-note {

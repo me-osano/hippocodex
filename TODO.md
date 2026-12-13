@@ -290,7 +290,7 @@
 ### 5.3 Workspaces
 
 - [x] The existing vault is adopted as the default **Personal** workspace. Further top-level workspaces (Study, Hobbies, Research, etc.) each own a separate app-private vault and content-addressed blob tree.
-- [x] Workspace creation by name (sidebar menu + Settings → Workspaces); encrypted-at-creation option in the sidebar menu (passphrase ≥12 chars) shipped with the vault (Phase 11); location picker not offered (app-private roots only)
+- [x] Workspace creation by name via the Add Workspace dialog (sidebar menu + Settings → Workspaces; ported from the previous build — name, optional encryption with passphrase/confirm + show/hide, busy/error states); location picker not offered (app-private roots only)
 - [ ] Workspace switching: instant, preserves UI state per workspace — switching shipped (storage/blob roots swap, expired trash purged); per-workspace UI-state preservation remains
 - [x] Workspaces scope the library only. The home view remains global and greets the saved display name.
 - [x] Export/tool destination guards cover every registered workspace (destinations under the whole `workspaces/` root are refused), not just the active one.

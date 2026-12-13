@@ -460,8 +460,9 @@ A workspace can be passphrase-encrypted at rest — database *and* files:
   placeholder storage; maintenance sweeps/indexer stay off) behind an
   unlock screen. `unlock_vault`/`lock_vault`/`encrypt_current_workspace`/
   `change_vault_passphrase` commands drive it; Settings → Workspaces
-  encrypts in place, WorkspaceMenu can create an already-encrypted
-  workspace, and the sidebar lock button re-locks.
+  encrypts in place, the Add Workspace dialog (sidebar menu + Settings)
+  creates plain or already-encrypted workspaces, and the sidebar lock
+  button re-locks.
 - **Migration.** Conversion writes `vault.json` first, encrypts files
   (idempotent — HCBL files skipped), then `sqlcipher_export`s the DB
   into the vault format and swaps files. A crash anywhere resumes on

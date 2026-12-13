@@ -167,8 +167,9 @@
   into the webview. ZIP parts over 8 MiB inflated are rejected.
 - **Notes editor is rich-only by design**: vanilla ProseMirror with
   Markdown canonical storage (no Source/Preview modes), task lists,
-  bubble/slash menus, table editing, and image attachments
-  (`hippo-attach://`). Still open: callout/math/Mermaid nodes,
+  bubble/slash menus, grouped toolbar (Insert menu with table grid
+  picker, style select, history, lists), table editing, and image
+  attachments (`hippo-attach://`). Still open: callout/math/Mermaid nodes,
   frontmatter and raw-HTML preservation in rich mode; imported text
   records are not editable in place (content-hash identity).
 - **Icons** are generated from the 512×512 source (`tauri icon`);

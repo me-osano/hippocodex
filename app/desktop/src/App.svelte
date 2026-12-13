@@ -63,6 +63,7 @@
 		type ReadingPosition,
 	} from "./lib/api";
 	import Titlebar from "./components/Titlebar.svelte";
+	import AddWorkspaceDialog from "./components/AddWorkspaceDialog.svelte";
 	import Sidebar from "./components/Sidebar.svelte";
 	import HomeView from "./components/HomeView.svelte";
 	import PdfReader from "./components/PdfReader.svelte";
@@ -377,6 +378,7 @@
 	const trashCount = $derived(libraryDocs.length - libraryCount);
 
 	let focusMode = $state(false);
+	let addWorkspaceOpen = $state(false);
 	let vault = $state<VaultStatus | null>(null);
 	let vaultPassphrase = $state("");
 	let vaultError = $state<string | null>(null);
@@ -977,6 +979,8 @@
 			}
 		} catch (cause) {
 			showToast(String(cause), "error");
+			// The Add Workspace dialog surfaces the same error inline.
+			throw cause;
 		}
 	}
 
@@ -1572,7 +1576,7 @@
 		onGoNotes={() => (view = "notes")}
 		onOpenSettings={() => (settingsOpen = true)}
 		onActivateWorkspace={(id) => void activateWorkspace(id)}
-		onCreateWorkspace={(name) => void createWorkspace(name)}
+		onAddWorkspace={() => (addWorkspaceOpen = true)}
 		onDeleteWorkspace={(id) => void deleteWorkspace(id)}
 		onRenameWorkspace={renameWorkspace}
 		onRenameUser={renameUser}
@@ -1711,6 +1715,17 @@
 
 	<ShortcutHelp open={shortcutsOpen} onClose={() => (shortcutsOpen = false)} />
 
+	<AddWorkspaceDialog
+		open={addWorkspaceOpen}
+		onClose={() => (addWorkspaceOpen = false)}
+		onCreate={async (name) => {
+			await createWorkspace(name);
+		}}
+		onCreateEncrypted={async (name, passphrase) => {
+			await createWorkspace(name, passphrase);
+		}}
+	/>
+
 	<SettingsPanel
 		open={settingsOpen}
 		{identity}
@@ -1726,9 +1741,7 @@
 		onChoosePicture={chooseAvatar}
 		onClearPicture={clearAvatar}
 		onRebuildSearchIndex={async () => rebuildSearchIndex()}
-		onCreateWorkspace={async (name) => {
-			await createWorkspace(name);
-		}}
+		onAddWorkspaceRequest={() => (addWorkspaceOpen = true)}
 		onWorkspaceRename={async (id, name) => {
 			renameWorkspace(id, name);
 		}}

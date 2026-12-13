@@ -31,7 +31,7 @@
 		shortcutsOpen: boolean;
 		onToggleShortcuts: () => void;
 		onActivateWorkspace: (id: string) => void;
-		onCreateWorkspace: (name: string) => void;
+		onAddWorkspace: () => void;
 		onDeleteWorkspace: (id: string) => void;
 		onRenameWorkspace: (id: string, name: string) => void;
 		onRenameUser: (name: string) => void;
@@ -62,7 +62,7 @@
 		shortcutsOpen,
 		onToggleShortcuts,
 		onActivateWorkspace,
-		onCreateWorkspace,
+		onAddWorkspace,
 		onDeleteWorkspace,
 		onRenameWorkspace,
 		onRenameUser,
@@ -230,7 +230,7 @@
 				<WorkspaceMenu
 					{identity}
 					onActivate={onActivateWorkspace}
-					{onCreateWorkspace}
+					{onAddWorkspace}
 					{onDeleteWorkspace}
 					{onRenameWorkspace}
 					{onRenameUser}
@@ -375,7 +375,7 @@
 						<WorkspaceMenu
 							{identity}
 							onActivate={onActivateWorkspace}
-							{onCreateWorkspace}
+							{onAddWorkspace}
 							{onDeleteWorkspace}
 							{onRenameWorkspace}
 							{onRenameUser}
