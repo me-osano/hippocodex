@@ -332,12 +332,17 @@ not part of bundles yet (thin-slice records stay in the workspace DB).
   `save_page_texts` (same transaction as FTS) with `jobs` progress rows
   like open-time indexing. Password-protected PDFs are skipped (the
   reader prompt remains their only path).
-- **Extraction quality** is a per-page density heuristic —
-  chars per 10k pt² relative to ~60 (a full A4 text page ≈ 1.0; a scanned
-  page 0.0) — stored per page and averaged over the document in library
-  rows. It is a proxy for "has a text layer", surfaced as stars + %; it is
-  not an OCR or correctness judgement. `parser_version` is recorded so
-  future extractors can be told apart and re-indexed selectively.
+- **Extraction quality** is a per-page heuristic — a saturating
+  character-density curve (`1 - exp(-density/8)`, density = chars per
+  10k pt²) discounted by unusable characters (control/private-use
+  codepoints, the CID-without-ToUnicode signature) — stored per page
+  and averaged over the document in library rows. It is a proxy for
+  "has a usable text layer", surfaced as stars + %; it is not an OCR or
+  correctness judgement. (The previous linear density/60 curve scored
+  most mixed-content documents low because it saturated only at
+  ~3,000 chars/A4 page.) `parser_version` is recorded (`pdfium-layout-v2`
+  current); stored texts stamped with older versions reindex in the
+  background on startup/open (version-gated `needs_indexing`).
 - **Library search today** (`search_library` in storage `texts.rs`,
   index in `search_index.rs`): FTS5 (Stage 1 of [SEARCH.md](SEARCH.md)) —
   `MATCH` + BM25 + built-in `snippet()` over `search_fts`, populated in
@@ -492,7 +497,10 @@ menu is fixed-positioned so it overlays rows and the empty area below
 the last entry instead of being clipped by the scrolling list. "Open
 in new tab" opens a titlebar tab targeted at the note (previous-build
 parity); "Open in split view" splits the linked document. The
-hide-list toggle is the last header icon, borderless.
+hide-list toggle is the last header icon, borderless. The list search
+box matches title and tags immediately and bodies via the library FTS
+index (debounced, like library search); body-only matches show the
+search snippet in the row instead of the date.
 Properties and Version history are dialogs (also reachable from the
 toolbar More menu). Style/font-size toolbar selects are borderless;
 icon-only selects (sort, reading width) pad correctly so glyphs render
