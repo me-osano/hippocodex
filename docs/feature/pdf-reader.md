@@ -38,7 +38,12 @@ space. Selection is drawn in light blue, readable on white pages.
 ## Tabs & split view
 
 Every opened document gets a titlebar tab (note tabs work too);
-switching tabs restores page/zoom. **Split view** pairs two panes
+switching tabs restores page/zoom. Tab labels always show the current
+name: documents use their library display name (renamed title, else
+the original filename — updates live when renamed), notes use their
+current title (updates when the heading changes and saves; notes
+opened from search results also get a tab), and section tabs carry
+their section name (Home). **Split view** pairs two panes
 50/50 and shows as **one merged tab** (`A | B`):
 
 - “Open in split view” (row menus/recents): with no document open,
