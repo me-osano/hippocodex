@@ -421,6 +421,20 @@ raw-HTML preservation in rich mode, and trash integration for notes.
 Whether notes should eventually become document rows is an explicit
 future decision — the separate-record model is the current architecture.
 
+**Linked notes for library Markdown documents (schema v6).** Importing
+a Markdown document also registers a note (`notes.document_id`, partial
+unique index) seeded with the document's text, so every library `.md`
+is viewable/editable in the Notes workspace. The library blob stays the
+immutable original; the note is the versioned working copy (edits do
+not rewrite the blob — its id is its content hash). Registration is
+idempotent (`ensure_document_note`, deterministic `doc-<hash prefix>`
+ids): it runs at import (single + batch), after bundle import, at
+startup, and on workspace activation, so legacy libraries backfill
+automatically. Deleting a linked note is healed by the next backfill
+from the still-immutable document; deleting the document keeps the
+note. Documents over the 2 MiB note bound are skipped. Bundles carry
+`document_id` (serde-defaulted for older bundles).
+
 ### 11.5 Old-app bundle compatibility
 A manifest-translation layer so Hippobundles exported by the previous
 Hippocodex build restore into this one (`crates/operations/src/lib.rs`

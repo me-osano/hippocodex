@@ -227,7 +227,8 @@
 
 ### 4.5 Library integration
 
-- [ ] Editing is library-only: created notes are Markdown from creation; imported text records editable — **deferred deliberately**: a library document's identity is its content hash, so in-place editing needs a versioned-document model (like notes) rather than a textarea save; notes (separate records) are the editable surface today
+- [x] Library Markdown documents register as linked editable notes (`notes.document_id`, schema v6): import + startup/activation/bundle backfill create the note seeded from the document; the blob stays immutable, edits live in note versions — shipped
+- [ ] Editing other imported text/code records in place — **deferred deliberately**: a library document's identity is its content hash, so in-place editing needs a versioned-document model (like notes) rather than a textarea save; notes (separate records) are the editable surface today
 - [ ] Opened disk originals never edited in place (immutable blobs)
 - [ ] Notes workspace: searchable note list (left pane) + editor (right pane) with Reading/Source/Editing modes
 - [ ] Toolbar adapts to document type:

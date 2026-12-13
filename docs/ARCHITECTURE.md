@@ -171,7 +171,9 @@
   picker, style select, history, lists), table editing, and image
   attachments (`hippo-attach://`). Still open: callout/math/Mermaid nodes,
   frontmatter and raw-HTML preservation in rich mode; imported text
-  records are not editable in place (content-hash identity).
+  records are not editable in place (content-hash identity) — except
+  Markdown documents, which register a linked editable note
+  (`notes.document_id`, schema v6) while the blob stays immutable.
 - **Icons** are generated from the 512×512 source (`tauri icon`);
   macOS/Windows installers are unverified (Linux `.deb` verified).
 - **Live GUI verification is incomplete**: flows are unit/type/build
