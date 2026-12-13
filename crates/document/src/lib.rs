@@ -26,6 +26,6 @@ pub use formats::{
 };
 pub use pdf::PdfEngine;
 pub use scheduling::{
-    LruCache, RenderJob, RenderScheduler, SCALE_LADDER, TILE_SIZE, TileKey, bucket_scale,
+    LruCache, RenderJob, RenderScheduler, TILE_SIZE, TileKey, bucket_scale, capped_render_scale,
     visible_page_range, visible_tiles,
 };

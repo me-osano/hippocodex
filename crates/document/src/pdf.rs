@@ -233,6 +233,9 @@ impl DocumentRenderer for PdfEngine {
             } else {
                 (size.width, size.height)
             };
+            // Pixel budget: extreme zooms on huge pages render at the
+            // capped scale instead of allocating unbounded bitmaps.
+            let scale = crate::capped_render_scale(rw, rh, scale);
             let width = ((rw * scale).round() as i32).max(1);
             let height = ((rh * scale).round() as i32).max(1);
             let rot = match rotation % 4 {
