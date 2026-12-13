@@ -25,6 +25,7 @@
 		busy: boolean;
 		onOpenDocument: (document: LibraryDocument) => void;
 		onOpenDocumentAtPage: (document: LibraryDocument, page: number) => void;
+		onOpenDocumentSplit?: (document: LibraryDocument) => void;
 		onImportFile: () => void;
 		onHippobundle: () => void;
 		onTrashDocument: (id: string) => void;
@@ -57,6 +58,7 @@
 		busy,
 		onOpenDocument,
 		onOpenDocumentAtPage,
+		onOpenDocumentSplit,
 		onImportFile,
 		onHippobundle,
 		onTrashDocument,
@@ -802,6 +804,18 @@
 									{/each}
 								</span>
 							</button>
+							{#if view === "library" && onOpenDocumentSplit}
+								<button
+									type="button"
+									class="library-row-action"
+									aria-label={`Open ${docTitle(doc)} in split view`}
+									title="Open in split view"
+									disabled={busy}
+									onclick={() => onOpenDocumentSplit?.(doc)}
+								>
+									<Icon name="grid" size={15} />
+								</button>
+							{/if}
 							{#if view === "library"}
 								<button
 									type="button"

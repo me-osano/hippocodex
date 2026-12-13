@@ -184,6 +184,44 @@
   display: flex;
 }
 
+.welcome-recent-wrap {
+  position: relative;
+  display: flex;
+}
+
+.welcome-recent-wrap > .tooltip-wrap {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.welcome-recent-split {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.welcome-recent-wrap:hover .welcome-recent-split,
+.welcome-recent-split:focus-visible {
+  opacity: 1;
+}
+
+.welcome-recent-split:hover {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .welcome-recent-card {
   display: flex;
   flex: 1;

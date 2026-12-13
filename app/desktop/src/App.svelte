@@ -58,12 +58,16 @@
 		type ImportPreviewItem,
 		type ImportReport,
 		type LibraryDocument,
+		type LibraryOpenResult,
 		type OpenFileResult,
 		type OpenResult,
 		type ReadingPosition,
 	} from "./lib/api";
 	import Titlebar from "./components/Titlebar.svelte";
 	import AddWorkspaceDialog from "./components/AddWorkspaceDialog.svelte";
+	import FocusModeButton from "./components/FocusModeButton.svelte";
+	import Icon from "./components/Icons.svelte";
+	import TooltipButton from "./components/TooltipButton.svelte";
 	import Sidebar from "./components/Sidebar.svelte";
 	import HomeView from "./components/HomeView.svelte";
 	import PdfReader from "./components/PdfReader.svelte";
@@ -936,6 +940,7 @@
 	}
 
 	async function doSwitchWorkspace(id: string) {
+		splitDoc = null;
 		await switchWorkspaceCmd(id);
 		await refreshVaultStatus();
 		doc = null;
@@ -1232,7 +1237,124 @@
 		}
 	}
 
+	// Split view (previous-build parity): a second document pane beside
+	// the primary viewer. The PDFium worker is single-document, so a
+	// PDF split is refused while the primary pane shows a PDF.
+	type SplitDocument =
+		| { kind: "pdf"; info: DocumentInfo; position: ReadingPosition | null; managed: boolean }
+		| { kind: "file"; file: OpenFileResult };
+	let splitDoc = $state<SplitDocument | null>(null);
+	// A primary document counts as loaded even while the user browses
+	// Library/Home — split opens against it and returns to its tab.
+	const hasPrimaryDocument = $derived(!!doc || !!fileDoc);
+	const splitTitle = $derived.by(() => {
+		if (!splitDoc) return "";
+		return splitDoc.kind === "pdf"
+			? (splitDoc.info.title ?? splitDoc.info.source_path?.split("/").pop() ?? "Document")
+			: (splitDoc.file.title ?? splitDoc.file.path.split("/").pop() ?? "Document");
+	});
+
+	function canSplitOpen(): boolean {
+		if (!appearance.showTabs) {
+			showToast("Enable tabs in Settings → Appearance to use split view.", "info");
+			return false;
+		}
+		return true;
+	}
+
+	function adoptSplit(result: LibraryOpenResult) {
+		if (result.kind === "pdf" && result.pdf) {
+			if (doc) {
+				showToast(
+					"Split view supports one PDF at a time — close the current PDF first.",
+					"info",
+				);
+				return;
+			}
+			if (!hasPrimaryDocument) {
+				void adopt(result.pdf);
+				return;
+			}
+			splitDoc = {
+				kind: "pdf",
+				info: result.pdf.info,
+				position: result.pdf.position,
+				managed: result.pdf.in_library,
+			};
+			view = "document";
+			return;
+		}
+		if (result.file) {
+			if (!hasPrimaryDocument) {
+				adoptFile(result.file);
+				return;
+			}
+			if (fileDoc?.document_id === result.file.document_id) {
+				view = "document";
+				return;
+			}
+			splitDoc = { kind: "file", file: result.file };
+			view = doc ? "reader" : "document";
+		}
+	}
+
+	async function openSplitFromLibrary(id: string) {
+		if (!canSplitOpen()) return;
+		try {
+			adoptSplit(await openLibraryDocumentCmd(id));
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	async function openSplitFromPath(path: string) {
+		if (!canSplitOpen()) return;
+		try {
+			const file = await openAnyDocument(path);
+			if (file.kind === "pdf") {
+				if (doc) {
+					showToast(
+						"Split view supports one PDF at a time — close the current PDF first.",
+						"info",
+					);
+					return;
+				}
+				const opened = await openDocument(path);
+				if (!hasPrimaryDocument) {
+					void adopt(opened);
+					return;
+				}
+				splitDoc = {
+					kind: "pdf",
+					info: opened.info,
+					position: opened.position,
+					managed: opened.in_library,
+				};
+				view = "document";
+			} else if (!hasPrimaryDocument) {
+				adoptFile(file);
+			} else {
+				splitDoc = { kind: "file", file };
+				view = doc ? "reader" : "document";
+			}
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	function openSplitRecent(document: DocumentInfo) {
+		if (document.external_path) void openSplitFromPath(document.external_path);
+		else void openSplitFromLibrary(document.id);
+	}
+
+	async function closeSplit() {
+		const was = splitDoc;
+		splitDoc = null;
+		if (was?.kind === "pdf") await closeDocument().catch(() => undefined);
+	}
+
 	async function closeCurrent() {
+		splitDoc = null;
 		await closeDocument().catch(() => undefined);
 		doc = null;
 		fileDoc = null;
@@ -1599,27 +1721,75 @@
 			aria-label="Document viewer"
 			tabindex={0}
 		>
-			{#if view === "reader" && doc}
-				{#key doc.id}
-					<PdfReader
-						info={doc}
-						{position}
-						managed={docInLibrary}
-						onAddToLibrary={() => void importCurrentExternal()}
-						onClose={() => void closeCurrent()}
-						onToast={showToast}
-						{focusMode}
-						onToggleFocusMode={toggleFocusMode}
-					/>
-				{/key}
-			{:else if view === "document" && fileDoc}
-				<DocumentView
-					result={fileDoc}
-					onAddToLibrary={() => void importCurrentExternal()}
-					onClose={() => void closeCurrent()}
-					{focusMode}
-					onToggleFocusMode={toggleFocusMode}
-				/>
+			{#if (view === "reader" && doc) || (view === "document" && fileDoc)}
+				<div class={`document-split ${splitDoc ? "is-split" : ""}`}>
+					<div class="document-pane">
+						{#if view === "reader" && doc}
+							{#key doc.id}
+								<PdfReader
+									info={doc}
+									{position}
+									managed={docInLibrary}
+									onAddToLibrary={() => void importCurrentExternal()}
+									onClose={() => void closeCurrent()}
+									onToast={showToast}
+									{focusMode}
+									onToggleFocusMode={toggleFocusMode}
+								/>
+							{/key}
+						{:else if fileDoc}
+							<DocumentView
+								result={fileDoc}
+								onAddToLibrary={() => void importCurrentExternal()}
+								onClose={() => void closeCurrent()}
+								{focusMode}
+								onToggleFocusMode={toggleFocusMode}
+							/>
+						{/if}
+					</div>
+					{#if splitDoc}
+						<div class="document-pane document-pane-split">
+							<div class="document-pane-bar">
+								<span class="document-pane-title" title={splitTitle}>{splitTitle}</span>
+								<div class="document-pane-actions">
+									<FocusModeButton
+										class="tool-button"
+										active={focusMode}
+										onToggle={toggleFocusMode}
+									/>
+									<TooltipButton
+										class="tool-button"
+										onclick={() => void closeSplit()}
+										aria-label="Close split view"
+										label="Close split view"
+									>
+										<Icon name="close" size={15} />
+									</TooltipButton>
+								</div>
+							</div>
+							{#if splitDoc.kind === "pdf"}
+								{#key splitDoc.info.id}
+									<PdfReader
+										info={splitDoc.info}
+										position={splitDoc.position}
+										managed={splitDoc.managed}
+										onClose={() => void closeSplit()}
+										onToast={showToast}
+										{focusMode}
+										onToggleFocusMode={toggleFocusMode}
+									/>
+								{/key}
+							{:else}
+								<DocumentView
+									result={splitDoc.file}
+									onClose={() => void closeSplit()}
+									{focusMode}
+									onToggleFocusMode={toggleFocusMode}
+								/>
+							{/if}
+						</div>
+					{/if}
+				</div>
 			{:else if view === "tools"}
 				<ToolsView documents={libraryDocs} onToast={showToast} />
 			{:else if view === "notes"}
@@ -1639,6 +1809,7 @@
 					busy={libraryBusy}
 					onOpenDocument={openLibraryDocument}
 					onOpenDocumentAtPage={openLibraryDocumentAtPage}
+					onOpenDocumentSplit={(doc) => void openSplitFromLibrary(doc.id)}
 					onImportFile={openImportDialog}
 					onExportDocument={(document) => void exportLibraryDocument(document)}
 					onListJobs={(id) => listJobs(id)}
@@ -1668,6 +1839,7 @@
 					{accountName}
 					onOpen={() => void pickAndOpen()}
 					onOpenRecent={openRecent}
+					onOpenRecentSplit={openSplitRecent}
 				/>
 			{/if}
 		</div>
@@ -1884,6 +2056,59 @@
 
 	.toast-dismiss:hover {
 		opacity: 1;
+	}
+
+	/* Split document view (previous-build parity): two 50% panes. */
+	.document-split {
+		display: flex;
+		flex: 1;
+		min-height: 0;
+		min-width: 0;
+	}
+
+	.document-split.is-split > .document-pane {
+		width: 50%;
+		min-width: 0;
+	}
+
+	.document-pane {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-height: 0;
+		min-width: 0;
+		border-right: 1px solid var(--line);
+	}
+
+	.document-pane:last-child {
+		border-right: 0;
+	}
+
+	.document-pane-bar {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 34px;
+		padding: 4px 10px;
+		border-bottom: 1px solid var(--line);
+		background: var(--bg-elevated);
+		color: var(--ink-soft);
+		font-size: 11px;
+		flex: 0 0 auto;
+	}
+
+	.document-pane-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.document-pane-actions {
+		display: flex;
+		align-items: center;
+		gap: 6px;
 	}
 
 	.password-backdrop {

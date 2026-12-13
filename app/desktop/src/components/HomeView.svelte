@@ -40,9 +40,10 @@
 		accountName: string;
 		onOpen: () => void;
 		onOpenRecent: (document: DocumentInfo) => void;
+		onOpenRecentSplit?: (document: DocumentInfo) => void;
 	}
 
-	let { recents, accountName, onOpen, onOpenRecent }: HomeViewProps = $props();
+	let { recents, accountName, onOpen, onOpenRecent, onOpenRecentSplit }: HomeViewProps = $props();
 
 	function documentName(document: DocumentInfo): string {
 		return document.title ?? basename(document.source_path ?? document.id);
@@ -100,22 +101,38 @@
 				</div>
 				<div class="welcome-recent-grid">
 					{#each recents.slice(0, 6) as recent (recent.id)}
-						<Tooltip label={displayPath(recent.source_path ?? undefined) ?? documentName(recent)}>
-							<button type="button" class="welcome-recent-card" onclick={() => onOpenRecent(recent)}>
-								<span class="welcome-recent-icon">
-									<FileTypeIcon kind={recent.kind} size={20} />
-								</span>
-								<span class="welcome-recent-body">
-									<span class="welcome-recent-name">{documentName(recent)}</span>
-									<span class="welcome-recent-meta">{documentMeta(recent)}</span>
-									<span class="welcome-recent-path">
-										{recent.source_path
-											? displayPath(recent.source_path)
-											: "In your library"}
+						<div class="welcome-recent-wrap">
+							<Tooltip label={displayPath(recent.source_path ?? undefined) ?? documentName(recent)}>
+								<button type="button" class="welcome-recent-card" onclick={() => onOpenRecent(recent)}>
+									<span class="welcome-recent-icon">
+										<FileTypeIcon kind={recent.kind} size={20} />
 									</span>
-								</span>
-							</button>
-						</Tooltip>
+									<span class="welcome-recent-body">
+										<span class="welcome-recent-name">{documentName(recent)}</span>
+										<span class="welcome-recent-meta">{documentMeta(recent)}</span>
+										<span class="welcome-recent-path">
+											{recent.source_path
+												? displayPath(recent.source_path)
+												: "In your library"}
+										</span>
+									</span>
+								</button>
+							</Tooltip>
+							{#if onOpenRecentSplit}
+								<button
+									type="button"
+									class="welcome-recent-split"
+									aria-label={`Open ${documentName(recent)} in split view`}
+									title="Open in split view"
+									onclick={(event) => {
+										event.stopPropagation();
+										onOpenRecentSplit?.(recent);
+									}}
+								>
+									<Icon name="grid" size={14} />
+								</button>
+							{/if}
+						</div>
 					{/each}
 				</div>
 			</section>
