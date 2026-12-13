@@ -78,6 +78,7 @@
 - [x] Library detail pane as right-rail card (was a bottom strip); MenuSelect triggers toggle closed on second click; slash-menu Enter applies the item (plugin registered before the Enter keymaps, modifier keys fall through) — shipped
 - [x] Column-aware selection: char→line reconstruction groups rows by vertical overlap, splits rows at column gutters, and orders lines by recursive XY-cut (horizontal band peels, then vertical gutter cuts), so multi-column pages select/copy column-by-column; frontend stretches lines to PDF glyph widths (`scaleX`, PDF.js-style) and serializes copies line-by-line. Drags starting in empty margins/gutters still anchor only on text (no `endOfContent` trick) — shipped
 - [x] Highlight annotations (drag-to-create with note, overlay, Notes sidebar tab, delete; page-scoped coordinates)
+- [x] Selection-driven marks (Paperwren-style): selecting PDF text shows Highlight/Underline/Strikeout/Copy; boxes come from the selection's own rects (per-line, column-split), stored per-box under one `group_id` (schema v8), listed/deleted as one mark — shipped. OCR for scanned PDFs assessed in `docs/OCR.md` (ocrs prototype recommended; not implemented)
 - [x] Bookmarks UI (commands + panel, Ctrl+D / 🔖 button, delete; persistent per-document)
 - [x] Table of contents (PDFium outline → sidebar Outline tab, indent by level, click to jump)
 - [x] Two-page layout (book spreads), rotation (0/90/180/270), fullscreen (F11/⛶)
