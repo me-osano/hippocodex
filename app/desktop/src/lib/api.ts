@@ -136,6 +136,18 @@ export interface Annotation {
   updated_at: number;
 }
 
+/** Annotation embedded in the PDF file itself (read-only listing). */
+export interface EmbeddedAnnotation {
+  page: number;
+  kind: string;
+  rect: NormalizedRect;
+  text: string | null;
+}
+
+export function listEmbeddedAnnotations(): Promise<EmbeddedAnnotation[]> {
+  return invoke<EmbeddedAnnotation[]>("list_embedded_annotations");
+}
+
 export interface TextLine {
   rect: NormalizedRect;
   text: string;

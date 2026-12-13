@@ -12,6 +12,7 @@
 		deleteAnnotation,
 		deleteBookmark,
 		getOutline,
+		listEmbeddedAnnotations,
 		listAnnotations,
 		listBookmarks,
 		saveReadingPosition,
@@ -20,6 +21,7 @@
 		type Annotation,
 		type Bookmark,
 		type DocumentInfo,
+		type EmbeddedAnnotation,
 		type NormalizedRect,
 		type OutlineItem,
 		type ReadingPosition,
@@ -261,6 +263,29 @@
 		}
 	}
 
+	// Markup embedded in the file by other tools: listed read-only
+	// under "In this file" (rendered by the engine into the page).
+	let embeddedAnnotations = $state<EmbeddedAnnotation[]>([]);
+
+	async function reloadEmbedded() {
+		try {
+			embeddedAnnotations = await listEmbeddedAnnotations();
+		} catch {
+			embeddedAnnotations = [];
+		}
+	}
+
+	const EMBEDDED_KIND_LABELS: Record<string, { label: string; color: string }> = {
+		highlight: { label: "Highlight", color: "#F5D76E" },
+		underline: { label: "Underline", color: "#6BA8E8" },
+		strikethrough: { label: "Strikeout", color: "#E56B6F" },
+		squiggly: { label: "Squiggly", color: "#9E6BE8" },
+		note: { label: "Note", color: "#FFD93B" },
+		drawing: { label: "Drawing", color: "#8A8F98" },
+		stamp: { label: "Stamp", color: "#8A8F98" },
+		caret: { label: "Caret", color: "#8A8F98" },
+	};
+
 	async function reloadBookmarks() {
 		try {
 			bookmarks = await listBookmarks(info.id);
@@ -476,6 +501,7 @@
 		void reloadOutline();
 		void reloadBookmarks();
 		void reloadAnnotations();
+		void reloadEmbedded();
 	});
 </script>
 
@@ -861,6 +887,21 @@
 										onclick={() => void removeAnnotationGroup(group.items.map((a) => a.id))}
 									>
 										<Icon name="trash" size={14} />
+									</button>
+								</div>
+							{/each}
+						{/if}
+						{#if embeddedAnnotations.length > 0}
+							<h3 class="pane-subheading">In this file</h3>
+							{#each embeddedAnnotations as emb, index (`${emb.page}-${emb.kind}-${index}`)}
+								{@const meta = EMBEDDED_KIND_LABELS[emb.kind] ?? { label: emb.kind, color: "#8A8F98" }}
+								<div class="annotation-row">
+									<button type="button" class="annotation-row-main" onclick={() => gotoPage(emb.page)}>
+										<span class="annotation-swatch" style="background: {meta.color}"></span>
+										<span class="annotation-row-body">
+											<span class="annotation-row-kind">Page {emb.page + 1} · {meta.label} · in file</span>
+											<span class="annotation-row-text">{emb.text ?? meta.label}</span>
+										</span>
 									</button>
 								</div>
 							{/each}
