@@ -5,7 +5,7 @@ so it can grow into a library / annotation / search / study application without
 an architectural rewrite. See `docs/ARCHITECTURE.md` for the design and the
 deliberate deviations from the original plan.
 
-## Status: viewer + library + tools ✅ · FTS5 search Stages 1–3 ✅ · rich-text notes ✅
+## Status: viewer + library + tools ✅ · FTS5 search Stages 1–3 ✅ · rich-text notes ✅ · CSV/XLSX/PPTX/EPUB/HTML ✅ · focus mode ✅ · encrypted vault ✅
 
 - [x] Cargo workspace: `core`, `document`, `storage`, `search`, `operations`, `tools`
 - [x] PDFium rendering via `pdfium-render` (native lib fetched by script)
@@ -35,6 +35,9 @@ deliberate deviations from the original plan.
       Settings panel (Ctrl+,), command palette (Ctrl+K)
 - [x] Word (.docx) viewer: guarded native parse to text blocks (heading/list/paragraph),
       library import + full-text indexing; other ZIP packages rejected with a message
+- [x] Format breadth: CSV/TSV table viewer, XLSX worksheets, PPTX slide text, EPUB
+      chapters, HTML text blocks — all bounded parsers behind the same guarded ZIP
+      boundary, all full-text indexed; focus mode (Ctrl+Shift+F) for PDF/document/notes
 - [x] Bundled libpdfium + generated app icons (`tauri build` verified)
 
 Roadmap and remaining phases: see `TODO.md` (status snapshot included).
@@ -66,7 +69,7 @@ to bundle (verified: the Linux `.deb` contains
 
 ```bash
 # from repo root
-cargo test --workspace                 # 86 Rust tests (+3 ignored: 2 perf spikes + eval harness)
+cargo test --workspace                 # 96 Rust tests (+3 ignored: 2 perf spikes + eval harness)
 cargo clippy --workspace --all-targets && cargo fmt --check
 cargo run -p hippo-document --features pdfium --example smoke -- path/to/file.pdf
 

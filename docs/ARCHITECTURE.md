@@ -160,9 +160,11 @@
   and backend query cancellation. The command palette applies
   its `tag:`/`collection:`/`has:pdf` tokens as client-side metadata
   filters on top of the same backend search.
-- **Word viewer is text-only**: no images, tables, footnotes, or
-  run styling (bold/italic) are rendered; document.xml parts over
-  8 MiB inflated are rejected.
+- **Office/EPUB/HTML viewers are text-only**: DOCX/PPTX/EPUB render
+  extracted text blocks, XLSX/CSV render bounded tables; no images,
+  charts, slide layouts, footnotes, or run styling. HTML is reduced to
+  text blocks (scripts/styles stripped) — markup is never injected
+  into the webview. ZIP parts over 8 MiB inflated are rejected.
 - **Notes editor is rich-only by design**: vanilla ProseMirror with
   Markdown canonical storage (no Source/Preview modes), task lists,
   bubble/slash menus, table editing, and image attachments

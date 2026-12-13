@@ -37,7 +37,8 @@ Under the Tauri app-data directory (identifier `app.hippocodex.desktop`):
 
 ```
 <app-data>/workspaces/<workspace-id>/
-├── hippocodex.db        SQLite database (one per workspace)
+├── hippocodex.db        SQLite database (one per workspace; SQLCipher-encrypted in vaults)
+├── vault.json           vault key envelope (vault workspaces only, §11.7)
 ├── attachments/         note image attachments (`<uuid>.<ext>`, see §11.4)
 └── blobs/
     └── <hh>/<hash>.bin  managed copies, sharded by first 2 hex chars of the hash
@@ -145,10 +146,12 @@ with no NUL in the first 8 KiB — binary data is rejected with an actionable
 message. Text/code/Markdown distinction and the syntax-highlighting
 language *are* derived from the filename extension at open time, but a
 library row's displayed kind comes from its stored `kind` column (§5).
-Word `.docx` files (PK ZIP packages) are sniffed as an archive and then
-validated by guarded parse; other ZIP packages (incl. `.xlsx`/`.pptx`)
-and legacy OLE `.doc` are rejected with an explanation. Open-time
-bounds: text files ≤ 8 MiB, images ≤ 32 MiB, Word files ≤ 64 MiB (the
+ZIP packages (Word/Excel/PowerPoint/EPUB) are sniffed as an archive and
+then validated by guarded parse, routed by *content* (the extension
+only chooses the first parser tried); other ZIP containers and legacy
+OLE `.doc` are rejected with an explanation. CSV/TSV and HTML are text
+files parsed into a table / text blocks at open. Open-time
+bounds: text files ≤ 8 MiB, images ≤ 32 MiB, ZIP packages ≤ 64 MiB (the
 guarded parser additionally caps declared/inflated ZIP sizes). Image
 dimensions are hand-parsed per format (JPEG SOF walk, PNG IHDR,
 GIF/BMP/WebP headers), and JPEGs get EXIF via kamadak-exif.
@@ -316,9 +319,11 @@ not part of bundles yet (thin-slice records stay in the workspace DB).
   index in `search_index.rs`): FTS5 (Stage 1 of [SEARCH.md](SEARCH.md)) —
   `MATCH` + BM25 + built-in `snippet()` over `search_fts`, populated in
   the same transaction as `page_texts`, 100-hit cap, trashed documents
-  excluded at query time. Word documents store their extracted text as
-  a single page-0 row (`parser_version = docx-v1`) at import, so they
-  are full-text searchable too. Created notes join the same index
+  excluded at query time. Corpus-format documents (Word, CSV, Excel,
+  PowerPoint, EPUB, HTML) store their extracted text as a single
+  page-0 row at import (`parser_version` = `docx-v1`/`csv-v1`/`xlsx-v1`/
+  `pptx-v1`/`epub-v1`/`html-v1`), so they are full-text searchable too;
+  the background indexer backfills any corpus row missing one. Created notes join the same index
   (`origin='note'`, one row per note maintained transactionally with
   note create/save/delete) and surface as `kind="note"` hits that open
   the Notes workspace. One metadata row per document (page `-1`)
@@ -432,16 +437,42 @@ flags this as the missing piece; the container/crypto already mirror it).
   managed-copy model with on-disk changes (hash re-check on open already
   detects changed originals; watching would make it proactive).
 
-### 11.7 Encrypted workspaces (Phase 11)
-Passphrase-protected workspace (SQLCipher or age-encrypted files) covering
-database *and* blobs, with an explicit migration path from today's
-plaintext workspaces. The `encrypted`/`locked` flags in the identity model
-are placeholders for this; bundle encryption (§7.2) is the shipped subset.
-The Phase 5 settings panel itself has shipped (gear button / Ctrl+, /
-palette; Appearance/Editor/Reading/Workspaces/Account/About) with
-controls pruned to behaviours that exist — encrypted-workspace controls
-were removed rather than stubbed. Avatar display is supported but the
-picture chooser is not wired yet (`canChoosePicture={false}` in App).
+### 11.7 Encrypted workspaces (Phase 11 ✅ shipped)
+A workspace can be passphrase-encrypted at rest — database *and* files:
+
+- **Keys.** Each vault owns a random 256-bit data key, wrapped by an
+  Argon2id-derived key (XChaCha20-Poly1305 envelope in `vault.json`,
+  ≥12-char passphrase). HKDF subkeys derive the SQLCipher database key
+  (bound to the workspace id) and the blob key. Wrong passphrase and a
+  damaged envelope are the same error, by design. Code:
+  `crates/storage/src/vault.rs`.
+- **Database.** SQLCipher (`bundled-sqlcipher-vendored-openssl`,
+  compatibility pinned at 4). The same binary opens plain workspaces
+  with no key pragma; a vault DB refuses to open without the right key
+  (verification read in `Storage::open_encrypted`).
+- **Files.** Blobs and note attachments are HCBL-framed
+  XChaCha20-Poly1305 ciphertext (AAD binds workspace + content-hash
+  digest / attachment filename). Readers decrypt via
+  `read_blob_bytes`; the PDF engine/lopdf open session-scoped
+  decrypted copies under the pages cache (`vault-temp/`), wiped on
+  lock, workspace switch, and window close (`prepare_for_exit`).
+- **Lifecycle.** Startup on a vault enters *locked* state (in-memory
+  placeholder storage; maintenance sweeps/indexer stay off) behind an
+  unlock screen. `unlock_vault`/`lock_vault`/`encrypt_current_workspace`/
+  `change_vault_passphrase` commands drive it; Settings → Workspaces
+  encrypts in place, WorkspaceMenu can create an already-encrypted
+  workspace, and the sidebar lock button re-locks.
+- **Migration.** Conversion writes `vault.json` first, encrypts files
+  (idempotent — HCBL files skipped), then `sqlcipher_export`s the DB
+  into the vault format and swaps files. A crash anywhere resumes on
+  the next unlock (plain DB + mixed files are handled).
+- **Limits.** Blob filenames remain content hashes (equality with known
+  files leaks; contents do not). Decrypted temp copies exist only
+  while unlocked; a powered-off machine leaves only ciphertext.
+
+The Phase 5 settings panel has shipped (gear button / Ctrl+, / palette;
+Appearance/Editor/Reading/Workspaces/Account/About) with controls pruned
+to behaviours that exist.
 
 ### 11.8 Robustness of the store itself
 - Schema versioning is minimal today: `user_version` (v2) + idempotent

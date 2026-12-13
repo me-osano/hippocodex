@@ -5,7 +5,7 @@
 >
 > **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
 >
-> **Status snapshot (2026-12-13):** Phases 0–3 complete; FTS5 Stages 1–3 shipped (chunking, typo tolerance, eval harness, Tantivy gate evaluated); rich-text notes editor shipped (vanilla ProseMirror, tasks/tables/slash+bubble menus/image attachments); Word (.docx) viewer shipped; document kind stored explicitly (schema v5 with chunks). 86 Rust tests pass (+3 ignored: perf spikes + eval), clippy/fmt clean, `svelte-check` 0/0. Remaining headline work: hosted CI first run (push), live GUI pass, editor follow-ups (callout/math/Mermaid, frontmatter), Phase 7 evidence. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
+> **Status snapshot (2026-12-13):** Phases 0–3 complete; FTS5 Stages 1–3 shipped (chunking, typo tolerance, eval harness, Tantivy gate evaluated); rich-text notes editor shipped (vanilla ProseMirror, tasks/tables/slash+bubble menus/image attachments); format breadth shipped (CSV/XLSX/PPTX/EPUB/HTML bounded viewers + FTS indexing); focus mode shipped; encrypted vaults shipped (SQLCipher + HCBL files, resumable conversion); document kind stored explicitly (schema v5 with chunks). 96 Rust tests pass (+3 ignored: perf spikes + eval), clippy/fmt clean, `svelte-check` 0/0. Remaining headline work: hosted CI first run (push), live GUI pass (incl. vault unlock + format viewers), editor follow-ups (callout/math/Mermaid, frontmatter), Phase 7 evidence. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
 
 **Tagline:** Your sources, remembered and quoted.
 
@@ -64,7 +64,9 @@
 - [x] Text/code viewer with language hints, line numbers, wrap toggle (highlight.js with theme syntax tokens)
 - [x] Image viewer with zoom/fit, EXIF display, format info (dimensions hand-parsed per format; EXIF via kamadak-exif; served over the `hippodoc://` protocol, current approved file only)
 - [x] Content-based format detection (magic bytes win over extensions — hand-rolled sniffers for PDF/PNG/JPEG/GIF/WebP/BMP/SVG/ZIP; no `filetype` crate needed)
-- [x] Word (.docx) viewer: guarded native ZIP/XML parse to text blocks (heading/list/paragraph), library import + FTS indexing (`docx-v1` page-0 text); legacy OLE `.doc` and XLSX/PPTX unsupported with a clear message
+- [x] Word (.docx) viewer: guarded native ZIP/XML parse to text blocks (heading/list/paragraph), library import + FTS indexing (`docx-v1` page-0 text); legacy OLE `.doc` unsupported with a clear message
+- [x] Format breadth (bounded, text-only, guarded ZIP/XML behind one extractor): CSV/TSV table viewer (auto-delimiter), XLSX worksheets (shared strings + cached values), PPTX slide text in presentation order, EPUB spine-ordered chapters, HTML text blocks (script/style stripped); all library-imported and FTS-indexed as page-0 corpus (`csv-v1`/`xlsx-v1`/`pptx-v1`/`epub-v1`/`html-v1`); packages routed by content, extension is only a hint
+- [x] Focus mode: Ctrl+Shift+F / toolbar buttons (PDF reader, document viewer, notes) fill the window with the document (topbar/sidebar/notes-list hidden, ported shell CSS); Esc exits (context-aware: pane/annotate/slash dismissal first), auto-exits on navigation away
 - [x] Six transplanted themes — Light, Dark, AMOLED, Paper, Darkish, Whitish — CSS custom properties on `<html data-theme>` applied pre-paint, plus Reduce effects (supersedes the earlier four-theme sketch)
 
 ### 1.4 Annotations, bookmarks, and navigation
@@ -288,7 +290,7 @@
 ### 5.3 Workspaces
 
 - [x] The existing vault is adopted as the default **Personal** workspace. Further top-level workspaces (Study, Hobbies, Research, etc.) each own a separate app-private vault and content-addressed blob tree.
-- [x] Workspace creation by name (sidebar menu + Settings → Workspaces); optional passphrase (encrypted workspace) is Phase 11, location picker not offered (app-private roots only)
+- [x] Workspace creation by name (sidebar menu + Settings → Workspaces); encrypted-at-creation option in the sidebar menu (passphrase ≥12 chars) shipped with the vault (Phase 11); location picker not offered (app-private roots only)
 - [ ] Workspace switching: instant, preserves UI state per workspace — switching shipped (storage/blob roots swap, expired trash purged); per-workspace UI-state preservation remains
 - [x] Workspaces scope the library only. The home view remains global and greets the saved display name.
 - [x] Export/tool destination guards cover every registered workspace (destinations under the whole `workspaces/` root are refused), not just the active one.
@@ -442,12 +444,12 @@
 
 **Goal:** Production-ready, auditable, distributable application.
 
-- [ ] Passphrase-protected encrypted vaults and encrypted backup/restore, with an explicit offline migration path for existing plaintext vaults
+- [x] Passphrase-protected encrypted vaults shipped (SQLCipher DB + HCBL blobs/attachments, `vault.json` Argon2id envelope, in-place resumable conversion, unlock screen, lock/change-passphrase; encrypted Hippobundle backup already shipped)
 - [ ] Full accessibility pass (WCAG 2.1 AA): focus, labels, keyboard access, contrast, text scaling, reduced motion
 - [ ] Installers for Windows (MSIX/NSIS), macOS (DMG, notarized), Linux (AppImage, .deb, .rpm, Flatpak)
 - [ ] Signed optional updates off by default (Tauri updater with signature verification)
 - [ ] Dependency audits (cargo-audit, npm audit), parser fuzzing (cargo-fuzz), and an updated threat model
-- [ ] Encryption must cover SQLite, content blobs and their versions (SQLCipher or age-encrypted files)
+- [x] Encryption covers SQLite (SQLCipher), content blobs and attachments (HCBL XChaCha20-Poly1305); blob filenames remain content hashes (documented limit)
 - [ ] SBOM generation; reproducible builds
 
 ### 11.1 Exit criteria for Phase 11
@@ -506,6 +508,7 @@ Phase 2 list this section used to carry is preserved in §2.1–2.5 above.
 5. ~~**SEARCH Stage 3**~~ — ✅ shipped: chunking with char provenance (schema v5), trigram typo tolerance (only-on-miss), eval harness (recall@10/MRR = 1.000), Tantivy gate evaluated (FTS5 retained; release 10k worst-case 198 ms < 300 ms goal).
 6. ~~**Rich-text editor decision + slice**~~ — ✅ shipped: vanilla ProseMirror chosen (TODO §4.1), rich-only notes surface with tasks/tables/slash+bubble menus/image attachments; callout/math/Mermaid/frontmatter remain follow-ups.
 7. ~~**Smaller queued items**~~ — ✅ avatar picture chooser shipped (native picker + bounded magic-sniffed data URL, ≤512 KiB PNG/JPEG/WebP); ✅ `rebuild_search_index` diagnostics command wired to Settings → About; ✅ notes in Hippobundles (manifest `notes`, whole-library exports, encrypted too); ✅ 10k-doc latency measured (491 ms worst-case debug — over the 300 ms goal). Per-workspace settings persistence remains deliberately deferred (settings are global by design today).
+8. ~~**Format breadth + focus mode + encrypted vault**~~ — ✅ shipped: CSV/XLSX/PPTX/EPUB/HTML bounded viewers (guarded ZIP, FTS-indexed), focus mode (Ctrl+Shift+F), encrypted vault workspaces (SQLCipher + HCBL, unlock/lock/change-passphrase, resumable conversion). GUI pass still owed for all three.
 
 ---
 
@@ -549,10 +552,10 @@ See `docs/ARCHITECTURE.md` for the as-built architecture. Summary:
 | Area | Crates in use |
 |-------|--------|
 | Shell/engine | `tauri` 2, `pdfium-render`, `lopdf`, `serde`/`serde_json`, `rusqlite` (bundled SQLite, FTS5+trigram verified) |
-| Storage/bundles | `rusqlite`, `zip`, `flate2`, `sha2`, `argon2`/`chacha20poly1305` (bundle encryption, in `hippo-operations`) |
+| Storage/bundles | `rusqlite` (SQLCipher build, `bundled-sqlcipher-vendored-openssl`), `zip`, `flate2`, `sha2`, `argon2`/`chacha20poly1305` (bundle + vault encryption) |
 | Tools | `lopdf`, `image`, `zip`, `flate2`, `quick-xml` (all pure Rust; no system binaries) |
 | Frontend | `marked` + `dompurify` (Markdown), `highlight.js` (code), Svelte 5, Vite 6 |
-| Gated/future | Tantivy (benchmark only, on measured deficit), OCR engine (opt-in only), editor framework (decision open), SQLCipher/`age` (Phase 11 TODO) |
+| Gated/future | Tantivy (benchmark only, on measured deficit), OCR engine (opt-in only) |
 
 ---
 

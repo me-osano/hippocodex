@@ -357,7 +357,7 @@ including that organized output contains exactly the kept pages),
 compression, the Markdown subset parser (headings, inline stripping, code
 fences) and Markdown→PDF producing `%PDF-` bytes. Desktop-layer guards,
 caps and the PDF→JPG worker path are covered by code inspection and live
-smoke rather than unit tests; the full workspace suite is 86 passed +
+smoke rather than unit tests; the full workspace suite is 96 passed +
 1 ignored (FTS perf spike) and includes the storage/bundle tests these
 tools depend on for library inputs.
 
