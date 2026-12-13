@@ -91,6 +91,9 @@ enum Job {
     Outline {
         reply: mpsc::Sender<Result<Vec<OutlineItem>, String>>,
     },
+    EmbeddedAnnotations {
+        reply: mpsc::Sender<Result<Vec<EmbeddedAnnotation>, String>>,
+    },
     StartIndex {
         total_pages: u32,
         tx: mpsc::Sender<IndexMsg>,
@@ -217,6 +220,14 @@ impl WorkerHandle {
     pub fn submit_outline(&self) -> mpsc::Receiver<Result<Vec<OutlineItem>, String>> {
         let (tx, rx) = mpsc::channel();
         self.push(2, Job::Outline { reply: tx });
+        rx
+    }
+
+    pub fn submit_embedded_annotations(
+        &self,
+    ) -> mpsc::Receiver<Result<Vec<EmbeddedAnnotation>, String>> {
+        let (tx, rx) = mpsc::channel();
+        self.push(2, Job::EmbeddedAnnotations { reply: tx });
         rx
     }
 
@@ -443,6 +454,9 @@ fn worker_loop(
             }
             Job::Outline { reply } => {
                 let _ = reply.send(engine.outline().map_err(err_string));
+            }
+            Job::EmbeddedAnnotations { reply } => {
+                let _ = reply.send(engine.embedded_annotations().map_err(err_string));
             }
         }
     }

@@ -3056,6 +3056,20 @@ async fn get_outline(state: State<'_, Arc<AppState>>) -> Result<Vec<OutlineItem>
 }
 
 #[tauri::command]
+async fn list_embedded_annotations(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<EmbeddedAnnotation>, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let rx = state.worker.submit_embedded_annotations();
+        rx.recv()
+            .map_err(|_| "render worker unavailable".to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn list_bookmarks(
     document_id: String,
     state: State<'_, Arc<AppState>>,
@@ -4153,6 +4167,7 @@ pub fn run() {
             create_annotation,
             delete_annotation,
             get_outline,
+            list_embedded_annotations,
             list_bookmarks,
             add_bookmark,
             delete_bookmark,
