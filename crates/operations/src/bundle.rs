@@ -1060,6 +1060,7 @@ mod tests {
             },
             color: "#F5D76E".into(),
             text: Some("note".into()),
+            group_id: None,
             created_at: 1,
             updated_at: 1,
         })

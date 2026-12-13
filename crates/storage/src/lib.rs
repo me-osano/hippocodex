@@ -271,6 +271,20 @@ impl Storage {
             )
             .map_err(db_err)?;
         }
+        if version < 8 {
+            let has_group_id: bool = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('annotations') WHERE name='group_id'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|n| n > 0)
+                .map_err(db_err)?;
+            if !has_group_id {
+                conn.execute_batch("ALTER TABLE annotations ADD COLUMN group_id TEXT;")
+                    .map_err(db_err)?;
+            }
+        }
         if version < 7 {
             let has_tags: bool = conn
                 .query_row(
@@ -366,11 +380,14 @@ mod tests {
             },
             color: "#F5D76E".into(),
             text: Some("important".into()),
+            group_id: Some("g1".into()),
             created_at: 1,
             updated_at: 1,
         };
         db.create_annotation(&ann).unwrap();
-        assert_eq!(db.list_annotations(&id, Some(2)).unwrap().len(), 1);
+        let listed = db.list_annotations(&id, Some(2)).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].group_id.as_deref(), Some("g1"));
         assert!(db.list_annotations(&id, Some(3)).unwrap().is_empty());
         db.delete_annotation("a1").unwrap();
         assert!(db.list_annotations(&id, None).unwrap().is_empty());

@@ -299,6 +299,10 @@ pub struct Annotation {
     /// CSS hex colour, e.g. "#F5D76E".
     pub color: String,
     pub text: Option<String>,
+    /// Marks created together from one selection share a group id
+    /// (one row per line box); `None` for single-rectangle marks.
+    #[serde(default)]
+    pub group_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

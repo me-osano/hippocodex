@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
     color TEXT NOT NULL,
     text    TEXT,
+    group_id TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -146,7 +147,9 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// Version 6: `notes.document_id` links a note registered from a
 /// library Markdown document (partial unique index).
 /// Version 7: `notes.tags` (JSON array) for the footer tag editor.
-pub(crate) const SCHEMA_VERSION: i64 = 7;
+/// Version 8: `annotations.group_id` ties the per-line boxes of one
+/// selection-driven mark together (null for single-rectangle marks).
+pub(crate) const SCHEMA_VERSION: i64 = 8;
 /// Parser/extractor version recorded with every indexed page text.
 pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
 /// Parser version recorded for extracted Word (.docx) text (stored as

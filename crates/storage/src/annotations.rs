@@ -8,12 +8,12 @@ impl Storage {
     pub fn create_annotation(&mut self, ann: &Annotation) -> CoreResult<()> {
         self.conn
             .execute(
-                "INSERT INTO annotations (id, document_id, page, kind, x, y, width, height, color, text, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                "INSERT INTO annotations (id, document_id, page, kind, x, y, width, height, color, text, group_id, created_at, updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
                 params![
                     ann.id, ann.document_id, ann.page as i64, kind_str(ann.kind),
                     ann.rect.x, ann.rect.y, ann.rect.width, ann.rect.height,
-                    ann.color, ann.text, ann.created_at, ann.updated_at
+                    ann.color, ann.text, ann.group_id, ann.created_at, ann.updated_at
                 ],
             )
             .map_err(db_err)?;
@@ -27,7 +27,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, document_id, page, kind, x, y, width, height, color, text, created_at, updated_at
+                "SELECT id, document_id, page, kind, x, y, width, height, color, text, group_id, created_at, updated_at
                  FROM annotations WHERE document_id=?1 AND (?2 IS NULL OR page=?2) ORDER BY page, created_at",
             )
             .map_err(db_err)?;
@@ -46,8 +46,9 @@ impl Storage {
                     },
                     color: r.get(8)?,
                     text: r.get(9)?,
-                    created_at: r.get(10)?,
-                    updated_at: r.get(11)?,
+                    group_id: r.get(10)?,
+                    created_at: r.get(11)?,
+                    updated_at: r.get(12)?,
                 })
             })
             .map_err(db_err)?;
