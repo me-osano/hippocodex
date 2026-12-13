@@ -393,6 +393,13 @@
 	});
 
 	function handleWindowKeys(event: KeyboardEvent) {
+		// Manual save from anywhere in the Notes workspace (the editor
+		// keymap covers editor focus; this covers title/tag inputs).
+		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+			event.preventDefault();
+			void persist();
+			return;
+		}
 		// The editor's own Escape handling dismisses the slash menu first;
 		// toolbar menus close next; only an unadorned Escape leaves focus mode.
 		if (event.key === "Escape" && toolbarMenu) {
@@ -1197,6 +1204,13 @@
 					"Mod-z": undo,
 					"Mod-y": redo,
 					"Mod-Shift-z": redo,
+					// Manual save (Ctrl/Cmd+S): persist now instead of
+					// waiting for autosave; also handled at window level
+					// when focus is outside the editor.
+					"Mod-s": () => {
+						void persist();
+						return true;
+					},
 					"Shift-Enter": (state, dispatch) => {
 						if (dispatch) {
 							dispatch(
@@ -2278,8 +2292,8 @@
 							class="tool-button"
 							onclick={() => void persist()}
 							disabled={!dirty || saving}
-							aria-label="Save note"
-							label="Save"
+							aria-label="Save note (Ctrl+S)"
+							label="Save (Ctrl+S)"
 						>
 							<Icon name="save" size={16} />
 						</TooltipButton>
