@@ -58,6 +58,12 @@
 		open = true;
 	}
 
+	/** Trigger clicks toggle: a second click closes the menu. */
+	function toggleMenu() {
+		if (open) open = false;
+		else openMenu();
+	}
+
 	function choose(option: MenuSelectOption<string>) {
 		onChange(option.value);
 		open = false;
@@ -70,7 +76,7 @@
 			openMenu(event.key === "ArrowUp" ? options.length - 1 : undefined);
 		} else if (event.key === "Enter" || event.key === " ") {
 			event.preventDefault();
-			openMenu();
+			toggleMenu();
 		}
 	}
 
@@ -202,7 +208,7 @@
 				class={`menu-select-dropdown ${buttonClass} ${open ? "is-open" : ""}`}
 				aria-label={dropdownLabel ?? `${label} options`}
 				disabled={disabled}
-				onclick={() => openMenu()}
+				onclick={toggleMenu}
 				onkeydown={onTriggerKeyDown}
 				aria-haspopup="menu"
 				aria-expanded={open}
@@ -222,7 +228,7 @@
 				class={`menu-select-main ${buttonClass} ${open ? "is-open" : ""}`}
 				aria-label={label}
 				disabled={disabled}
-				onclick={() => openMenu()}
+				onclick={toggleMenu}
 				onkeydown={onTriggerKeyDown}
 				aria-haspopup="menu"
 				aria-expanded={open}
