@@ -904,15 +904,17 @@
 
 /* -------------------------------- detail ---------------------------------- */
 
+/* Right-rail card beside the list (previous-build parity). */
 .library-detail {
   display: flex;
   flex-direction: column;
   flex: 0 0 296px;
   min-height: 0;
   overflow-y: auto;
-  border-left: 1px solid var(--line);
-  background: var(--bg-elevated);
   padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
 }
 
 .library-detail-head {
@@ -1061,6 +1063,9 @@
     top: 48px;
     right: 0;
     bottom: 0;
+    width: 320px;
+    max-width: 88vw;
+    border-radius: 11px 0 0 11px;
     box-shadow: var(--shadow-float);
   }
 }

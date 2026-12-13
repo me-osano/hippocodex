@@ -3,6 +3,7 @@
 	import FileTypeIcon from "./FileTypeIcon.svelte";
 	import SearchSnippet from "./SearchSnippet.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
+	import ConfirmDialog from "./ConfirmDialog.svelte";
 	import type { IndexJob, LibraryDocument, LibrarySearchHit } from "../lib/api";
 	import { formatBytes, formatRelativeDate } from "../lib/format";
 
@@ -107,9 +108,82 @@
 	let renamingKey = $state<string | null>(null);
 	let renameDraft = $state("");
 	let renameInputEl: HTMLInputElement | null = $state(null);
-	let confirmDeleteId = $state<string | null>(null);
-	let confirmEmptyTrash = $state(false);
-	let confirmBulkDelete = $state(false);
+	// Confirmation dialog (previous-build parity): trashing and
+	// permanent deletion always confirm modally first.
+	type ConfirmState =
+		| { kind: "trash"; ids: string[] }
+		| { kind: "delete"; ids: string[] }
+		| { kind: "emptyTrash"; count: number };
+	let confirmDialog = $state<ConfirmState | null>(null);
+
+	function requestTrash(ids: string[]) {
+		if (ids.length > 0) confirmDialog = { kind: "trash", ids };
+	}
+	function requestDeleteForever(ids: string[]) {
+		if (ids.length > 0) confirmDialog = { kind: "delete", ids };
+	}
+	function runConfirmed() {
+		const pending = confirmDialog;
+		confirmDialog = null;
+		if (!pending) return;
+		if (pending.kind === "trash") {
+			if (pending.ids.length === 1) onTrashDocument(pending.ids[0]);
+			else {
+				onBulkTrash(pending.ids);
+				checkedIds = new Set();
+			}
+			if (pending.ids.includes(selectedId ?? "")) selectedId = null;
+		} else if (pending.kind === "delete") {
+			if (pending.ids.length === 1) onDeleteForever(pending.ids[0]);
+			else {
+				onBulkDeleteForever(pending.ids);
+				checkedIds = new Set();
+			}
+			if (pending.ids.includes(selectedId ?? "")) selectedId = null;
+		} else {
+			selectedId = null;
+			onEmptyTrash();
+		}
+	}
+	const confirmCopy = $derived.by(() => {
+		const c = confirmDialog;
+		if (!c) return null;
+		if (c.kind === "trash") {
+			const one = c.ids.length === 1;
+			const doc = one ? documents.find((d) => d.id === c.ids[0]) : null;
+			return {
+				eyebrow: "Move to trash",
+				title: one
+					? `Move “${doc ? docTitle(doc) : "document"}” to trash?`
+					: `Move ${c.ids.length} documents to trash?`,
+				body: "Removed records stay in Trash for 30 days and can be restored from there. Nothing is deleted permanently yet.",
+				confirmLabel: "Move to trash",
+				danger: false,
+			};
+		}
+		if (c.kind === "delete") {
+			const one = c.ids.length === 1;
+			const doc = one ? documents.find((d) => d.id === c.ids[0]) : null;
+			return {
+				eyebrow: "Delete permanently",
+				title: one
+					? `Delete “${doc ? docTitle(doc) : "document"}”?`
+					: `Delete ${c.ids.length} documents permanently?`,
+				body: one
+					? "This cannot be undone. The record and any stored copy no longer used by this workspace will be removed."
+					: "This cannot be undone. The records and any stored copies no longer used by this workspace will be removed.",
+				confirmLabel: "Delete permanently",
+				danger: true,
+			};
+		}
+		return {
+			eyebrow: "Delete permanently",
+			title: `Empty ${c.count} trashed record${c.count === 1 ? "" : "s"}?`,
+			body: "This cannot be undone. Stored copies no longer used by this workspace will be removed.",
+			confirmLabel: "Delete permanently",
+			danger: true,
+		};
+	});
 	let confirmLabelKey = $state<string | null>(null);
 	let docRenameDraft = $state("");
 	let rowMenuId = $state<string | null>(null);
@@ -272,9 +346,7 @@
 		void view;
 		selectedId = null;
 		checkedIds = new Set();
-		confirmDeleteId = null;
-		confirmEmptyTrash = false;
-		confirmBulkDelete = false;
+		confirmDialog = null;
 		confirmLabelKey = null;
 	});
 
@@ -347,7 +419,6 @@
 
 	function selectDoc(id: string) {
 		selectedId = id;
-		confirmDeleteId = null;
 	}
 
 	function toggleChecked(id: string, checked: boolean) {
@@ -714,31 +785,12 @@
 					<button type="button" class="library-action" disabled={busy} onclick={onHippobundle}>
 						<Icon name="vault" size={14} /> Hippobundle
 					</button>
-				{:else if confirmEmptyTrash}
-					<button
-						type="button"
-						class="library-action is-danger"
-						disabled={busy}
-						onclick={() => {
-							confirmEmptyTrash = false;
-							onEmptyTrash();
-						}}
-					>
-						Delete all trashed forever?
-					</button>
-					<button
-						type="button"
-						class="library-action"
-						onclick={() => (confirmEmptyTrash = false)}
-					>
-						Cancel
-					</button>
 				{:else}
 					<button
 						type="button"
 						class="library-action is-danger"
 						disabled={busy || scoped.length === 0}
-						onclick={() => (confirmEmptyTrash = true)}
+						onclick={() => (confirmDialog = { kind: "emptyTrash", count: scoped.length })}
 					>
 						<Icon name="trash" size={14} /> Empty trash
 					</button>
@@ -754,10 +806,7 @@
 						type="button"
 						class="library-action"
 						disabled={busy}
-						onclick={() => {
-							onBulkTrash([...checkedIds]);
-							checkedIds = new Set();
-						}}
+						onclick={() => requestTrash([...checkedIds])}
 					>
 						<Icon name="trash" size={13} /> Trash selected
 					</button>
@@ -773,36 +822,14 @@
 					>
 						Restore selected
 					</button>
-					{#if confirmBulkDelete}
-						<button
-							type="button"
-							class="library-action is-danger"
-							disabled={busy}
-							onclick={() => {
-								onBulkDeleteForever([...checkedIds]);
-								checkedIds = new Set();
-								confirmBulkDelete = false;
-							}}
-						>
-							Delete forever?
-						</button>
-						<button
-							type="button"
-							class="library-action"
-							onclick={() => (confirmBulkDelete = false)}
-						>
-							Cancel
-						</button>
-					{:else}
-						<button
-							type="button"
-							class="library-action is-danger"
-							disabled={busy}
-							onclick={() => (confirmBulkDelete = true)}
-						>
-							<Icon name="trash" size={13} /> Delete forever
-						</button>
-					{/if}
+					<button
+						type="button"
+						class="library-action is-danger"
+						disabled={busy}
+						onclick={() => requestDeleteForever([...checkedIds])}
+					>
+						<Icon name="trash" size={13} /> Delete forever
+					</button>
 				{/if}
 				<button type="button" class="library-action" onclick={() => (checkedIds = new Set())}>
 					Clear selection
@@ -959,7 +986,7 @@
 												disabled={busy}
 												onclick={() => {
 													rowMenuId = null;
-													onTrashDocument(doc.id);
+													requestTrash([doc.id]);
 												}}
 											>
 												<Icon name="trash" size={13} /> Move to trash
@@ -1004,8 +1031,6 @@
 					{/each}
 				</div>
 			{/if}
-		</div>
-	</div>
 		</div>
 	</div>
 
@@ -1164,7 +1189,7 @@
 						type="button"
 						class="library-action"
 						disabled={busy}
-						onclick={() => onTrashDocument(doc.id)}
+						onclick={() => requestTrash([doc.id])}
 					>
 						<Icon name="trash" size={14} /> Move to trash
 					</button>
@@ -1177,37 +1202,32 @@
 					>
 						<Icon name="restore" size={14} /> Restore to library
 					</button>
-					{#if confirmDeleteId === doc.id}
-						<button
-							type="button"
-							class="library-action is-danger"
-							disabled={busy}
-							onclick={() => {
-								confirmDeleteId = null;
-								onDeleteForever(doc.id);
-							}}
-						>
-							Delete forever — are you sure?
-						</button>
-						<button
-							type="button"
-							class="library-action"
-							onclick={() => (confirmDeleteId = null)}
-						>
-							Keep it
-						</button>
-					{:else}
-						<button
-							type="button"
-							class="library-action is-danger"
-							disabled={busy}
-							onclick={() => (confirmDeleteId = doc.id)}
-						>
-							<Icon name="trash" size={14} /> Delete forever
-						</button>
-					{/if}
+					<button
+						type="button"
+						class="library-action is-danger"
+						disabled={busy}
+						onclick={() => requestDeleteForever([doc.id])}
+					>
+						<Icon name="trash" size={14} /> Delete forever
+					</button>
 				{/if}
 			</div>
 		</aside>
+	{/if}
+		</div>
+	</div>
+
+	{#if confirmCopy}
+		<ConfirmDialog
+			open={confirmDialog !== null}
+			eyebrow={confirmCopy.eyebrow}
+			title={confirmCopy.title}
+			body={confirmCopy.body}
+			confirmLabel={confirmCopy.confirmLabel}
+			danger={confirmCopy.danger}
+			busy={busy}
+			onConfirm={runConfirmed}
+			onCancel={() => (confirmDialog = null)}
+		/>
 	{/if}
 </div>
