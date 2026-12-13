@@ -26,6 +26,7 @@
 		onOpenDocument: (document: LibraryDocument) => void;
 		onOpenDocumentAtPage: (document: LibraryDocument, page: number) => void;
 		onOpenDocumentSplit?: (document: LibraryDocument) => void;
+		onOpenDocumentNewTab?: (document: LibraryDocument) => void;
 		onImportFile: () => void;
 		onHippobundle: () => void;
 		onTrashDocument: (id: string) => void;
@@ -59,6 +60,7 @@
 		onOpenDocument,
 		onOpenDocumentAtPage,
 		onOpenDocumentSplit,
+		onOpenDocumentNewTab,
 		onImportFile,
 		onHippobundle,
 		onTrashDocument,
@@ -110,6 +112,50 @@
 	let confirmBulkDelete = $state(false);
 	let confirmLabelKey = $state<string | null>(null);
 	let docRenameDraft = $state("");
+	let rowMenuId = $state<string | null>(null);
+	let rowMenuPos = $state<{ x: number; y: number } | null>(null);
+
+	function toggleRowMenu(id: string, event: MouseEvent) {
+		if (rowMenuId === id) {
+			rowMenuId = null;
+			rowMenuPos = null;
+			return;
+		}
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		const menuW = 210;
+		const menuH = 190;
+		rowMenuPos = {
+			x: Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8)),
+			y:
+				rect.bottom + menuH > window.innerHeight
+					? Math.max(8, rect.top - menuH)
+					: rect.bottom + 4,
+		};
+		rowMenuId = id;
+	}
+
+	$effect(() => {
+		if (!rowMenuId) return;
+		const close = () => {
+			rowMenuId = null;
+			rowMenuPos = null;
+		};
+		const onPointerDown = (event: PointerEvent) => {
+			if (!((event.target as Element).closest(".library-row-menu-wrap"))) close();
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") close();
+		};
+		const onScroll = () => close();
+		window.addEventListener("pointerdown", onPointerDown, true);
+		window.addEventListener("keydown", onKeyDown, true);
+		window.addEventListener("scroll", onScroll, true);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown, true);
+			window.removeEventListener("keydown", onKeyDown, true);
+			window.removeEventListener("scroll", onScroll, true);
+		};
+	});
 
 	$effect(() => {
 		docRenameDraft = selectedDoc ? docTitle(selectedDoc) : "";
@@ -120,6 +166,23 @@
 			? documents.filter((doc) => doc.deleted_at_unix !== null)
 			: documents.filter((doc) => doc.deleted_at_unix === null),
 	);
+	const libraryStats = $derived.by(() => {
+		let pages = 0;
+		let bytes = 0;
+		const kinds = new Map<string, number>();
+		for (const d of scoped) {
+			pages += d.page_count;
+			bytes += d.file_size ?? 0;
+			kinds.set(d.kind, (kinds.get(d.kind) ?? 0) + 1);
+		}
+		return {
+			pages,
+			bytes,
+			kinds: [...kinds.entries()]
+				.sort((a, b) => b[1] - a[1])
+				.map(([kind, count]) => ({ kind, count })),
+		};
+	});
 	const activeCount = $derived(
 		documents.filter((doc) => doc.deleted_at_unix === null).length,
 	);
@@ -338,8 +401,52 @@
 </script>
 
 <div class="library-view">
-	<aside class="library-section" aria-label="Library filters">
+	<div class="library-titleblock">
+		<span class="library-title-eyebrow">
+			<Icon name={view === "trash" ? "trash" : "book"} size={14} />
+			{view === "trash" ? "Trash" : "Local library"} · {scoped.length}
+			{scoped.length === 1 ? "document" : "documents"}
+		</span>
+		<h1>{view === "trash" ? "Trash" : "Your library, organised."}</h1>
+		<p>
+			{view === "trash"
+				? "Removed records stay here until you restore them. Trashing keeps originals; permanent deletion removes the record and any stored copy no longer used by this workspace."
+				: "Imported originals are stored once by content hash on this device. Nothing is uploaded."}
+		</p>
+	</div>
+
+	<div class="library-body">
+		<div class="library-columns">
+			<aside class="library-section" aria-label="Library overview and filters">
 		<p class="library-eyebrow">{view === "trash" ? "Trash" : "Library"}</p>
+
+		<h3 class="library-filter-heading">At a glance</h3>
+		<dl class="library-stats">
+			<div>
+				<dt>Documents</dt>
+				<dd>{scoped.length}</dd>
+			</div>
+			<div>
+				<dt>Pages</dt>
+				<dd>{libraryStats.pages.toLocaleString()}</dd>
+			</div>
+			<div>
+				<dt>Stored originals</dt>
+				<dd>{formatBytes(libraryStats.bytes)}</dd>
+			</div>
+		</dl>
+		{#if libraryStats.kinds.length > 0}
+			<ul class="library-kind-list">
+				{#each libraryStats.kinds as entry (entry.kind)}
+					<li>
+						<span>{KIND_LABELS[entry.kind] ?? entry.kind}</span>
+						<span>{entry.count}</span>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="library-overview-empty">No records in this section yet.</p>
+		{/if}
 
 		<button
 			type="button"
@@ -549,20 +656,6 @@
 	</aside>
 
 	<div class="library-main">
-		<div class="library-titleblock">
-			<span class="library-title-eyebrow">
-				<Icon name={view === "trash" ? "trash" : "book"} size={14} />
-				{view === "trash" ? "Trash" : "Local library"} · {scoped.length}
-				{scoped.length === 1 ? "document" : "documents"}
-			</span>
-			<h1>{view === "trash" ? "Trash" : "Your library, organised."}</h1>
-			<p>
-				{view === "trash"
-					? "Removed records stay here until you restore them. Trashing keeps originals; permanent deletion removes the record and any stored copy no longer used by this workspace."
-					: "Imported originals are stored once by content hash on this device. Nothing is uploaded."}
-			</p>
-		</div>
-
 		<header class="library-toolbar">
 
 			<label class="library-search-field">
@@ -717,7 +810,7 @@
 			</div>
 		{/if}
 
-		<div class="library-body">
+		<div class="library-list-container">
 			{#if query.trim() && (textSearching || textHits.length > 0)}
 				<section class="library-search-results" aria-label="Text matches">
 					<h2 class="library-result-heading">
@@ -804,29 +897,76 @@
 									{/each}
 								</span>
 							</button>
-							{#if view === "library" && onOpenDocumentSplit}
-								<button
-									type="button"
-									class="library-row-action"
-									aria-label={`Open ${docTitle(doc)} in split view`}
-									title="Open in split view"
-									disabled={busy}
-									onclick={() => onOpenDocumentSplit?.(doc)}
-								>
-									<Icon name="grid" size={15} />
-								</button>
-							{/if}
 							{#if view === "library"}
-								<button
-									type="button"
-									class="library-row-action"
-									aria-label={`Move ${docTitle(doc)} to trash`}
-									title="Move to trash"
-									disabled={busy}
-									onclick={() => onTrashDocument(doc.id)}
-								>
-									<Icon name="trash" size={15} />
-								</button>
+								<div class="library-row-menu-wrap">
+									<button
+										type="button"
+										class="library-row-action library-row-menu-button"
+										aria-label={`Actions for ${docTitle(doc)}`}
+										aria-expanded={rowMenuId === doc.id}
+										aria-haspopup="menu"
+										disabled={busy}
+										onclick={(event) => toggleRowMenu(doc.id, event)}
+									>
+										<Icon name="more-horizontal" size={16} />
+									</button>
+									{#if rowMenuId === doc.id && rowMenuPos}
+										<div
+											class="library-row-menu"
+											role="menu"
+											aria-label="Document actions"
+											style={`left: ${rowMenuPos.x}px; top: ${rowMenuPos.y}px`}
+										>
+											<button
+												type="button"
+												role="menuitem"
+												onclick={() => {
+													rowMenuId = null;
+													onOpenDocument(doc);
+												}}
+											>
+												<Icon name="open" size={13} /> Open
+											</button>
+											{#if onOpenDocumentNewTab}
+												<button
+													type="button"
+													role="menuitem"
+													onclick={() => {
+														rowMenuId = null;
+														onOpenDocumentNewTab?.(doc);
+													}}
+												>
+													<Icon name="plus" size={13} /> Open in new tab
+												</button>
+											{/if}
+											{#if onOpenDocumentSplit}
+												<button
+													type="button"
+													role="menuitem"
+													onclick={() => {
+														rowMenuId = null;
+														onOpenDocumentSplit?.(doc);
+													}}
+												>
+													<Icon name="grid" size={13} /> Open in split view
+												</button>
+											{/if}
+											<div class="library-row-menu-divider"></div>
+											<button
+												type="button"
+												role="menuitem"
+												class="is-danger"
+												disabled={busy}
+												onclick={() => {
+													rowMenuId = null;
+													onTrashDocument(doc.id);
+												}}
+											>
+												<Icon name="trash" size={13} /> Move to trash
+											</button>
+										</div>
+									{/if}
+								</div>
 							{/if}
 						</li>
 					{/each}
@@ -864,6 +1004,8 @@
 					{/each}
 				</div>
 			{/if}
+		</div>
+	</div>
 		</div>
 	</div>
 

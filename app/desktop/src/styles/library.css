@@ -6,21 +6,101 @@
 
 .library-view {
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
 }
 
-/* ------------------------------- filters ---------------------------------- */
+/* Previous-build layout: heading on top, then a body grid with the
+   overview card on the left and the main column (toolbar card + list
+   card) on the right. */
+.library-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.library-columns {
+  display: flex;
+  flex: 1;
+  gap: 18px;
+  min-height: 0;
+  padding: 0 18px 18px;
+}
+
+/* -------------------------------- overview --------------------------------- */
 
 .library-section {
   display: flex;
   flex-direction: column;
   flex: 0 0 228px;
   min-height: 0;
-  padding: 18px 14px 14px;
+  padding: 14px;
   overflow-y: auto;
-  border-right: 1px solid var(--line);
-  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+
+.library-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 4px 0 10px;
+}
+
+.library-stats div,
+.library-kind-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.library-stats dt,
+.library-stats dd,
+.library-kind-list li,
+.library-overview-empty {
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+
+.library-stats dd {
+  margin: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.library-kind-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.library-kind-list li {
+  color: var(--ink-soft);
+}
+
+.library-overview-empty {
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .library-columns {
+    flex-direction: column;
+  }
+
+  .library-section {
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: 42vh;
+  }
 }
 
 .library-eyebrow {
@@ -221,6 +301,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: 12px;
   min-width: 0;
   min-height: 0;
 }
@@ -230,8 +311,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 14px 18px 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+  flex: 0 0 auto;
 }
 
 /* Title block (reference build's library heading): eyebrow, serif
@@ -421,12 +505,17 @@
 
 /* --------------------------------- body ----------------------------------- */
 
-.library-body {
+.library-list-container {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 18px;
+  padding: 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
 }
 
 .library-result-heading {
@@ -638,6 +727,72 @@
 .library-row:hover .library-row-action,
 .library-row-action:focus-visible {
   opacity: 1;
+}
+
+.library-row-menu-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.library-row-menu-button {
+  opacity: 0;
+}
+
+.library-row:hover .library-row-menu-button,
+.library-row-menu-button:focus-visible,
+.library-row-menu-button[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.library-row-menu-button:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+
+/* Fixed-positioned so the scrolling list never clips it. */
+.library-row-menu {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 210px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float);
+}
+
+.library-row-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-row-menu button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.library-row-menu button.is-danger {
+  color: var(--danger);
+}
+
+.library-row-menu-divider {
+  height: 1px;
+  margin: 4px 3px;
+  background: var(--line);
 }
 
 .library-row-action:hover {
