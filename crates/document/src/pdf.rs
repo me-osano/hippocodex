@@ -301,29 +301,118 @@ impl DocumentRenderer for PdfEngine {
                 .pages()
                 .get(idx)
                 .map_err(|_| CoreError::InvalidPage(page))?;
-            let pw = pdf_page.width().value.max(1.0);
-            let ph = pdf_page.height().value.max(1.0);
+            let (crop_l, crop_b, crop_w, crop_h, quarters) = page_frame(&pdf_page);
             let text = pdf_page
                 .text()
                 .map_err(|e| Self::render_err("text extraction failed", e))?;
-            // (top, bottom, left, right, char) in PDF points, y-up.
+            // Char bounds are in unrotated user space (MediaBox origin).
+            // Translate into crop space, drop glyphs outside the crop
+            // (invisible in the render), lay out rows there, then rotate
+            // segment boxes into display space — rotated/cropped pages
+            // previously normalized against the wrong frame entirely.
             let mut chars: Vec<CharBox> = Vec::new();
             for ch in text.chars().iter() {
                 let Some(c) = ch.unicode_char() else { continue };
                 let Ok(b) = ch.loose_bounds() else { continue };
-                chars.push(CharBox {
+                let mut cb = CharBox {
                     top: b.top().value,
                     bottom: b.bottom().value,
                     left: b.left().value,
                     right: b.right().value,
                     ch: c,
-                });
+                };
+                let cx = (cb.left + cb.right) / 2.0;
+                let cy = (cb.top + cb.bottom) / 2.0;
+                if cx < crop_l || cx > crop_l + crop_w || cy < crop_b || cy > crop_b + crop_h {
+                    continue;
+                }
+                cb.left -= crop_l;
+                cb.right -= crop_l;
+                cb.top -= crop_b;
+                cb.bottom -= crop_b;
+                chars.push(cb);
             }
-            return Ok(layout_text_lines(chars, pw, ph));
+            let mut segments = layout_segments(chars, crop_w, crop_h);
+            for seg in &mut segments {
+                rotate_segment(seg, quarters, crop_w, crop_h);
+            }
+            let (pw, ph) = display_dims(crop_w, crop_h, quarters);
+            return Ok(segments
+                .into_iter()
+                .map(|s| line_from(pw, ph, s.top, s.bottom, s.left, s.right, s.text))
+                .collect());
         }
         #[cfg(not(feature = "pdfium"))]
         {
             let _ = page;
+            Err(CoreError::EngineUnavailable(
+                "pdfium feature disabled".into(),
+            ))
+        }
+    }
+
+    #[allow(clippy::needless_return)] // cfg blocks return early per-feature
+    fn embedded_annotations(&self) -> CoreResult<Vec<EmbeddedAnnotation>> {
+        #[cfg(feature = "pdfium")]
+        {
+            use pdfium_render::prelude::*;
+            let inner = self
+                .inner
+                .as_ref()
+                .ok_or(CoreError::NotFound("no document open".into()))?;
+            let mut out = Vec::new();
+            for (page_idx, pdf_page) in inner.document.pages().iter().enumerate() {
+                let (crop_l, crop_b, crop_w, crop_h, quarters) = page_frame(&pdf_page);
+                let (pw, ph) = display_dims(crop_w, crop_h, quarters);
+                for annot in pdf_page.annotations().iter() {
+                    // Only markup/note/shape kinds are listed; links,
+                    // widgets, popups and media stay functional-only.
+                    let kind = match annot.annotation_type() {
+                        PdfPageAnnotationType::Highlight => "highlight",
+                        PdfPageAnnotationType::Underline => "underline",
+                        PdfPageAnnotationType::Strikeout => "strikethrough",
+                        PdfPageAnnotationType::Squiggly => "squiggly",
+                        PdfPageAnnotationType::Text | PdfPageAnnotationType::FreeText => "note",
+                        PdfPageAnnotationType::Square
+                        | PdfPageAnnotationType::Circle
+                        | PdfPageAnnotationType::Line
+                        | PdfPageAnnotationType::Polygon
+                        | PdfPageAnnotationType::Polyline
+                        | PdfPageAnnotationType::Ink => "drawing",
+                        PdfPageAnnotationType::Stamp => "stamp",
+                        PdfPageAnnotationType::Caret => "caret",
+                        _ => continue,
+                    };
+                    let Ok(bounds) = annot.bounds() else { continue };
+                    let mut seg = Segment {
+                        left: bounds.left().value - crop_l,
+                        right: bounds.right().value - crop_l,
+                        bottom: bounds.bottom().value - crop_b,
+                        top: bounds.top().value - crop_b,
+                        text: String::new(),
+                    };
+                    rotate_segment(&mut seg, quarters, crop_w, crop_h);
+                    let line = line_from(
+                        pw,
+                        ph,
+                        seg.top,
+                        seg.bottom,
+                        seg.left,
+                        seg.right,
+                        String::new(),
+                    );
+                    out.push(EmbeddedAnnotation {
+                        page: page_idx as u32,
+                        kind: kind.to_string(),
+                        rect: line.rect,
+                        text: annot.contents().filter(|t| !t.trim().is_empty()),
+                    });
+                }
+            }
+            return Ok(out);
+        }
+        #[cfg(not(feature = "pdfium"))]
+        {
             Err(CoreError::EngineUnavailable(
                 "pdfium feature disabled".into(),
             ))
@@ -383,13 +472,28 @@ impl DocumentRenderer for PdfEngine {
     fn page_text(&self, page: PageIndex) -> CoreResult<String> {
         #[cfg(feature = "pdfium")]
         {
+            // PDFium geometry first: layout_text_lines yields reading-order
+            // (column-major, crop/rotation-aware) text consistent with
+            // the selection layer, unlike lopdf's content-stream order
+            // (which interleaves columns row-by-row in indexed text and
+            // snippets). lopdf remains the fallback for pages where
+            // PDFium exposes no characters.
+            let lines = self.page_text_lines(page)?;
+            let text = lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !text.trim().is_empty() {
+                return Ok(text);
+            }
             let path = self
                 .path
                 .clone()
                 .ok_or(CoreError::NotFound("no document open".into()))?;
             // Load lopdf once and cache it on the engine; extraction from
             // the cached parse is per-page cheap. Encrypted/unparseable
-            // documents fall back to PDFium's own text layer.
+            // documents simply yield no fallback text.
             let lopdf_text = {
                 let mut cache = self.lopdf_cache.lock().unwrap();
                 let stale = !matches!(&*cache, Some((p, _)) if p == &path);
@@ -401,15 +505,7 @@ impl DocumentRenderer for PdfEngine {
                     None => None,
                 }
             };
-            if let Some(text) = lopdf_text {
-                return Ok(text);
-            }
-            let lines = self.page_text_lines(page)?;
-            return Ok(lines
-                .iter()
-                .map(|l| l.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" "));
+            return Ok(lopdf_text.unwrap_or(text));
         }
         #[cfg(not(feature = "pdfium"))]
         {
@@ -441,6 +537,7 @@ impl CharBox {
 
 /// A run of characters on one visual row, split at large horizontal gaps
 /// (column gutters) so columns never merge into a single line.
+#[derive(Clone)]
 struct Segment {
     top: f32,
     bottom: f32,
@@ -473,7 +570,7 @@ impl Segment {
 /// each line as its own block-level span in this order, so dragging a
 /// selection inside one column only ever selects that column, and copy
 /// comes out column-by-column instead of interleaved row-by-row.
-fn layout_text_lines(mut chars: Vec<CharBox>, pw: f32, ph: f32) -> Vec<TextLine> {
+fn layout_segments(mut chars: Vec<CharBox>, pw: f32, _ph: f32) -> Vec<Segment> {
     chars.sort_by(|a, b| {
         b.center_y()
             .partial_cmp(&a.center_y())
@@ -565,12 +662,46 @@ fn layout_text_lines(mut chars: Vec<CharBox>, pw: f32, ph: f32) -> Vec<TextLine>
     };
 
     // Reading order via recursive XY-cut (see `order_segments`).
-    let ordered = order_segments(segments, pw, median_h);
+    order_segments(segments, pw, median_h)
+}
 
-    ordered
+#[allow(dead_code)] // exercised by layout unit tests; engine path uses layout_segments
+fn layout_text_lines(chars: Vec<CharBox>, pw: f32, ph: f32) -> Vec<TextLine> {
+    layout_segments(chars, pw, ph)
         .into_iter()
         .map(|s| line_from(pw, ph, s.top, s.bottom, s.left, s.right, s.text))
         .collect()
+}
+
+/// Rotate a segment box by clockwise quarter-turns into display space
+/// (`w`/`h` are the unrotated crop dimensions, y-up coordinates).
+fn rotate_segment(seg: &mut Segment, quarters: u8, w: f32, h: f32) {
+    let (l, r, b, t) = (seg.left, seg.right, seg.bottom, seg.top);
+    match quarters {
+        1 => {
+            seg.left = b;
+            seg.right = t;
+            seg.bottom = w - r;
+            seg.top = w - l;
+        }
+        2 => {
+            seg.left = w - r;
+            seg.right = w - l;
+            seg.bottom = h - t;
+            seg.top = h - b;
+        }
+        3 => {
+            seg.left = h - t;
+            seg.right = h - b;
+            seg.bottom = l;
+            seg.top = r;
+        }
+        _ => {}
+    }
+}
+
+fn display_dims(w: f32, h: f32, quarters: u8) -> (f32, f32) {
+    if quarters % 2 == 1 { (h, w) } else { (w, h) }
 }
 
 /// Recursive XY-cut reading order over strict whitespace channels
@@ -686,6 +817,42 @@ fn order_segments(segs: Vec<Segment>, pw: f32, median_h: f32) -> Vec<Segment> {
             .then(a.left.partial_cmp(&b.left).unwrap())
     });
     segs
+}
+
+/// Display frame for a page: (crop_left, crop_bottom, crop_w, crop_h,
+/// clockwise quarter-turns) in unrotated user-space points. The crop
+/// box is what PDFium renders; char/annotation bounds come back in
+/// MediaBox user space, so callers translate by the crop origin.
+#[cfg(feature = "pdfium")]
+fn page_frame(page: &pdfium_render::prelude::PdfPage) -> (f32, f32, f32, f32, u8) {
+    use pdfium_render::prelude::*;
+    let bounds = page
+        .boundaries()
+        .crop()
+        .map(|b| b.bounds)
+        .or_else(|_| page.boundaries().bounding().map(|b| b.bounds))
+        .or_else(|_| page.boundaries().media().map(|b| b.bounds));
+    let (l, b, w, h) = match bounds {
+        Ok(r) => (
+            r.left().value,
+            r.bottom().value,
+            (r.right().value - r.left().value).max(1.0),
+            (r.top().value - r.bottom().value).max(1.0),
+        ),
+        Err(_) => (
+            0.0,
+            0.0,
+            page.width().value.max(1.0),
+            page.height().value.max(1.0),
+        ),
+    };
+    let quarters = match page.rotation() {
+        Ok(PdfPageRenderRotation::Degrees90) => 1,
+        Ok(PdfPageRenderRotation::Degrees180) => 2,
+        Ok(PdfPageRenderRotation::Degrees270) => 3,
+        _ => 0,
+    };
+    (l, b, w, h, quarters)
 }
 
 fn line_from(
@@ -816,6 +983,42 @@ mod tests {
             texts(&lines),
             ["FULL WIDTH TITLE", "L1", "L2", "R1", "R2", "PAGE FOOTER"]
         );
+    }
+
+    #[test]
+    fn rotate_segment_quarter_turns() {
+        // Crop frame 612x792; a box near the top-left of the unrotated
+        // page (left=72, right=200, bottom=700, top=714).
+        let base = Segment {
+            left: 72.0,
+            right: 200.0,
+            bottom: 700.0,
+            top: 714.0,
+            text: String::new(),
+        };
+        let mut s = Segment { ..base.clone() };
+        rotate_segment(&mut s, 1, 612.0, 792.0);
+        // 90 CW: left'=bottom=700, right'=top=714, bottom'=612-200=412, top'=612-72=540.
+        assert_eq!(
+            (s.left, s.right, s.bottom, s.top),
+            (700.0, 714.0, 412.0, 540.0)
+        );
+        assert_eq!(display_dims(612.0, 792.0, 1), (792.0, 612.0));
+
+        let mut s = Segment { ..base.clone() };
+        rotate_segment(&mut s, 2, 612.0, 792.0);
+        assert_eq!(
+            (s.left, s.right, s.bottom, s.top),
+            (412.0, 540.0, 78.0, 92.0)
+        );
+
+        let mut s = base;
+        rotate_segment(&mut s, 3, 612.0, 792.0);
+        assert_eq!(
+            (s.left, s.right, s.bottom, s.top),
+            (78.0, 92.0, 72.0, 200.0)
+        );
+        assert_eq!(display_dims(612.0, 792.0, 0), (612.0, 792.0));
     }
 
     #[test]

@@ -318,6 +318,19 @@ pub enum AnnotationKind {
     Drawing,
 }
 
+/// An annotation embedded in the PDF file itself (created by another
+/// tool): rendered by the engine, listed read-only in the Marks pane.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddedAnnotation {
+    pub page: PageIndex,
+    /// Lowercase kind key: highlight/underline/strikethrough/squiggly/
+    /// note/drawing/stamp/caret.
+    pub kind: String,
+    /// Normalized display-space rect (crop- and rotation-aware).
+    pub rect: NormalizedRect,
+    pub text: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReadingPosition {
     pub page: PageIndex,
