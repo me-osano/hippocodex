@@ -433,9 +433,9 @@ palette (`--sidebar-bg`) than the editor/toolbar/footer
 (linked notes inherit their document's collections), new-note and sort
 controls, with search below. Reading width (Comfortable/Wide/Full) and
 font size are toolbar MenuSelects; notes call them
-**versions** in the UI (`list_note_versions`/`get_note_version`
-commands; restoring a version loads it as a draft that saves as a new
-version). The Word/PPTX/EPUB/HTML viewer has the same reading-width
+**versions** in the UI (Version history lives in the toolbar's More
+menu; `list_note_versions`/`get_note_version` commands; restoring a
+version loads it as a draft that saves as a new version). The Word/PPTX/EPUB/HTML viewer has the same reading-width
 and font-size selects (locally persisted).
 
 **Linked notes for library Markdown documents (schema v6).** Importing
