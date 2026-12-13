@@ -1320,6 +1320,11 @@
 	box-shadow: var(--shadow-float);
 }
 
+/* Flipped below the selection when there is no room above it. */
+.bubble-menu.is-below {
+	transform: translate(-50%, 8px);
+}
+
 .slash-menu {
 	position: fixed;
 	z-index: 960;

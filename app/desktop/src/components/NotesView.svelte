@@ -248,7 +248,7 @@
 	let editorHost = $state<HTMLDivElement | null>(null);
 	let editorView: EditorView | null = null;
 	let editorTick = $state(0);
-	let bubblePos = $state<{ x: number; y: number } | null>(null);
+	let bubblePos = $state<{ x: number; y: number; below: boolean } | null>(null);
 	interface SlashMenuState {
 		query: string;
 		from: number;
@@ -1571,9 +1571,29 @@
 			bubblePos = null;
 			return;
 		}
-		const start = view.coordsAtPos(sel.from);
-		const end = view.coordsAtPos(sel.to);
-		bubblePos = { x: (start.left + end.right) / 2, y: end.top };
+		// Position from the rendered selection rect (correct for
+		// multi-line selections, unlike endpoint coords), clamped to
+		// the viewport horizontally and flipped below the selection
+		// when there is no room above.
+		let rect: { left: number; right: number; top: number; bottom: number } | null = null;
+		const domSel = window.getSelection();
+		if (domSel && domSel.rangeCount > 0) {
+			const r = domSel.getRangeAt(0).getBoundingClientRect();
+			if (r.width > 0 || r.height > 0) rect = r;
+		}
+		if (!rect) {
+			const start = view.coordsAtPos(sel.from);
+			const end = view.coordsAtPos(sel.to);
+			rect = { left: start.left, right: end.right, top: end.top, bottom: end.bottom };
+		}
+		const menuHalfW = 120;
+		const menuH = 44;
+		const x = Math.min(
+			Math.max(rect.left + (rect.right - rect.left) / 2, menuHalfW + 8),
+			window.innerWidth - menuHalfW - 8,
+		);
+		const below = rect.top < menuH + 16;
+		bubblePos = { x, y: below ? rect.bottom : rect.top, below };
 	});
 
 	onMount(() => {
@@ -2359,7 +2379,7 @@
 
 		{#if editing && bubblePos && !slashMenu}
 			<div
-				class="bubble-menu"
+				class={`bubble-menu ${bubblePos.below ? "is-below" : ""}`}
 				style="left: {bubblePos.x}px; top: {bubblePos.y}px"
 				role="toolbar"
 				tabindex="-1"
