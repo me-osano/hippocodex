@@ -130,6 +130,8 @@ export interface Annotation {
   rect: NormalizedRect;
   color: string;
   text: string | null;
+  /** Shared by the per-line boxes of one selection-driven mark. */
+  group_id?: string | null;
   created_at: number;
   updated_at: number;
 }

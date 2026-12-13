@@ -303,16 +303,24 @@
 		}
 	}
 
-	async function handleCreateAnnotation(page: number, rect: NormalizedRect, text: string | null) {
+	async function handleCreateAnnotation(
+		page: number,
+		rect: NormalizedRect,
+		text: string | null,
+		kindOverride?: string,
+		groupId?: string,
+	) {
 		const now = Math.floor(Date.now() / 1000);
+		const kind = (MARK_KINDS.find((k) => k.id === kindOverride)?.id ?? markKind) as Annotation["kind"];
 		const annotation: Annotation = {
 			id: crypto.randomUUID(),
 			document_id: info.id,
 			page,
-			kind: markKind,
+			kind,
 			rect,
-			color: MARK_KINDS.find((k) => k.id === markKind)?.color ?? "#F5D76E",
+			color: MARK_KINDS.find((k) => k.id === kind)?.color ?? "#F5D76E",
 			text,
+			group_id: groupId ?? null,
 			created_at: now,
 			updated_at: now,
 		};
@@ -328,6 +336,30 @@
 		try {
 			await deleteAnnotation(id);
 			annotations = annotations.filter((annotation) => annotation.id !== id);
+		} catch (cause) {
+			onToast(String(cause), "error");
+		}
+	}
+
+	// Selection-driven marks store one row per line box under a shared
+	// group id; the Marks pane lists them as single entries.
+	const annotationGroups = $derived.by(() => {
+		const map = new Map<string, Annotation[]>();
+		for (const ann of annotations) {
+			const key = ann.group_id ?? ann.id;
+			map.set(key, [...(map.get(key) ?? []), ann]);
+		}
+		return [...map.values()].map((items) => ({
+			key: items[0].group_id ?? items[0].id,
+			items,
+			first: items[0],
+		}));
+	});
+
+	async function removeAnnotationGroup(ids: string[]) {
+		try {
+			for (const id of ids) await deleteAnnotation(id);
+			annotations = annotations.filter((annotation) => !ids.includes(annotation.id));
 		} catch (cause) {
 			onToast(String(cause), "error");
 		}
@@ -497,8 +529,8 @@
 						label="Marks"
 					>
 						<Icon name="highlight" size={14} /> Marks
-						{#if annotations.length > 0}
-							<span class="pdf-mark-count">{annotations.length}</span>
+						{#if annotationGroups.length > 0}
+							<span class="pdf-mark-count">{annotationGroups.length}</span>
 						{/if}
 					</TooltipButton>
 				{/if}
@@ -804,18 +836,19 @@
 				{:else}
 					<div class="pane-heading">
 						<h2>Annotations</h2>
-						<span>{annotations.length ? `${annotations.length} marks` : ""}</span>
+						<span>{annotationGroups.length ? `${annotationGroups.length} marks` : ""}</span>
 					</div>
 					<div class="pane-scroll">
-						{#if annotations.length === 0}
-							<p class="pane-empty">No marks yet. Turn on Highlight and drag across text on a page.</p>
+						{#if annotationGroups.length === 0}
+							<p class="pane-empty">No marks yet. Select text on a page and highlight it, or turn on Highlight and drag.</p>
 						{:else}
-							{#each annotations as annotation (annotation.id)}
+							{#each annotationGroups as group (group.key)}
+								{@const annotation = group.first}
 								<div class="annotation-row">
 									<button type="button" class="annotation-row-main" onclick={() => gotoPage(annotation.page)}>
 										<span class="annotation-swatch" style="background: {annotation.color}"></span>
 										<span class="annotation-row-body">
-											<span class="annotation-row-kind">Page {annotation.page + 1} · {annotation.kind}</span>
+											<span class="annotation-row-kind">Page {annotation.page + 1} · {annotation.kind}{group.items.length > 1 ? ` · ${group.items.length} lines` : ""}</span>
 											<span class="annotation-row-text">{annotation.text ?? MARK_LABELS[annotation.kind] ?? "Mark"}</span>
 										</span>
 									</button>
@@ -824,7 +857,7 @@
 										class="annotation-delete"
 										title="Delete annotation"
 										aria-label={`Delete annotation on page ${annotation.page + 1}`}
-										onclick={() => void removeAnnotation(annotation.id)}
+										onclick={() => void removeAnnotationGroup(group.items.map((a) => a.id))}
 									>
 										<Icon name="trash" size={14} />
 									</button>
@@ -851,6 +884,7 @@
 				onPageChange={(page) => (currentPage = page)}
 				onPosition={savePosition}
 				onCreateAnnotation={handleCreateAnnotation}
+				canMark={managed}
 				{epoch}
 				highlightQuery={pane === "search" ? searchQuery : ""}
 			/>

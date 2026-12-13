@@ -26,11 +26,19 @@
     initialOffset: number;
     onPageChange: (page: number) => void;
     onPosition: (page: number, scrollOffsetWithinPage: number) => void;
-    onCreateAnnotation: (page: number, rect: NormalizedRect, text: string | null) => void;
+    onCreateAnnotation: (
+      page: number,
+      rect: NormalizedRect,
+      text: string | null,
+      kind?: string,
+      groupId?: string,
+    ) => void;
     /** Render epoch mirror (from App); forwarded to PageView URLs. */
     epoch?: number;
     /** Active find query for text-layer highlighting. */
     highlightQuery?: string;
+    /** Selection mark actions (false for external previews). */
+    canMark?: boolean;
   }
 
   let {
@@ -49,6 +57,7 @@
     onCreateAnnotation,
     epoch = 0,
     highlightQuery = "",
+    canMark = true,
   }: Props = $props();
 
   const GAP = 16;
@@ -202,6 +211,7 @@
 
   let rafPending = false;
   function handleScroll() {
+    selBar = null;
     if (rafPending) return;
     rafPending = true;
     requestAnimationFrame(() => {
@@ -268,41 +278,42 @@
   // viewer are serialized here line-by-line in DOM (reading) order —
   // column-major for multi-column pages — as plain text plus simple
   // HTML. Selections elsewhere keep the browser default.
+  function textNodesOf(el: Element): Text[] {
+    const out: Text[] = [];
+    const walk = (n: Node) => {
+      if (n.nodeType === 3) out.push(n as Text);
+      n.childNodes.forEach(walk);
+    };
+    el.childNodes.forEach(walk);
+    return out;
+  }
+
+  // Offset of a range boundary within one line element's text.
+  function lineOffset(el: Element, node: Node, offset: number): number {
+    let pos = 0;
+    for (const t of textNodesOf(el)) {
+      if (t === node) return pos + offset;
+      pos += t.textContent.length;
+    }
+    if (node === el) {
+      // Element offset: sum text lengths of preceding children.
+      let p = 0;
+      for (let i = 0; i < offset && i < el.childNodes.length; i++) {
+        p += el.childNodes[i].textContent?.length ?? 0;
+      }
+      return p;
+    }
+    return node.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING
+      ? Number.POSITIVE_INFINITY
+      : 0;
+  }
+
   function handleCopy(event: ClipboardEvent) {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
     const range = sel.getRangeAt(0);
     const root = container;
     if (!root || !root.contains(range.commonAncestorContainer)) return;
-
-    const textNodesOf = (el: Element): Text[] => {
-      const out: Text[] = [];
-      const walk = (n: Node) => {
-        if (n.nodeType === 3) out.push(n as Text);
-        n.childNodes.forEach(walk);
-      };
-      el.childNodes.forEach(walk);
-      return out;
-    };
-    // Offset of a range boundary within one line element's text.
-    const lineOffset = (el: Element, node: Node, offset: number): number => {
-      let pos = 0;
-      for (const t of textNodesOf(el)) {
-        if (t === node) return pos + offset;
-        pos += t.textContent.length;
-      }
-      if (node === el) {
-        // Element offset: sum text lengths of preceding children.
-        let p = 0;
-        for (let i = 0; i < offset && i < el.childNodes.length; i++) {
-          p += el.childNodes[i].textContent?.length ?? 0;
-        }
-        return p;
-      }
-      return node.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING
-        ? Number.POSITIVE_INFINITY
-        : 0;
-    };
 
     const lines: string[] = [];
     for (const el of root.querySelectorAll(".tline")) {
@@ -322,6 +333,160 @@
     event.preventDefault();
     event.clipboardData?.setData("text/plain", plain);
     event.clipboardData?.setData("text/html", html);
+  }
+
+  // --- Selection-driven marks (Paperwren-style) ----------------------
+  // A live text selection becomes per-line boxes from the range's own
+  // client rects (normalized to the page element), merged per visual
+  // line with wide gaps (columns) left split. All boxes of one capture
+  // share a group id. Requires managed documents: the parent gates via
+  // `annotateMode`-independent prop below (PdfReader hides the bar for
+  // external previews by not rendering marks UI there — handled by
+  // passing onCreateAnnotation always, annotations list empty then).
+  interface PickedPart {
+    page: number;
+    boxes: NormalizedRect[];
+    text: string;
+  }
+
+  let selBar = $state<{ x: number; y: number; below: boolean; parts: PickedPart[] } | null>(null);
+
+  function mergeBoxes(rects: NormalizedRect[]): NormalizedRect[] {
+    const sorted = rects
+      .filter((r) => r.width > 0 && r.height > 0)
+      .sort((a, b) => a.y + a.height / 2 - (b.y + b.height / 2));
+    const lines: NormalizedRect[][] = [];
+    for (const rect of sorted) {
+      const middle = rect.y + rect.height / 2;
+      const line = lines[lines.length - 1];
+      const first = line?.[0];
+      if (first && middle >= first.y && middle <= first.y + first.height) line.push(rect);
+      else lines.push([rect]);
+    }
+    const boxes: NormalizedRect[] = [];
+    for (const line of lines) {
+      line.sort((a, b) => a.x - b.x);
+      let now: NormalizedRect | null = null;
+      for (const rect of line) {
+        if (now && rect.x - (now.x + now.width) <= rect.height * 3) {
+          const right = Math.max(now.x + now.width, rect.x + rect.width);
+          const top = Math.min(now.y, rect.y);
+          const bottom = Math.max(now.y + now.height, rect.y + rect.height);
+          now = { x: now.x, y: top, width: right - now.x, height: bottom - top };
+          boxes[boxes.length - 1] = now;
+        } else {
+          now = { ...rect };
+          boxes.push(now);
+        }
+      }
+    }
+    return boxes;
+  }
+
+  function pickRange(range: Range): PickedPart[] {
+    const root = container;
+    if (!root) return [];
+    const picked: PickedPart[] = [];
+    for (const pageEl of root.querySelectorAll<HTMLElement>(".page")) {
+      if (!range.intersectsNode(pageEl)) continue;
+      const page = Number(pageEl.dataset.page);
+      const layer = pageEl.querySelector(".text-layer");
+      if (Number.isNaN(page) || !layer) continue;
+      const frame = pageEl.getBoundingClientRect();
+      if (frame.width === 0 || frame.height === 0) continue;
+      const rects: NormalizedRect[] = [];
+      for (const node of textNodesOf(layer)) {
+        if (!range.intersectsNode(node)) continue;
+        const sub = document.createRange();
+        sub.selectNodeContents(node);
+        if (node === range.startContainer) sub.setStart(node, range.startOffset);
+        if (node === range.endContainer) sub.setEnd(node, range.endOffset);
+        if (sub.collapsed) continue;
+        for (const r of sub.getClientRects()) {
+          if (r.width <= 0 || r.height <= 0) continue;
+          rects.push({
+            x: Math.min(1, Math.max(0, (r.left - frame.left) / frame.width)),
+            y: Math.min(1, Math.max(0, (r.top - frame.top) / frame.height)),
+            width: Math.min(1, (r.right - frame.left) / frame.width) - Math.min(1, Math.max(0, (r.left - frame.left) / frame.width)),
+            height: Math.min(1, (r.bottom - frame.top) / frame.height) - Math.min(1, Math.max(0, (r.top - frame.top) / frame.height)),
+          });
+        }
+      }
+      const lineTexts: string[] = [];
+      for (const el of layer.querySelectorAll(".tline")) {
+        if (!range.intersectsNode(el)) continue;
+        const full = textNodesOf(el).map((n) => n.textContent).join("");
+        const start = lineOffset(el, range.startContainer, range.startOffset);
+        const end = lineOffset(el, range.endContainer, range.endOffset);
+        const slice = full.slice(Math.min(start, end), Math.max(start, end)).trim();
+        if (slice) lineTexts.push(slice);
+      }
+      const boxes = mergeBoxes(rects);
+      if (boxes.length && lineTexts.length) {
+        picked.push({ page, boxes, text: lineTexts.join("\n") });
+      }
+    }
+    return picked;
+  }
+
+  $effect(() => {
+    const onSelectionChange = () => {
+      if (annotateMode) {
+        selBar = null;
+        return;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        selBar = null;
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      if (!container?.contains(range.commonAncestorContainer)) {
+        selBar = null;
+        return;
+      }
+      const parts = pickRange(range);
+      if (parts.length === 0) {
+        selBar = null;
+        return;
+      }
+      const rect = range.getBoundingClientRect();
+      const halfW = 130;
+      const x = Math.min(
+        Math.max(rect.left + rect.width / 2, halfW + 8),
+        window.innerWidth - halfW - 8,
+      );
+      const below = rect.top < 80;
+      selBar = { x, y: below ? rect.bottom : rect.top, below, parts };
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  });
+
+  function markSelection(kind: string) {
+    const bar = selBar;
+    if (!bar) return;
+    const groupId = crypto.randomUUID();
+    for (const part of bar.parts) {
+      for (const box of part.boxes) {
+        onCreateAnnotation(part.page, box, part.text, kind, groupId);
+      }
+    }
+    window.getSelection()?.removeAllRanges();
+    selBar = null;
+  }
+
+  async function copySelection() {
+    const bar = selBar;
+    if (!bar) return;
+    const plain = bar.parts.map((p) => p.text).join("\n");
+    try {
+      await navigator.clipboard.writeText(plain);
+    } catch {
+      /* clipboard unavailable */
+    }
+    window.getSelection()?.removeAllRanges();
+    selBar = null;
   }
 
   const annByPage = $derived.by(() => {
@@ -368,3 +533,27 @@
     {/each}
   </div>
 </div>
+
+{#if selBar && !annotateMode}
+  <div
+    class={`pdf-sel-bar ${selBar.below ? "is-below" : ""}`}
+    style="left: {selBar.x}px; top: {selBar.y}px"
+    role="toolbar"
+    tabindex="-1"
+    aria-label="Selection actions"
+    onmousedown={(e) => e.preventDefault()}
+  >
+    {#if canMark}
+      <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("highlight")}>
+        <span class="pdf-sel-swatch" style="background: #F5D76E" aria-hidden="true"></span>Highlight
+      </button>
+      <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("underline")}>
+        <span class="pdf-sel-swatch" style="background: #6BA8E8" aria-hidden="true"></span>Underline
+      </button>
+      <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("strikethrough")}>
+        <span class="pdf-sel-swatch" style="background: #E56B6F" aria-hidden="true"></span>Strikeout
+      </button>
+    {/if}
+    <button type="button" class="pdf-sel-bar-btn" onclick={() => void copySelection()}>Copy</button>
+  </div>
+{/if}

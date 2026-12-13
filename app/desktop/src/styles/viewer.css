@@ -155,3 +155,48 @@
 	cursor: pointer;
 	color: var(--ink);
 }
+
+/* Floating selection actions (selection-driven marks). */
+.pdf-sel-bar {
+	position: fixed;
+	z-index: 960;
+	display: flex;
+	gap: 2px;
+	padding: 4px;
+	transform: translate(-50%, calc(-100% - 8px));
+	border: 1px solid var(--line);
+	border-radius: 9px;
+	background: var(--bg-elevated);
+	box-shadow: var(--shadow-float);
+}
+
+.pdf-sel-bar.is-below {
+	transform: translate(-50%, 8px);
+}
+
+.pdf-sel-bar-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 9px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ink-soft);
+	font-size: 12px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.pdf-sel-bar-btn:hover {
+	background: var(--accent-soft);
+	color: var(--ink);
+}
+
+.pdf-sel-swatch {
+	width: 11px;
+	height: 11px;
+	border-radius: 3px;
+	border: 1px solid var(--line);
+}

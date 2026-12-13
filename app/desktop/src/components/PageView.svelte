@@ -235,6 +235,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   bind:this={pageEl}
+  data-page={page}
   class="page"
   class:annotating={annotateMode}
   style="top: {top}px; left: {left}px; width: {width}px; height: {height}px;"
