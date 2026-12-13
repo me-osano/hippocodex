@@ -76,7 +76,9 @@
 	transform-origin: 0 0;
 }
 .tline ::selection {
-	background: color-mix(in srgb, var(--accent) 34%, transparent);
+	/* Light blue at higher opacity: PDF pages are white, so the
+	   previous accent-tinted wash disappeared into the background. */
+	background: rgb(125 211 255 / 55%);
 }
 .tline mark {
 	color: transparent;

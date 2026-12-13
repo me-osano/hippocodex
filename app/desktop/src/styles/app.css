@@ -392,7 +392,8 @@ button:disabled {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  /* Light blue reads clearly on both light pages and dark UI. */
+  background: color-mix(in srgb, #7fd3ff 45%, transparent);
 }
 
 :focus-visible {
