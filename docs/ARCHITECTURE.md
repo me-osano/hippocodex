@@ -174,6 +174,10 @@
   records are not editable in place (content-hash identity) — except
   Markdown documents, which register a linked editable note
   (`notes.document_id`, schema v6) while the blob stays immutable.
+- **Split view is single-PDF**: the PDFium worker holds one loaded
+  document, so a second PDF cannot split against a primary PDF (the
+  UI refuses with a toast). Split requires tabs enabled
+  (Settings → Appearance), matching the previous build.
 - **Icons** are generated from the 512×512 source (`tauri icon`);
   macOS/Windows installers are unverified (Linux `.deb` verified).
 - **Live GUI verification is incomplete**: flows are unit/type/build

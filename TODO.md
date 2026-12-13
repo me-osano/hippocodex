@@ -67,6 +67,7 @@
 - [x] Word (.docx) viewer: guarded native ZIP/XML parse to text blocks (heading/list/paragraph), library import + FTS indexing (`docx-v1` page-0 text); legacy OLE `.doc` unsupported with a clear message
 - [x] Format breadth (bounded, text-only, guarded ZIP/XML behind one extractor): CSV/TSV table viewer (auto-delimiter), XLSX worksheets (shared strings + cached values), PPTX slide text in presentation order, EPUB spine-ordered chapters, HTML text blocks (script/style stripped); all library-imported and FTS-indexed as page-0 corpus (`csv-v1`/`xlsx-v1`/`pptx-v1`/`epub-v1`/`html-v1`); packages routed by content, extension is only a hint
 - [x] Focus mode: Ctrl+Shift+F / toolbar buttons (PDF reader, document viewer, notes) fill the window with the document (topbar/sidebar/notes-list hidden, ported shell CSS); Esc exits (context-aware: pane/annotate/slash dismissal first), auto-exits on navigation away
+- [x] Split view: second document pane beside the primary (50/50, pane bar with title/focus/close), opened from Library row / Home recents split buttons; requires tabs enabled; PDF+PDF refused (single-document PDFium worker) — shipped
 - [x] Six transplanted themes — Light, Dark, AMOLED, Paper, Darkish, Whitish — CSS custom properties on `<html data-theme>` applied pre-paint, plus Reduce effects (supersedes the earlier four-theme sketch)
 
 ### 1.4 Annotations, bookmarks, and navigation
