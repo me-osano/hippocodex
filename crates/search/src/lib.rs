@@ -10,6 +10,9 @@ use hippo_core::*;
 pub struct PageText {
     pub page: PageIndex,
     pub text: String,
+    /// OCR line boxes when this page's text came from OCR (empty for
+    /// embedded-text pages). Carried to storage by the indexer.
+    pub ocr_lines: Vec<hippo_core::OcrLine>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -90,10 +93,12 @@ mod tests {
             PageText {
                 page: 0,
                 text: "The quick brown Fox jumps".into(),
+                ocr_lines: vec![],
             },
             PageText {
                 page: 1,
                 text: "fox fox FOX".into(),
+                ocr_lines: vec![],
             },
         ])
     }

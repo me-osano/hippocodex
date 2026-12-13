@@ -67,6 +67,15 @@ CREATE TABLE IF NOT EXISTS page_texts (
     parser_version TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (document_id, page)
 );
+CREATE TABLE IF NOT EXISTS ocr_lines (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    page        INTEGER NOT NULL,
+    line_idx    INTEGER NOT NULL,
+    x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
+    text        TEXT NOT NULL,
+    confidence  REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (document_id, page, line_idx)
+);
 CREATE TABLE IF NOT EXISTS jobs (
     id          TEXT PRIMARY KEY,
     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -130,30 +139,14 @@ CREATE INDEX IF NOT EXISTS idx_documents_last_opened ON documents(last_opened_at
 CREATE INDEX IF NOT EXISTS idx_annotations_doc_page ON annotations(document_id, page);
 CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DESC);
 ";
-/// Current `PRAGMA user_version`. Version 1 adds the FTS5
-/// `search_fts` index (disposable; rebuilt from `page_texts`).
-/// Version 2 adds `notes` + `note_versions`.
-/// Version 3 adds the explicit `documents.kind` column (kind used to be
-/// derived from the original filename's extension at read time, which
-/// misclassified blobs whose stored name was overwritten — see
-/// `upsert_document`).
-/// Version 4 adds the `origin` column to `search_fts` (`document`/`note`)
-/// so created notes join library search; migration drops + recreates
-/// the virtual table and rebuilds it.
-/// Version 5 (Stage 3): FTS rows become per-chunk (`chunk_id` column),
-/// a trigram table (`search_tri`) backs typo tolerance, and the
-/// `chunks` table records char provenance per chunk. Migration drops +
-/// recreates both virtual tables and rebuilds index + chunks.
-/// Version 6: `notes.document_id` links a note registered from a
-/// library Markdown document (partial unique index).
-/// Version 7: `notes.tags` (JSON array) for the footer tag editor.
-/// Version 8: `annotations.group_id` ties the per-line boxes of one
-/// selection-driven mark together (null for single-rectangle marks).
-pub(crate) const SCHEMA_VERSION: i64 = 8;
-/// Parser/extractor version recorded with every indexed page text.
-/// v2: PDFium-layout-first extraction (column-major order) and the
-/// saturating extraction-quality curve; stored texts with older
-/// versions are reindexed in the background (version-gated).
+/// Current `PRAGMA user_version`. The project is pre-release and has
+/// never been distributed, so databases are always created fresh at
+/// the current schema — there is intentionally no migration path
+/// between versions (bump freely before 1.0; wipe dev DBs instead).
+/// v9 (current) adds `ocr_lines` for persisted OCR selection boxes.
+pub(crate) const SCHEMA_VERSION: i64 = 9;
+/// Parser/extractor version recorded with every indexed page text
+/// (provenance only; reindexing is count-based, not version-gated).
 pub const PARSER_VERSION: &str = "pdfium-layout-v2";
 /// Stamped on documents whose stored texts came (partly) from OCR of
 /// scanned pages. Distinct from `PARSER_VERSION` so OCR-derived text

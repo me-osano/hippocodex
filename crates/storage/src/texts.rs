@@ -3,7 +3,7 @@
 use super::schema::PARSER_VERSION;
 use super::{Storage, db_err};
 use hippo_core::*;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 /// Extraction-quality heuristic (0.0–1.0): saturating character-density
 /// curve. The previous linear density/60 saturated only at ~3,000
@@ -115,19 +115,80 @@ impl Storage {
         }
         Ok(out)
     }
-    /// Parser version stamped on the stored texts, if any (all rows of
-    /// a document share one version: saves replace atomically).
-    pub fn stored_parser_version(&self, document_id: &str) -> CoreResult<Option<String>> {
-        let version = self
+    /// Replace the persisted OCR line boxes for one page (selection
+    /// layer for scanned pages; words are not persisted — lines carry
+    /// the joined text the layer needs).
+    pub fn save_ocr_lines(
+        &mut self,
+        document_id: &str,
+        page: u32,
+        lines: &[hippo_core::OcrLine],
+    ) -> CoreResult<()> {
+        let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute(
+            "DELETE FROM ocr_lines WHERE document_id=?1 AND page=?2",
+            params![document_id, page],
+        )
+        .map_err(db_err)?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO ocr_lines (document_id, page, line_idx, x, y, width, height, text, confidence)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                )
+                .map_err(db_err)?;
+            for (i, line) in lines.iter().enumerate() {
+                let r = &line.rect;
+                stmt.execute(params![
+                    document_id,
+                    page,
+                    i as i64,
+                    r.x,
+                    r.y,
+                    r.width,
+                    r.height,
+                    line.text,
+                    line.confidence,
+                ])
+                .map_err(db_err)?;
+            }
+        }
+        tx.commit().map_err(db_err)
+    }
+
+    /// Persisted OCR lines for one page, in order (empty when none).
+    pub fn get_ocr_lines(
+        &self,
+        document_id: &str,
+        page: u32,
+    ) -> CoreResult<Vec<hippo_core::OcrLine>> {
+        let mut stmt = self
             .conn
-            .query_row(
-                "SELECT parser_version FROM page_texts WHERE document_id=?1 LIMIT 1",
-                params![document_id],
-                |r| r.get::<_, String>(0),
+            .prepare(
+                "SELECT x, y, width, height, text, confidence FROM ocr_lines
+                 WHERE document_id=?1 AND page=?2 ORDER BY line_idx",
             )
-            .optional()
             .map_err(db_err)?;
-        Ok(version)
+        let rows = stmt
+            .query_map(params![document_id, page], |r| {
+                Ok(hippo_core::OcrLine {
+                    text: r.get(4)?,
+                    confidence: r.get(5)?,
+                    rect: hippo_core::NormalizedRect {
+                        x: r.get(0)?,
+                        y: r.get(1)?,
+                        width: r.get(2)?,
+                        height: r.get(3)?,
+                    },
+                    words: Vec::new(),
+                })
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
     }
 
     /// Per-page extraction quality scores ordered by page.

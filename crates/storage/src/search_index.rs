@@ -272,40 +272,6 @@ impl Storage {
         tx.commit().map_err(db_err)?;
         Ok(written)
     }
-
-    /// Opportunistic upgrade path: a pre-FTS5 database has
-    /// `page_texts`/`documents` but an empty index. Rebuild once.
-    pub(crate) fn rebuild_search_index_if_empty(&mut self) -> CoreResult<()> {
-        let fts_count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM search_fts", [], |r| r.get(0))
-            .map_err(db_err)?;
-        let chunk_count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
-            .map_err(db_err)?;
-        let text_count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM page_texts", [], |r| r.get(0))
-            .map_err(db_err)?;
-        if fts_count > 0 && (chunk_count > 0 || text_count == 0) {
-            return Ok(());
-        }
-        let doc_count: i64 = self
-            .conn
-            .query_row(
-                "SELECT (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes)
-                 + CASE WHEN (SELECT COUNT(*) FROM chunks) = 0
-                        AND (SELECT COUNT(*) FROM page_texts) > 0 THEN 1 ELSE 0 END",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(db_err)?;
-        if doc_count > 0 {
-            self.rebuild_search_index(None)?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -597,46 +563,6 @@ mod tests {
         assert!(hits[0].score > hits[1].score);
     }
 
-    #[test]
-    fn v5_migration_recreates_fts_chunks_and_rebuilds() {
-        let path = std::env::temp_dir().join("hippo-fts-v4-migration-test.db");
-        let _ = std::fs::remove_file(&path);
-        {
-            let mut db = Storage::open(&path).unwrap();
-            let id = sample(&mut db, "a", "Sample", "Ada");
-            db.save_page_texts(&id, &[(0, "antecedent remarkable page".into())], &[])
-                .unwrap();
-        }
-        // Downgrade: old 5-column FTS table + user_version 3.
-        {
-            let conn = rusqlite::Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "DROP TABLE search_fts;
-                 CREATE VIRTUAL TABLE search_fts USING fts5(
-                    document_id UNINDEXED, page UNINDEXED, title, author, body,
-                    tokenize='porter unicode61');
-                 PRAGMA user_version = 3;",
-            )
-            .unwrap();
-        }
-        let db = Storage::open(&path).unwrap();
-        let version: i64 = db
-            .conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(version, crate::schema::SCHEMA_VERSION);
-        let hits = db.search_library("remarkable").unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].kind, "document");
-        assert!(hits[0].char_start.is_some() && hits[0].char_end.is_some());
-        let chunk_count: i64 = db
-            .conn
-            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
-            .unwrap();
-        assert!(chunk_count >= 1);
-        let _ = std::fs::remove_file(&path);
-    }
-
     /// Perf spike at the TODO 6.3 budget scale: 10k documents x 2 pages.
     /// Run explicitly:
     /// `cargo test -p hippo-storage search_perf_10k -- --ignored --nocapture`
@@ -823,36 +749,5 @@ mod tests {
         );
         assert!(recall10 >= 0.9, "recall@10 {recall10}");
         assert!(mrr >= 0.8, "MRR {mrr}");
-    }
-
-    #[test]
-    fn legacy_database_rebuilds_index_on_open() {
-        // Simulate a pre-FTS5 database: rows in documents/page_texts,
-        // empty search_fts. Reopening must rebuild opportunistically.
-        let path = std::env::temp_dir().join("hippo-fts-legacy-test.db");
-        let _ = std::fs::remove_file(&path);
-        {
-            let db = Storage::open(&path).unwrap();
-            db.conn
-                .execute(
-                    "INSERT INTO documents (id, content_hash, title, author, original_name, page_count, created_at, last_opened_at)
-                     VALUES ('legacy', 'legacy', 'Legacy Doc', 'Ada', 'legacy.pdf', 1, 1, 1)",
-                    [],
-                )
-                .unwrap();
-            db.conn
-                .execute(
-                    "INSERT INTO page_texts (document_id, page, text, char_count, quality, parser_version)
-                     VALUES ('legacy', 0, 'antecedent remarkable page', 24, 1.0, 'pdfium-lopdf-v1')",
-                    [],
-                )
-                .unwrap();
-            db.conn.execute("DELETE FROM search_fts", []).unwrap();
-        }
-        let db = Storage::open(&path).unwrap();
-        let hits = db.search_library("remarkable").unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].page, Some(0));
-        let _ = std::fs::remove_file(&path);
     }
 }

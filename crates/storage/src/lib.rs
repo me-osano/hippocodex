@@ -37,42 +37,6 @@ pub struct Storage {
     conn: Connection,
 }
 
-/// v3 migration: add `documents.kind` when missing and backfill the
-/// confident cases. Rows left with `kind=''` fall back to extension
-/// derivation at read time. Poisoned rows (original_name overwritten
-/// with `<hash>.bin` by blob-path opens) are recovered when they have
-/// multiple pages or stored page texts; the desktop shell additionally
-/// repairs remaining PDF rows by sniffing blob headers at startup.
-fn migrate_kind_column(conn: &Connection) -> CoreResult<()> {
-    let has_kind: bool = conn
-        .query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('documents') WHERE name='kind'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
-        .map(|n| n > 0)
-        .map_err(db_err)?;
-    if !has_kind {
-        conn.execute_batch("ALTER TABLE documents ADD COLUMN kind TEXT NOT NULL DEFAULT '';")
-            .map_err(db_err)?;
-    }
-    conn.execute_batch(
-        "UPDATE documents SET kind='pdf' WHERE kind='' AND (
-            lower(original_name) LIKE '%.pdf' OR page_count > 1
-            OR EXISTS (SELECT 1 FROM page_texts pt WHERE pt.document_id = documents.id));
-         UPDATE documents SET kind='markdown' WHERE kind='' AND (
-            lower(original_name) LIKE '%.md' OR lower(original_name) LIKE '%.markdown'
-            OR lower(original_name) LIKE '%.mkd');
-         UPDATE documents SET kind='image' WHERE kind='' AND (
-            lower(original_name) LIKE '%.png' OR lower(original_name) LIKE '%.jpg'
-            OR lower(original_name) LIKE '%.jpeg' OR lower(original_name) LIKE '%.gif'
-            OR lower(original_name) LIKE '%.webp' OR lower(original_name) LIKE '%.bmp'
-            OR lower(original_name) LIKE '%.svg');",
-    )
-    .map_err(db_err)?;
-    Ok(())
-}
-
 /// SQLCipher format compatibility pinned for every vault database so
 /// a future SQLCipher upgrade cannot silently change the on-disk
 /// parameters (KDF iterations/hash) out from under existing vaults.
@@ -176,9 +140,6 @@ impl Storage {
         let key_hex = vault::derive_database_key(data_key, workspace_id).map_err(CoreError::Io)?;
         let key_hex = hex::encode(*key_hex);
         let source = Connection::open(path).map_err(db_err)?;
-        let user_version: i64 = source
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(db_err)?;
         let staging = path.with_extension("db.vault-tmp");
         let _ = std::fs::remove_file(&staging);
         let _ = std::fs::remove_file(format!("{}-wal", staging.display()));
@@ -205,13 +166,16 @@ impl Storage {
                 "The encrypted workspace database was written as plaintext.".to_string(),
             ));
         }
-        // sqlcipher_export does not copy user_version; restore it so the
-        // schema migrator takes the fast path on next open.
+        // sqlcipher_export does not copy user_version; stamp the
+        // current schema version on the converted copy.
         {
             let conn = Connection::open(&staging).map_err(db_err)?;
             apply_sqlcipher_key(&conn, data_key, workspace_id)?;
-            conn.execute_batch(&format!("PRAGMA user_version = {user_version};"))
-                .map_err(db_err)?;
+            conn.execute_batch(&format!(
+                "PRAGMA user_version = {};",
+                schema::SCHEMA_VERSION
+            ))
+            .map_err(db_err)?;
         }
         // Verify with the full open path before replacing anything.
         {
@@ -228,89 +192,12 @@ impl Storage {
         conn.execute_batch("PRAGMA foreign_keys = ON;")
             .map_err(db_err)?;
         conn.execute_batch(schema::SCHEMA).map_err(db_err)?;
-        let version: i64 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(db_err)?;
-        if version < 3 {
-            migrate_kind_column(&conn)?;
-        }
-        if version < 5 {
-            // Recreate the search virtual tables at the v5 shape
-            // (origin + chunk_id columns, trigram companion); the
-            // opportunistic rebuild below refills them from canonical rows.
-            conn.execute_batch(
-                "DROP TABLE IF EXISTS search_fts;
-                 DROP TABLE IF EXISTS search_tri;
-                 CREATE VIRTUAL TABLE search_fts USING fts5(
-                    document_id UNINDEXED, page UNINDEXED, origin UNINDEXED,
-                    chunk_id UNINDEXED, title, author, body,
-                    tokenize='porter unicode61');
-                 CREATE VIRTUAL TABLE search_tri USING fts5(
-                    document_id UNINDEXED, page UNINDEXED, origin UNINDEXED,
-                    chunk_id UNINDEXED, body, tokenize='trigram');",
-            )
-            .map_err(db_err)?;
-        }
-        if version < 6 {
-            // v6: notes.document_id link column (fresh databases got it
-            // from the DDL above; only ALTER when actually missing).
-            let has_document_id: bool = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='document_id'",
-                    [],
-                    |r| r.get::<_, i64>(0),
-                )
-                .map(|n| n > 0)
-                .map_err(db_err)?;
-            if !has_document_id {
-                conn.execute_batch("ALTER TABLE notes ADD COLUMN document_id TEXT;")
-                    .map_err(db_err)?;
-            }
-            conn.execute_batch(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_document_id
-                 ON notes(document_id) WHERE document_id IS NOT NULL;",
-            )
-            .map_err(db_err)?;
-        }
-        if version < 8 {
-            let has_group_id: bool = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM pragma_table_info('annotations') WHERE name='group_id'",
-                    [],
-                    |r| r.get::<_, i64>(0),
-                )
-                .map(|n| n > 0)
-                .map_err(db_err)?;
-            if !has_group_id {
-                conn.execute_batch("ALTER TABLE annotations ADD COLUMN group_id TEXT;")
-                    .map_err(db_err)?;
-            }
-        }
-        if version < 7 {
-            let has_tags: bool = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='tags'",
-                    [],
-                    |r| r.get::<_, i64>(0),
-                )
-                .map(|n| n > 0)
-                .map_err(db_err)?;
-            if !has_tags {
-                conn.execute_batch("ALTER TABLE notes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';")
-                    .map_err(db_err)?;
-            }
-        }
-        if version < schema::SCHEMA_VERSION {
-            conn.execute_batch(&format!(
-                "PRAGMA user_version = {};",
-                schema::SCHEMA_VERSION
-            ))
-            .map_err(db_err)?;
-        }
-        let mut storage = Self { conn };
-        // Pre-FTS5 databases have texts but no index rows yet.
-        storage.rebuild_search_index_if_empty()?;
-        Ok(storage)
+        conn.execute_batch(&format!(
+            "PRAGMA user_version = {};",
+            schema::SCHEMA_VERSION
+        ))
+        .map_err(db_err)?;
+        Ok(Self { conn })
     }
 }
 
