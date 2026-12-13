@@ -433,10 +433,22 @@ palette (`--sidebar-bg`) than the editor/toolbar/footer
 (linked notes inherit their document's collections), new-note and sort
 controls, with search below. Reading width (Comfortable/Wide/Full) and
 font size are toolbar MenuSelects; notes call them
-**versions** in the UI (Version history lives in the toolbar's More
+**versions** in the UI (Version history and Properties are dialogs
+opened from the toolbar's More menu and from each note-list row's ⋯
 menu; `list_note_versions`/`get_note_version` commands; restoring a
-version loads it as a draft that saves as a new version). The Word/PPTX/EPUB/HTML viewer has the same reading-width
-and font-size selects (locally persisted).
+version loads it as a draft that saves as a new version). The footer
+carries the tag editor (schema v7 `notes.tags`, JSON array; linked
+notes seed tags from their document at registration) instead of version
+text. The Word/PPTX/EPUB/HTML viewer has the same reading-width
+and font-size selects (locally persisted), plus previous-build reading
+backgrounds: Settings → Reading chooses a Light/Dark page for Word
+documents and a Light/Dark sheet for Excel tables
+(`wordDocumentTheme`/`sheetDocumentTheme` in NotesSettings, applied as
+CSS variables over the reading surface). Autosave is off by default
+for new installs. Tables gained the previous build's floating
++Row/+Column appenders, a ⋯ options menu (insert/delete row/column,
+delete table), Tab-through-cells with append-at-last-cell, and the
+toolbar submenu grew Add-row-above / Add-column-before.
 
 **Linked notes for library Markdown documents (schema v6).** Importing
 a Markdown document also registers a note (`notes.document_id`, partial
