@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy, untrack } from "svelte";
-	import { EditorState, type Transaction } from "prosemirror-state";
+	import { EditorState, Plugin, PluginKey, type Transaction } from "prosemirror-state";
 	import { EditorView } from "prosemirror-view";
 	import { history, undo, redo } from "prosemirror-history";
 	import { keymap } from "prosemirror-keymap";
@@ -90,6 +90,16 @@
 	let editorHost = $state<HTMLDivElement | null>(null);
 	let editorView: EditorView | null = null;
 	let editorTick = $state(0);
+	let bubblePos = $state<{ x: number; y: number } | null>(null);
+	interface SlashMenuState {
+		query: string;
+		from: number;
+		to: number;
+		active: number;
+		x: number;
+		y: number;
+	}
+	let slashMenu = $state<SlashMenuState | null>(null);
 	let suppressEditorSync = false;
 	let lastSyncedDraft: string | null = null;
 
@@ -251,6 +261,154 @@
 		});
 	}
 
+	interface SlashItem {
+		id: string;
+		label: string;
+		hint: string;
+		apply: (view: EditorView) => void;
+	}
+
+	const SLASH_ITEMS: SlashItem[] = [
+		{ id: "h1", label: "Heading 1", hint: "#", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 1 })(v.state, v.dispatch.bind(v)) },
+		{ id: "h2", label: "Heading 2", hint: "##", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 2 })(v.state, v.dispatch.bind(v)) },
+		{ id: "h3", label: "Heading 3", hint: "###", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 3 })(v.state, v.dispatch.bind(v)) },
+		{ id: "bullet", label: "Bullet list", hint: "•", apply: () => toggleList("bullet") },
+		{ id: "task", label: "Task list", hint: "☑", apply: () => toggleTaskList() },
+		{ id: "ordered", label: "Numbered list", hint: "1.", apply: () => toggleList("ordered") },
+		{ id: "quote", label: "Quote", hint: "❝", apply: () => toggleBlockquote() },
+		{ id: "code", label: "Code block", hint: "</>", apply: (v) => setBlockType(editorSchema.nodes.code_block)(v.state, v.dispatch.bind(v)) },
+		{
+			id: "divider",
+			label: "Divider",
+			hint: "—",
+			apply: (v) => v.dispatch(v.state.tr.replaceSelectionWith(editorSchema.nodes.horizontal_rule.create())),
+		},
+		{ id: "table", label: "Table", hint: "3×3", apply: () => insertTable() },
+	];
+
+	function filteredSlashItems(query: string): SlashItem[] {
+		const q = query.toLowerCase();
+		if (!q) return SLASH_ITEMS;
+		return SLASH_ITEMS.filter((item) => item.label.toLowerCase().includes(q));
+	}
+
+	function applySlashItem(item: SlashItem) {
+		const view = editorView;
+		const menu = slashMenu;
+		if (!view || !menu) return;
+		slashMenu = null;
+		view.dispatch(view.state.tr.delete(menu.from, menu.to));
+		item.apply(view);
+		view.focus();
+	}
+
+	const slashKey = new PluginKey("hippo-slash");
+	type SlashField = { query: string; from: number; to: number; dismissed: boolean } | null;
+
+	function computeSlash(state: EditorState): SlashField {
+		if (!editing) return null;
+		const sel = state.selection;
+		if (!sel.empty) return null;
+		const parent = sel.$from.parent;
+		if (parent.type.name !== "paragraph") return null;
+		const before = parent.textBetween(0, sel.$from.parentOffset);
+		const m = /(?:^|\s)\/([A-Za-z]*)$/.exec(before);
+		if (!m) return null;
+		return { query: m[1], from: sel.from - (m[1].length + 1), to: sel.from, dismissed: false };
+	}
+
+	function slashMenuPlugin(): Plugin<SlashField> {
+		return new Plugin<SlashField>({
+			key: slashKey,
+			state: {
+				init: () => null,
+				apply(tr, value, _oldState, newState) {
+					const current = computeSlash(newState);
+					if (tr.getMeta(slashKey) === "dismiss" && current) {
+						return { ...current, dismissed: true };
+					}
+					if (
+						value?.dismissed &&
+						current &&
+						current.from === value.from &&
+						current.query === value.query
+					) {
+						return value;
+					}
+					return current;
+				},
+			},
+			props: {
+				handleKeyDown(view, event) {
+					const menu = slashMenu;
+					if (!menu) return false;
+					const items = filteredSlashItems(menu.query);
+					if (event.key === "ArrowDown" && items.length) {
+						event.preventDefault();
+						slashMenu = { ...menu, active: (menu.active + 1) % items.length };
+						return true;
+					}
+					if (event.key === "ArrowUp" && items.length) {
+						event.preventDefault();
+						slashMenu = {
+							...menu,
+							active: (menu.active - 1 + items.length) % items.length,
+						};
+						return true;
+					}
+					if (event.key === "Enter" && items.length) {
+						event.preventDefault();
+						applySlashItem(items[Math.min(menu.active, items.length - 1)]);
+						return true;
+					}
+					if (event.key === "Escape") {
+						event.preventDefault();
+						view.dispatch(view.state.tr.setMeta(slashKey, "dismiss"));
+						return true;
+					}
+					return false;
+				},
+			},
+			view(editorView) {
+				return {
+					update(view) {
+						const field = slashKey.getState(view.state);
+						if (!field || field.dismissed) {
+							if (slashMenu) slashMenu = null;
+							return;
+						}
+						const items = filteredSlashItems(field.query);
+						if (items.length === 0) {
+							if (slashMenu) slashMenu = null;
+							return;
+						}
+						const coords = view.coordsAtPos(field.from);
+						const next: SlashMenuState = {
+							query: field.query,
+							from: field.from,
+							to: field.to,
+							active: slashMenu && slashMenu.from === field.from && slashMenu.query === field.query
+								? Math.min(slashMenu.active, items.length - 1)
+								: 0,
+							x: coords.left,
+							y: coords.bottom,
+						};
+						if (
+							!slashMenu ||
+							slashMenu.query !== next.query ||
+							slashMenu.from !== next.from ||
+							slashMenu.x !== next.x ||
+							slashMenu.y !== next.y ||
+							slashMenu.active !== next.active
+						) {
+							slashMenu = next;
+						}
+					},
+				};
+			},
+		});
+	}
+
 	function createEditorState(): EditorState {
 		const schema = editorSchema;
 		const rules = [
@@ -301,6 +459,7 @@
 				}),
 				keymap(baseKeymap),
 				taskCheckboxPlugin(),
+				slashMenuPlugin(),
 				gapCursor(),
 				columnResizing({}),
 				tableEditing(),
@@ -512,6 +671,23 @@
 		});
 	}
 
+	$effect(() => {
+		void editorTick;
+		if (!editing || !editorView || !selectedId || slashMenu) {
+			bubblePos = null;
+			return;
+		}
+		const view = editorView;
+		const sel = view.state.selection;
+		if (sel.empty || sel.$from.parent.type.name === "code_block") {
+			bubblePos = null;
+			return;
+		}
+		const start = view.coordsAtPos(sel.from);
+		const end = view.coordsAtPos(sel.to);
+		bubblePos = { x: (start.left + end.right) / 2, y: end.top };
+	});
+
 	onMount(() => {
 		void (async () => {
 			try {
@@ -674,7 +850,51 @@
 					<div bind:this={editorHost} class="notes-rich-host"></div>
 				</div>
 			</div>
-		{:else}
+		{/if}
+
+		{#if editing && bubblePos && !slashMenu}
+			<div
+				class="bubble-menu"
+				style="left: {bubblePos.x}px; top: {bubblePos.y}px"
+				role="toolbar"
+				tabindex="-1"
+				aria-label="Selection formatting"
+				onmousedown={(e) => e.preventDefault()}
+			>
+				<button type="button" class={`notes-tool-button ${markActive("strong") ? "is-active" : ""}`} title="Bold" aria-pressed={markActive("strong")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strong)(st, di))}><strong>B</strong></button>
+				<button type="button" class={`notes-tool-button ${markActive("em") ? "is-active" : ""}`} title="Italic" aria-pressed={markActive("em")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.em)(st, di))}><em>I</em></button>
+				<button type="button" class={`notes-tool-button ${markActive("strike") ? "is-active" : ""}`} title="Strikethrough" aria-pressed={markActive("strike")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strike)(st, di))}><s>S</s></button>
+				<button type="button" class={`notes-tool-button ${markActive("code") ? "is-active" : ""}`} title="Inline code" aria-pressed={markActive("code")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.code)(st, di))}>&lt;/&gt;</button>
+				<button type="button" class={`notes-tool-button ${markActive("link") ? "is-active" : ""}`} title="Link" aria-pressed={markActive("link")} onclick={toggleLink}>Link</button>
+			</div>
+		{/if}
+
+		{#if slashMenu}
+			<div
+				class="slash-menu"
+				style="left: {slashMenu.x}px; top: {slashMenu.y + 6}px"
+				role="listbox"
+				tabindex="-1"
+				aria-label="Insert block"
+				onmousedown={(e) => e.preventDefault()}
+			>
+				{#each filteredSlashItems(slashMenu.query) as item, i (item.id)}
+					<button
+						type="button"
+						role="option"
+						aria-selected={i === slashMenu.active}
+						class={`slash-item ${i === slashMenu.active ? "is-active" : ""}`}
+						onmouseenter={() => slashMenu && (slashMenu.active = i)}
+						onclick={() => applySlashItem(item)}
+					>
+						<span class="slash-item-label">{item.label}</span>
+						<span class="slash-item-hint">{item.hint}</span>
+					</button>
+				{/each}
+			</div>
+		{/if}
+
+		{#if !selectedId}
 			<div class="notes-welcome">
 				{#if !listVisible}
 					<button type="button" class="notes-action-button" onclick={() => (listVisible = true)}>
