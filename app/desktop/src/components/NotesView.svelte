@@ -37,7 +37,6 @@
 		deleteRow,
 		deleteTable,
 	} from "prosemirror-tables";
-	import { TableView } from "prosemirror-tables";
 	import {
 		editorSchema,
 		parseMarkdown,
@@ -118,7 +117,7 @@
 	// Toolbar menus (replicated from the previous build's notes toolbar):
 	// Insert menu with a Table flyout + grid picker, and a More-formatting
 	// menu. One open at a time; outside pointerdown or Escape closes.
-	let toolbarMenu = $state<"insert" | "formatting" | null>(null);
+	let toolbarMenu = $state<"insert" | "formatting" | "more" | null>(null);
 	let tableSubmenuOpen = $state(false);
 	let tablePickerOpen = $state(false);
 	let tablePickerSelection = $state({ rows: 3, columns: 3 });
@@ -146,7 +145,7 @@
 		tablePickerOpen = false;
 	}
 
-	function toggleToolbarMenu(menu: "insert" | "formatting") {
+	function toggleToolbarMenu(menu: "insert" | "formatting" | "more") {
 		tableSubmenuOpen = false;
 		tablePickerOpen = false;
 		toolbarMenu = toolbarMenu === menu ? null : menu;
@@ -196,6 +195,15 @@
 
 	async function refreshList() {
 		notes = await listNotes();
+	}
+
+	function discardChanges() {
+		if (saveTimer) {
+			clearTimeout(saveTimer);
+			saveTimer = null;
+		}
+		confirmDelete = false;
+		draft = savedBody;
 	}
 
 	async function persist(): Promise<boolean> {
@@ -554,19 +562,27 @@
 		lastSyncedDraft = current;
 	}
 
+	// Editor lifecycle: depends ONLY on selectedId/editorHost. Everything
+	// else (draft sync, PM construction, editorTick increments) runs
+	// untracked — otherwise the tick++ after creation re-triggers this
+	// effect, whose cleanup destroys the view, looping forever.
 	$effect(() => {
-		if (!selectedId || !editorHost) {
-			if (editorView) {
-				editorView.destroy();
-				editorView = null;
-			}
-			return;
-		}
 		const host = editorHost;
-		if (editorView && editorView.dom.parentElement === host) {
-			syncEditorFromDraft();
+		const id = selectedId;
+		if (!id || !host) {
+			untrack(() => {
+				if (editorView) {
+					editorView.destroy();
+					editorView = null;
+				}
+			});
 			return;
 		}
+		return untrack(() => {
+			if (editorView && editorView.dom.parentElement === host) {
+				syncEditorFromDraft();
+				return;
+			}
 		editorView?.destroy();
 		editorView = new EditorView(host, {
 			state: createEditorState(),
@@ -590,7 +606,10 @@
 				void insertImageFiles(files, pos);
 				return true;
 			},
-			nodeViews: { table: TableView as unknown as import("prosemirror-view").NodeViewConstructor },
+			// No direct table nodeView: prosemirror-view invokes node
+			// views as factories, so passing the TableView *class* would
+			// throw ("cannot call a class constructor without 'new'").
+			// columnResizing() below registers `new TableView(...)` itself.
 			dispatchTransaction(tr: Transaction) {
 				if (!editorView) return;
 				const newState = editorView.state.apply(tr);
@@ -609,6 +628,7 @@
 			editorView?.destroy();
 			editorView = null;
 		};
+		});
 	});
 
 	function runCommand(
@@ -962,79 +982,15 @@
 
 	<section class="notes-editor-pane" aria-label="Note editor">
 		{#if selectedId}
-			<header class="notes-editor-head">
-				<button
-					type="button"
-					class="notes-action-button"
-					aria-pressed={listVisible}
-					onclick={() => (listVisible = !listVisible)}
-				>
-					Notes list
-				</button>
-				<span class="notes-editor-title" title={selectedTitle}>{selectedTitle}</span>
-				{#if dirty}
-					<button type="button" class="notes-action-button" disabled={saving} onclick={() => void persist()}>
-						Save
-					</button>
-				{/if}
-				<span class="notes-save-state" role="status">
-					{#if saving}
-						Saving…
-					{:else if dirty}
-						Unsaved changes
-					{:else}
-						Saved · rev {revision}
-					{/if}
-				</span>
-				<div class="notes-mode-toggle" role="group" aria-label="Editor mode">
-					<button
-						type="button"
-						class={editing ? "is-active" : ""}
-						aria-pressed={editing}
-						onclick={() => (editing = true)}
-					>
-						Editing
-					</button>
-					<button
-						type="button"
-						class={!editing ? "is-active" : ""}
-						aria-pressed={!editing}
-						onclick={() => (editing = false)}
-					>
-						Reading
-					</button>
-				</div>
-				<FocusModeButton
-					class="notes-action-button"
-					active={focusMode}
-					onToggle={() => onToggleFocusMode?.()}
-				/>
-				<button type="button" class="notes-action-button" onclick={() => void exportSelected()}>
-					Export…
-				</button>
-				{#if confirmDelete}
-					<button type="button" class="notes-action-button is-danger" onclick={() => void removeSelected()}>
-						Confirm delete
-					</button>
-					<button type="button" class="notes-action-button" onclick={() => (confirmDelete = false)}>
-						Cancel
-					</button>
-				{:else}
-					<button type="button" class="notes-action-button" onclick={() => (confirmDelete = true)}>
-						Delete
-					</button>
-				{/if}
-			</header>
-
 			<div class="notes-rich-wrap">
-				{#if editing}
-					<div
-						class="notes-toolbar"
-						role="toolbar"
-						aria-label="Formatting"
-						tabindex={-1}
-						onmousedown={(event) => event.preventDefault()}
-					>
+				<div
+					class="notes-toolbar"
+					role="toolbar"
+					aria-label="Note actions and formatting"
+					tabindex={-1}
+					onmousedown={(event) => event.preventDefault()}
+				>
+					{#if editing}
 						<div class="notes-toolbar-left">
 							<div class="notes-menu-wrap">
 								<TooltipButton
@@ -1280,8 +1236,95 @@
 								</TooltipButton>
 							</div>
 						</div>
+					{/if}
+
+					<div class="toolbar-spacer"></div>
+
+					<div class="notes-toolbar-right">
+						<TooltipButton
+							class={`tool-button ${listVisible ? "is-active" : ""}`}
+							onclick={() => (listVisible = !listVisible)}
+							aria-label={listVisible ? "Hide note list" : "Show note list"}
+							aria-pressed={listVisible}
+							label={listVisible ? "Hide note list" : "Show note list"}
+						>
+							<Icon name="list" size={16} />
+						</TooltipButton>
+						<span class="notes-editor-title" title={selectedTitle}>{selectedTitle}</span>
+						<span class="notes-save-state" role="status">
+							{#if saving}
+								Saving…
+							{:else if dirty}
+								Unsaved changes
+							{:else}
+								Saved · rev {revision}
+							{/if}
+						</span>
+						<TooltipButton
+							class="tool-button"
+							onclick={() => void persist()}
+							disabled={!dirty || saving}
+							aria-label="Save note"
+							label="Save"
+						>
+							<Icon name="save" size={16} />
+						</TooltipButton>
+						<TooltipButton
+							class="tool-button"
+							onclick={() => (editing = !editing)}
+							aria-label={editing ? "Switch to reading mode" : "Switch to editing mode"}
+							aria-pressed={!editing}
+							label={`Current mode: ${editing ? "Editing" : "Reading"}`}
+						>
+							<Icon name={editing ? "pencil" : "book"} size={16} />
+						</TooltipButton>
+						<FocusModeButton
+							class="tool-button"
+							active={focusMode}
+							onToggle={() => onToggleFocusMode?.()}
+						/>
+						<div class="notes-menu-wrap">
+							<TooltipButton
+								class="tool-button"
+								onclick={() => toggleToolbarMenu("more")}
+								aria-label="More note actions"
+								aria-expanded={toolbarMenu === "more"}
+								aria-haspopup="menu"
+								label="More note actions"
+							>
+								<Icon name="more-horizontal" size={17} />
+							</TooltipButton>
+							{#if toolbarMenu === "more"}
+								<div class="notes-menu notes-menu-right" role="menu" aria-label="More note actions">
+									<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); void exportSelected(); }}>
+										<span class="notes-menu-action-icon"><Icon name="open" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Export…</span></span>
+									</button>
+									<button type="button" role="menuitem" disabled={!dirty} onclick={() => { closeToolbarMenus(); discardChanges(); }}>
+										<span class="notes-menu-action-icon"><Icon name="undo" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Discard changes</span></span>
+									</button>
+									<div class="notes-menu-divider"></div>
+									{#if confirmDelete}
+										<button type="button" role="menuitem" class="is-danger" onclick={() => { closeToolbarMenus(); void removeSelected(); }}>
+											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Confirm delete</span></span>
+										</button>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); confirmDelete = false; }}>
+											<span class="notes-menu-action-icon"><Icon name="close" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Cancel delete</span></span>
+										</button>
+									{:else}
+										<button type="button" role="menuitem" class="is-danger" onclick={() => { closeToolbarMenus(); confirmDelete = true; }}>
+											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Delete note</span></span>
+										</button>
+									{/if}
+								</div>
+							{/if}
+						</div>
 					</div>
-				{/if}
+				</div>
 				<div class="notes-rich" style={editorStyle}>
 					<div bind:this={editorHost} class="notes-rich-host"></div>
 				</div>

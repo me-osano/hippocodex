@@ -120,19 +120,11 @@
 	min-width: 0;
 }
 
-.notes-editor-head {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	padding: 10px 14px;
-	border-bottom: 1px solid var(--line);
-}
-
 .notes-editor-title {
-	flex: 1;
+	max-width: 220px;
 	min-width: 0;
 	font-weight: 600;
-	font-size: 14px;
+	font-size: 13px;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -142,28 +134,6 @@
 	font-size: 12px;
 	color: var(--ink-faint);
 	white-space: nowrap;
-}
-
-.notes-mode-toggle {
-	display: inline-flex;
-	border: 1px solid var(--line);
-	border-radius: 6px;
-	overflow: hidden;
-}
-
-.notes-mode-toggle button {
-	background: transparent;
-	border: none;
-	color: var(--ink-soft);
-	padding: 5px 10px;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.notes-mode-toggle button.is-active {
-	background: var(--accent-soft);
-	color: var(--ink);
 }
 
 .notes-action-button {
@@ -316,6 +286,27 @@
 
 .notes-menu-has-submenu {
 	overflow: visible;
+}
+
+.notes-toolbar-right {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: 0 0 auto;
+}
+
+.toolbar-spacer {
+	flex: 1;
+	min-width: 6px;
+}
+
+.notes-menu-right {
+	right: 0;
+	left: auto;
+}
+
+.notes-menu button.is-danger {
+	color: var(--danger);
 }
 
 .notes-menu-submenu {
