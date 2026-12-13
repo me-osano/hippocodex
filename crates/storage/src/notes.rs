@@ -205,6 +205,95 @@ impl Storage {
         })
     }
 
+    /// Version history (revision, body, created_at), oldest first.
+    pub fn list_note_versions(&self, id: &str) -> CoreResult<Vec<(u32, String, i64)>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT revision, body, created_at FROM note_versions WHERE note_id=?1 ORDER BY revision",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as u32,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+
+    /// Restore a note (with its full version history) from a bundle.
+    /// Replaces any existing note with the same id. Validates that the
+    /// versions are strictly increasing and end at the note's current
+    /// revision/body; each body respects the native size bound.
+    pub fn restore_note(&mut self, note: &Note, versions: &[(u32, String, i64)]) -> CoreResult<()> {
+        check_id(&note.id)?;
+        check_body(&note.body)?;
+        if versions.is_empty()
+            || versions
+                .last()
+                .is_some_and(|(rev, body, _)| *rev != note.revision || *body != note.body)
+        {
+            return Err(CoreError::Io(
+                "note version history does not end at the current revision".to_string(),
+            ));
+        }
+        if versions.len() > 10_000 {
+            return Err(CoreError::Io(
+                "note version history is too large".to_string(),
+            ));
+        }
+        let mut previous: Option<u32> = None;
+        for (rev, body, _) in versions {
+            check_body(body)?;
+            if previous.is_some_and(|p| *rev <= p) {
+                return Err(CoreError::Io(
+                    "note version history is not strictly increasing".to_string(),
+                ));
+            }
+            previous = Some(*rev);
+        }
+        let title = if note.title.trim().is_empty() {
+            derive_note_title(&note.body)
+        } else {
+            note.title.clone()
+        };
+        let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute("DELETE FROM notes WHERE id=?1", params![note.id])
+            .map_err(db_err)?;
+        super::search_index::delete_note_rows(&tx, &note.id)?;
+        tx.execute(
+            "INSERT INTO notes (id, title, body, revision, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                note.id,
+                title,
+                note.body,
+                note.revision as i64,
+                note.created_at,
+                note.updated_at
+            ],
+        )
+        .map_err(db_err)?;
+        for (rev, body, created_at) in versions {
+            tx.execute(
+                "INSERT INTO note_versions (note_id, revision, body, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![note.id, *rev as i64, body, *created_at],
+            )
+            .map_err(db_err)?;
+        }
+        super::search_index::replace_note_row(&tx, &note.id, &title, &note.body)?;
+        tx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
     /// Permanently delete a note, its version history and FTS rows.
     pub fn delete_note(&mut self, id: &str) -> CoreResult<()> {
         let tx = self.conn.transaction().map_err(db_err)?;

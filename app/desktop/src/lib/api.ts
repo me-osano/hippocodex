@@ -560,6 +560,7 @@ export interface ImportReport {
   annotations: number;
   pages: number;
   labelsLinked: number;
+  notes: number;
 }
 
 export interface ExportReport {
@@ -567,6 +568,23 @@ export interface ExportReport {
   annotations: number;
   pages: number;
   bytes: number;
+  notes: number;
+}
+
+export async function pickAvatarDialog(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    filters: [{ name: "Picture", extensions: ["png", "jpg", "jpeg", "webp"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export function loadAvatar(path: string): Promise<string> {
+  return invoke<string>("load_avatar", { path });
+}
+
+export function rebuildSearchIndex(): Promise<number> {
+  return invoke<number>("rebuild_search_index");
 }
 
 export function listLibrary(): Promise<LibraryDocument[]> {

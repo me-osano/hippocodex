@@ -235,6 +235,12 @@
 							<dt>Stored bytes</dt>
 							<dd>{formatBytes(exportResult.bytes)}</dd>
 						</div>
+						{#if exportResult.notes > 0}
+							<div>
+								<dt>Notes</dt>
+								<dd>{exportResult.notes}</dd>
+							</div>
+						{/if}
 					</dl>
 				{/if}
 			</section>
@@ -297,6 +303,12 @@
 							<dt>Pages</dt>
 							<dd>{importResult.pages}</dd>
 						</div>
+						{#if importResult.notes > 0}
+							<div>
+								<dt>Notes</dt>
+								<dd>{importResult.notes}</dd>
+							</div>
+						{/if}
 						<div>
 							<dt>Labels linked</dt>
 							<dd>{importResult.labelsLinked}</dd>

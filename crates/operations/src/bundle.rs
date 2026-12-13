@@ -30,6 +30,7 @@ const BLOBS_DIR: &str = "blobs/";
 
 const MAX_ENTRIES: usize = 1024;
 const MAX_DOCS: usize = 512;
+const MAX_NOTES: usize = 512;
 const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENVELOPE_BYTES: u64 = 8 * 1024;
 const MAX_BLOB_BYTES: u64 = 200 * 1024 * 1024;
@@ -45,6 +46,7 @@ pub struct ImportReport {
     pub annotations: usize,
     pub pages: usize,
     pub labels_linked: usize,
+    pub notes: usize,
 }
 
 /// What an export contained (shown in the export dialog's report).
@@ -57,6 +59,8 @@ pub struct ExportReport {
     pub pages: usize,
     /// Sum of stored blob bytes written to the archive.
     pub bytes: u64,
+    /// Created notes included (whole-library exports only).
+    pub notes: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +95,28 @@ struct BundleManifest {
     version: u32,
     exported_at: i64,
     documents: Vec<BundleDocument>,
+    /// Created notes. `#[serde(default)]` keeps v1 bundles written
+    /// before notes were bundled readable (and older readers ignore it).
+    #[serde(default)]
+    notes: Vec<BundleNote>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct BundleNote {
+    id: String,
+    title: String,
+    body: String,
+    revision: u32,
+    created_at: i64,
+    updated_at: i64,
+    versions: Vec<BundleNoteVersion>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct BundleNoteVersion {
+    revision: u32,
+    body: String,
+    created_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -237,11 +263,49 @@ pub fn export_bundle(
             return Err("A stored original has an invalid content hash.".into());
         }
     }
+    // Notes travel only with whole-library exports: they carry no
+    // collections, so a collection-scoped export cannot include them.
+    let bundle_notes: Vec<BundleNote> = if collection.is_none() {
+        let summaries = storage.list_notes().map_err(err_string)?;
+        if summaries.len() > MAX_NOTES {
+            return Err("This library has too many notes to export in one backup.".into());
+        }
+        let mut out = Vec::new();
+        for summary in summaries {
+            let note = storage
+                .get_note(&summary.id)
+                .map_err(err_string)?
+                .ok_or_else(|| "a note vanished during export".to_string())?;
+            let versions = storage
+                .list_note_versions(&note.id)
+                .map_err(err_string)?
+                .into_iter()
+                .map(|(revision, body, created_at)| BundleNoteVersion {
+                    revision,
+                    body,
+                    created_at,
+                })
+                .collect();
+            out.push(BundleNote {
+                id: note.id,
+                title: note.title,
+                body: note.body,
+                revision: note.revision,
+                created_at: note.created_at,
+                updated_at: note.updated_at,
+                versions,
+            });
+        }
+        out
+    } else {
+        Vec::new()
+    };
     let manifest = BundleManifest {
         format: BUNDLE_FORMAT.to_string(),
         version: BUNDLE_VERSION,
         exported_at: now_secs(),
         documents: snapshots.iter().map(|s| s.document.clone()).collect(),
+        notes: bundle_notes.clone(),
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|e| format!("Could not encode the backup manifest: {e}"))?;
@@ -335,6 +399,7 @@ pub fn export_bundle(
         .map_err(|e| format!("Could not finish the backup: {e}"))?;
     Ok(ExportReport {
         documents: snapshots.len(),
+        notes: bundle_notes.len(),
         annotations: snapshots.iter().map(|s| s.document.annotations.len()).sum(),
         pages: snapshots.iter().map(|s| s.document.page_texts.len()).sum(),
         bytes: total,
@@ -469,6 +534,9 @@ pub fn import_bundle(
     if manifest.documents.len() > MAX_DOCS {
         return Err("This backup has too many documents to restore.".into());
     }
+    if manifest.notes.len() > MAX_NOTES {
+        return Err("This backup has too many notes to restore.".into());
+    }
 
     // Entry-set validation: every entry must be expected, sizes capped.
     let mut expected: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -534,6 +602,7 @@ pub fn import_bundle(
         annotations: 0,
         pages: 0,
         labels_linked: 0,
+        notes: 0,
     };
     for doc in &manifest.documents {
         let Some(hash) = &doc.blob_hash else {
@@ -636,6 +705,28 @@ pub fn import_bundle(
                 .map_err(err_string)?;
         }
         report.imported += 1;
+    }
+    // Notes: replace-by-id with full version history (validated in storage).
+    for note in &manifest.notes {
+        let versions: Vec<(u32, String, i64)> = note
+            .versions
+            .iter()
+            .map(|v| (v.revision, v.body.clone(), v.created_at))
+            .collect();
+        storage
+            .restore_note(
+                &hippo_core::Note {
+                    id: note.id.clone(),
+                    title: note.title.clone(),
+                    body: note.body.clone(),
+                    revision: note.revision,
+                    created_at: note.created_at,
+                    updated_at: note.updated_at,
+                },
+                &versions,
+            )
+            .map_err(err_string)?;
+        report.notes += 1;
     }
     Ok(report)
 }
@@ -760,6 +851,74 @@ mod tests {
         let report = import_bundle(&mut b, &blobs_b, &bundle_path, None).unwrap();
         assert_eq!(report.imported, 1);
         assert_restored(&b, &blobs_b, &hash, &pdf_bytes);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bundle_notes_round_trip_plain_and_encrypted() {
+        let root = temp_root("notes");
+        let (mut a, blobs_a, _pdf_bytes, _hash) = build_library(&root);
+        a.create_note("note-1", "# Trip\n\nquixotic packing")
+            .unwrap();
+        a.save_note("note-1", "# Trip\n\nquixotic packing list", 1, 0)
+            .unwrap();
+
+        // Plain export carries the note with its version history.
+        let plain = root.join("notes.hippobundle");
+        let exported = export_bundle(&mut a, &blobs_a, &plain, None, None).unwrap();
+        assert_eq!(exported.notes, 1);
+        let blobs_b = root.join("blobs-b");
+        std::fs::create_dir_all(&blobs_b).unwrap();
+        let mut b = Storage::in_memory().unwrap();
+        let report = import_bundle(&mut b, &blobs_b, &plain, None).unwrap();
+        assert_eq!(report.notes, 1);
+        let note = b.get_note("note-1").unwrap().expect("note restored");
+        assert_eq!(note.title, "Trip");
+        assert_eq!(note.revision, 2);
+        assert_eq!(note.body, "# Trip\n\nquixotic packing list");
+        let versions = b.list_note_versions("note-1").unwrap();
+        assert_eq!(versions.len(), 2);
+        assert_eq!(versions[1].1, "# Trip\n\nquixotic packing list");
+        // Restored notes are searchable.
+        let hits = b.search_library("quixotic").unwrap();
+        assert!(
+            hits.iter()
+                .any(|h| h.kind == "note" && h.document_id == "note-1")
+        );
+
+        // Collection-scoped exports carry no notes.
+        let scoped = root.join("scoped.hippobundle");
+        let scoped_report = export_bundle(&mut a, &blobs_a, &scoped, None, Some("Study")).unwrap();
+        assert_eq!(scoped_report.notes, 0);
+        let blobs_c = root.join("blobs-c");
+        std::fs::create_dir_all(&blobs_c).unwrap();
+        let mut c = Storage::in_memory().unwrap();
+        import_bundle(&mut c, &blobs_c, &scoped, None).unwrap();
+        assert!(c.get_note("note-1").unwrap().is_none());
+
+        // Encrypted export carries notes inside the encrypted manifest.
+        let encrypted = root.join("notes-encrypted.hippobundle");
+        let enc_report = export_bundle(
+            &mut a,
+            &blobs_a,
+            &encrypted,
+            Some("correct horse battery staple"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(enc_report.notes, 1);
+        let blobs_d = root.join("blobs-d");
+        std::fs::create_dir_all(&blobs_d).unwrap();
+        let mut d = Storage::in_memory().unwrap();
+        let report = import_bundle(
+            &mut d,
+            &blobs_d,
+            &encrypted,
+            Some("correct horse battery staple"),
+        )
+        .unwrap();
+        assert_eq!(report.notes, 1);
+        assert_eq!(d.get_note("note-1").unwrap().unwrap().revision, 2);
         let _ = std::fs::remove_dir_all(&root);
     }
 
