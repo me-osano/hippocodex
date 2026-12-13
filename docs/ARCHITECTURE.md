@@ -156,6 +156,18 @@
 
 ## Known limitations
 
+- **PDF type coverage**: rendering handles rotation, CropBox, mixed
+  page sizes, transparency, embedded annotations (listed read-only in
+  the Marks pane under "In this file"), and AcroForm appearances.
+  Text/indexing is PDFium-geometry-first (column/reading order,
+  crop- and rotation-aware rects) with lopdf as fallback. Still
+  limited: scanned pages have no text layer until OCR lands
+  ([OCR.md](OCR.md)); form fields are *viewable* but not fillable
+  (filling would fork the content-addressed blob); intrinsically
+  rotated text keeps horizontal selection spans (rects are correct,
+  glyphs run vertical); CID fonts without ToUnicode extract as
+  garbage (the char-density quality heuristic flags them ★/low);
+  digital signatures are rendered but never validated.
 - **Password PDFs**: detection (lopdf) + unlock prompt with retry work
   in the reader; document tools reject encrypted PDFs and PDF→JPG
   fails to open them. No password-aware tools path yet.
