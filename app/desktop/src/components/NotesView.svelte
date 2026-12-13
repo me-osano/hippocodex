@@ -51,7 +51,10 @@
 		exportDocumentDialog,
 		exportNote,
 		getNote,
+		importAttachmentFile,
 		listNotes,
+		pickImageFileDialog,
+		saveAttachment,
 		saveNote,
 		type NoteSummary,
 	} from "../lib/api";
@@ -284,6 +287,7 @@
 			apply: (v) => v.dispatch(v.state.tr.replaceSelectionWith(editorSchema.nodes.horizontal_rule.create())),
 		},
 		{ id: "table", label: "Table", hint: "3×3", apply: () => insertTable() },
+		{ id: "image", label: "Image", hint: "img", apply: () => void insertImageFromPicker() },
 	];
 
 	function filteredSlashItems(query: string): SlashItem[] {
@@ -500,6 +504,25 @@
 		editorView = new EditorView(host, {
 			state: createEditorState(),
 			editable: () => editing,
+			handlePaste(view, event) {
+				const files = [...(event.clipboardData?.files ?? [])].filter((f) =>
+					f.type.startsWith("image/"),
+				);
+				if (!files.length) return false;
+				event.preventDefault();
+				void insertImageFiles(files);
+				return true;
+			},
+			handleDrop(view, event) {
+				const files = [...(event.dataTransfer?.files ?? [])].filter((f) =>
+					f.type.startsWith("image/"),
+				);
+				if (!files.length) return false;
+				event.preventDefault();
+				const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+				void insertImageFiles(files, pos);
+				return true;
+			},
 			nodeViews: { table: TableView as unknown as import("prosemirror-view").NodeViewConstructor },
 			dispatchTransaction(tr: Transaction) {
 				if (!editorView) return;
@@ -640,6 +663,58 @@
 			}
 			return wrapInList(schema.nodes.task_list)(state, dispatch);
 		});
+	}
+
+	function insertImageNode(view: EditorView, filename: string, alt: string, pos: number): number {
+		const node = editorSchema.nodes.image.create({
+			src: `hippo-attach://localhost/${filename}`,
+			alt,
+		});
+		view.dispatch(view.state.tr.insert(pos, node));
+		return pos + node.nodeSize;
+	}
+
+	function arrayBufferToBase64(buf: ArrayBuffer): string {
+		const bytes = new Uint8Array(buf);
+		let bin = "";
+		const CHUNK = 0x8000;
+		for (let i = 0; i < bytes.length; i += CHUNK) {
+			bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+		}
+		return btoa(bin);
+	}
+
+	async function insertImageFiles(files: File[], atPos?: number) {
+		const view = editorView;
+		if (!view) return;
+		let pos = atPos ?? view.state.selection.from;
+		for (const file of files) {
+			try {
+				const filename = await saveAttachment(
+					crypto.randomUUID(),
+					arrayBufferToBase64(await file.arrayBuffer()),
+				);
+				pos = insertImageNode(view, filename, file.name.replace(/\.[^.]*$/, ""), pos);
+			} catch (cause) {
+				toastError(cause);
+			}
+		}
+		view.focus();
+	}
+
+	async function insertImageFromPicker() {
+		const view = editorView;
+		if (!view) return;
+		try {
+			const path = await pickImageFileDialog();
+			if (!path) return;
+			const filename = await importAttachmentFile(crypto.randomUUID(), path);
+			const alt = path.split("/").pop()?.replace(/\.[^.]*$/, "") ?? "image";
+			insertImageNode(view, filename, alt, view.state.selection.from);
+			view.focus();
+		} catch (cause) {
+			toastError(cause);
+		}
 	}
 
 	function insertTable() {
@@ -834,6 +909,7 @@
 						<button type="button" class={`notes-tool-button ${blockActive("code_block") ? "is-active" : ""}`} title="Code block" aria-pressed={blockActive("code_block")} onclick={() => runCommand((st, di) => blockActive("code_block") ? setBlockType(editorSchema.nodes.paragraph)(st, di) : setBlockType(editorSchema.nodes.code_block)(st, di))}>&lt;&gt;</button>
 						<button type="button" class="notes-tool-button" title="Divider" onclick={() => runCommand((st, di) => { di(st.tr.replaceSelectionWith(editorSchema.nodes.horizontal_rule.create())); return true; })}>—</button>
 						<button type="button" class={`notes-tool-button ${markActive("link") ? "is-active" : ""}`} title="Link" aria-pressed={markActive("link")} onclick={toggleLink}>Link</button>
+						<button type="button" class="notes-tool-button" title="Insert image" onclick={() => void insertImageFromPicker()}>Image</button>
 						<span class="notes-tool-sep" aria-hidden="true"></span>
 						<button type="button" class="notes-tool-button" title="Undo" onclick={() => runCommand((st, di) => undo(st, di))}>↩</button>
 						<button type="button" class="notes-tool-button" title="Redo" onclick={() => runCommand((st, di) => redo(st, di))}>↪</button>
