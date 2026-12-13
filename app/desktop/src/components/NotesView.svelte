@@ -95,6 +95,10 @@
 		documentCollections?: Record<string, string[]>;
 		/** Library document id → display metadata (Properties dialog). */
 		documentMeta?: Record<string, LinkedDocumentMeta>;
+		/** Open a linked library document in the split pane. */
+		onOpenDocumentSplit?: (documentId: string) => void;
+		/** Open this note in its own titlebar tab. */
+		onOpenNoteInNewTab?: (noteId: string, label: string) => void;
 	}
 
 	let {
@@ -106,6 +110,8 @@
 		onNotesSettingsChange,
 		documentCollections = {},
 		documentMeta = {},
+		onOpenDocumentSplit,
+		onOpenNoteInNewTab,
 	}: NotesViewProps = $props();
 
 	// Rich-text (ProseMirror) editing with Markdown as canonical storage:
@@ -131,6 +137,26 @@
 	let newTag = $state("");
 	let savingTags = $state(false);
 	let rowMenuId = $state<string | null>(null);
+	let rowMenuPos = $state<{ x: number; y: number } | null>(null);
+
+	function toggleRowMenu(id: string, event: MouseEvent) {
+		if (rowMenuId === id) {
+			rowMenuId = null;
+			rowMenuPos = null;
+			return;
+		}
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		const menuW = 210;
+		const menuH = 240;
+		rowMenuPos = {
+			x: Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8)),
+			y:
+				rect.bottom + menuH > window.innerHeight
+					? Math.max(8, rect.top - menuH)
+					: rect.bottom + 2,
+		};
+		rowMenuId = id;
+	}
 	let rowConfirmDeleteId = $state<string | null>(null);
 	let propertiesNote = $state<import("../lib/api").Note | null>(null);
 	let versionsDialogOpen = $state(false);
@@ -317,14 +343,21 @@
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {
 				rowMenuId = null;
+				rowMenuPos = null;
 				rowConfirmDeleteId = null;
 			}
 		};
+		const onScroll = () => {
+			rowMenuId = null;
+			rowMenuPos = null;
+		};
 		window.addEventListener("pointerdown", onPointerDown, true);
 		window.addEventListener("keydown", onKeyDown, true);
+		window.addEventListener("scroll", onScroll, true);
 		return () => {
 			window.removeEventListener("pointerdown", onPointerDown, true);
 			window.removeEventListener("keydown", onKeyDown, true);
+			window.removeEventListener("scroll", onScroll, true);
 		};
 	});
 
@@ -1701,8 +1734,7 @@
 						<div class="notes-row-menu-wrap">
 							<TooltipButton
 								class="notes-row-menu-button"
-								onclick={() =>
-									(rowMenuId = rowMenuId === note.id ? null : note.id)}
+								onclick={(event) => toggleRowMenu(note.id, event)}
 								aria-label={`Actions for ${note.title}`}
 								aria-expanded={rowMenuId === note.id}
 								aria-haspopup="menu"
@@ -1710,8 +1742,13 @@
 							>
 								<Icon name="more-horizontal" size={16} />
 							</TooltipButton>
-							{#if rowMenuId === note.id}
-								<div class="notes-menu notes-row-menu" role="menu" aria-label="Note actions">
+							{#if rowMenuId === note.id && rowMenuPos}
+								<div
+									class="notes-menu notes-row-menu notes-row-menu-fixed"
+									role="menu"
+									aria-label="Note actions"
+									style={`left: ${rowMenuPos.x}px; top: ${rowMenuPos.y}px`}
+								>
 									<button
 										type="button"
 										role="menuitem"
@@ -1723,6 +1760,34 @@
 										<span class="notes-menu-action-icon"><Icon name="open" size={13} /></span>
 										<span class="notes-menu-action-copy"><span>Open note</span></span>
 									</button>
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											rowMenuId = null;
+											if (onOpenNoteInNewTab) {
+												onOpenNoteInNewTab(note.id, note.title || "Untitled note");
+											} else {
+												void selectNote(note.id).then(() => editorView?.focus());
+											}
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="plus" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Open in new tab</span></span>
+									</button>
+									{#if note.document_id && onOpenDocumentSplit}
+										<button
+											type="button"
+											role="menuitem"
+											onclick={() => {
+												rowMenuId = null;
+												onOpenDocumentSplit?.(note.document_id as string);
+											}}
+										>
+											<span class="notes-menu-action-icon"><Icon name="grid" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Open in split view</span></span>
+										</button>
+									{/if}
 									<button
 										type="button"
 										role="menuitem"

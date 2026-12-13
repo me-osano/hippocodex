@@ -959,6 +959,14 @@
 	min-width: 190px;
 }
 
+/* Fixed positioning escapes the scrolling list's clipping (the menu
+   must overlay rows and the empty area below the last entry). */
+.notes-row-menu-fixed {
+	position: fixed;
+	z-index: 1200;
+	min-width: 210px;
+}
+
 /* Previous-build table append controls + options menu. */
 .notes-rich .tableWrapper {
 	position: relative;
