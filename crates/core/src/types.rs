@@ -257,6 +257,10 @@ pub struct Note {
     /// documents get a linked editable note); None for created notes.
     #[serde(default)]
     pub document_id: Option<String>,
+    /// Footer tags (previous-build parity); seeded from the linked
+    /// document's tags at registration time.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// List-row projection of a [`Note`] (no body).
@@ -270,6 +274,8 @@ pub struct NoteSummary {
     /// a Markdown document (see [`Note::document_id`]).
     #[serde(default)]
     pub document_id: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// A rectangle in normalized page coordinates (0.0..=1.0 on each axis).

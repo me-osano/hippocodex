@@ -420,6 +420,7 @@ export interface Note {
   updated_at: number;
   /** Library document this note was registered from; null for created notes. */
   document_id: string | null;
+  tags: string[];
 }
 
 export interface NoteSummary {
@@ -429,6 +430,7 @@ export interface NoteSummary {
   updated_at: number;
   /** Library document this note was registered from; null for created notes. */
   document_id: string | null;
+  tags: string[];
 }
 
 export function createNote(id: string, body: string): Promise<Note> {
@@ -455,6 +457,10 @@ export function listNoteVersions(id: string): Promise<NoteVersionEntry[]> {
 
 export function getNoteVersion(id: string, revision: number): Promise<string | null> {
   return invoke<string | null>("get_note_version", { id, revision });
+}
+
+export function setNoteTags(id: string, tags: string[]): Promise<string[]> {
+  return invoke<string[]>("set_note_tags", { id, tags });
 }
 
 export function saveNote(

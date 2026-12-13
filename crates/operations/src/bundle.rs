@@ -151,6 +151,8 @@ struct BundleNote {
     /// bundles written before linked notes (serde default).
     #[serde(default)]
     document_id: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -419,6 +421,7 @@ pub fn export_bundle_with_hooks(
                 updated_at: note.updated_at,
                 versions,
                 document_id: note.document_id.clone(),
+                tags: note.tags.clone(),
             });
         }
         out
@@ -1000,6 +1003,7 @@ pub fn import_bundle_with_hooks(
                     created_at: note.created_at,
                     updated_at: note.updated_at,
                     document_id: note.document_id.clone(),
+                    tags: note.tags.clone(),
                 },
                 &versions,
             )

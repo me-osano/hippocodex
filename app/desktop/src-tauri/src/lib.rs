@@ -1051,9 +1051,16 @@ fn register_document_note(
         return Ok(());
     }
     let mut storage = state.storage.lock().unwrap();
-    storage
+    let note = storage
         .ensure_document_note(document_id, body)
         .map_err(err_string)?;
+    // Seed footer tags from the source document's tags (first registration).
+    if note.tags.is_empty()
+        && let Ok(Some(doc)) = storage.get_document_by_hash(document_id)
+        && !doc.tags.is_empty()
+    {
+        let _ = storage.set_note_tags(&note.id, &doc.tags);
+    }
     Ok(())
 }
 
@@ -3168,6 +3175,20 @@ fn list_notes(state: State<'_, Arc<AppState>>) -> Result<Vec<NoteSummary>, Strin
 }
 
 #[tauri::command]
+fn set_note_tags(
+    id: String,
+    tags: Vec<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<String>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .set_note_tags(&id, &tags)
+        .map_err(err_string)
+}
+
+#[tauri::command]
 fn save_note(
     id: String,
     body: String,
@@ -4141,6 +4162,7 @@ pub fn run() {
             list_note_versions,
             get_note_version,
             save_note,
+            set_note_tags,
             delete_note,
             save_attachment,
             import_attachment_file,

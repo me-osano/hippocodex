@@ -97,6 +97,14 @@ export const DEFAULT_APPEARANCE: Appearance = {
 export type NoteFontFamily = "system" | "serif" | "sans" | "mono";
 export type NoteDefaultMode = "editing" | "reading";
 export type ReadingWidth = "comfortable" | "wide" | "full";
+/** Light/dark page surface for Word and Excel previews (previous-build
+ *  Reading settings: "Word document background" / "Excel sheet background"). */
+export type DocumentSurfaceTheme = "light" | "dark";
+
+export const DOCUMENT_SURFACE_OPTIONS: Array<{ value: DocumentSurfaceTheme; label: string }> = [
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
 
 export const READING_WIDTHS: Record<ReadingWidth, string> = {
   comfortable: "896px",
@@ -114,13 +122,15 @@ export interface NotesSettings {
   defaultMode: NoteDefaultMode;
   tabSize: number;
   readingWidth: ReadingWidth;
+  wordDocumentTheme: DocumentSurfaceTheme;
+  sheetDocumentTheme: DocumentSurfaceTheme;
 }
 
 export const NOTES_SETTINGS_STORAGE_KEY = "hippocodex.notes-settings.v1";
 
 export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
   showNoteListByDefault: true,
-  autosave: true,
+  autosave: false,
   maxVersions: 25,
   fontFamily: "system",
   fontSize: 13,
@@ -128,6 +138,8 @@ export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
   defaultMode: "editing",
   tabSize: 2,
   readingWidth: "comfortable",
+  wordDocumentTheme: "light",
+  sheetDocumentTheme: "light",
 };
 
 function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
@@ -147,7 +159,7 @@ export function readNotesSettings(): NotesSettings {
     const widths: ReadingWidth[] = ["comfortable", "wide", "full"];
     return {
       showNoteListByDefault: value.showNoteListByDefault !== false,
-      autosave: value.autosave !== false,
+      autosave: value.autosave === true,
       maxVersions: Math.round(clampNumber(value.maxVersions, DEFAULT_NOTES_SETTINGS.maxVersions, 1, 100)),
       fontFamily: families.includes(value.fontFamily as NoteFontFamily)
         ? (value.fontFamily as NoteFontFamily)
@@ -161,6 +173,10 @@ export function readNotesSettings(): NotesSettings {
       readingWidth: widths.includes(value.readingWidth as ReadingWidth)
         ? (value.readingWidth as ReadingWidth)
         : DEFAULT_NOTES_SETTINGS.readingWidth,
+      wordDocumentTheme:
+        value.wordDocumentTheme === "dark" ? "dark" : DEFAULT_NOTES_SETTINGS.wordDocumentTheme,
+      sheetDocumentTheme:
+        value.sheetDocumentTheme === "dark" ? "dark" : DEFAULT_NOTES_SETTINGS.sheetDocumentTheme,
     };
   } catch {
     return { ...DEFAULT_NOTES_SETTINGS };

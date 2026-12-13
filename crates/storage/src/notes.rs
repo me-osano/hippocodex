@@ -43,6 +43,36 @@ pub fn derive_note_title(body: &str) -> String {
     "Untitled".to_string()
 }
 
+fn parse_tags(raw: &str) -> Vec<String> {
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+/// Normalize footer tags: trim, strip one leading `#`, drop empties,
+/// dedupe case-insensitively (first casing wins). Bounds mirror the
+/// old editor: ≤80 chars per tag, ≤20 tags.
+pub fn normalize_note_tags(tags: &[String]) -> CoreResult<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in tags {
+        let cleaned = raw.trim().trim_start_matches('#').trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+        if cleaned.chars().count() > 80 {
+            return Err(CoreError::Io(
+                "a tag is too long (max 80 characters)".into(),
+            ));
+        }
+        if out.iter().any(|t| t.eq_ignore_ascii_case(cleaned)) {
+            continue;
+        }
+        out.push(cleaned.to_string());
+        if out.len() > 20 {
+            return Err(CoreError::Io("a note can have at most 20 tags".into()));
+        }
+    }
+    Ok(out)
+}
+
 fn row_to_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
         id: r.get(0)?,
@@ -52,10 +82,11 @@ fn row_to_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         created_at: r.get(4)?,
         updated_at: r.get(5)?,
         document_id: r.get(6)?,
+        tags: parse_tags(&r.get::<_, String>(7)?),
     })
 }
 
-const NOTE_COLUMNS: &str = "id, title, body, revision, created_at, updated_at, document_id";
+const NOTE_COLUMNS: &str = "id, title, body, revision, created_at, updated_at, document_id, tags";
 
 impl Storage {
     /// Create a note at revision 1. Errors when the id exists.
@@ -88,8 +119,8 @@ impl Storage {
             ));
         }
         tx.execute(
-            "INSERT INTO notes (id, title, body, revision, created_at, updated_at, document_id)
-             VALUES (?1, ?2, ?3, 1, ?4, ?4, ?5)",
+            "INSERT INTO notes (id, title, body, revision, created_at, updated_at, document_id, tags)
+             VALUES (?1, ?2, ?3, 1, ?4, ?4, ?5, '[]')",
             params![id, title, body, now, document_id],
         )
         .map_err(db_err)?;
@@ -108,6 +139,7 @@ impl Storage {
             created_at: now,
             updated_at: now,
             document_id: document_id.map(str::to_string),
+            tags: Vec::new(),
         })
     }
 
@@ -177,7 +209,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, title, revision, updated_at, document_id FROM notes ORDER BY updated_at DESC, id",
+                "SELECT id, title, revision, updated_at, document_id, tags FROM notes ORDER BY updated_at DESC, id",
             )
             .map_err(db_err)?;
         let rows = stmt
@@ -188,6 +220,7 @@ impl Storage {
                     revision: r.get::<_, i64>(2)? as u32,
                     updated_at: r.get(3)?,
                     document_id: r.get(4)?,
+                    tags: parse_tags(&r.get::<_, String>(5)?),
                 })
             })
             .map_err(db_err)?;
@@ -264,6 +297,7 @@ impl Storage {
             created_at: current.created_at,
             updated_at: now,
             document_id: current.document_id.clone(),
+            tags: current.tags.clone(),
         })
     }
 
@@ -327,13 +361,16 @@ impl Storage {
         } else {
             note.title.clone()
         };
+        let tags = normalize_note_tags(&note.tags)?;
+        let tags_json = serde_json::to_string(&tags)
+            .map_err(|e| CoreError::Io(format!("could not encode note tags: {e}")))?;
         let tx = self.conn.transaction().map_err(db_err)?;
         tx.execute("DELETE FROM notes WHERE id=?1", params![note.id])
             .map_err(db_err)?;
         super::search_index::delete_note_rows(&tx, &note.id)?;
         tx.execute(
-            "INSERT INTO notes (id, title, body, revision, created_at, updated_at, document_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO notes (id, title, body, revision, created_at, updated_at, document_id, tags)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 note.id,
                 title,
@@ -342,6 +379,7 @@ impl Storage {
                 note.created_at,
                 note.updated_at,
                 note.document_id,
+                tags_json,
             ],
         )
         .map_err(db_err)?;
@@ -355,6 +393,24 @@ impl Storage {
         super::search_index::replace_note_row(&tx, &note.id, &title, &note.body)?;
         tx.commit().map_err(db_err)?;
         Ok(())
+    }
+
+    /// Replace a note's footer tags (normalized; see
+    /// [`normalize_note_tags`]). Does not bump `updated_at` — tags are
+    /// metadata, not a body revision.
+    pub fn set_note_tags(&mut self, id: &str, tags: &[String]) -> CoreResult<Vec<String>> {
+        check_id(id)?;
+        let normalized = normalize_note_tags(tags)?;
+        let json = serde_json::to_string(&normalized)
+            .map_err(|e| CoreError::Io(format!("could not encode note tags: {e}")))?;
+        let changed = self
+            .conn
+            .execute("UPDATE notes SET tags=?1 WHERE id=?2", params![json, id])
+            .map_err(db_err)?;
+        if changed == 0 {
+            return Err(CoreError::Io("note not found".to_string()));
+        }
+        Ok(normalized)
     }
 
     /// Permanently delete a note, its version history and FTS rows.
@@ -454,6 +510,31 @@ mod tests {
         assert_eq!(saved.document_id.as_deref(), Some(doc_id.as_str()));
         let plain = db.create_note("plain1", "x").unwrap();
         assert_eq!(plain.document_id, None);
+    }
+
+    #[test]
+    fn note_tags_normalize_and_persist() {
+        let mut db = Storage::in_memory().unwrap();
+        db.create_note("n1", "# T\n\nbody").unwrap();
+        let tags = db
+            .set_note_tags(
+                "n1",
+                &[
+                    " Research ".into(),
+                    "#research".into(),
+                    "ideas".into(),
+                    "".into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(tags, vec!["Research".to_string(), "ideas".to_string()]);
+        let note = db.get_note("n1").unwrap().unwrap();
+        assert_eq!(note.tags, tags);
+        assert_eq!(note.revision, 1, "tag changes do not bump revision");
+        let summaries = db.list_notes().unwrap();
+        assert_eq!(summaries[0].tags, tags);
+        assert!(db.set_note_tags("n1", &["x".repeat(81)]).is_err());
+        assert!(db.set_note_tags("missing", &["a".into()]).is_err());
     }
 
     #[test]

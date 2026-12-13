@@ -84,7 +84,8 @@ CREATE TABLE IF NOT EXISTS notes (
     revision    INTEGER NOT NULL DEFAULT 1,
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL,
-    document_id TEXT
+    document_id TEXT,
+    tags        TEXT NOT NULL DEFAULT '[]'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_document_id
     ON notes(document_id) WHERE document_id IS NOT NULL;
@@ -144,7 +145,8 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// recreates both virtual tables and rebuilds index + chunks.
 /// Version 6: `notes.document_id` links a note registered from a
 /// library Markdown document (partial unique index).
-pub(crate) const SCHEMA_VERSION: i64 = 6;
+/// Version 7: `notes.tags` (JSON array) for the footer tag editor.
+pub(crate) const SCHEMA_VERSION: i64 = 7;
 /// Parser/extractor version recorded with every indexed page text.
 pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
 /// Parser version recorded for extracted Word (.docx) text (stored as

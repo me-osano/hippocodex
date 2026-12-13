@@ -271,6 +271,20 @@ impl Storage {
             )
             .map_err(db_err)?;
         }
+        if version < 7 {
+            let has_tags: bool = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='tags'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|n| n > 0)
+                .map_err(db_err)?;
+            if !has_tags {
+                conn.execute_batch("ALTER TABLE notes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';")
+                    .map_err(db_err)?;
+            }
+        }
         if version < schema::SCHEMA_VERSION {
             conn.execute_batch(&format!(
                 "PRAGMA user_version = {};",
