@@ -123,6 +123,7 @@
 		onWorkspaceRename: (id: string, name: string) => Promise<void>;
 		onWorkspaceDelete: (id: string) => Promise<void>;
 		onWorkspaceActivate: (id: string) => Promise<void>;
+		onRebuildSearchIndex?: () => Promise<number>;
 	}
 
 	let {
@@ -144,12 +145,14 @@
 		onWorkspaceRename,
 		onWorkspaceDelete,
 		onWorkspaceActivate,
+		onRebuildSearchIndex
 	}: SettingsPanelProps = $props();
 
 	let tab = $state<SettingsTab>("appearance");
 	let settingsSearch = $state("");
 	let error = $state<string | null>(null);
 	let busy = $state(false);
+	let rebuildResult = $state<string | null>(null);
 	let usernameDraft = $derived(identity.account.username);
 	let renamingId = $state<string | null>(null);
 	let renameDraft = $state("");
@@ -687,6 +690,31 @@
 							<p>Version 0.1.0</p>
 							<p class="settings-help">Built with Tauri, Svelte 5, and PDFium.</p>
 							<p class="settings-help">No telemetry. No network. Your data stays on your device.</p>
+							{#if onRebuildSearchIndex}
+								<div class="settings-row">
+									<div>
+										<span class="settings-row-label">Search index</span>
+										<p class="settings-help">
+											Rebuilds the disposable full-text index from stored page texts and
+											notes. Safe to run any time; results are identical.
+											{#if rebuildResult} Last rebuild: {rebuildResult}.{/if}
+										</p>
+									</div>
+									<button
+										type="button"
+										class="tool-button"
+										disabled={busy}
+										onclick={async () => {
+											await run(async () => {
+												const rows = await onRebuildSearchIndex();
+												rebuildResult = `${rows} indexed rows`;
+											});
+										}}
+									>
+										{busy ? "Rebuilding…" : "Rebuild"}
+									</button>
+								</div>
+							{/if}
 						</section>
 					{/if}
 				</div>

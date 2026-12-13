@@ -42,6 +42,9 @@
 		renameTag,
 		restoreDocument,
 		searchLibrary,
+		loadAvatar,
+		pickAvatarDialog,
+		rebuildSearchIndex,
 		switchWorkspace as switchWorkspaceCmd,
 		trashDocument,
 		type DocumentInfo,
@@ -900,6 +903,24 @@
 		persistIdentity(identity);
 	}
 
+	async function chooseAvatar() {
+		try {
+			const path = await pickAvatarDialog();
+			if (!path) return;
+			const avatarDataUrl = await loadAvatar(path);
+			identity = { ...identity, account: { ...identity.account, avatarDataUrl } };
+			persistIdentity(identity);
+			showToast("Profile picture updated.");
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	async function clearAvatar() {
+		identity = { ...identity, account: { ...identity.account, avatarDataUrl: null } };
+		persistIdentity(identity);
+	}
+
 	function renameUser(name: string) {
 		identity = { ...identity, account: { ...identity.account, username: name } };
 		persistIdentity(identity);
@@ -1581,9 +1602,9 @@
 		onDocumentTabsChange={(enabled) => changeAppearance({ ...appearance, showTabs: enabled })}
 		onNotesSettingsChange={changeNotesSettings}
 		onUsernameSave={async (name) => renameUser(name)}
-		canChoosePicture={false}
-		onChoosePicture={async () => {}}
-		onClearPicture={async () => {}}
+		onChoosePicture={chooseAvatar}
+		onClearPicture={clearAvatar}
+		onRebuildSearchIndex={async () => rebuildSearchIndex()}
 		onCreateWorkspace={async (name) => {
 			await createWorkspace(name);
 		}}

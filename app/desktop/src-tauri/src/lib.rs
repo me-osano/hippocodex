@@ -2293,6 +2293,76 @@ fn delete_note(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String
 /// Write a note's current Markdown body to a user-chosen destination
 /// (the destination comes from the native save dialog in the frontend;
 /// the note itself is addressed by ID only).
+fn base64_encode(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        out.push(ALPHABET[(b[0] >> 2) as usize] as char);
+        out.push(ALPHABET[(((b[0] & 0x3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(((b[1] & 0xf) << 2) | (b[2] >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(b[2] & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Max profile-picture bytes (mirrors the identity model's frontend cap).
+pub const MAX_AVATAR_BYTES: u64 = 512 * 1024;
+
+/// Load a picker-approved picture file as a bounded data URL for the
+/// local profile. PNG/JJPEG/WebP only (by magic bytes), ≤512 KiB.
+#[tauri::command]
+fn load_avatar(path: String) -> Result<String, String> {
+    let canonical = Path::new(&path)
+        .canonicalize()
+        .map_err(|e| format!("cannot access file: {e}"))?;
+    let metadata = std::fs::metadata(&canonical).map_err(|e| format!("cannot access file: {e}"))?;
+    if !metadata.is_file() {
+        return Err("not a file".to_string());
+    }
+    if metadata.len() > MAX_AVATAR_BYTES {
+        return Err(format!(
+            "picture is too large ({} bytes, max {MAX_AVATAR_BYTES})",
+            metadata.len()
+        ));
+    }
+    let head = read_head(&canonical, 512);
+    let mime = match sniff_kind(&head) {
+        Sniffed::Image {
+            mime,
+            format: "PNG" | "JPEG" | "WEBP",
+        } => mime,
+        _ => return Err("choose a PNG, JPEG or WebP picture".to_string()),
+    };
+    let bytes = std::fs::read(&canonical).map_err(|e| format!("cannot read file: {e}"))?;
+    Ok(format!("data:{mime};base64,{}", base64_encode(&bytes)))
+}
+
+/// Rebuild the disposable FTS5 search index from canonical rows
+/// (documents/page_texts + notes). Returns rows written.
+#[tauri::command]
+async fn rebuild_search_index(state: State<'_, Arc<AppState>>) -> Result<u64, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut storage = state.storage.lock().unwrap();
+        storage.rebuild_search_index(None).map_err(err_string)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn export_note(
     id: String,
@@ -2884,6 +2954,8 @@ pub fn run() {
             rename_collection,
             rename_tag,
             search_library,
+            load_avatar,
+            rebuild_search_index,
             export_bundle,
             import_bundle,
             create_collection,
@@ -2919,6 +2991,31 @@ mod tests {
         assert!(!blob.exists());
         // Missing blob: silent no-op, not an error.
         remove_blob_files(&dir, &[hash]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_avatar_validates_magic_and_size() {
+        let dir = std::env::temp_dir().join("hippo-avatar-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Minimal PNG signature + padding.
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&[0u8; 64]);
+        let png_path = dir.join("a.png");
+        std::fs::write(&png_path, &png).unwrap();
+        let url = load_avatar(png_path.to_string_lossy().into_owned()).unwrap();
+        assert!(url.starts_with("data:image/png;base64,"), "{url}");
+        assert!(base64_encode(b"hello").len() == 8);
+        // GIF is not an accepted avatar format.
+        let gif_path = dir.join("a.gif");
+        std::fs::write(&gif_path, b"GIF89a........").unwrap();
+        assert!(load_avatar(gif_path.to_string_lossy().into_owned()).is_err());
+        // Oversized files are refused before reading.
+        let big_path = dir.join("big.png");
+        let mut big = png.clone();
+        big.resize(MAX_AVATAR_BYTES as usize + 1, 0);
+        std::fs::write(&big_path, &big).unwrap();
+        assert!(load_avatar(big_path.to_string_lossy().into_owned()).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
