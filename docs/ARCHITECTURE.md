@@ -176,8 +176,10 @@
   (`notes.document_id`, schema v6) while the blob stays immutable.
 - **Split view is single-PDF**: the PDFium worker holds one loaded
   document, so a second PDF cannot split against a primary PDF (the
-  UI refuses with a toast). Split requires tabs enabled
-  (Settings → Appearance), matching the previous build.
+  UI refuses with a toast). Documents also support real multi-tab
+  browsing (one titlebar tab per opened document, plus note tabs);
+  explicit "Open in new tab" / "Open in split view" actions enable the
+  tab strip (Settings → Appearance) when it is off.
 - **Icons** are generated from the 512×512 source (`tauri icon`);
   macOS/Windows installers are unverified (Linux `.deb` verified).
 - **Live GUI verification is incomplete**: flows are unit/type/build

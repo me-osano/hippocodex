@@ -195,11 +195,25 @@ GIF/BMP/WebP headers), and JPEGs get EXIF via kamadak-exif.
 `LibraryView.svelte` over the `list_library` query (all rows incl. trash,
 with collection/tag names and mean extraction quality attached):
 
+- **Layout** (previous-build parity): the heading block sits on top; below
+  it a two-column body — an **overview card** on the left ("At a glance"
+  stats: documents/pages/stored bytes + per-kind counts, then scope,
+  collections, tags) and a main column holding a bordered **toolbar
+  card** (search, sort, list/grid layout toggle, Import/Hippobundle) and
+  a bordered **list card**.
 - **Browse:** list or grid layout; rows/cards show kind icon, title
   (renamed title or original name), kind + pages (PDFs) + size + author
   meta, relative last-opened time, up to 2 collection/tag chips, and a
   🔒 badge for `needs_password` PDFs. Single-click selects (opens the
-  detail pane); double-click (list) opens.
+  detail pane); double-click (list) opens. Row ⋯ menus (fixed-positioned
+  so the scrolling list never clips them) offer Open / Open in new tab /
+  Open in split view / Move to trash; the two open actions enable the
+  tab strip (Settings → Appearance) when it is off.
+- **Document tabs:** every opened document lives in its own titlebar tab
+  (Home + one per document, plus note tabs — see §11.4); switching tabs
+  to a PDF outside the single-document worker reloads it with its saved
+  position. Closing the primary tab activates a neighbour; closing the
+  split tab clears the split pane.
 - **Search & filter:** the search box title/author/original-name filters
   locally *and* triggers debounced (150 ms) full-text search (§8 below).
   Collection and tag filters are independent toggles (AND across the two
@@ -457,9 +471,14 @@ toolbar submenu grew Add-row-above / Add-column-before. (Settings note:
 layout — a row layout squeezed the theme-card grid to 33px columns.) The floating
 table appenders only appear while the caret is inside the table
 (`is-active` wrapper class maintained by a plugin, as in the previous
-build). Note-list rows carry a hover ⋯ menu (Open / Properties /
-Version history / Export / Delete) with the button inside the row chip
-at its end; the hide-list toggle is the last header icon, borderless.
+build). Note-list rows carry a hover ⋯ menu (Open / Open in new tab /
+Open in split view for linked documents / Properties / Version history /
+Export / Delete) with the button inside the row chip at its end; the
+menu is fixed-positioned so it overlays rows and the empty area below
+the last entry instead of being clipped by the scrolling list. "Open
+in new tab" opens a titlebar tab targeted at the note (previous-build
+parity); "Open in split view" splits the linked document. The
+hide-list toggle is the last header icon, borderless.
 Properties and Version history are dialogs (also reachable from the
 toolbar More menu). Style/font-size toolbar selects are borderless;
 icon-only selects (sort, reading width) pad correctly so glyphs render
