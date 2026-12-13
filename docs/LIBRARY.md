@@ -67,7 +67,7 @@ step framework for altering existing tables (§11.8).
 | `documents` | One row per library document | `id` = `content_hash` (UNIQUE, 64-hex); `title`, `author`; `original_name` (display only, never a path); `page_count`; `file_size`; `needs_password`; `kind` (explicit `pdf`/`markdown`/`text`/`code`/`image`/`word`, `''` = derive from extension for pre-v3 rows); `deleted_at_unix` (trash marker, NULL = alive); `created_at`, `last_opened_at` (Unix secs) |
 | `reading_progress` | Resume-where-you-left-off | PK `document_id` (FK cascade); `page`, `zoom`, `scroll_offset` |
 | `bookmarks` | Per-document page bookmarks | `id`, `document_id` (cascade), `page`, `label`, `created_at` |
-| `annotations` | Highlights/notes on pages | `id`, `document_id` (cascade), `page`, `kind`, normalized rect (`x/y/width/height` 0–1), `color`, `text`, timestamps |
+| `annotations` | PDF marks on pages (highlight/underline/strikethrough creation in UI; note/sticky/drawing kinds exist in schema) | `id`, `document_id` (cascade), `page`, `kind`, normalized rect (`x/y/width/height` 0–1), `color`, `text`, timestamps |
 | `collections` / `document_collections` | Virtual folders (labels) | `collections.name` UNIQUE; join table PK `(document_id, collection_id)`, both cascade |
 | `tags` / `document_tags` | Flat topic labels | Same shape as collections |
 | `page_texts` | Extracted text per page — the search corpus | PK `(document_id, page)`; `text`, `char_count`, `quality` (0–1), `parser_version` (`pdfium-lopdf-v1`) |

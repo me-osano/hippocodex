@@ -225,13 +225,13 @@
 
 ### 4.5 Library integration
 
-- [ ] Editing is library-only: created notes are Markdown from creation; imported text records editable
+- [ ] Editing is library-only: created notes are Markdown from creation; imported text records editable — **deferred deliberately**: a library document's identity is its content hash, so in-place editing needs a versioned-document model (like notes) rather than a textarea save; notes (separate records) are the editable surface today
 - [ ] Opened disk originals never edited in place (immutable blobs)
 - [ ] Notes workspace: searchable note list (left pane) + editor (right pane) with Reading/Source/Editing modes
 - [ ] Toolbar adapts to document type:
   - Text/code get Reading/Editing toggle
   - Markdown adds Reading/Source toggle
-  - Library PDFs get colour and highlight/underline/strikeout/note tools
+  - Library PDFs get colour and highlight/underline/strikeout/note tools — mark-kind creation shipped (Highlight/Underline/Strikeout with per-kind colours, drag-to-create with optional note); colour picker and dedicated note/sticky/drawing creation remain open
   - Other records get no edit controls
 - [ ] Each library row gets Export action (native save dialog, safe filename)
 - [ ] Notes: "Export as PDF" in row menu and editor More menu
