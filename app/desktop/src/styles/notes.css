@@ -557,11 +557,17 @@
 	background: var(--line);
 }
 
-.notes-versions-menu {
-	min-width: 240px;
+.notes-versions-sublist {
+	margin: 2px 0 4px 25px;
+	padding: 5px;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	background: var(--bg);
+	max-height: 240px;
+	overflow-y: auto;
 }
 
-.notes-versions-menu small {
+.notes-versions-sublist small {
 	color: var(--ink-faint);
 	font-size: 11px;
 	white-space: nowrap;

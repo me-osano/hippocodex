@@ -210,7 +210,8 @@
 	// Toolbar menus (replicated from the previous build's notes toolbar):
 	// Insert menu with a Table flyout + grid picker, and a More-formatting
 	// menu. One open at a time; outside pointerdown or Escape closes.
-	let toolbarMenu = $state<"insert" | "formatting" | "more" | "versions" | null>(null);
+	let toolbarMenu = $state<"insert" | "formatting" | "more" | null>(null);
+	let versionsExpanded = $state(false);
 	let tableSubmenuOpen = $state(false);
 	let tablePickerOpen = $state(false);
 	let tablePickerSelection = $state({ rows: 3, columns: 3 });
@@ -252,9 +253,10 @@
 		toolbarMenu = null;
 		tableSubmenuOpen = false;
 		tablePickerOpen = false;
+		versionsExpanded = false;
 	}
 
-	function toggleToolbarMenu(menu: "insert" | "formatting" | "more" | "versions") {
+	function toggleToolbarMenu(menu: "insert" | "formatting" | "more") {
 		tableSubmenuOpen = false;
 		tablePickerOpen = false;
 		toolbarMenu = toolbarMenu === menu ? null : menu;
@@ -1540,53 +1542,6 @@
 							<Icon name="list" size={16} />
 						</TooltipButton>
 						<span class="notes-editor-title" title={selectedTitle}>{selectedTitle}</span>
-						<div class="notes-menu-wrap">
-							<TooltipButton
-								class="tool-button"
-								onclick={() => {
-									toggleToolbarMenu("versions");
-									if (toolbarMenu === "versions") void loadVersions();
-								}}
-								aria-label="Version history"
-								aria-expanded={toolbarMenu === "versions"}
-								aria-haspopup="menu"
-								label="Version history"
-							>
-								<Icon name="restore" size={16} />
-							</TooltipButton>
-							{#if toolbarMenu === "versions"}
-								<div class="notes-menu notes-menu-right notes-versions-menu" role="menu" aria-label="Version history">
-									{#if noteVersions.length === 0}
-										<p class="notes-versions-empty">No versions yet.</p>
-									{:else}
-										{#each [...noteVersions].reverse() as version (version.revision)}
-											<button
-												type="button"
-												role="menuitemradio"
-												aria-checked={version.revision === revision}
-												disabled={version.revision === revision}
-												onclick={() => {
-													closeToolbarMenus();
-													void restoreVersion(version.revision);
-												}}
-											>
-												<span class="notes-menu-check" aria-hidden="true">
-													{#if version.revision === revision}
-														<Icon name="check" size={12} />
-													{/if}
-												</span>
-												<span class="notes-menu-action-copy">
-													<span>Version {version.revision} · {formatWhen(version.created_at)}</span>
-													<small>{version.preview}</small>
-												</span>
-											</button>
-										{/each}
-									{/if}
-									<div class="notes-menu-divider"></div>
-									<p class="notes-versions-hint">Restoring a version saves it as a new version.</p>
-								</div>
-							{/if}
-						</div>
 						<TooltipButton
 							class="tool-button"
 							onclick={() => void persist()}
@@ -1646,6 +1601,50 @@
 										<span class="notes-menu-action-icon"><Icon name="undo" size={13} /></span>
 										<span class="notes-menu-action-copy"><span>Discard changes</span></span>
 									</button>
+									<button
+										type="button"
+										role="menuitem"
+										aria-expanded={versionsExpanded}
+										onclick={() => {
+											versionsExpanded = !versionsExpanded;
+											if (versionsExpanded) void loadVersions();
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="restore" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Version history</span></span>
+										<Icon name="chevron-down" size={13} class="notes-menu-submenu-arrow" />
+									</button>
+									{#if versionsExpanded}
+										<div class="notes-versions-sublist" role="group" aria-label="Versions">
+											{#if noteVersions.length === 0}
+												<p class="notes-versions-empty">No versions yet.</p>
+											{:else}
+												{#each [...noteVersions].reverse() as version (version.revision)}
+													<button
+														type="button"
+														role="menuitemradio"
+														aria-checked={version.revision === revision}
+														disabled={version.revision === revision}
+														onclick={() => {
+															closeToolbarMenus();
+															void restoreVersion(version.revision);
+														}}
+													>
+														<span class="notes-menu-check" aria-hidden="true">
+															{#if version.revision === revision}
+																<Icon name="check" size={12} />
+															{/if}
+														</span>
+														<span class="notes-menu-action-copy">
+															<span>Version {version.revision} · {formatWhen(version.created_at)}</span>
+															<small>{version.preview}</small>
+														</span>
+													</button>
+												{/each}
+											{/if}
+											<p class="notes-versions-hint">Restoring a version saves it as a new version.</p>
+										</div>
+									{/if}
 									<div class="notes-menu-divider"></div>
 									{#if confirmDelete}
 										<button type="button" role="menuitem" class="is-danger" onclick={() => { closeToolbarMenus(); void removeSelected(); }}>
