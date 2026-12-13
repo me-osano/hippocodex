@@ -100,6 +100,10 @@ enum Job {
     EmbeddedAnnotations {
         reply: mpsc::Sender<Result<Vec<EmbeddedAnnotation>, String>>,
     },
+    SetOcrLanguage {
+        language: String,
+        reply: mpsc::Sender<()>,
+    },
     StartIndex {
         total_pages: u32,
         tx: mpsc::Sender<IndexMsg>,
@@ -237,6 +241,18 @@ impl WorkerHandle {
         rx
     }
 
+    pub fn submit_set_ocr_language(&self, language: String) -> mpsc::Receiver<()> {
+        let (tx, rx) = mpsc::channel();
+        self.push(
+            0,
+            Job::SetOcrLanguage {
+                language,
+                reply: tx,
+            },
+        );
+        rx
+    }
+
     /// Start (or restart) a background indexing session for the open
     /// document. Pages stream back in chunks on the returned channel;
     /// the session is dropped when the document is closed/replaced.
@@ -344,13 +360,25 @@ fn worker_loop(
                 let end = (start + INDEX_CHUNK_PAGES).min(sess.total);
                 let mut pages = Vec::with_capacity((end - start) as usize);
                 for page in start..end {
+                    let text = engine.page_text(page).unwrap_or_default();
+                    let ocr_lines = if engine.page_was_ocrd(page) {
+                        sess.ocrd_any = true;
+                        #[cfg(all(feature = "ocr", feature = "pdfium"))]
+                        {
+                            engine.cached_ocr_lines(page).unwrap_or_default()
+                        }
+                        #[cfg(not(all(feature = "ocr", feature = "pdfium")))]
+                        {
+                            Vec::new()
+                        }
+                    } else {
+                        Vec::new()
+                    };
                     pages.push(PageText {
                         page,
-                        text: engine.page_text(page).unwrap_or_default(),
+                        text,
+                        ocr_lines,
                     });
-                    if engine.page_was_ocrd(page) {
-                        sess.ocrd_any = true;
-                    }
                 }
                 sess.next = end;
                 let finished = sess.next >= sess.total;
@@ -470,6 +498,12 @@ fn worker_loop(
             }
             Job::EmbeddedAnnotations { reply } => {
                 let _ = reply.send(engine.embedded_annotations().map_err(err_string));
+            }
+            Job::SetOcrLanguage { language, reply } => {
+                let _ = &language; // used only in ocr builds below
+                #[cfg(all(feature = "ocr", feature = "pdfium"))]
+                engine.set_ocr_language(&language);
+                let _ = reply.send(());
             }
         }
     }

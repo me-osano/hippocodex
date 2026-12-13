@@ -80,6 +80,8 @@ export interface Appearance {
   tabContainers: TabContainerMode;
   tabBorders: TabBorderMode;
   resumeReading: boolean;
+  /** OCR language code (tessdata stem, e.g. "eng"); see docs/OCR.md. */
+  ocrLanguage: string;
 }
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -90,6 +92,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   tabContainers: "individual",
   tabBorders: "focused",
   resumeReading: true,
+  ocrLanguage: "eng",
 };
 
 /** Editor defaults for created notes (Settings → Editor). Consumed by
@@ -223,6 +226,10 @@ export function readAppearance(): Appearance {
       tabContainers: value.tabContainers === "grouped" ? "grouped" : "individual",
       tabBorders: value.tabBorders === "all" ? "all" : "focused",
       resumeReading: value.resumeReading !== false,
+      ocrLanguage:
+        typeof value.ocrLanguage === "string" && /^[a-z][a-z_]{0,19}$/.test(value.ocrLanguage)
+          ? value.ocrLanguage
+          : "eng",
     };
   } catch {
     return { ...DEFAULT_APPEARANCE };

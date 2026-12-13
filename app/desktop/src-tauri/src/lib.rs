@@ -29,6 +29,9 @@ pub struct AppState {
     cache_pages_dir: PathBuf,
     data_dir: PathBuf,
     blobs_dir: Mutex<PathBuf>,
+    /// Resolved tessdata directory for OCR (None when unavailable or
+    /// the `ocr` feature is off).
+    tessdata_dir: Option<PathBuf>,
     workspace_id: Mutex<String>,
     /// The one non-PDF file the `hippodoc://` protocol may serve: set only
     /// by `open_any` after validation (canonical path + sniffed MIME).
@@ -402,89 +405,29 @@ fn is_blob_file_name(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Repair rows whose kind was poisoned before the explicit kind column
-/// existed (blob-path opens overwrote `original_name` with `<hash>.bin`,
-/// flipping PDFs to "text"). Sniffs each non-PDF blob's first bytes;
-/// anything starting with `%PDF-` gets kind=pdf restored. Returns the
-/// number repaired.
-fn repair_pdf_kinds(storage: &mut Storage, blobs_dir: &Path) -> usize {
-    use std::io::Read;
-    let Ok(docs) = storage.list_library() else {
-        return 0;
-    };
-    let mut fixed = 0;
-    for doc in docs {
-        if doc.kind == DocumentKind::Pdf {
-            continue;
-        }
-        let blob = blob_path(blobs_dir, &doc.id);
-        let mut head = [0u8; 5];
-        let is_pdf = std::fs::File::open(&blob)
-            .map(|mut f| f.read_exact(&mut head).is_ok() && &head == b"%PDF-")
-            .unwrap_or(false);
-        if is_pdf
-            && storage
-                .set_document_kind(&doc.id, DocumentKind::Pdf)
-                .is_ok()
-        {
-            fixed += 1;
-        }
-    }
-    fixed
-}
-
 /// Whether a document still needs background text indexing: a PDF with
 /// a known page count, not password-protected, whose stored page texts
 /// do not yet cover every page — or a corpus-format document (Word,
 /// CSV, Excel, PowerPoint, EPUB, HTML) with no stored corpus row yet.
 /// Corpus formats index at import; this backfills rows that arrived
-/// without one (older libraries, bundles) instead of assuming.
-fn expected_text_version(kind: DocumentKind) -> Option<&'static str> {
-    match kind {
-        DocumentKind::Pdf => Some(hippo_storage::PARSER_VERSION),
-        _ => corpus_parser_version(kind),
-    }
-}
-
-fn version_is_current(
-    storage: &hippo_storage::Storage,
-    document_id: &str,
-    kind: DocumentKind,
-) -> bool {
-    match expected_text_version(kind) {
-        Some(v) => {
-            let stored = storage.stored_parser_version(document_id).ok().flatten();
-            // PDFs stamped OCR_PARSER_VERSION (scanned pages OCR'd at
-            // index time) are equally current — reindexing them would
-            // just re-run the same extraction/OCR.
-            stored.as_deref() == Some(v)
-                || (kind == DocumentKind::Pdf
-                    && stored.as_deref() == Some(hippo_storage::OCR_PARSER_VERSION))
-        }
-        None => false,
-    }
-}
-
+/// without one (bundles) instead of assuming.
 fn needs_indexing(
     kind: DocumentKind,
     needs_password: bool,
     page_count: u32,
     stored_texts: usize,
-    version_current: bool,
 ) -> bool {
     if needs_password {
         return false;
     }
     match kind {
-        DocumentKind::Pdf => {
-            page_count > 0 && (stored_texts != page_count as usize || !version_current)
-        }
+        DocumentKind::Pdf => page_count > 0 && stored_texts != page_count as usize,
         DocumentKind::Word
         | DocumentKind::Csv
         | DocumentKind::Xlsx
         | DocumentKind::Pptx
         | DocumentKind::Epub
-        | DocumentKind::Html => stored_texts == 0 || !version_current,
+        | DocumentKind::Html => stored_texts == 0,
         _ => false,
     }
 }
@@ -517,7 +460,6 @@ fn scan_unindexed(state: &Arc<AppState>) {
                         d.needs_password,
                         d.page_count,
                         storage.get_page_texts(&d.id).map(|t| t.len()).unwrap_or(0),
-                        version_is_current(&storage, &d.id, d.kind),
                     )
             })
             .map(|d| d.id)
@@ -598,7 +540,6 @@ fn index_document_blocking(state: &Arc<AppState>, id: &str) {
             doc.needs_password,
             doc.page_count,
             storage.get_page_texts(id).map(|t| t.len()).unwrap_or(0),
-            version_is_current(&storage, id, doc.kind),
         ) {
             return;
         }
@@ -2286,10 +2227,6 @@ fn post_open_maintenance(storage: &mut Storage, blobs: &Path) {
         Ok(ids) => remove_blob_files(blobs, &ids),
         Err(e) => eprintln!("[workspace] trash purge failed: {e}"),
     }
-    let repaired = repair_pdf_kinds(storage, blobs);
-    if repaired > 0 {
-        eprintln!("[workspace] repaired {repaired} document kind(s) to pdf");
-    }
     // Attachment GC + indexer scan run after the caller installs the
     // storage and clears the locked flag (both guard on it).
 }
@@ -2798,7 +2735,11 @@ fn open_document_blocking(
         *state.searcher.lock().unwrap() = InMemorySearcher::new(
             stored_texts
                 .into_iter()
-                .map(|(page, text)| PageText { page, text })
+                .map(|(page, text)| PageText {
+                    page,
+                    text,
+                    ocr_lines: vec![],
+                })
                 .collect(),
         );
     } else {
@@ -2869,6 +2810,20 @@ fn spawn_indexer(
                     }
                     let done_count = acc.len() + pages.len();
                     acc.extend(pages.iter().map(|p| (p.page, p.text.clone())));
+                    // Persist OCR boxes for scanned pages (selection
+                    // layer after restart, without re-recognizing).
+                    if let Some(sid) = &storage_id {
+                        let with_boxes: Vec<&PageText> =
+                            pages.iter().filter(|p| !p.ocr_lines.is_empty()).collect();
+                        if !with_boxes.is_empty() {
+                            let mut storage = state.storage.lock().unwrap();
+                            for p in with_boxes {
+                                if let Err(e) = storage.save_ocr_lines(sid, p.page, &p.ocr_lines) {
+                                    eprintln!("[index] saving OCR lines failed: {e}");
+                                }
+                            }
+                        }
+                    }
                     state.searcher.lock().unwrap().add_pages(pages);
                     if let Some(job) = &job_id {
                         let _ = state
@@ -3012,17 +2967,89 @@ fn set_render_epoch(state: State<'_, Arc<AppState>>) -> u64 {
 
 #[tauri::command]
 async fn get_page_text_lines(
+    document_id: String,
     page: u32,
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<TextLine>, String> {
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // Persisted OCR boxes (scanned pages indexed earlier) avoid
+        // re-recognizing on every open.
+        {
+            let storage = state.storage.lock().unwrap();
+            if let Ok(lines) = storage.get_ocr_lines(&document_id, page)
+                && !lines.is_empty()
+            {
+                return Ok(lines
+                    .into_iter()
+                    .map(|l| TextLine {
+                        rect: l.rect,
+                        text: l.text,
+                    })
+                    .collect::<Vec<TextLine>>());
+            }
+        }
         let rx = state.worker.submit_text_lines(page);
         rx.recv()
             .map_err(|_| "render worker unavailable".to_string())?
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+pub struct OcrStatus {
+    /// True when built with the `ocr` feature and tessdata resolved.
+    pub enabled: bool,
+    /// Language codes with data present (e.g. ["eng"]).
+    pub languages: Vec<String>,
+}
+
+#[tauri::command]
+fn ocr_status(state: State<'_, Arc<AppState>>) -> OcrStatus {
+    let languages = state
+        .tessdata_dir
+        .as_ref()
+        .map(|dir| {
+            let mut langs: Vec<String> = std::fs::read_dir(dir)
+                .map(|rd| {
+                    rd.filter_map(|e| e.ok())
+                        .filter_map(|e| {
+                            let name = e.file_name().to_string_lossy().into_owned();
+                            name.strip_suffix(".traineddata").map(str::to_string)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            langs.sort();
+            langs
+        })
+        .unwrap_or_default();
+    OcrStatus {
+        enabled: cfg!(feature = "ocr") && state.tessdata_dir.is_some(),
+        languages,
+    }
+}
+
+#[tauri::command]
+async fn set_ocr_language(language: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let valid = !language.is_empty()
+        && language.len() <= 20
+        && language
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase())
+        && language.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+    if !valid {
+        return Err(format!("invalid OCR language: {language:?}"));
+    }
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let rx = state.worker.submit_set_ocr_language(language);
+        let _ = rx.recv();
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -4011,10 +4038,6 @@ pub fn run() {
                     }
                     Err(e) => eprintln!("[startup] trash purge failed: {e}"),
                 }
-                let repaired = repair_pdf_kinds(&mut storage, &blobs_dir);
-                if repaired > 0 {
-                    eprintln!("[startup] repaired {repaired} document kind(s) to pdf");
-                }
             }
             let mut pdf_engine = PdfEngine::new();
             let resource_dir = handle.path().resource_dir().ok();
@@ -4022,8 +4045,10 @@ pub fn run() {
                 pdf_engine = pdf_engine.with_library(lib);
             }
             #[cfg(feature = "ocr")]
-            if let Some(tessdata) = resolve_tessdata_dir_in(resource_dir.as_deref()) {
-                pdf_engine = pdf_engine.with_tessdata(tessdata);
+            let tessdata_dir = resolve_tessdata_dir_in(resource_dir.as_deref());
+            #[cfg(feature = "ocr")]
+            if let Some(dir) = &tessdata_dir {
+                pdf_engine = pdf_engine.with_tessdata(dir.clone());
             }
             let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
                 engine::L1_BUDGET_BYTES,
@@ -4037,6 +4062,16 @@ pub fn run() {
                 cache_pages_dir: pages_dir,
                 data_dir: data_dir.clone(),
                 blobs_dir: Mutex::new(blobs_dir),
+                tessdata_dir: {
+                    #[cfg(feature = "ocr")]
+                    {
+                        tessdata_dir
+                    }
+                    #[cfg(not(feature = "ocr"))]
+                    {
+                        None
+                    }
+                },
                 workspace_id: Mutex::new("default".to_string()),
                 current_file: Mutex::new(None),
                 index_queue: Mutex::new(std::collections::VecDeque::new()),
@@ -4244,6 +4279,8 @@ pub fn run() {
             delete_annotation,
             get_outline,
             list_embedded_annotations,
+            ocr_status,
+            set_ocr_language,
             list_bookmarks,
             add_bookmark,
             delete_bookmark,
@@ -4335,22 +4372,19 @@ mod tests {
     #[test]
     fn needs_indexing_logic() {
         use DocumentKind::*;
-        // (kind, needs_password, page_count, stored_texts, version_current)
-        assert!(needs_indexing(Pdf, false, 10, 0, true));
-        assert!(needs_indexing(Pdf, false, 10, 4, true));
-        assert!(!needs_indexing(Pdf, false, 10, 10, true));
-        assert!(needs_indexing(Pdf, false, 10, 10, false)); // stale parser version
-        assert!(!needs_indexing(Pdf, true, 10, 0, true)); // password-protected
-        assert!(!needs_indexing(Pdf, false, 0, 0, true)); // unknown page count
-        assert!(!needs_indexing(Text, false, 1, 0, true));
-        assert!(needs_indexing(Word, false, 1, 0, true)); // corpus backfill when import stored none
-        assert!(!needs_indexing(Word, false, 1, 1, true));
-        assert!(needs_indexing(Word, false, 1, 1, false)); // stale corpus version
-        assert!(needs_indexing(Csv, false, 1, 0, true));
-        assert!(needs_indexing(Xlsx, false, 1, 0, true));
-        assert!(needs_indexing(Pptx, false, 1, 0, true));
-        assert!(needs_indexing(Epub, false, 1, 0, true));
-        assert!(needs_indexing(Html, false, 1, 0, true));
+        assert!(needs_indexing(Pdf, false, 10, 0));
+        assert!(needs_indexing(Pdf, false, 10, 4));
+        assert!(!needs_indexing(Pdf, false, 10, 10));
+        assert!(!needs_indexing(Pdf, true, 10, 0)); // password-protected
+        assert!(!needs_indexing(Pdf, false, 0, 0)); // unknown page count
+        assert!(!needs_indexing(Text, false, 1, 0));
+        assert!(needs_indexing(Word, false, 1, 0)); // corpus backfill when import stored none
+        assert!(!needs_indexing(Word, false, 1, 1));
+        assert!(needs_indexing(Csv, false, 1, 0));
+        assert!(needs_indexing(Xlsx, false, 1, 0));
+        assert!(needs_indexing(Pptx, false, 1, 0));
+        assert!(needs_indexing(Epub, false, 1, 0));
+        assert!(needs_indexing(Html, false, 1, 0));
     }
 
     #[test]
@@ -4618,6 +4652,7 @@ mod file_tests {
             cache_pages_dir: cache,
             data_dir: root.to_path_buf(),
             blobs_dir: Mutex::new(blobs),
+            tessdata_dir: None,
             workspace_id: Mutex::new("default".to_string()),
             current_file: Mutex::new(None),
             index_queue: Mutex::new(std::collections::VecDeque::new()),

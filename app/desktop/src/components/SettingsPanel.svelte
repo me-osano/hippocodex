@@ -111,6 +111,8 @@
 		appearance: Appearance;
 		notesSettings: NotesSettings;
 		textScale: number;
+		/** Tessdata language codes present on this install (OCR). */
+		ocrLanguages?: string[];
 		onClose: () => void;
 		onAppearanceChange: (next: Appearance) => void;
 		onTextScaleStep: (direction: 1 | -1) => void;
@@ -137,6 +139,7 @@
 		appearance,
 		notesSettings,
 		textScale,
+		ocrLanguages = [],
 		onClose,
 		onAppearanceChange,
 		onTextScaleStep,
@@ -634,6 +637,32 @@
 								>
 									<span class="settings-switch-thumb"></span>
 								</button>
+							</div>
+
+							<div class="settings-row">
+								<div>
+									<span class="settings-row-label" id="settings-ocr-language-label">OCR language</span>
+									<p class="settings-help">
+										{#if ocrLanguages.length > 0}
+											Language for recognizing scanned pages (applies to new OCR runs;
+											already-indexed pages keep their recognized text).
+										{:else}
+											No OCR language data found on this install — run
+											<code>scripts/fetch-tesseract.sh</code> and build with
+											<code>--features ocr</code>.
+										{/if}
+									</p>
+								</div>
+								<MenuSelect
+									value={appearance.ocrLanguage}
+									options={(ocrLanguages.length > 0 ? ocrLanguages : [appearance.ocrLanguage]).map(
+										(lang) => ({ value: lang, label: lang }),
+									)}
+									disabled={ocrLanguages.length === 0}
+									onChange={(v) => onAppearanceChange({ ...appearance, ocrLanguage: v })}
+									label="OCR language"
+									align="right"
+								/>
 							</div>
 
 						</section>

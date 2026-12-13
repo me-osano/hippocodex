@@ -400,8 +400,21 @@ export function setRenderEpoch(): Promise<number> {
 }
 
 /** Extracted text lines (unrotated-page normalized rects) for selection/search overlay. */
-export function getPageTextLines(page: number): Promise<TextLine[]> {
-  return invoke<TextLine[]>("get_page_text_lines", { page });
+export function getPageTextLines(page: number, documentId: string): Promise<TextLine[]> {
+  return invoke<TextLine[]>("get_page_text_lines", { documentId, page });
+}
+
+export interface OcrStatus {
+  enabled: boolean;
+  languages: string[];
+}
+
+export function ocrStatus(): Promise<OcrStatus> {
+  return invoke<OcrStatus>("ocr_status");
+}
+
+export function setOcrLanguage(language: string): Promise<void> {
+  return invoke<void>("set_ocr_language", { language });
 }
 
 export function getOutline(): Promise<OutlineItem[]> {

@@ -261,7 +261,7 @@
     for (const p of corePages) {
       if (linesCache[p] !== undefined || linesInflight.has(p)) continue;
       linesInflight.add(p);
-      void getPageTextLines(p)
+      void getPageTextLines(p, info.id)
         .then((lines) => {
           linesInflight.delete(p);
           if (linesForDoc === docId) linesCache = { ...linesCache, [p]: lines };

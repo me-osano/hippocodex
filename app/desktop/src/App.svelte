@@ -42,6 +42,8 @@
 		renameTag,
 		restoreDocument,
 		searchLibrary,
+		ocrStatus,
+		setOcrLanguage,
 		loadAvatar,
 		pickAvatarDialog,
 		rebuildSearchIndex,
@@ -277,9 +279,17 @@
 	let settingsOpen = $state(false);
 	let textScale = $state(readTextScale());
 
+	let ocrLanguages = $state<string[]>([]);
+
 	function changeAppearance(next: Appearance) {
+		const languageChanged = next.ocrLanguage !== appearance.ocrLanguage;
 		appearance = next;
 		persistAppearance(next);
+		if (languageChanged) {
+			void setOcrLanguage(next.ocrLanguage).catch((cause) =>
+				showToast(String(cause), "error"),
+			);
+		}
 	}
 
 	function changeNotesSettings(next: NotesSettings) {
@@ -1810,6 +1820,14 @@
 		void refreshRecent();
 		void refreshLibrary();
 		void refreshVaultStatus();
+		void ocrStatus()
+			.then((status) => {
+				ocrLanguages = status.languages;
+				if (appearance.ocrLanguage !== "eng") {
+					void setOcrLanguage(appearance.ocrLanguage).catch(() => undefined);
+				}
+			})
+			.catch(() => undefined);
 
 		if (!("__TAURI_INTERNALS__" in window)) return;
 
@@ -2210,6 +2228,7 @@
 		{appearance}
 		{notesSettings}
 		{textScale}
+		{ocrLanguages}
 		onClose={() => (settingsOpen = false)}
 		onAppearanceChange={changeAppearance}
 		onTextScaleStep={stepTextScale}
