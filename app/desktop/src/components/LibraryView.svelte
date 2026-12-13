@@ -397,7 +397,6 @@
 			parts.push(`${doc.page_count} ${doc.page_count === 1 ? "page" : "pages"}`);
 		}
 		if (doc.file_size !== null) parts.push(formatBytes(doc.file_size));
-		if (doc.author) parts.push(doc.author);
 		return parts.join(" · ");
 	}
 
