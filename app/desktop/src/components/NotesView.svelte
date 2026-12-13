@@ -39,8 +39,6 @@
 	} from "prosemirror-tables";
 	import { TableView } from "prosemirror-tables";
 	import { editorSchema, parseMarkdown, serializeMarkdown } from "../lib/editor";
-	import { marked } from "marked";
-	import DOMPurify from "dompurify";
 	import Icon from "./Icons.svelte";
 	import {
 		createNote,
@@ -55,13 +53,6 @@
 
 	import "../styles/notes.css";
 
-	DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-		if (node.tagName === "A") {
-			node.setAttribute("target", "_blank");
-			node.setAttribute("rel", "noopener noreferrer");
-		}
-	});
-
 	interface NotesViewProps {
 		onToast: (message: string, tone?: "info" | "error") => void;
 		notesSettings: import("../lib/theme").NotesSettings;
@@ -73,8 +64,9 @@
 
 	// Rich-text (ProseMirror) editing with Markdown as canonical storage:
 	// the editor serializes to Markdown on change and the same debounced,
-	// revision-checked autosave path persists it. Source mode remains
-	// the escape hatch; Preview is the sanitised marked render.
+	// revision-checked autosave path persists it. There is deliberately
+	// no Source/Preview mode for notes — rich text is the only surface
+	// (Reading merely locks editing).
 	const AUTOSAVE_MS = 700;
 
 	let notes = $state<NoteSummary[]>([]);
@@ -82,7 +74,7 @@
 	let draft = $state("");
 	let savedBody = $state("");
 	let revision = $state(0);
-	let mode = $state<"rich" | "source" | "preview">("rich");
+	let editing = $state(true);
 	let search = $state("");
 	let saving = $state(false);
 	let confirmDelete = $state(false);
@@ -105,23 +97,6 @@
 	const editorStyle = $derived(
 		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}`,
 	);
-	const previewStyle = $derived(
-		`font-size: ${notesSettings.fontSize + 1}px; line-height: ${notesSettings.lineHeight}`,
-	);
-
-	function handleTabKey(event: KeyboardEvent) {
-		if (event.key !== "Tab") return;
-		event.preventDefault();
-		const target = event.currentTarget as HTMLTextAreaElement;
-		const spaces = " ".repeat(notesSettings.tabSize);
-		const start = target.selectionStart;
-		const end = target.selectionEnd;
-		draft = draft.slice(0, start) + spaces + draft.slice(end);
-		requestAnimationFrame(() => {
-			target.selectionStart = target.selectionEnd = start + spaces.length;
-		});
-		scheduleAutosave();
-	}
 
 	const dirty = $derived(selectedId !== null && draft !== savedBody);
 	const visibleNotes = $derived.by(() => {
@@ -130,11 +105,6 @@
 		return notes.filter((n) => n.title.toLowerCase().includes(q));
 	});
 	const selectedTitle = $derived(notes.find((n) => n.id === selectedId)?.title ?? "Note");
-	const previewHtml = $derived.by(() => {
-		if (mode !== "preview") return "";
-		return DOMPurify.sanitize(marked.parse(draft, { async: false }) as string);
-	});
-
 	function toastError(cause: unknown) {
 		onToast(cause instanceof Error ? cause.message : String(cause), "error");
 	}
@@ -187,7 +157,7 @@
 		savedBody = note.body;
 		revision = note.revision;
 		confirmDelete = false;
-		mode = notesSettings.defaultMode === "reading" ? "preview" : "rich";
+		editing = notesSettings.defaultMode !== "reading";
 		syncEditorFromDraft();
 	}
 
@@ -212,7 +182,7 @@
 			const note = await createNote(id, "# Untitled\n\n");
 			await refreshList();
 			await loadSelected(note.id);
-			mode = notesSettings.defaultMode === "reading" ? "preview" : "rich";
+			editing = notesSettings.defaultMode !== "reading";
 		} catch (cause) {
 			toastError(cause);
 		}
@@ -349,7 +319,7 @@
 	}
 
 	$effect(() => {
-		if (mode !== "rich" || !selectedId || !editorHost) {
+		if (!selectedId || !editorHost) {
 			if (editorView) {
 				editorView.destroy();
 				editorView = null;
@@ -364,6 +334,7 @@
 		editorView?.destroy();
 		editorView = new EditorView(host, {
 			state: createEditorState(),
+			editable: () => editing,
 			nodeViews: { table: TableView as unknown as import("prosemirror-view").NodeViewConstructor },
 			dispatchTransaction(tr: Transaction) {
 				if (!editorView) return;
@@ -593,27 +564,19 @@
 				<div class="notes-mode-toggle" role="group" aria-label="Editor mode">
 					<button
 						type="button"
-						class={mode === "rich" ? "is-active" : ""}
-						aria-pressed={mode === "rich"}
-						onclick={() => (mode = "rich")}
+						class={editing ? "is-active" : ""}
+						aria-pressed={editing}
+						onclick={() => (editing = true)}
 					>
-						Rich
+						Editing
 					</button>
 					<button
 						type="button"
-						class={mode === "source" ? "is-active" : ""}
-						aria-pressed={mode === "source"}
-						onclick={() => (mode = "source")}
+						class={!editing ? "is-active" : ""}
+						aria-pressed={!editing}
+						onclick={() => (editing = false)}
 					>
-						Source
-					</button>
-					<button
-						type="button"
-						class={mode === "preview" ? "is-active" : ""}
-						aria-pressed={mode === "preview"}
-						onclick={() => (mode = "preview")}
-					>
-						Preview
+						Reading
 					</button>
 				</div>
 				<button type="button" class="notes-action-button" onclick={() => void exportSelected()}>
@@ -633,8 +596,8 @@
 				{/if}
 			</header>
 
-			{#if mode === "rich"}
-				<div class="notes-rich-wrap">
+			<div class="notes-rich-wrap">
+				{#if editing}
 					<div class="notes-toolbar" role="toolbar" aria-label="Formatting">
 						<button type="button" class={`notes-tool-button ${markActive("strong") ? "is-active" : ""}`} title="Bold" aria-pressed={markActive("strong")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strong)(st, di))}><strong>B</strong></button>
 						<button type="button" class={`notes-tool-button ${markActive("em") ? "is-active" : ""}`} title="Italic" aria-pressed={markActive("em")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.em)(st, di))}><em>I</em></button>
@@ -663,23 +626,11 @@
 						<button type="button" class="notes-tool-button" title="Delete row" onclick={() => runCommand((st, di) => deleteRow(st, di))}>−Row</button>
 						<button type="button" class="notes-tool-button" title="Delete table" onclick={() => runCommand((st, di) => deleteTable(st, di))}>Del table</button>
 					</div>
-					<div class="notes-rich" style={editorStyle}>
-						<div bind:this={editorHost} class="notes-rich-host"></div>
-					</div>
+				{/if}
+				<div class="notes-rich" style={editorStyle}>
+					<div bind:this={editorHost} class="notes-rich-host"></div>
 				</div>
-			{:else if mode === "source"}
-				<textarea
-					class="notes-source"
-					style={editorStyle}
-					aria-label="Note source (Markdown)"
-					bind:value={draft}
-					oninput={scheduleAutosave}
-					onkeydown={handleTabKey}
-					spellcheck="true"
-				></textarea>
-			{:else}
-				<div class="notes-preview doc-markdown" style={previewStyle}>{@html previewHtml}</div>
-			{/if}
+			</div>
 		{:else}
 			<div class="notes-welcome">
 				{#if !listVisible}

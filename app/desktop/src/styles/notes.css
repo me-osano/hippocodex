@@ -340,38 +340,6 @@
 	outline-offset: 1px;
 }
 
-.notes-source {
-	flex: 1;
-	min-height: 0;
-	resize: none;
-	border: none;
-	outline: none;
-	background: var(--bg-elevated);
-	color: var(--ink);
-	padding: 18px 22px;
-	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-	font-size: 13px;
-	line-height: 1.6;
-}
-
-.notes-preview {
-	flex: 1;
-	min-height: 0;
-	overflow-y: auto;
-	padding: 18px 26px;
-	color: var(--ink);
-	font-size: 14px;
-	line-height: 1.65;
-}
-
-.notes-preview pre {
-	background: var(--bg-elevated);
-	border: 1px solid var(--line);
-	border-radius: 6px;
-	padding: 10px 12px;
-	overflow-x: auto;
-}
-
 .notes-welcome {
 	flex: 1;
 	display: flex;
