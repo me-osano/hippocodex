@@ -570,6 +570,37 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// Perf spike at the TODO 6.3 budget scale: 10k documents x 2 pages.
+    /// Run explicitly:
+    /// `cargo test -p hippo-storage search_perf_10k -- --ignored --nocapture`
+    #[test]
+    #[ignore = "perf spike; run manually"]
+    fn search_perf_10k_docs() {
+        let mut db = Storage::in_memory().unwrap();
+        let start = std::time::Instant::now();
+        for d in 0..10_000u32 {
+            let id = sample(&mut db, &format!("d{d:05}"), "Synthetic", "Ada");
+            let pages: Vec<(u32, String)> = (0..2)
+                .map(|p| {
+                    (
+                        p,
+                        format!(
+                            "document {d} page {p} lorem ipsum dolor sit amet \
+                             antecedent remarkable vocabulary filler text"
+                        ),
+                    )
+                })
+                .collect();
+            db.save_page_texts(&id, &pages, &[]).unwrap();
+        }
+        eprintln!("indexed 10000 docs x 2 pages in {:?}", start.elapsed());
+        for query in ["antecedent", "remarkable", "synthetic", "title:synthetic"] {
+            let t = std::time::Instant::now();
+            let hits = db.search_library(query).unwrap();
+            eprintln!("query {query:?}: {} hits in {:?}", hits.len(), t.elapsed());
+        }
+    }
+
     #[test]
     fn legacy_database_rebuilds_index_on_open() {
         // Simulate a pre-FTS5 database: rows in documents/page_texts,

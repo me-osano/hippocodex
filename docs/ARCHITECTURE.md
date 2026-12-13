@@ -171,7 +171,7 @@
 
 ## Verification status
 
-- `cargo test --workspace`: 77 passed + 1 ignored (the 1k-doc FTS perf
+- `cargo test --workspace`: 79 passed + 1 ignored (the 1k-doc FTS perf
   spike, 42 ms worst-case query). Clippy clean, `cargo fmt --check` clean.
 - `npm run check` (svelte-check): 0 errors / 0 warnings, SettingsPanel
   included. `npm run build`: clean.

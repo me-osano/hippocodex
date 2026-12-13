@@ -332,7 +332,7 @@
 
 - [ ] Retrieval eval harness (recall@k, MRR, latency) with fixture corpus
 - [ ] Revisit Tantivy only if the Stage 3 benchmark gate shows a measured deficit FTS5 cannot close (see [docs/SEARCH.md](docs/SEARCH.md) §8)
-- [ ] Search latency budget: p95 <300ms on 10k documents
+- [ ] Search latency budget: p95 <300ms on 10k documents — measured (debug build): 491 ms worst-case (term in all 10k docs), 181 ms title-field; over goal in debug, release numbers pending (`search_perf_10k_docs`)
 
 ### 6.4 Exit criteria for Phase 6
 
@@ -504,7 +504,7 @@ Phase 2 list this section used to carry is preserved in §2.1–2.5 above.
 3. ~~**SEARCH Stage 2**~~ — ✅ shipped: parser/AST (phrase/Boolean/field syntax), reranking boosts, 150 ms debounce + frontend cancellation, notes in FTS (`origin`, schema v4).
 4. ~~**Library-scale indexing**~~ — ✅ shipped v1: background lopdf indexer for unopened PDFs (import/bundle/startup scan). Chunking with char provenance is the remaining Stage 3 prerequisite, ahead of typo tolerance + eval harness.
 5. **Rich-text editor decision + slice** — settle Tiptap/ProseMirror vs alternatives (TODO §4.1) before building §4.2/4.3; notes already have the versioned storage + autosave foundation.
-6. **Smaller queued items** — avatar picture chooser (`canChoosePicture`, currently false), per-workspace settings persistence, notes in Hippobundles, diagnostics command for `rebuild_search_index`, 10k-doc latency measurement.
+6. ~~**Smaller queued items**~~ — ✅ avatar picture chooser shipped (native picker + bounded magic-sniffed data URL, ≤512 KiB PNG/JPEG/WebP); ✅ `rebuild_search_index` diagnostics command wired to Settings → About; ✅ notes in Hippobundles (manifest `notes`, whole-library exports, encrypted too); ✅ 10k-doc latency measured (491 ms worst-case debug — over the 300 ms goal). Per-workspace settings persistence remains deliberately deferred (settings are global by design today).
 
 ---
 

@@ -26,9 +26,11 @@ only), and no facet counts. Body text indexing is no longer open-only:
 a background lopdf indexer queues imported/startup-scanned PDFs and
 those restored from bundles, so unopened documents become searchable
 shortly after import (title/author match immediately via the metadata
-row). Measured Stage-1 perf: worst-case common-term query 42 ms over a
-synthetic 1k-doc × 5-page vault (ignored perf test `search_perf_1k_docs`);
-10k-doc latency is unmeasured.
+row). Measured perf (debug build, in-memory): worst-case common-term
+query 42 ms at 1k docs × 5 pages and 491 ms at 10k docs × 2 pages (term
+in every document — the worst case) vs the <300 ms @10k budget goal;
+title-field queries measured 181 ms at 10k. Ignored perf tests
+`search_perf_1k_docs` / `search_perf_10k_docs`.
 
 ## 2. Constraints (non-negotiable, from `ROADMAP.md`/`TODO.md`)
 
