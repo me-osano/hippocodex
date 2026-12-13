@@ -195,12 +195,13 @@ GIF/BMP/WebP headers), and JPEGs get EXIF via kamadak-exif.
 `LibraryView.svelte` over the `list_library` query (all rows incl. trash,
 with collection/tag names and mean extraction quality attached):
 
-- **Layout** (previous-build parity): the heading block sits on top; below
-  it a two-column body — an **overview card** on the left ("At a glance"
-  stats: documents/pages/stored bytes + per-kind counts, then scope,
-  collections, tags) and a main column holding a bordered **toolbar
-  card** (search, sort, list/grid layout toggle, Import/Hippobundle) and
-  a bordered **list card**.
+- **Layout** (previous-build parity): the heading block sits on top with
+  **heading actions** on the right (Import + Hippobundle in Library;
+  Empty trash in Trash); below it a two-column body — an **overview
+  card** on the left ("At a glance" stats: documents/pages/stored bytes
+  + per-kind counts, then scope, collections, tags) and a main column
+  holding a bordered **toolbar card** (search, sort, list/grid layout
+  toggle) and a bordered **list card**.
 - **Browse:** list or grid layout; rows/cards show kind icon, title
   (renamed title or original name), kind + pages (PDFs) + size + author
   meta, relative last-opened time, up to 2 collection/tag chips, and a
@@ -229,8 +230,12 @@ with collection/tag names and mean extraction quality attached):
 - **Destructive-action dialogs:** moving to trash, deleting permanently,
   bulk variants, and Empty trash all confirm modally first (previous-build
   copy and layout; Esc/backdrop/Cancel abort, danger actions focus Cancel).
-- **Bulk actions:** checkboxes + a bulk bar (trash selected in Library;
-  restore / delete-forever in Trash).
+- **Bulk actions:** row/card checkboxes are hidden until hover/focus
+  (always visible while anything is selected). The selection bar mirrors
+  the previous build's `BulkSelectionActions`: Select all (filtered
+  rows, indeterminate when partial) | "N selected", then Add to
+  collection… / Add tag… selects, Move to trash (Library) or
+  Restore + Delete forever (Trash), and Clear selection.
 - **Label management (sidebar):** create collections/tags (≤60 chars in
   the UI), rename inline (trimmed, non-empty, uniqueness enforced by the
   schema with a friendly duplicate message), delete with inline
