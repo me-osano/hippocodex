@@ -13,13 +13,13 @@
 	const TABS: Array<{
 		id: SettingsTab;
 		label: string;
-		icon: "gear" | "pencil" | "book" | "vault" | "user";
+		icon: "gear" | "settings" | "pencil" | "book" | "vault" | "user";
 		keywords: string;
 	}> = [
 		{
 			id: "appearance",
 			label: "Appearance",
-			icon: "gear",
+			icon: "settings",
 			keywords: "theme light dark amoled paper effects blur motion text scale tabs containers borders close"
 		},
 		{
@@ -1189,11 +1189,12 @@
 		margin: 0 0 16px;
 	}
 
+	/* Previous-build layout: label above, control full-width below.
+	   (Row layout squeezed wide controls like the theme grid.) */
 	.settings-field {
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
+		flex-direction: column;
+		gap: 8px;
 		margin-bottom: 16px;
 	}
 
