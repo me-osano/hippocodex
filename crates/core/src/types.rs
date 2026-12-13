@@ -296,7 +296,7 @@ pub struct Annotation {
     pub page: PageIndex,
     pub kind: AnnotationKind,
     pub rect: NormalizedRect,
-    /// CSS hex colour, e.g. "#F5D76E".
+    /// CSS hex colour, e.g. "#7FD3FF".
     pub color: String,
     pub text: Option<String>,
     /// Marks created together from one selection share a group id

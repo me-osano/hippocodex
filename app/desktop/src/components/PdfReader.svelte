@@ -94,7 +94,7 @@
 	let twoPage = $state(false);
 	let annotateMode = $state(false);
 	const MARK_KINDS = [
-		{ id: "highlight", label: "Highlight", color: "#F5D76E" },
+		{ id: "highlight", label: "Highlight", color: "#7FD3FF" },
 		{ id: "underline", label: "Underline", color: "#6BA8E8" },
 		{ id: "strikethrough", label: "Strikeout", color: "#E56B6F" },
 	] as const;
@@ -276,7 +276,7 @@
 	}
 
 	const EMBEDDED_KIND_LABELS: Record<string, { label: string; color: string }> = {
-		highlight: { label: "Highlight", color: "#F5D76E" },
+		highlight: { label: "Highlight", color: "#7FD3FF" },
 		underline: { label: "Underline", color: "#6BA8E8" },
 		strikethrough: { label: "Strikeout", color: "#E56B6F" },
 		squiggly: { label: "Squiggly", color: "#9E6BE8" },
@@ -344,7 +344,7 @@
 			page,
 			kind,
 			rect,
-			color: MARK_KINDS.find((k) => k.id === kind)?.color ?? "#F5D76E",
+			color: MARK_KINDS.find((k) => k.id === kind)?.color ?? "#7FD3FF",
 			text,
 			group_id: groupId ?? null,
 			created_at: now,

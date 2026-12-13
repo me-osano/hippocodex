@@ -545,7 +545,7 @@
   >
     {#if canMark}
       <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("highlight")}>
-        <span class="pdf-sel-swatch" style="background: #F5D76E" aria-hidden="true"></span>Highlight
+        <span class="pdf-sel-swatch" style="background: #7FD3FF" aria-hidden="true"></span>Highlight
       </button>
       <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("underline")}>
         <span class="pdf-sel-swatch" style="background: #6BA8E8" aria-hidden="true"></span>Underline
