@@ -180,35 +180,35 @@
 
 ### 4.1 Architecture decisions (settle before implementation)
 
-- [ ] **Editor framework:** Tiptap on ProseMirror (recommended) — faster development, customizable, direct ProseMirror API access
+- [x] **Editor framework:** Vanilla **ProseMirror** (chosen over Tiptap 2026-12-12) — direct schema/plugin control, no framework layer; `lib/editor.ts` owns schema + Markdown adapter
 - [x] **Primary document format:** Markdown text as canonical storage (thin slice: body stored directly as Markdown in SQLite `notes` table; ProseMirror JSON model deferred to the rich-text slice)
-- [ ] **Editing experience:** Hybrid — rich-text editing with Markdown import/export; source view available
-- [ ] **Markdown dialect:** GitHub-flavored + custom extensions (callouts, wikilinks, frontmatter, math, Mermaid)
-- [ ] **Round-trip strategy:** Explicit handling of unsupported syntax, frontmatter preservation, dirty-state tracker
+- [x] **Editing experience:** Hybrid — rich-text editing with Markdown import/export; source view available (Notes workspace modes: Rich / Source / Preview)
+- [ ] **Markdown dialect:** GitHub-flavored via markdown-it (tables + strikethrough enabled); custom extensions (callouts, wikilinks, frontmatter, math, Mermaid) remain open
+- [ ] **Round-trip strategy:** Explicit handling of unsupported syntax, frontmatter preservation, dirty-state tracker — dirty/revision tracking shipped; unsupported syntax (raw HTML) is dropped by the rich editor on save (Source mode preserves verbatim), frontmatter not yet preserved
 
 ### 4.2 Editor layer (TypeScript/ProseMirror)
 
-- [ ] ProseMirror schema design:
-  - Nodes: `doc`, `paragraph`, `heading` (1-6), `blockquote`, `bulletList`, `orderedList`, `listItem`, `codeBlock`, `horizontalRule`, `image`, `table`/`tableRow`/`tableCell`, `taskItem`, `callout`, `mathBlock`
-  - Marks: `bold`, `italic`, `underline`, `strike`, `inlineCode`, `link`, `highlight`, `subscript`, `superscript`
-- [ ] Tiptap extensions for custom nodes:
+- [x] ProseMirror schema design (slice 1):
+  - Nodes: `doc`, `paragraph`, `heading` (1-6), `blockquote`, `bulletList`, `orderedList`, `listItem`, `code_block`, `horizontal_rule`, `image`, `table`/`table_row`/`table_cell`/`table_header` — deferred: `taskItem`, `callout`, `mathBlock`
+  - Marks: `strong`, `em`, `strike`, `code`, `link` — deferred: `underline`, `highlight`, `subscript`, `superscript` (no Markdown syntax; would need HTML round-trip)
+- [ ] Custom nodes (vanilla ProseMirror, no Tiptap):
   - `callout` (attrs: `kind`: note|tip|warning|danger, `title`)
   - `wikilink` (internal document linking)
   - `image` (with drag-drop, attachment handling)
   - `math` (KaTeX, block + inline)
   - `mermaid` (diagram rendering)
   - `frontmatter` (YAML block at document start)
-- [ ] Editor toolbar: formatting, headings, lists, code blocks, tables, callouts, math, Mermaid, insert image
+- [x] Editor toolbar (slice 1): formatting marks, headings/paragraph, lists, blockquote, code block, divider, link, undo/redo, table insert/column/row/delete — callouts/math/Mermaid/insert-image deferred
 - [ ] Slash commands (`/`) and bubble menu for inline formatting
-- [ ] Keyboard shortcuts for all common actions (configurable)
-- [ ] Undo/redo via prosemirror-history (with configurable depth)
+- [x] Keyboard shortcuts for common actions (base + list Enter/Tab keymaps, Mod-Z/Y/Shift-Z history, input rules for headings/lists/code/quote/hr/marks; configurable bindings remain open)
+- [x] Undo/redo via prosemirror-history
 - [ ] Multiple document tabs with independent editor instances (persisted per workspace)
 
 ### 4.3 Markdown adapter (import/export subsystem)
 
-- [ ] Markdown importer: parse .md → ProseMirror JSON (prosemirror-markdown / @tiptap/markdown / markdown-it with custom plugins)
-- [ ] Markdown serializer: ProseMirror JSON → .md string (schema-aware, preserves frontmatter, stable ordering)
-- [ ] Round-trip tests for all supported nodes/marks (property-based testing)
+- [x] Markdown importer: .md → ProseMirror doc (`prosemirror-markdown` configured with our schema incl. GFM table + strikethrough specs, raw HTML disabled)
+- [x] Markdown serializer: ProseMirror doc → .md (custom GFM table renderer, tight lists, code-block language; frontmatter preservation open)
+- [x] Round-trip tests for supported nodes/marks (`app/desktop/scripts/check-editor-roundtrip.mjs`, run in CI via `npm run test:editor`); property-based testing remains open
 - [ ] Unsupported syntax handling: preserve as raw HTML comments or custom metadata in ProseMirror JSON
 - [ ] Frontmatter preservation (YAML) through import/export cycle
 
@@ -217,7 +217,7 @@
 - [x] Editor owns live state; Rust never receives keystrokes
 - [x] Dirty-state manager marks document dirty on transactions
 - [x] Debounced autosave scheduler (~700ms after typing stops)
-- [ ] Serializer converts current doc to Markdown → Tauri IPC → Rust atomic file write
+- [x] Serializer converts current doc to Markdown → existing revision-checked `save_note` IPC (SQLite transaction in storage)
 - [ ] Per-document write serialization to prevent out-of-order saves
 - [x] Revision numbers to reject stale save completions (optimistic `expected_revision`; stale writers are rejected and reload)
 - [ ] Crash recovery: periodic recovery snapshots (localStorage), restore on restart
@@ -256,7 +256,7 @@
 - [x] `list_notes` — for note list pane (summaries, most-recent first; UI-side filter)
 - [x] `delete_note` — hard delete by ID (+ version history cascade); trash integration deferred
 
-> **Thin-slice note:** §4.2/4.3/4.6 (ProseMirror/Tiptap schema, Markdown round-trip adapter, slash commands, callouts/math/Mermaid) and the Notes-workspace parts of §4.5 remain open. What shipped is the durable foundation those need: versioned note records with revision-checked saves, debounced autosave, a two-pane Notes workspace (source editor + sanitised preview), and `.md` export. Notes are not yet library documents/blobs, not in Hippobundles, and not in FTS search — each is a deliberate follow-up slice, not an oversight.
+> **Thin-slice note:** the first slice shipped versioned note records + source editor. **Rich-text slice 1 (2026-12-12)** adds vanilla ProseMirror editing (schema above, Markdown round-trip via `prosemirror-markdown`, toolbar, tables, input rules, history) as the default Editing mode beside Source/Preview; autosave/revision flow unchanged. Still open: slash commands, bubble menu, task/callout/math/mermaid nodes, image insert/attachments, frontmatter, raw-HTML preservation in rich mode, imported-record editing, and the §4.5 document-type toolbars. Notes are in Hippobundles and FTS search (shipped later); they remain separate records, not library documents.
 
 ### 4.8 Exit criteria for Phase 4
 

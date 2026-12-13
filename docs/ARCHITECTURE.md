@@ -83,7 +83,13 @@
 - **Notes are a separate record type, not documents**: created notes
   live in `notes`/`note_versions` with revision-checked saves (the
   document identity *is* a content hash, which cannot survive edits).
-  Notes are not yet in Hippobundles or FTS search (see TODO Phase 4).
+  They ride in Hippobundles and FTS search. Editing is vanilla
+  ProseMirror (chosen over Tiptap): `lib/editor.ts` composes the
+  basic+list+tables schema, and `prosemirror-markdown` (markdown-it,
+  raw HTML off) is the only Markdown↔doc converter — Markdown text in
+  SQLite stays canonical, rich edits serialize back through the same
+  revision-checked save path. Round-trip checks run in CI
+  (`npm run test:editor`).
 - **Window restore happens before first paint**: the window starts
   hidden, the frontend applies saved geometry/maximized state, then
   shows it (a 4 s Rust timer shows it anyway if the frontend never
