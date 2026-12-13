@@ -31,7 +31,7 @@ deliberate deviations from the original plan.
       syntax with fields/phrases/Boolean, notes included; `docs/SEARCH.md`)
 - [x] Local document tools (merge/split/rotate/compress/convert — pure Rust)
 - [x] Notes workspace: versioned Markdown notes, revision-checked autosave,
-      rich-text (ProseMirror) editing with Markdown round-trip + Source/Preview,
+      rich-text (ProseMirror) editing with Markdown round-trip (rich-only notes UI),
       Settings panel (Ctrl+,), command palette (Ctrl+K)
 - [x] Word (.docx) viewer: guarded native parse to text blocks (heading/list/paragraph),
       library import + full-text indexing; other ZIP packages rejected with a message

@@ -182,9 +182,9 @@
 
 - [x] **Editor framework:** Vanilla **ProseMirror** (chosen over Tiptap 2026-12-12) — direct schema/plugin control, no framework layer; `lib/editor.ts` owns schema + Markdown adapter
 - [x] **Primary document format:** Markdown text as canonical storage (thin slice: body stored directly as Markdown in SQLite `notes` table; ProseMirror JSON model deferred to the rich-text slice)
-- [x] **Editing experience:** Hybrid — rich-text editing with Markdown import/export; source view available (Notes workspace modes: Rich / Source / Preview)
+- [x] **Editing experience:** Rich-text only for notes (decision 2026-12-13: no Source/Preview mode — Markdown remains the storage format, the editor is always the rich surface; Editing/Reading toggle locks/unlocks editing). Markdown file *viewing* (DocumentView) is unchanged
 - [ ] **Markdown dialect:** GitHub-flavored via markdown-it (tables + strikethrough enabled); custom extensions (callouts, wikilinks, frontmatter, math, Mermaid) remain open
-- [ ] **Round-trip strategy:** Explicit handling of unsupported syntax, frontmatter preservation, dirty-state tracker — dirty/revision tracking shipped; unsupported syntax (raw HTML) is dropped by the rich editor on save (Source mode preserves verbatim), frontmatter not yet preserved
+- [ ] **Round-trip strategy:** Explicit handling of unsupported syntax, frontmatter preservation, dirty-state tracker — dirty/revision tracking shipped; unsupported syntax (raw HTML) is dropped by the rich editor on save (no source-mode escape hatch in the notes workspace by design), frontmatter not yet preserved
 
 ### 4.2 Editor layer (TypeScript/ProseMirror)
 
@@ -256,7 +256,7 @@
 - [x] `list_notes` — for note list pane (summaries, most-recent first; UI-side filter)
 - [x] `delete_note` — hard delete by ID (+ version history cascade); trash integration deferred
 
-> **Thin-slice note:** the first slice shipped versioned note records + source editor. **Rich-text slice 1 (2026-12-12)** adds vanilla ProseMirror editing (schema above, Markdown round-trip via `prosemirror-markdown`, toolbar, tables, input rules, history) as the default Editing mode beside Source/Preview; autosave/revision flow unchanged. Still open: slash commands, bubble menu, task/callout/math/mermaid nodes, image insert/attachments, frontmatter, raw-HTML preservation in rich mode, imported-record editing, and the §4.5 document-type toolbars. Notes are in Hippobundles and FTS search (shipped later); they remain separate records, not library documents.
+> **Thin-slice note:** the first slice shipped versioned note records + source editor. **Rich-text slice 1 (2026-12-12)** adds vanilla ProseMirror editing (schema above, Markdown round-trip via `prosemirror-markdown`, toolbar, tables, input rules, history) as the only notes surface (Editing/Reading toggle; no Source/Preview modes — removed 2026-12-13); autosave/revision flow unchanged. Still open: slash commands, bubble menu, task/callout/math/mermaid nodes, image insert/attachments, frontmatter, raw-HTML preservation in rich mode, imported-record editing, and the §4.5 document-type toolbars. Notes are in Hippobundles and FTS search (shipped later); they remain separate records, not library documents.
 
 ### 4.8 Exit criteria for Phase 4
 
