@@ -375,10 +375,10 @@ shipped; §3's schema is the v2 baseline these would extend.
 Stages 1–2 have landed (see §8 and SEARCH.md): FTS5 populated
 transactionally, Stage-2 query parser (phrase/Boolean/`title:`/`author:`/
 `tag:`/`collection:`/`kind:`), BM25 + reranking boosts, 150 ms debounce
-with frontend generation guards, notes in the index. Remaining: Stage-3
-typo tolerance via the verified trigram tokenizer, chunking, facet
-counts, and backend query cancellation. Full design and gates:
-[SEARCH.md](SEARCH.md).
+with frontend generation guards, notes in the index. Stage 3 has since
+shipped chunking (per-chunk FTS rows + `chunks` provenance) and trigram
+typo tolerance. Remaining: facet counts and backend query cancellation.
+Full design and gates: [SEARCH.md](SEARCH.md).
 
 ### 11.2 Storage hygiene: integrity checks and blob garbage collection
 - ✅ Blob reclamation on permanent delete shipped (see §6).

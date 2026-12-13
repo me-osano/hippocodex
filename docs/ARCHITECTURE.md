@@ -147,11 +147,11 @@
 - **One document open at a time**; the worker owns the PDF handle.
   Library identity never replaces the worker's internal id (render
   cache keys depend on keeping those separate).
-- **FTS5 library search is at Stage 2**: user query syntax (phrases,
+- **FTS5 library search is at Stage 3**: user query syntax (phrases,
   Boolean, `title:`/`author:`/`tag:`/`collection:`/`kind:`), BM25 +
-  rerank boosts, 100-hit cap. Still missing: typo tolerance, chunking
-  (page is the unit; Word text is a page-0 row, `docx-v1`), facet
-  counts, and backend query cancellation. The command palette applies
+  rerank boosts, per-chunk rows with char provenance, trigram typo
+  fallback (only on miss), 100-hit cap. Still missing: facet counts
+  and backend query cancellation. The command palette applies
   its `tag:`/`collection:`/`has:pdf` tokens as client-side metadata
   filters on top of the same backend search.
 - **Word viewer is text-only**: no images, tables, footnotes, or
@@ -171,7 +171,7 @@
 
 ## Verification status
 
-- `cargo test --workspace`: 79 passed + 1 ignored (the 1k-doc FTS perf
+- `cargo test --workspace`: 86 passed + 1 ignored (the 1k-doc FTS perf
   spike, 42 ms worst-case query). Clippy clean, `cargo fmt --check` clean.
 - `npm run check` (svelte-check): 0 errors / 0 warnings, SettingsPanel
   included. `npm run build`: clean.

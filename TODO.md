@@ -316,28 +316,28 @@
 
 ### 6.1 Indexing pipeline
 
-- [ ] Structure-aware chunking with page and character provenance; tables kept intact (extraction quality per page already stored since Phase 2; chunking is Stage 3)
+- [x] Structure-aware chunking with page and character provenance (paragraph-bounded chunks ≤1200 chars, stable ids, heading context, schema v5); tables-kept-intact remains open (chunker is paragraph/line based)
 - [x] FTS5 index inside SQLite (BM25), treated as disposable and rebuildable from `page_texts`; versioned schema (`user_version` 1 for FTS, 2 with notes, 3 with explicit document kind); rebuild via `Storage::rebuild_search_index` + opportunistic rebuild on open for pre-FTS5 databases — Stage 1 shipped (1k-doc worst-case query 42 ms in the ignored perf test `search_perf_1k_docs`). Word text is indexed as page-0 rows (`docx-v1`)
 - [x] Incremental indexing on document add/update/delete; background job with progress (FTS syncs transactionally with `save_page_texts`/upsert/rename/delete; background lopdf indexer queues unopened PDFs on batch import, bundle import, and startup scan, with `jobs` progress in the library detail pane)
 - [x] Per-workspace indexes (DB-per-workspace FTS5 scopes for free); global search aggregates with workspace scoring — not built (search is active-workspace only)
 
 ### 6.2 Query features
 
-- [x] Search-as-you-type with debounce (150ms) and cancellation — frontend generation guards (Library query-compare, palette sequence); backend rusqlite-interrupt cancellation remains open. Bounded edit-distance-1 typo tolerance is Stage 3 (trigram verified)
+- [x] Search-as-you-type with debounce (150ms) and cancellation — frontend generation guards (Library query-compare, palette sequence); backend rusqlite-interrupt cancellation remains open. Typo tolerance shipped Stage 3: trigram candidates + bounded edit distance (≤1, ≤2 for ≥7 chars) as an only-on-miss fallback
 - [x] Phrase queries ("exact phrase"), field filters (`title:`, `author:`, `tag:`, `collection:`, `kind:`), stemming (porter, since Stage 1)
 - [ ] Offline domain dictionaries remain gated (Phase 10)
 - [x] Snippets with "open at page" (FTS snippet() with marker highlighting via SearchSnippet; note hits open the note)
 
 ### 6.3 Evaluation and fallback
 
-- [ ] Retrieval eval harness (recall@k, MRR, latency) with fixture corpus
-- [ ] Revisit Tantivy only if the Stage 3 benchmark gate shows a measured deficit FTS5 cannot close (see [docs/SEARCH.md](docs/SEARCH.md) §8)
-- [ ] Search latency budget: p95 <300ms on 10k documents — measured (debug build): 491 ms worst-case (term in all 10k docs), 181 ms title-field; over goal in debug, release numbers pending (`search_perf_10k_docs`)
+- [x] Retrieval eval harness (recall@k, MRR, latency) with fixture corpus — synthetic 200-doc harness (ignored test): recall@5/@10 = 1.000, MRR = 1.000; real-corpus/gold-set evaluation remains Phase 7 work
+- [x] Revisit Tantivy only if the Stage 3 benchmark gate shows a measured deficit FTS5 cannot close — **gate evaluated 2026-12-13: not adopted** (eval recall@10/MRR = 1.000; 10k worst-case latency 198 ms release < 300 ms goal; see SEARCH.md §8)
+- [x] Search latency budget: p95 <300ms on 10k documents — measured: debug 491 ms worst-case (term in all 10k docs), **release 198 ms** (title-field 79 ms) — inside goal in release (`search_perf_10k_docs`)
 
 ### 6.4 Exit criteria for Phase 6
 
 - [x] A hit opens the exact page (PDF/Word page-0; note hits open the note). Text/Markdown line targets remain (no line-level index for those kinds)
-- [ ] Search stays responsive on a 10k-document vault (<200ms typical)
+- [x] Search stays responsive on a 10k-document vault (<200ms typical) — release worst-case 198 ms measured; typical terms far below
 - [x] Index rebuild is deterministic and tested (reproducible from SQLite — `rebuild_search_index` equivalence/determinism tests)
 
 ---
@@ -502,7 +502,8 @@ Phase 2 list this section used to carry is preserved in §2.1–2.5 above.
 1. **Push + hosted CI first green run** — no git remote is configured yet; the committed workflow (fmt/clippy/test/check/build) has only run locally.
 2. **Live GUI pass** — malformed/textless/wrong-extension files, annotation persistence click-through, and the new Notes/Settings/palette flows (TODO 1.5 items still open; everything so far is unit/type/build-verified).
 3. ~~**SEARCH Stage 2**~~ — ✅ shipped: parser/AST (phrase/Boolean/field syntax), reranking boosts, 150 ms debounce + frontend cancellation, notes in FTS (`origin`, schema v4).
-4. ~~**Library-scale indexing**~~ — ✅ shipped v1: background lopdf indexer for unopened PDFs (import/bundle/startup scan). Chunking with char provenance is the remaining Stage 3 prerequisite, ahead of typo tolerance + eval harness.
+4. ~~**Library-scale indexing**~~ — ✅ shipped v1: background lopdf indexer for unopened PDFs (import/bundle/startup scan).
+5. ~~**SEARCH Stage 3**~~ — ✅ shipped: chunking with char provenance (schema v5), trigram typo tolerance (only-on-miss), eval harness (recall@10/MRR = 1.000), Tantivy gate evaluated (FTS5 retained; release 10k worst-case 198 ms < 300 ms goal).
 5. **Rich-text editor decision + slice** — settle Tiptap/ProseMirror vs alternatives (TODO §4.1) before building §4.2/4.3; notes already have the versioned storage + autosave foundation.
 6. ~~**Smaller queued items**~~ — ✅ avatar picture chooser shipped (native picker + bounded magic-sniffed data URL, ≤512 KiB PNG/JPEG/WebP); ✅ `rebuild_search_index` diagnostics command wired to Settings → About; ✅ notes in Hippobundles (manifest `notes`, whole-library exports, encrypted too); ✅ 10k-doc latency measured (491 ms worst-case debug — over the 300 ms goal). Per-workspace settings persistence remains deliberately deferred (settings are global by design today).
 

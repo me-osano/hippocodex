@@ -26,11 +26,12 @@ only), and no facet counts. Body text indexing is no longer open-only:
 a background lopdf indexer queues imported/startup-scanned PDFs and
 those restored from bundles, so unopened documents become searchable
 shortly after import (title/author match immediately via the metadata
-row). Measured perf (debug build, in-memory): worst-case common-term
-query 42 ms at 1k docs × 5 pages and 491 ms at 10k docs × 2 pages (term
-in every document — the worst case) vs the <300 ms @10k budget goal;
-title-field queries measured 181 ms at 10k. Ignored perf tests
-`search_perf_1k_docs` / `search_perf_10k_docs`.
+row). Measured perf (in-memory): worst-case common-term query 42 ms at
+1k docs × 5 pages (debug); at 10k docs × 2 pages: 491 ms debug /
+**198 ms release** (term in every document — the worst case) vs the
+<300 ms @10k budget goal; title-field 181 ms debug / 79 ms release.
+Ignored perf tests `search_perf_1k_docs` / `search_perf_10k_docs`;
+eval harness `search_eval_harness` (recall@10 = MRR = 1.000).
 
 ## 2. Constraints (non-negotiable, from `ROADMAP.md`/`TODO.md`)
 
@@ -228,13 +229,14 @@ reaches SQL text.
 | **0 — historical** | `LIKE` library search + in-memory in-document search. | shipped (Phase 2), superseded by Stage 1 |
 | **1 — FTS5 foundation** ✅ shipped | `search_fts` in storage, transactional population in `save_page_texts`, `bm25()` + `snippet()` execution behind existing `search_library` signature, rebuild fn + round-trip test, trash/hard-delete maintenance. Trigram tokenizer verified present in bundled SQLite (probe test in `search_index.rs`). One deviation from the sketch above: title/author live on a dedicated metadata row (`page=-1`) instead of being denormalized onto every page row, so documents are title-searchable before first indexing and no page rows are duplicated by title matches. | Tests: index==texts equivalence, rebuild determinism, trash exclusion, delete cleanup. Perf spike: worst-case common-term query 42 ms on 1k docs × 5 pages (ignored test `search_perf_1k_docs`). |
 | **2 — Query surface** ✅ shipped (with noted gaps) | Parser/AST/translation (`"phrase"`, AND/OR/NOT, `title:`/`author:` column filters, `tag:`/`collection:`/`kind:` predicates), column weights + rerank (logistic BM25 base + title 0.5 / phrase 0.25 / recency ≤0.1 boosts), 150 ms debounce in Library + palette, notes joined via `origin` (schema v4), golden query tests. Deviations/gaps: parser lives in `hippo-storage` (`search_query.rs`) rather than `hippo-search` (storage must not depend on search; revisit with the unified API); facet counts endpoint deferred (no consumer yet); cancellation is frontend generation guards only (Library query-compare, palette sequence) — rusqlite interrupt not implemented. Metadata filters are top-level-AND only and `NOT` is top-level/binary only; other placements are clear errors. | Golden query tests (phrase/Boolean/field/filter), 1k-doc latency spot-check (42 ms, Stage 1). |
-| **3 — Advanced retrieval** | Chunking (heading/paragraph-bounded chunks with stable chunk ids + char offsets; page_size/chunk provenance), fuzzy via trigram + edit distance, stemming evaluation, related-passage ranking experiments. **Benchmark gate vs a throwaway Tantivy prototype on the same corpus.** | Eval harness numbers (recall@k, MRR, p95 latency <300 ms @10k docs per TODO 6.3). Tantivy adoption revisited *only* on a measured deficit. |
+| **3 — Advanced retrieval** ✅ shipped (gate evaluated) | Chunking shipped: paragraph-bounded chunks ≤1200 chars with stable ids + page/char offsets + heading context (`chunks` table, schema v5); FTS rows are per-chunk. Fuzzy shipped: trigram candidate table + bounded edit distance (≤1, ≤2 for ≥7-char terms; ≥4 chars only) as an only-on-miss fallback with 0.8 score penalty. Eval harness shipped (ignored test, synthetic 200-doc corpus): **recall@5 = recall@10 = 1.000, MRR = 1.000**, avg 1.6 ms/query. 10k-doc latency (release): **198 ms worst-case** (term in all docs), 79 ms title-field — inside the <300 ms goal. **Tantivy gate: not adopted** — no measured quality deficit (perfect harness recall) and latency meets goal in release; revisit only if a future corpus shows a quality/latency deficit FTS5 cannot close. Related-passage ranking experiments remain open. | Eval harness numbers above; deterministic rebuild covers chunks (derived from `page_texts`). |
 | **4 — Semantic (post-v1 gate)** | Embedding provider interface (separate subsystem; search stores/searches vectors, never generates them), `chunk_embeddings` + `embedding_models` tables, sqlite-vec KNN, RRF fusion with lexical. | Blocked until the ROADMAP no-model gate lifts; Android packaging spike for sqlite-vec required before committing. |
 
-Chunking note (Stage 3): today's unit is the page. Chunks (bounded passages
-with `(document_id, page, chunk_index, char_start, char_end)`) are the
-provenance unit Phase 7 quotes need; FTS rows then key by chunk, and
-`page_texts` remains the canonical store chunks are derived from.
+Chunking note (Stage 3, shipped): chunks are paragraph-bounded passages
+with `(document_id, chunk_id, page, char_start, char_end, heading)` —
+the provenance unit Phase 7 quotes need; FTS rows key by chunk and
+`page_texts` remains the canonical store chunks are derived from
+(rebuilt deterministically on every `save_page_texts`/rebuild).
 
 ## 9. Indexing pipeline (target)
 

@@ -65,7 +65,7 @@ to bundle (verified: the Linux `.deb` contains
 
 ```bash
 # from repo root
-cargo test --workspace                 # 79 Rust tests (+1 ignored FTS perf spike)
+cargo test --workspace                 # 86 Rust tests (+1 ignored FTS perf spike)
 cargo clippy --workspace --all-targets && cargo fmt --check
 cargo run -p hippo-document --features pdfium --example smoke -- path/to/file.pdf
 
