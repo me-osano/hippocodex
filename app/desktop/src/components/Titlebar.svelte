@@ -172,7 +172,7 @@
 					<div
 						role="presentation"
 						class="tab-item {tab.kind === 'home' ? 'tab-home-item' : ''} {tab.id === activeTabId ? 'is-active' : ''} {tab.id === 'split' ? 'is-split-tab' : ''} {dropTargetId === tab.id ? 'is-drop-target' : ''}"
-						draggable={tab.id !== 'home' && tab.id !== 'split'}
+						draggable={tab.kind !== 'home' && tab.id !== 'split'}
 						ondragstart={(event) => {
 							dragId = tab.id;
 							if (event.dataTransfer) {

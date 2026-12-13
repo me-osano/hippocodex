@@ -352,6 +352,11 @@
 	// Note tabs (previous-build parity): "Open in new tab" on a note row
 	// opens a titlebar tab targeted at that note.
 	let noteTabs = $state<Array<{ id: string; noteId: string; label: string }>>([]);
+	// Extra Home tabs from the titlebar "+" (each is its own tab shell
+	// showing the default Home view; the base "home" tab always exists).
+	let extraHomeTabs = $state<string[]>([]);
+	let homeTabSeq = 0;
+	let activeHomeTabId = $state<string | null>(null);
 	let activeNoteTabId = $state<string | null>(null);
 	let workerDocId: string | null = null;
 	const activeDocTab = $derived(docTabs.find((t) => t.id === activeDocTabId) ?? null);
@@ -562,6 +567,9 @@
 
 	const tabs = $derived.by<AppTab[]>(() => {
 		const next: AppTab[] = [{ id: "home", kind: "home", label: "Home" }];
+		for (const id of extraHomeTabs) {
+			next.push({ id, kind: "home", label: "Home" });
+		}
 		const docLabel = (t: DocTab) =>
 			t.kind === "pdf"
 				? (t.info.title ?? t.info.source_path?.split("/").pop() ?? "Document")
@@ -606,7 +614,7 @@
 				? "split"
 				: (activeDocTabId ?? "home")
 			: view === "home"
-				? "home"
+				? (activeHomeTabId ?? "home")
 				: view === "notes"
 					? (activeNoteTabId ?? "")
 					: "",
@@ -1145,6 +1153,8 @@
 		clearSplit();
 		noteTabs = [];
 		activeNoteTabId = null;
+		extraHomeTabs = [];
+		activeHomeTabId = null;
 		workerDocId = null;
 		await switchWorkspaceCmd(id);
 		await refreshVaultStatus();
@@ -1247,7 +1257,7 @@
 	// query syntax arrives with SEARCH.md Stage 2.
 	const paletteEntries = $derived.by<PaletteEntry[]>(() => [
 		{ id: "open-file", label: "Open file…", hint: "Ctrl O", group: "Actions", run: () => void pickAndOpen() },
-		{ id: "go-home", label: "Go to Home", hint: "", group: "Navigate", run: () => guardNoteClose(() => (view = "home")) },
+		{ id: "go-home", label: "Go to Home", hint: "", group: "Navigate", run: () => goHome() },
 		{ id: "go-library", label: "Go to Library", hint: "", group: "Navigate", run: () => guardNoteClose(() => (view = "library")) },
 		{ id: "go-tools", label: "Go to Tools", hint: "", group: "Navigate", run: () => guardNoteClose(() => (view = "tools")) },
 		{ id: "go-notes", label: "Go to Notes", hint: "", group: "Navigate", run: () => (view = "notes") },
@@ -1836,11 +1846,19 @@
 		else if (tab.kind === "note" && tab.noteId) {
 			activeNoteTabId = tab.id;
 			openNoteById(tab.noteId);
+		} else if (tab.kind === "home") {
+			activeHomeTabId = tab.id === "home" ? null : tab.id;
+			guardNoteClose(() => (view = "home"));
 		} else guardNoteClose(() => (view = "home"));
 	}
 
 	function handleTabClose(tabId: string) {
 		if (tabId === "home") return;
+		if (tabId.startsWith("home-")) {
+			extraHomeTabs = extraHomeTabs.filter((id) => id !== tabId);
+			if (activeHomeTabId === tabId) activeHomeTabId = null;
+			return;
+		}
 		if (tabId === "split") {
 			void closeSplit();
 			return;
@@ -1853,8 +1871,21 @@
 		void closeTabById(tabId);
 	}
 
+	function goHome() {
+		activeHomeTabId = null;
+		guardNoteClose(() => (view = "home"));
+	}
+
 	function handleNewTab() {
-		void pickAndOpen();
+		// "+" adds a fresh tab at the default Home view (previous-build
+		// parity) instead of opening a document.
+		guardNoteClose(() => {
+			homeTabSeq += 1;
+			const id = `home-${homeTabSeq}`;
+			extraHomeTabs = [...extraHomeTabs, id];
+			activeHomeTabId = id;
+			view = "home";
+		});
 	}
 
 	async function minimizeWindow() {
@@ -2127,7 +2158,7 @@
 		{identity}
 		{activeWorkspace}
 		onOpenFile={() => void pickAndOpen()}
-		onGoHome={() => guardNoteClose(() => (view = "home"))}
+		onGoHome={() => goHome()}
 		onGoLibrary={() => guardNoteClose(() => (view = "library"))}
 		onGoTrash={() => guardNoteClose(() => (view = "trash"))}
 		onGoTools={() => guardNoteClose(() => (view = "tools"))}
@@ -2223,6 +2254,7 @@
 									{/key}
 								{:else}
 									<DocumentView
+										inSplit
 										result={splitTab.file}
 										onClose={() => void closeSplit()}
 										{focusMode}

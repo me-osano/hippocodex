@@ -34,6 +34,9 @@
 		/** Reading backgrounds (Settings → Reading): word/sheet page surfaces. */
 		wordTheme?: DocumentSurfaceTheme;
 		sheetTheme?: DocumentSurfaceTheme;
+		/** Split-pane host: the pane bar already shows title/focus/close,
+		 *  so the duplicated toolbar title block and buttons are hidden. */
+		inSplit?: boolean;
 	}
 
 	let {
@@ -44,6 +47,7 @@
 		onToggleFocusMode,
 		wordTheme = "light",
 		sheetTheme = "light",
+		inSplit = false,
 	}: DocumentViewProps = $props();
 	const wordDark = $derived(wordTheme === "dark");
 	const sheetDark = $derived(sheetTheme === "dark");
@@ -203,6 +207,7 @@
 
 <div class="doc-viewer">
 	<header class="doc-toolbar">
+		{#if !inSplit}
 		<div class="doc-toolbar-title">
 			<h1 title={result.path}>{title}</h1>
 			<span class="doc-kind-chip">{KIND_LABELS[result.kind] ?? result.kind}</span>
@@ -228,6 +233,7 @@
 				</span>
 			{/if}
 		</div>
+		{/if}
 
 		<div class="doc-toolbar-actions">
 			{#if result.kind === "markdown" || isBlockKind || result.table}
@@ -315,11 +321,13 @@
 					onChange={(v) => (docFontSize = Number(v))}
 				/>
 			{/if}
-			<FocusModeButton
-				class="doc-tool-button"
-				active={focusMode}
-				onToggle={() => onToggleFocusMode?.()}
-			/>
+			{#if !inSplit}
+				<FocusModeButton
+					class="doc-tool-button"
+					active={focusMode}
+					onToggle={() => onToggleFocusMode?.()}
+				/>
+			{/if}
 			{#if !result.in_library}
 				<TooltipButton
 					class="doc-tool-button"
@@ -330,14 +338,16 @@
 					<Icon name="plus" size={14} /> Add to library
 				</TooltipButton>
 			{/if}
-			<TooltipButton
-				class="doc-tool-button"
-				onclick={onClose}
-				aria-label="Close document"
-				label="Close document"
-			>
-				<Icon name="close" size={15} />
-			</TooltipButton>
+			{#if !inSplit}
+				<TooltipButton
+					class="doc-tool-button"
+					onclick={onClose}
+					aria-label="Close document"
+					label="Close document"
+				>
+					<Icon name="close" size={15} />
+				</TooltipButton>
+			{/if}
 		</div>
 	</header>
 
