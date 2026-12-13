@@ -58,11 +58,10 @@ Under the Tauri app-data directory (identifier `app.hippocodex.desktop`):
 ## 3. Schema (SQLite, one database per workspace)
 
 Created idempotently at open (`IF NOT EXISTS`; `PRAGMA foreign_keys = ON`).
-Schema evolution is minimal and explicit: `PRAGMA user_version` records
-the version (v1 = FTS5 `search_fts`, v2 = `notes`/`note_versions`, v3 =
-explicit `documents.kind`, v4 = FTS `origin` column for notes) and
-missing tables are created on open; there is still no general migration
-step framework for altering existing tables (§11.8).
+The project is pre-release and has never been distributed, so databases
+are always created fresh at the current schema (`user_version` 9,
+stamped at open) — there is intentionally **no migration path**
+between schema versions (§11.8); wipe dev databases instead.
 
 | Table | Purpose | Key columns / notes |
 |---|---|---|
@@ -72,7 +71,8 @@ step framework for altering existing tables (§11.8).
 | `annotations` | PDF marks on pages (highlight/underline/strikethrough creation in UI; note/sticky/drawing kinds exist in schema) | `id`, `document_id` (cascade), `page`, `kind`, normalized rect (`x/y/width/height` 0–1), `color`, `text`, timestamps |
 | `collections` / `document_collections` | Virtual folders (labels) | `collections.name` UNIQUE; join table PK `(document_id, collection_id)`, both cascade |
 | `tags` / `document_tags` | Flat topic labels | Same shape as collections |
-| `page_texts` | Extracted text per page — the search corpus | PK `(document_id, page)`; `text`, `char_count`, `quality` (0–1), `parser_version` (`pdfium-lopdf-v1`) |
+| `page_texts` | Extracted text per page — the search corpus | PK `(document_id, page)`; `text`, `char_count`, `quality` (0–1), `parser_version` (`pdfium-layout-v2`, or `pdfium-ocr-v1` when pages were OCR'd) |
+| `ocr_lines` | Persisted OCR line boxes for scanned pages (selection layer) | PK `(document_id, page, line_idx)`; normalized rect, `text`, `confidence` |
 | `jobs` | Background job tracking (indexing today) | `id`, `document_id` (cascade), `kind`, `status` (`running`/`done`/`error`), `pages_done/total`, `error`, timestamps |
 | `search_fts` | FTS5 full-text index (disposable, rebuildable from `page_texts`) | Virtual table: `document_id`/`page` UNINDEXED (page `-1` = per-document title/author metadata row), `title`, `author`, `body`; `porter unicode61` |
 | `notes` / `note_versions` | Created Markdown notes (thin Phase 4 slice — *not* documents/blobs) | `notes`: `id` (client-generated), derived `title`, `body`, `revision`, timestamps; `note_versions` PK `(note_id, revision)`, cascade. Body capped at 2 MiB; saves are revision-checked |
@@ -575,11 +575,12 @@ Appearance/Editor/Reading/Workspaces/Account/About) with controls pruned
 to behaviours that exist.
 
 ### 11.8 Robustness of the store itself
-- Schema versioning is minimal today: `user_version` (v2) + idempotent
-  DDL + opportunistic FTS rebuild — no step-migration framework for
-  altering existing tables yet. Rebuild/export guarantees are tested:
-  bundle round-trip and FTS rebuild determinism tests exist and run in
-  the workspace suite (a hosted CI run is still pending first push).
+- Schema is fresh-created at the current version (`user_version` 9):
+  the project is pre-release/undistributed, so there is intentionally
+  no migration path between versions. Rebuild/export guarantees are
+  tested: bundle round-trip and FTS rebuild determinism tests exist
+  and run in the workspace suite (a hosted CI run is still pending
+  first push).
 - Scale benchmarks: 1k-doc FTS query measured (42 ms worst-case,
   `search_perf_1k_docs`); 10k-document vaults, WAL mode evaluation, and
   blob-store compaction guidance remain open.

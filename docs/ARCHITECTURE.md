@@ -57,12 +57,12 @@
   Files opened from disk but not yet in the library are external
   previews served read-only; "Add to library" copies them in.
   Annotation rects are normalized (0..1) coordinates.
-- **Schema versioning (minimal)**: `PRAGMA user_version` (v1 = FTS5
-  `search_fts`, v2 = `notes`/`note_versions`, v3 = explicit
-  `documents.kind`) over idempotent
-  `IF NOT EXISTS` DDL — enough for additive tables/virtual tables, not
-  a general migration framework. `search_fts` is disposable and is
-  rebuilt opportunistically on open when empty but documents exist.
+- **Schema (fresh-only)**: idempotent `IF NOT EXISTS` DDL at the current
+  `user_version` (9), stamped at open. The project is pre-release and
+  undistributed, so there is deliberately **no migration path** between
+  schema versions and no legacy-data repair — bump the DDL freely and
+  wipe dev databases. `search_fts` is disposable and maintained
+  transactionally with `page_texts` on every save.
 - **Bundle libpdfium per platform**: `tauri.<platform>.conf.json`
   overlays map the fetched library into `bundle.resources`; the
   resolver order is `$PDFIUM_LIB_PATH` → Tauri resource dir → repo

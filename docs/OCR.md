@@ -55,14 +55,18 @@ Placement (no new crate): trait/types in `hippo-core`
 existing worker indexing session in `app/desktop/src-tauri` —
 `IndexSession` tracks whether any page came from OCR
 (`engine.page_was_ocrd`) and the save is stamped
-`OCR_PARSER_VERSION = "pdfium-ocr-v1"` when so. `needs_indexing`
-treats both stamps as current for PDFs, so OCR'd documents are not
-reindexed in a loop. `page_text_lines` OCR results are cached per
-page in the engine session (recomputed on reopen — persisted OCR
-line boxes are a possible later schema v9).
+`OCR_PARSER_VERSION = "pdfium-ocr-v1"` when so (the stamp is
+provenance only now — reindexing is count-based, see the fresh-schema
+policy in LIBRARY §3). OCR line boxes from indexing persist in
+`ocr_lines` (schema v9) and `get_page_text_lines` serves them
+directly; pages OCR'd live while viewing are session-cached in the
+engine.
 
-OCR settings today: English (`eng`) only, hardcoded at the engine
-call site; enablement = compile feature + tessdata present.
+OCR settings: language is selectable in Settings → Reading (options
+are the `*.traineddata` stems found in the resolved tessdata dir;
+default `eng`, persisted in Appearance settings and applied to the
+worker engine via `set_ocr_language`). Enablement = compile feature
++ tessdata present.
 
 ## Security properties
 
@@ -124,16 +128,16 @@ Manual runtime override: `HIPPO_TESSDATA_DIR=/path/to/tessdata`.
 
 ## Limitations / follow-ups
 
-- English only; language selection (Settings + multi-language
-  `Config::languages`) not yet exposed.
-- No preprocessing (deskew/contrast/thresholding): clean scans and
-  born-digital-style pages read well; skewed phone photos will be
-  poor — Paperwren's data shows preprocessing decides harsh scans,
-  so this is the first quality upgrade to consider.
-- OCR line boxes are recomputed per session (engine cache), not
-  persisted; very long scanned books re-OCR on each open's indexing
-  pass only when text is missing (stored OCR text prevents repeats
-  via `page_text`, but the selection layer may re-recognize visible
-  pages once per open).
+- Language must be present as tessdata (`eng.traineddata` ships via
+  `scripts/fetch-tesseract.sh`; other languages are fetched the same
+  way once the script grows options — the Settings select lists
+  whatever is installed).
+- Preprocessing is grayscale + percentile contrast stretch only;
+  no deskew/thresholding: clean scans read well, skewed phone photos
+  will be poor — Paperwren's data shows preprocessing decides harsh
+  scans, so deskew is the first quality upgrade to consider.
+- OCR line boxes persist in `ocr_lines` (schema v9) from indexing;
+  pages OCR'd only via live viewing (never indexed) are recomputed
+  per session (engine cache).
 - No confidence-based UI surfacing yet (words carry confidence in
   the engine types; the selection layer currently shows plain lines).
