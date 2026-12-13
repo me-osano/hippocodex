@@ -448,7 +448,18 @@ CSS variables over the reading surface). Autosave is off by default
 for new installs. Tables gained the previous build's floating
 +Row/+Column appenders, a ⋯ options menu (insert/delete row/column,
 delete table), Tab-through-cells with append-at-last-cell, and the
-toolbar submenu grew Add-row-above / Add-column-before.
+toolbar submenu grew Add-row-above / Add-column-before. (Settings note:
+`.settings-field` uses the previous build's stacked label-over-control
+layout — a row layout squeezed the theme-card grid to 33px columns.) The floating
+table appenders only appear while the caret is inside the table
+(`is-active` wrapper class maintained by a plugin, as in the previous
+build). Note-list rows carry a hover ⋯ menu (Open / Properties /
+Version history / Export / Delete) with the button inside the row chip
+at its end; the hide-list toggle is the last header icon, borderless.
+Properties and Version history are dialogs (also reachable from the
+toolbar More menu). Style/font-size toolbar selects are borderless;
+icon-only selects (sort, reading width) pad correctly so glyphs render
+full-size.
 
 **Linked notes for library Markdown documents (schema v6).** Importing
 a Markdown document also registers a note (`notes.document_id`, partial
