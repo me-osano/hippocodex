@@ -3117,6 +3117,46 @@ fn get_note(id: String, state: State<'_, Arc<AppState>>) -> Result<Option<Note>,
         .map_err(err_string)
 }
 
+/// One row of a note's version history (newest first in the UI).
+#[derive(Clone, Serialize)]
+pub struct NoteVersionEntry {
+    pub revision: u32,
+    pub created_at: i64,
+    /// First-nonempty-line preview for the versions menu.
+    pub preview: String,
+}
+
+#[tauri::command]
+fn list_note_versions(
+    id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<NoteVersionEntry>, String> {
+    let storage = state.storage.lock().unwrap();
+    let versions = storage.list_note_versions(&id).map_err(err_string)?;
+    Ok(versions
+        .into_iter()
+        .map(|(revision, body, created_at)| NoteVersionEntry {
+            revision,
+            created_at,
+            preview: hippo_storage::derive_note_title(&body),
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn get_note_version(
+    id: String,
+    revision: u32,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<String>, String> {
+    let storage = state.storage.lock().unwrap();
+    let versions = storage.list_note_versions(&id).map_err(err_string)?;
+    Ok(versions
+        .into_iter()
+        .find(|(rev, _, _)| *rev == revision)
+        .map(|(_, body, _)| body))
+}
+
 #[tauri::command]
 fn list_notes(state: State<'_, Arc<AppState>>) -> Result<Vec<NoteSummary>, String> {
     state
@@ -4098,6 +4138,8 @@ pub fn run() {
             create_note,
             get_note,
             list_notes,
+            list_note_versions,
+            get_note_version,
             save_note,
             delete_note,
             save_attachment,

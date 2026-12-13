@@ -24,7 +24,7 @@ use hippo_core::*;
 use rusqlite::Connection;
 use std::path::Path;
 
-pub use notes::MAX_NOTE_BODY_BYTES;
+pub use notes::{MAX_NOTE_BODY_BYTES, derive_note_title};
 pub use schema::{
     CSV_PARSER_VERSION, EPUB_PARSER_VERSION, HTML_PARSER_VERSION, PARSER_VERSION,
     PPTX_PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION, XLSX_PARSER_VERSION,

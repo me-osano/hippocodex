@@ -96,6 +96,13 @@ export const DEFAULT_APPEARANCE: Appearance = {
  * the Notes workspace; persisted locally like Appearance. */
 export type NoteFontFamily = "system" | "serif" | "sans" | "mono";
 export type NoteDefaultMode = "editing" | "reading";
+export type ReadingWidth = "comfortable" | "wide" | "full";
+
+export const READING_WIDTHS: Record<ReadingWidth, string> = {
+  comfortable: "896px",
+  wide: "1152px",
+  full: "100%",
+};
 
 export interface NotesSettings {
   showNoteListByDefault: boolean;
@@ -106,6 +113,7 @@ export interface NotesSettings {
   lineHeight: number;
   defaultMode: NoteDefaultMode;
   tabSize: number;
+  readingWidth: ReadingWidth;
 }
 
 export const NOTES_SETTINGS_STORAGE_KEY = "hippocodex.notes-settings.v1";
@@ -119,6 +127,7 @@ export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
   lineHeight: 1.6,
   defaultMode: "editing",
   tabSize: 2,
+  readingWidth: "comfortable",
 };
 
 function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
@@ -135,6 +144,7 @@ export function readNotesSettings(): NotesSettings {
     const value = parsed as Partial<NotesSettings>;
     const families: NoteFontFamily[] = ["system", "serif", "sans", "mono"];
     const modes: NoteDefaultMode[] = ["editing", "reading"];
+    const widths: ReadingWidth[] = ["comfortable", "wide", "full"];
     return {
       showNoteListByDefault: value.showNoteListByDefault !== false,
       autosave: value.autosave !== false,
@@ -148,6 +158,9 @@ export function readNotesSettings(): NotesSettings {
         ? (value.defaultMode as NoteDefaultMode)
         : DEFAULT_NOTES_SETTINGS.defaultMode,
       tabSize: Math.round(clampNumber(value.tabSize, DEFAULT_NOTES_SETTINGS.tabSize, 2, 8)),
+      readingWidth: widths.includes(value.readingWidth as ReadingWidth)
+        ? (value.readingWidth as ReadingWidth)
+        : DEFAULT_NOTES_SETTINGS.readingWidth,
     };
   } catch {
     return { ...DEFAULT_NOTES_SETTINGS };

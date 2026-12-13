@@ -443,6 +443,20 @@ export function listNotes(): Promise<NoteSummary[]> {
   return invoke<NoteSummary[]>("list_notes");
 }
 
+export interface NoteVersionEntry {
+  revision: number;
+  created_at: number;
+  preview: string;
+}
+
+export function listNoteVersions(id: string): Promise<NoteVersionEntry[]> {
+  return invoke<NoteVersionEntry[]>("list_note_versions", { id });
+}
+
+export function getNoteVersion(id: string, revision: number): Promise<string | null> {
+  return invoke<string | null>("get_note_version", { id, revision });
+}
+
 export function saveNote(
   id: string,
   body: string,
