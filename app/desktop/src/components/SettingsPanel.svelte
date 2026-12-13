@@ -175,6 +175,24 @@
 			return () => cancelAnimationFrame(frame);
 		}
 	});
+
+	$effect(() => {
+		if (!workspaceMenuId) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (!((event.target as Element).closest(".workspace-menu-wrap"))) {
+				workspaceMenuId = null;
+			}
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") workspaceMenuId = null;
+		};
+		window.addEventListener("pointerdown", onPointerDown, true);
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown, true);
+			window.removeEventListener("keydown", onKeyDown, true);
+		};
+	});
 	let renameDraft = $state("");
 	let closeRef: HTMLButtonElement | null = $state(null);
 	let skipRenameBlur = false;
@@ -645,31 +663,60 @@
 												</div>
 											{/if}
 										</div>
-										<div class="workspace-actions">
+										<div class="workspace-menu-wrap">
 											<TooltipButton
-												label={ws.id === current.id ? "Current workspace" : "Switch to this workspace"}
-												aria-label={ws.id === current.id ? "Current workspace" : "Switch to this workspace"}
-												onclick={() => ws.id !== current.id && onWorkspaceActivate(ws.id)}
-												disabled={ws.id === current.id}
+												class="tool-button workspace-menu-button"
+												label="Workspace actions"
+												aria-label={`Actions for ${ws.name}`}
+												aria-expanded={workspaceMenuId === ws.id}
+												aria-haspopup="menu"
+												onclick={() =>
+													(workspaceMenuId = workspaceMenuId === ws.id ? null : ws.id)}
 											>
-												<Icon name="open" size={14} />
+												<Icon name="more-horizontal" size={16} />
 											</TooltipButton>
-											<TooltipButton
-												label="Rename workspace"
-												aria-label="Rename workspace"
-												onclick={() => { renamingId = ws.id; renameDraft = ws.name; }}
-											>
-												<Icon name="pencil" size={14} />
-											</TooltipButton>
-											<TooltipButton
-												label={ws.id === current.id ? "Current workspace cannot be deleted" : "Delete workspace"}
-												aria-label="Delete workspace"
-												disabled={ws.id === current.id || identity.workspaces.length <= 1}
-												onclick={() => { if (confirm(`Delete workspace "${ws.name}"? This cannot be undone.`)) onWorkspaceDelete(ws.id); }}
-												class="is-danger"
-											>
-												<Icon name="trash" size={14} />
-											</TooltipButton>
+											{#if workspaceMenuId === ws.id}
+												<div class="workspace-action-menu" role="menu" aria-label="Workspace actions">
+													<button
+														type="button"
+														role="menuitem"
+														disabled={ws.id === current.id}
+														onclick={() => {
+															workspaceMenuId = null;
+															if (ws.id !== current.id) onWorkspaceActivate(ws.id);
+														}}
+													>
+														<Icon name="open" size={13} />
+														{ws.id === current.id ? "Current workspace" : "Switch to workspace"}
+													</button>
+													<button
+														type="button"
+														role="menuitem"
+														onclick={() => {
+															workspaceMenuId = null;
+															renamingId = ws.id;
+															renameDraft = ws.name;
+														}}
+													>
+														<Icon name="pencil" size={13} /> Rename workspace
+													</button>
+													<div class="workspace-action-divider"></div>
+													<button
+														type="button"
+														role="menuitem"
+														class="is-danger"
+														disabled={ws.id === current.id ||
+															identity.workspaces.length <= 1}
+														onclick={() => {
+															workspaceMenuId = null;
+															if (confirm(`Delete workspace "${ws.name}"? This cannot be undone.`))
+																onWorkspaceDelete(ws.id);
+														}}
+													>
+														<Icon name="trash" size={13} /> Delete workspace
+													</button>
+												</div>
+											{/if}
 										</div>
 									</div>
 								{/each}
@@ -1397,6 +1444,59 @@
 	.workspace-actions {
 		display: flex;
 		gap: 4px;
+	}
+
+	.workspace-menu-wrap {
+		position: relative;
+	}
+
+	.workspace-action-menu {
+		position: absolute;
+		top: calc(100% + 4px);
+		right: 0;
+		z-index: 60;
+		min-width: 196px;
+		padding: 5px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--bg-elevated);
+		box-shadow: var(--shadow-float);
+	}
+
+	.workspace-action-menu button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		min-height: 32px;
+		padding: 7px 9px;
+		border: 0;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--ink-soft);
+		font-size: 12px;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.workspace-action-menu button:hover:not(:disabled) {
+		background: var(--accent-soft);
+		color: var(--ink);
+	}
+
+	.workspace-action-menu button:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+
+	.workspace-action-menu button.is-danger {
+		color: var(--danger);
+	}
+
+	.workspace-action-divider {
+		height: 1px;
+		margin: 5px 3px;
+		background: var(--line);
 	}
 
 	.theme-grid {
