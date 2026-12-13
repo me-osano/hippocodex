@@ -264,6 +264,11 @@
 .notes-row-meta {
 	font-size: 11px;
 	color: var(--ink-faint);
+	/* Content-search snippets truncate on one line like the date. */
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .notes-empty {

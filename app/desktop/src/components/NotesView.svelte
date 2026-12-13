@@ -65,6 +65,7 @@
 	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import Icon, { type IconName } from "./Icons.svelte";
+	import SearchSnippet from "./SearchSnippet.svelte";
 	import {
 		createNote,
 		deleteNote,
@@ -77,6 +78,7 @@
 		pickImageFileDialog,
 		saveAttachment,
 		saveNote,
+		searchLibrary,
 		setNoteTags,
 		type NoteSummary,
 	} from "../lib/api";
@@ -139,6 +141,39 @@
 	let revision = $state(0);
 	let editing = $state(true);
 	let search = $state("");
+
+	// Content search: the notes bar also matches bodies via the library
+	// FTS index (notes ride it with origin='note'), debounced like the
+	// library search. Maps note id → first snippet for body-only hits.
+	let noteBodyHits = $state<Record<string, string>>({});
+	$effect(() => {
+		const q = search.trim();
+		if (!q) {
+			if (Object.keys(noteBodyHits).length > 0) noteBodyHits = {};
+			return;
+		}
+		let cancelled = false;
+		const timer = setTimeout(() => {
+			searchLibrary(q)
+				.then((hits) => {
+					if (cancelled) return;
+					const map: Record<string, string> = {};
+					for (const hit of hits) {
+						if (hit.kind === "note" && hit.snippet && !(hit.document_id in map)) {
+							map[hit.document_id] = hit.snippet;
+						}
+					}
+					noteBodyHits = map;
+				})
+				.catch(() => {
+					if (!cancelled) noteBodyHits = {};
+				});
+		}, 200);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	});
 	let sort = $state<"newest" | "oldest" | "title">("newest");
 	const ALL_COLLECTIONS = "__all__";
 	let selectedCollection = $state(ALL_COLLECTIONS);
@@ -489,7 +524,14 @@
 			);
 		}
 		const q = search.trim().toLowerCase();
-		if (q) list = list.filter((n) => n.title.toLowerCase().includes(q));
+		if (q) {
+			list = list.filter(
+				(n) =>
+					n.title.toLowerCase().includes(q) ||
+					n.tags.some((t) => t.toLowerCase().includes(q)) ||
+					noteBodyHits[n.id] !== undefined,
+			);
+		}
 		const sorted = [...list];
 		if (sort === "title") {
 			sorted.sort((a, b) => a.title.localeCompare(b.title));
@@ -1814,7 +1856,11 @@
 							<span class="notes-row-copy">
 								<span class="notes-row-title">{note.title}</span>
 								<span class="notes-row-meta">
-									{formatWhen(note.updated_at)}
+									{#if noteBodyHits[note.id] && !note.title.toLowerCase().includes(search.trim().toLowerCase())}
+										<SearchSnippet text={noteBodyHits[note.id]} />
+									{:else}
+										{formatWhen(note.updated_at)}
+									{/if}
 								</span>
 							</span>
 						</button>
