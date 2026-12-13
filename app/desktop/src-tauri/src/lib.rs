@@ -1038,6 +1038,70 @@ fn extract_corpus_text(path: &Path, hint: &Path) -> Result<(DocumentKind, String
 
 /// Search corpus carried by an open result: table text for spreadsheets,
 /// block text for Word/PowerPoint/EPUB/HTML, raw text otherwise.
+/// Register (idempotently) a library Markdown document as a linked
+/// editable note. The library blob stays the immutable original; the
+/// note is the versioned working copy shown in the Notes workspace.
+/// Oversized documents (>2 MiB note bound) are skipped, not errors.
+fn register_document_note(
+    state: &Arc<AppState>,
+    document_id: &str,
+    body: &str,
+) -> Result<(), String> {
+    if body.len() > hippo_storage::MAX_NOTE_BODY_BYTES {
+        return Ok(());
+    }
+    let mut storage = state.storage.lock().unwrap();
+    storage
+        .ensure_document_note(document_id, body)
+        .map_err(err_string)?;
+    Ok(())
+}
+
+fn register_document_note_from_blob(
+    state: &Arc<AppState>,
+    document_id: &str,
+) -> Result<(), String> {
+    let bytes = read_blob_bytes(state, document_id)?;
+    if bytes.len() > hippo_storage::MAX_NOTE_BODY_BYTES {
+        return Ok(());
+    }
+    let text = decode_utf8_text(bytes)?;
+    register_document_note(state, document_id, &text)
+}
+
+/// Register every library Markdown document that has no linked note
+/// yet (legacy libraries, bundle imports). Best-effort per document:
+/// one unreadable/oversized file never blocks the rest. Runs on
+/// workspace activation, after bundle import, and at startup; a
+/// linked note the user deleted is re-registered from the document
+/// (the document itself is never touched).
+fn backfill_document_notes(state: &Arc<AppState>) {
+    if vault_is_locked(state) {
+        return;
+    }
+    let missing: Vec<String> = {
+        let storage = state.storage.lock().unwrap();
+        let Ok(docs) = storage.list_library() else {
+            return;
+        };
+        docs.into_iter()
+            .filter(|d| d.kind == DocumentKind::Markdown && d.deleted_at_unix.is_none())
+            .filter(|d| {
+                storage
+                    .get_note_by_document(&d.id)
+                    .map(|n| n.is_none())
+                    .unwrap_or(false)
+            })
+            .map(|d| d.id)
+            .collect()
+    };
+    for document_id in missing {
+        if let Err(e) = register_document_note_from_blob(state, &document_id) {
+            eprintln!("[notes] could not register document {document_id} as a note: {e}");
+        }
+    }
+}
+
 fn corpus_text_for_result(result: &OpenFileResult) -> Option<String> {
     if let Some(table) = &result.table {
         return Some(hippo_document::table_to_text(table));
@@ -1541,6 +1605,12 @@ async fn import_document(
                     .map_err(err_string)?;
             }
         }
+        if result.kind == DocumentKind::Markdown
+            && let Some(text) = &result.text
+            && let Err(e) = register_document_note(&state, &hash, text)
+        {
+            eprintln!("[notes] could not register document {hash} as a note: {e}");
+        }
         // Point the image protocol at the owned copy and report managed.
         if result.kind == DocumentKind::Image {
             let blob = resolve_readable_blob_path(&state, &hash)
@@ -1767,6 +1837,13 @@ fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String,
             (kind, file_title(canonical), None, 1, Vec::new(), false)
         }
     };
+    // Markdown documents also register as linked editable notes.
+    let markdown_body: Option<String> = (kind == DocumentKind::Markdown)
+        .then(|| {
+            let bytes = read_bounded(canonical, MAX_TEXT_BYTES, "text file").ok()?;
+            decode_utf8_text(bytes).ok()
+        })
+        .flatten();
     let info = DocumentInfo {
         id: hash.clone(),
         title,
@@ -1787,6 +1864,12 @@ fn import_to_library(state: &Arc<AppState>, canonical: &Path) -> Result<(String,
         storage
             .save_page_texts_versioned(&id, &[(0, text.clone())], &[(0, 1.0)], version)
             .map_err(err_string)?;
+    }
+    drop(storage);
+    if let Some(body) = &markdown_body
+        && let Err(e) = register_document_note(state, &id, body)
+    {
+        eprintln!("[notes] could not register document {id} as a note: {e}");
     }
     Ok((id, true))
 }
@@ -2209,6 +2292,7 @@ fn activate_workspace(state: &Arc<AppState>, id: &str) -> Result<(), String> {
     *state.vault_locked.lock().unwrap() = false;
     gc_attachments(state);
     scan_unindexed(state);
+    backfill_document_notes(state);
     Ok(())
 }
 
@@ -3508,6 +3592,7 @@ async fn import_bundle(
     tauri::async_runtime::spawn_blocking(move || {
         let report = bundle::import_bundle(&state, &path, passphrase.as_deref())?;
         scan_unindexed(&state);
+        backfill_document_notes(&state);
         Ok(report)
     })
     .await
@@ -3815,6 +3900,13 @@ pub fn run() {
             {
                 let indexer_state: Arc<AppState> = (*handle.state::<Arc<AppState>>()).clone();
                 std::thread::spawn(move || indexer_loop(indexer_state));
+            }
+            // Register any library Markdown documents that predate
+            // linked notes (no-op while a vault is locked; activation
+            // re-runs this after unlock).
+            {
+                let notes_state: Arc<AppState> = (*handle.state::<Arc<AppState>>()).clone();
+                std::thread::spawn(move || backfill_document_notes(&notes_state));
             }
             {
                 let gc_state: Arc<AppState> = (*handle.state::<Arc<AppState>>()).clone();
@@ -4417,6 +4509,40 @@ mod file_tests {
         let (id2, inserted2) = import_to_library(&state, &path).unwrap();
         assert_eq!(id2, id);
         assert!(!inserted2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn markdown_import_registers_linked_note_and_backfills() {
+        let root = std::env::temp_dir().join(format!("hippo-mdnote-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let state = test_state(&root);
+        let path = root.join("hello.md");
+        std::fs::write(&path, "# Hello\n\nbody text\n").unwrap();
+
+        let (id, inserted) = import_to_library(&state, &path).unwrap();
+        assert!(inserted);
+        let note_id = {
+            let storage = state.storage.lock().unwrap();
+            let note = storage
+                .get_note_by_document(&id)
+                .unwrap()
+                .expect("markdown import registers a linked note");
+            assert_eq!(note.title, "Hello");
+            assert!(note.body.contains("body text"));
+            note.id
+        };
+
+        // Deleting the linked note is healed by backfill from the document.
+        {
+            let mut storage = state.storage.lock().unwrap();
+            storage.delete_note(&note_id).unwrap();
+            assert!(storage.get_note_by_document(&id).unwrap().is_none());
+        }
+        backfill_document_notes(&state);
+        let storage = state.storage.lock().unwrap();
+        assert!(storage.get_note_by_document(&id).unwrap().is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -250,6 +250,27 @@ impl Storage {
             )
             .map_err(db_err)?;
         }
+        if version < 6 {
+            // v6: notes.document_id link column (fresh databases got it
+            // from the DDL above; only ALTER when actually missing).
+            let has_document_id: bool = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='document_id'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|n| n > 0)
+                .map_err(db_err)?;
+            if !has_document_id {
+                conn.execute_batch("ALTER TABLE notes ADD COLUMN document_id TEXT;")
+                    .map_err(db_err)?;
+            }
+            conn.execute_batch(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_document_id
+                 ON notes(document_id) WHERE document_id IS NOT NULL;",
+            )
+            .map_err(db_err)?;
+        }
         if version < schema::SCHEMA_VERSION {
             conn.execute_batch(&format!(
                 "PRAGMA user_version = {};",

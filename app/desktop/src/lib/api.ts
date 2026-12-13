@@ -418,6 +418,8 @@ export interface Note {
   revision: number;
   created_at: number;
   updated_at: number;
+  /** Library document this note was registered from; null for created notes. */
+  document_id: string | null;
 }
 
 export interface NoteSummary {
@@ -425,6 +427,8 @@ export interface NoteSummary {
   title: string;
   revision: number;
   updated_at: number;
+  /** Library document this note was registered from; null for created notes. */
+  document_id: string | null;
 }
 
 export function createNote(id: string, body: string): Promise<Note> {

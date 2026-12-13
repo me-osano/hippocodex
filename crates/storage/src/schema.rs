@@ -78,13 +78,16 @@ CREATE TABLE IF NOT EXISTS jobs (
     updated_at  INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS notes (
-    id         TEXT PRIMARY KEY,
-    title      TEXT NOT NULL DEFAULT '',
-    body       TEXT NOT NULL DEFAULT '',
-    revision   INTEGER NOT NULL DEFAULT 1,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    id          TEXT PRIMARY KEY,
+    title       TEXT NOT NULL DEFAULT '',
+    body        TEXT NOT NULL DEFAULT '',
+    revision    INTEGER NOT NULL DEFAULT 1,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    document_id TEXT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_document_id
+    ON notes(document_id) WHERE document_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS note_versions (
     note_id    TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
     revision   INTEGER NOT NULL,
@@ -139,7 +142,9 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// a trigram table (`search_tri`) backs typo tolerance, and the
 /// `chunks` table records char provenance per chunk. Migration drops +
 /// recreates both virtual tables and rebuilds index + chunks.
-pub(crate) const SCHEMA_VERSION: i64 = 5;
+/// Version 6: `notes.document_id` links a note registered from a
+/// library Markdown document (partial unique index).
+pub(crate) const SCHEMA_VERSION: i64 = 6;
 /// Parser/extractor version recorded with every indexed page text.
 pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
 /// Parser version recorded for extracted Word (.docx) text (stored as

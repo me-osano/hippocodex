@@ -147,6 +147,10 @@ struct BundleNote {
     created_at: i64,
     updated_at: i64,
     versions: Vec<BundleNoteVersion>,
+    /// Library document this note was registered from; absent in
+    /// bundles written before linked notes (serde default).
+    #[serde(default)]
+    document_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -414,6 +418,7 @@ pub fn export_bundle_with_hooks(
                 created_at: note.created_at,
                 updated_at: note.updated_at,
                 versions,
+                document_id: note.document_id.clone(),
             });
         }
         out
@@ -994,6 +999,7 @@ pub fn import_bundle_with_hooks(
                     revision: note.revision,
                     created_at: note.created_at,
                     updated_at: note.updated_at,
+                    document_id: note.document_id.clone(),
                 },
                 &versions,
             )

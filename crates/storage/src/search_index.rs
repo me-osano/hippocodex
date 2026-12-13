@@ -624,7 +624,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, crate::schema::SCHEMA_VERSION);
         let hits = db.search_library("remarkable").unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].kind, "document");

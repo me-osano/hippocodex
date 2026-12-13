@@ -253,6 +253,10 @@ pub struct Note {
     pub revision: u32,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Library document this note was registered from (Markdown
+    /// documents get a linked editable note); None for created notes.
+    #[serde(default)]
+    pub document_id: Option<String>,
 }
 
 /// List-row projection of a [`Note`] (no body).
@@ -262,6 +266,10 @@ pub struct NoteSummary {
     pub title: String,
     pub revision: u32,
     pub updated_at: i64,
+    /// Linked library document id, when this note was registered from
+    /// a Markdown document (see [`Note::document_id`]).
+    #[serde(default)]
+    pub document_id: Option<String>,
 }
 
 /// A rectangle in normalized page coordinates (0.0..=1.0 on each axis).

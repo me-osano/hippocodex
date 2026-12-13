@@ -51,12 +51,24 @@ fn row_to_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         revision: r.get::<_, i64>(3)? as u32,
         created_at: r.get(4)?,
         updated_at: r.get(5)?,
+        document_id: r.get(6)?,
     })
 }
+
+const NOTE_COLUMNS: &str = "id, title, body, revision, created_at, updated_at, document_id";
 
 impl Storage {
     /// Create a note at revision 1. Errors when the id exists.
     pub fn create_note(&mut self, id: &str, body: &str) -> CoreResult<Note> {
+        self.create_note_inner(id, body, None)
+    }
+
+    fn create_note_inner(
+        &mut self,
+        id: &str,
+        body: &str,
+        document_id: Option<&str>,
+    ) -> CoreResult<Note> {
         check_id(id)?;
         check_body(body)?;
         let now = now_secs();
@@ -76,9 +88,9 @@ impl Storage {
             ));
         }
         tx.execute(
-            "INSERT INTO notes (id, title, body, revision, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 1, ?4, ?4)",
-            params![id, title, body, now],
+            "INSERT INTO notes (id, title, body, revision, created_at, updated_at, document_id)
+             VALUES (?1, ?2, ?3, 1, ?4, ?4, ?5)",
+            params![id, title, body, now, document_id],
         )
         .map_err(db_err)?;
         tx.execute(
@@ -95,19 +107,69 @@ impl Storage {
             revision: 1,
             created_at: now,
             updated_at: now,
+            document_id: document_id.map(str::to_string),
         })
     }
 
     pub fn get_note(&self, id: &str) -> CoreResult<Option<Note>> {
         let mut stmt = self
             .conn
-            .prepare(
-                "SELECT id, title, body, revision, created_at, updated_at FROM notes WHERE id=?1",
-            )
+            .prepare(&format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id=?1"))
             .map_err(db_err)?;
         stmt.query_row(params![id], row_to_note)
             .optional()
             .map_err(db_err)
+    }
+
+    /// The note registered from a library document, if any.
+    pub fn get_note_by_document(&self, document_id: &str) -> CoreResult<Option<Note>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {NOTE_COLUMNS} FROM notes WHERE document_id=?1"
+            ))
+            .map_err(db_err)?;
+        stmt.query_row(params![document_id], row_to_note)
+            .optional()
+            .map_err(db_err)
+    }
+
+    /// Register a library Markdown document as a linked editable note:
+    /// returns the existing linked note, or creates one seeded with
+    /// `body` (the document's text). The note id is derived from the
+    /// document hash so backfills converge on the same record; the
+    /// library blob itself stays immutable — edits live in the note's
+    /// version history.
+    pub fn ensure_document_note(&mut self, document_id: &str, body: &str) -> CoreResult<Note> {
+        if let Some(note) = self.get_note_by_document(document_id)? {
+            return Ok(note);
+        }
+        check_body(body)?;
+        // "doc-" + 56 hex chars = 60 ≤ 64 (note id bound). The partial
+        // unique index on document_id is the real uniqueness guard; the
+        // suffix loop only resolves astronomically unlikely id clashes.
+        let prefix: String = document_id.chars().take(56).collect();
+        let mut candidate = format!("doc-{prefix}");
+        let mut attempt = 0u32;
+        loop {
+            match self.get_note(&candidate)? {
+                None => {
+                    return self.create_note_inner(&candidate, body, Some(document_id));
+                }
+                Some(existing) if existing.document_id.as_deref() == Some(document_id) => {
+                    return Ok(existing);
+                }
+                Some(_) => {
+                    attempt += 1;
+                    candidate = format!("doc-{prefix}-{attempt}");
+                    if candidate.len() > 64 {
+                        return Err(CoreError::Io(
+                            "could not derive a note id for the document".to_string(),
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     /// All notes, most recently updated first (no bodies).
@@ -115,7 +177,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, title, revision, updated_at FROM notes ORDER BY updated_at DESC, id",
+                "SELECT id, title, revision, updated_at, document_id FROM notes ORDER BY updated_at DESC, id",
             )
             .map_err(db_err)?;
         let rows = stmt
@@ -125,6 +187,7 @@ impl Storage {
                     title: r.get(1)?,
                     revision: r.get::<_, i64>(2)? as u32,
                     updated_at: r.get(3)?,
+                    document_id: r.get(4)?,
                 })
             })
             .map_err(db_err)?;
@@ -153,9 +216,7 @@ impl Storage {
         let tx = self.conn.transaction().map_err(db_err)?;
         let current = {
             let mut stmt = tx
-                .prepare(
-                    "SELECT id, title, body, revision, created_at, updated_at FROM notes WHERE id=?1",
-                )
+                .prepare(&format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id=?1"))
                 .map_err(db_err)?;
             stmt.query_row(params![id], row_to_note)
                 .optional()
@@ -202,6 +263,7 @@ impl Storage {
             revision,
             created_at: current.created_at,
             updated_at: now,
+            document_id: current.document_id.clone(),
         })
     }
 
@@ -270,15 +332,16 @@ impl Storage {
             .map_err(db_err)?;
         super::search_index::delete_note_rows(&tx, &note.id)?;
         tx.execute(
-            "INSERT INTO notes (id, title, body, revision, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO notes (id, title, body, revision, created_at, updated_at, document_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 note.id,
                 title,
                 note.body,
                 note.revision as i64,
                 note.created_at,
-                note.updated_at
+                note.updated_at,
+                note.document_id,
             ],
         )
         .map_err(db_err)?;
@@ -364,6 +427,33 @@ mod tests {
             .unwrap();
         assert_eq!(count, 2); // newest two kept: v2, v3
         assert_eq!(db.get_note("n1").unwrap().unwrap().body, "v3");
+    }
+
+    #[test]
+    fn document_note_registration_is_idempotent_and_linked() {
+        let mut db = Storage::in_memory().unwrap();
+        let doc_id = "a".repeat(64);
+        let note = db.ensure_document_note(&doc_id, "# Title\n\nbody").unwrap();
+        assert_eq!(note.document_id.as_deref(), Some(doc_id.as_str()));
+        assert_eq!(note.title, "Title");
+        assert!(note.id.len() <= 64);
+
+        // Second registration returns the existing note unchanged.
+        let again = db
+            .ensure_document_note(&doc_id, "# Changed\n\nignored")
+            .unwrap();
+        assert_eq!(again.id, note.id);
+        assert_eq!(again.body, "# Title\n\nbody");
+        assert!(db.get_note_by_document(&doc_id).unwrap().is_some());
+
+        let summaries = db.list_notes().unwrap();
+        assert_eq!(summaries[0].document_id.as_deref(), Some(doc_id.as_str()));
+
+        // Editing the linked note keeps the link; created notes have none.
+        let saved = db.save_note(&note.id, "# Title\n\nedited", 1, 0).unwrap();
+        assert_eq!(saved.document_id.as_deref(), Some(doc_id.as_str()));
+        let plain = db.create_note("plain1", "x").unwrap();
+        assert_eq!(plain.document_id, None);
     }
 
     #[test]
