@@ -200,6 +200,12 @@ pub struct LibrarySearchHit {
     /// Post-rerank relevance score (higher is better); 0 on the LIKE fallback.
     #[serde(default)]
     pub score: f64,
+    /// Char offsets into the hit page's stored text (chunk provenance);
+    /// `None` for metadata/note/LIKE-fallback hits.
+    #[serde(default)]
+    pub char_start: Option<u32>,
+    #[serde(default)]
+    pub char_end: Option<u32>,
 }
 
 /// A created Markdown note: a first-class text record owned by the

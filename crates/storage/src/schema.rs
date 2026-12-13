@@ -92,14 +92,34 @@ CREATE TABLE IF NOT EXISTS note_versions (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (note_id, revision)
 );
+CREATE TABLE IF NOT EXISTS chunks (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    chunk_id    TEXT NOT NULL,
+    page        INTEGER NOT NULL,
+    char_start  INTEGER NOT NULL,
+    char_end    INTEGER NOT NULL,
+    heading     TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (document_id, chunk_id)
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_doc_page ON chunks(document_id, page);
+CREATE INDEX IF NOT EXISTS idx_chunks_chunk_id ON chunks(chunk_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
     document_id UNINDEXED,
     page UNINDEXED,
     origin UNINDEXED,
+    chunk_id UNINDEXED,
     title,
     author,
     body,
     tokenize='porter unicode61'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS search_tri USING fts5(
+    document_id UNINDEXED,
+    page UNINDEXED,
+    origin UNINDEXED,
+    chunk_id UNINDEXED,
+    body,
+    tokenize='trigram'
 );
 CREATE INDEX IF NOT EXISTS idx_documents_last_opened ON documents(last_opened_at DESC);
 CREATE INDEX IF NOT EXISTS idx_annotations_doc_page ON annotations(document_id, page);
@@ -115,7 +135,11 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// Version 4 adds the `origin` column to `search_fts` (`document`/`note`)
 /// so created notes join library search; migration drops + recreates
 /// the virtual table and rebuilds it.
-pub(crate) const SCHEMA_VERSION: i64 = 4;
+/// Version 5 (Stage 3): FTS rows become per-chunk (`chunk_id` column),
+/// a trigram table (`search_tri`) backs typo tolerance, and the
+/// `chunks` table records char provenance per chunk. Migration drops +
+/// recreates both virtual tables and rebuilds index + chunks.
+pub(crate) const SCHEMA_VERSION: i64 = 5;
 /// Parser/extractor version recorded with every indexed page text.
 pub const PARSER_VERSION: &str = "pdfium-lopdf-v1";
 /// Parser version recorded for extracted Word (.docx) text (stored as

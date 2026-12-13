@@ -121,25 +121,38 @@ impl Storage {
         }
         let expr = super::search_query::parse_query(q).map_err(CoreError::Io)?;
         let translated = super::search_query::translate(&expr).map_err(CoreError::Io)?;
-        match self.search_library_translated(&translated) {
-            Ok(hits) => Ok(hits),
-            Err(_) => self.search_library_like(q),
+        let hits = match self.search_library_translated(&translated, None) {
+            Ok(hits) => hits,
+            Err(_) => return self.search_library_like(q),
+        };
+        if !hits.is_empty() {
+            return Ok(hits);
         }
+        // Typo tolerance (Stage 3): only as a fallback when the exact
+        // query matched nothing, and only for plain term queries.
+        if let Ok(fuzzy) = self.search_library_fuzzy(&expr, &translated)
+            && !fuzzy.is_empty()
+        {
+            return Ok(fuzzy);
+        }
+        Ok(hits)
     }
 
     fn search_library_translated(
         &self,
         translated: &super::search_query::TranslatedQuery,
+        fts_override: Option<&str>,
     ) -> CoreResult<Vec<LibrarySearchHit>> {
         use rusqlite::types::Value;
-        let has_fts = translated.fts.is_some();
+        let effective_fts: Option<&str> = fts_override.or(translated.fts.as_deref());
+        let has_fts = effective_fts.is_some();
         let snippet_sql = if has_fts {
-            "snippet(search_fts, 5, '\u{E000}', '\u{E001}', '…', 16)"
+            "snippet(search_fts, 6, '\u{E000}', '\u{E001}', '…', 16)"
         } else {
             "substr(f.body, 1, 180)"
         };
         let rank_sql = if has_fts {
-            "bm25(search_fts, 0.0, 0.0, 0.0, 5.0, 2.0, 1.0)"
+            "bm25(search_fts, 0.0, 0.0, 0.0, 0.0, 5.0, 2.0, 1.0)"
         } else {
             "0.0"
         };
@@ -147,15 +160,17 @@ impl Storage {
             "SELECT f.document_id, f.page, f.origin, f.title, f.author,
                     {snippet_sql}, {rank_sql},
                     COALESCE(d.last_opened_at, 0) AS doc_opened,
-                    (SELECT updated_at FROM notes n WHERE n.id = f.document_id) AS note_updated
+                    (SELECT updated_at FROM notes n WHERE n.id = f.document_id) AS note_updated,
+                    c.char_start, c.char_end
              FROM search_fts f
              LEFT JOIN documents d ON d.id = f.document_id
+             LEFT JOIN chunks c ON c.document_id = f.document_id AND c.chunk_id = f.chunk_id AND f.chunk_id <> ''
              WHERE (f.origin = 'note' OR d.deleted_at_unix IS NULL)"
         );
         let mut sql_params: Vec<Value> = Vec::new();
-        if let Some(fts) = &translated.fts {
+        if let Some(fts) = effective_fts {
             sql.push_str(" AND search_fts MATCH ?");
-            sql_params.push(Value::Text(fts.clone()));
+            sql_params.push(Value::Text(fts.to_string()));
         }
         for (fragment, params) in &translated.predicates {
             sql.push_str(&format!(" AND {fragment}"));
@@ -163,7 +178,7 @@ impl Storage {
         }
         if has_fts {
             sql.push_str(
-                " ORDER BY bm25(search_fts, 0.0, 0.0, 0.0, 5.0, 2.0, 1.0) ASC,                  COALESCE(note_updated, doc_opened, 0) DESC LIMIT 200",
+                " ORDER BY bm25(search_fts, 0.0, 0.0, 0.0, 0.0, 5.0, 2.0, 1.0) ASC,                  COALESCE(note_updated, doc_opened, 0) DESC LIMIT 200",
             );
         } else {
             sql.push_str(" ORDER BY COALESCE(note_updated, doc_opened, 0) DESC LIMIT 200");
@@ -181,6 +196,8 @@ impl Storage {
                     r.get::<_, f64>(6)?,
                     r.get::<_, i64>(7)?,
                     r.get::<_, Option<i64>>(8)?,
+                    r.get::<_, Option<i64>>(9)?,
+                    r.get::<_, Option<i64>>(10)?,
                 ))
             })
             .map_err(db_err)?;
@@ -194,12 +211,25 @@ impl Storage {
             rank: f64,
             recency: i64,
             score: f64,
+            char_start: Option<u32>,
+            char_end: Option<u32>,
         }
         let now = super::now_secs();
         let mut raw_hits: Vec<RawHit> = Vec::new();
         for row in rows {
-            let (document_id, page, origin, title, author, snippet, rank, doc_opened, note_updated) =
-                row.map_err(db_err)?;
+            let (
+                document_id,
+                page,
+                origin,
+                title,
+                author,
+                snippet,
+                rank,
+                doc_opened,
+                note_updated,
+                char_start,
+                char_end,
+            ) = row.map_err(db_err)?;
             let recency = note_updated.unwrap_or(doc_opened);
             // BM25 here is lower-is-better (negative); logistic map to (0, 1].
             let base = if has_fts {
@@ -241,6 +271,8 @@ impl Storage {
                 rank,
                 recency,
                 score: base + title_bonus + phrase_bonus + recency_bonus,
+                char_start: char_start.filter(|v| *v >= 0).map(|v| v as u32),
+                char_end: char_end.filter(|v| *v >= 0).map(|v| v as u32),
             });
         }
         raw_hits.sort_by(|a, b| {
@@ -275,12 +307,87 @@ impl Storage {
                     document_id: h.document_id,
                     page,
                     snippet,
+                    char_start: if h.origin == "note" {
+                        None
+                    } else {
+                        h.char_start
+                    },
+                    char_end: if h.origin == "note" { None } else { h.char_end },
                     kind: h.origin,
                     title,
                     score: (h.score * 1000.0).round() / 1000.0,
                 }
             })
             .collect())
+    }
+
+    /// Stage 3 typo fallback: expand each bare term to vocabulary words
+    /// within bounded edit distance (found via the trigram table) and
+    /// re-run. Only invoked when the exact query matched nothing.
+    fn search_library_fuzzy(
+        &self,
+        expr: &super::search_query::Expr,
+        translated: &super::search_query::TranslatedQuery,
+    ) -> CoreResult<Vec<LibrarySearchHit>> {
+        let Some(terms) = super::search_query::simple_terms(expr) else {
+            return Ok(Vec::new());
+        };
+        if terms.iter().any(|t| t.chars().count() < 4) {
+            return Ok(Vec::new());
+        }
+        let mut frags: Vec<String> = Vec::new();
+        for term in &terms {
+            let corrections = self.fuzzy_corrections(term)?;
+            if corrections.is_empty() {
+                return Ok(Vec::new());
+            }
+            frags.push(
+                corrections
+                    .iter()
+                    .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(" OR "),
+            );
+        }
+        let fts = frags
+            .iter()
+            .map(|f| format!("({f})"))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let mut hits = self.search_library_translated(translated, Some(&fts))?;
+        for hit in &mut hits {
+            hit.score = (hit.score * 0.8 * 1000.0).round() / 1000.0;
+        }
+        Ok(hits)
+    }
+
+    fn fuzzy_corrections(&self, term: &str) -> CoreResult<Vec<String>> {
+        use std::collections::BTreeMap;
+        let allowed = if term.chars().count() >= 7 { 2 } else { 1 };
+        let term_lower = term.to_lowercase();
+        let tri_query = format!("\"{}\"", term.replace('"', "\"\""));
+        let mut stmt = self
+            .conn
+            .prepare("SELECT body FROM search_tri WHERE search_tri MATCH ?1 LIMIT 500")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![tri_query], |r| r.get::<_, String>(0))
+            .map_err(db_err)?;
+        let mut found: BTreeMap<(usize, String), ()> = BTreeMap::new();
+        for row in rows {
+            let body = row.map_err(db_err)?;
+            for word in super::search_query::tokens_of(&body) {
+                let lower = word.to_lowercase();
+                if lower == term_lower {
+                    continue;
+                }
+                let dist = super::search_query::edit_distance(&lower, &term_lower, allowed);
+                if dist <= allowed {
+                    found.insert((dist, word), ());
+                }
+            }
+        }
+        Ok(found.into_keys().map(|(_, w)| w).take(8).collect())
     }
 
     fn search_library_like(&self, query: &str) -> CoreResult<Vec<LibrarySearchHit>> {
@@ -316,6 +423,8 @@ impl Storage {
                     kind: "document".to_string(),
                     title: None,
                     score: 0.0,
+                    char_start: None,
+                    char_end: None,
                 });
             }
         }
@@ -350,6 +459,8 @@ impl Storage {
                     kind: "document".to_string(),
                     title: None,
                     score: 0.0,
+                    char_start: None,
+                    char_end: None,
                 });
             }
         }

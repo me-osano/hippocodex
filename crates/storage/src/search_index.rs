@@ -1,13 +1,16 @@
 //! FTS5 library search index (Stage 1 of `docs/SEARCH.md`; query syntax
 //! and reranking are Stage 2 in `search_query.rs`).
 //!
-//! Layout: one metadata row per document (`page = -1`, title/author,
-//! empty body) plus one row per extracted page (empty title/author,
-//! body = page text), all with `origin = 'document'`; plus one row per
-//! created note (`origin = 'note'`, page 0, title + body). The split
-//! keeps title hits (`page: None`) and page hits cleanly separate, and
-//! makes documents searchable by title/author before they have ever
-//! been opened/indexed.
+//! Layout (Stage 3): one metadata row per document (`page = -1`,
+//! title/author, empty body) plus one row per extracted *chunk*
+//! (empty title/author, body = chunk text, `chunk_id` set), all with
+//! `origin = 'document'`; plus one row per created note
+//! (`origin = 'note'`, page 0, title + body). Chunk rows also land in
+//! the trigram companion table (`search_tri`) for typo tolerance, and
+//! chunk provenance (page + char offsets) in the `chunks` table. The
+//! split keeps title hits (`page: None`) and chunk hits cleanly
+//! separate, and makes documents searchable by title/author before
+//! they have ever been opened/indexed.
 //!
 //! The index is disposable: it is populated in the same transaction
 //! as `page_texts` and can be rebuilt deterministically from
@@ -45,17 +48,38 @@ fn insert_metadata_row(
     author: &Option<String>,
 ) -> CoreResult<()> {
     conn.execute(
-        "INSERT INTO search_fts (document_id, page, origin, title, author, body) VALUES (?1, ?2, 'document', ?3, ?4, '')",
+        "INSERT INTO search_fts (document_id, page, origin, chunk_id, title, author, body) VALUES (?1, ?2, 'document', '', ?3, ?4, '')",
         params![document_id, METADATA_PAGE, title.as_deref().unwrap_or(""), author.as_deref().unwrap_or("")],
     )
     .map_err(db_err)?;
     Ok(())
 }
 
-fn insert_page_row(conn: &Connection, document_id: &str, page: u32, text: &str) -> CoreResult<()> {
+fn insert_chunk_row(
+    conn: &Connection,
+    document_id: &str,
+    chunk: &super::chunks::Chunk,
+) -> CoreResult<()> {
     conn.execute(
-        "INSERT INTO search_fts (document_id, page, origin, title, author, body) VALUES (?1, ?2, 'document', '', '', ?3)",
-        params![document_id, page as i64, text],
+        "INSERT INTO search_fts (document_id, page, origin, chunk_id, title, author, body) VALUES (?1, ?2, 'document', ?3, '', '', ?4)",
+        params![document_id, chunk.page as i64, chunk.chunk_id, chunk.text],
+    )
+    .map_err(db_err)?;
+    conn.execute(
+        "INSERT INTO search_tri (document_id, page, origin, chunk_id, body) VALUES (?1, ?2, 'document', ?3, ?4)",
+        params![document_id, chunk.page as i64, chunk.chunk_id, chunk.text],
+    )
+    .map_err(db_err)?;
+    conn.execute(
+        "INSERT INTO chunks (document_id, chunk_id, page, char_start, char_end, heading) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            document_id,
+            chunk.chunk_id,
+            chunk.page as i64,
+            chunk.char_start as i64,
+            chunk.char_end as i64,
+            chunk.heading
+        ],
     )
     .map_err(db_err)?;
     Ok(())
@@ -81,20 +105,32 @@ pub(crate) fn replace_document_rows(
     tx: &Transaction<'_>,
     document_id: &str,
     pages: &[(u32, String)],
-) -> CoreResult<()> {
+) -> CoreResult<usize> {
     let meta = document_meta(tx, document_id)?;
     tx.execute(
         "DELETE FROM search_fts WHERE document_id=?1 AND origin='document'",
         params![document_id],
     )
     .map_err(db_err)?;
+    tx.execute(
+        "DELETE FROM search_tri WHERE document_id=?1 AND origin='document'",
+        params![document_id],
+    )
+    .map_err(db_err)?;
+    tx.execute(
+        "DELETE FROM chunks WHERE document_id=?1",
+        params![document_id],
+    )
+    .map_err(db_err)?;
+    let mut chunk_count = 0usize;
     if let Some((title, author)) = meta {
         insert_metadata_row(tx, document_id, &title, &author)?;
-        for (page, text) in pages {
-            insert_page_row(tx, document_id, *page, text)?;
+        for chunk in super::chunks::chunk_pages(document_id, pages) {
+            insert_chunk_row(tx, document_id, &chunk)?;
+            chunk_count += 1;
         }
     }
-    Ok(())
+    Ok(chunk_count)
 }
 
 /// Insert (or replace) the single FTS row for a created note.
@@ -110,8 +146,18 @@ pub(crate) fn replace_note_row(
     )
     .map_err(db_err)?;
     conn.execute(
-        "INSERT INTO search_fts (document_id, page, origin, title, author, body) VALUES (?1, 0, 'note', ?2, '', ?3)",
+        "DELETE FROM search_tri WHERE document_id=?1 AND origin='note'",
+        params![note_id],
+    )
+    .map_err(db_err)?;
+    conn.execute(
+        "INSERT INTO search_fts (document_id, page, origin, chunk_id, title, author, body) VALUES (?1, 0, 'note', '', ?2, '', ?3)",
         params![note_id, title, body],
+    )
+    .map_err(db_err)?;
+    conn.execute(
+        "INSERT INTO search_tri (document_id, page, origin, chunk_id, body) VALUES (?1, 0, 'note', '', ?2)",
+        params![note_id, body],
     )
     .map_err(db_err)?;
     Ok(())
@@ -121,6 +167,11 @@ pub(crate) fn replace_note_row(
 pub(crate) fn delete_note_rows(conn: &Connection, note_id: &str) -> CoreResult<()> {
     conn.execute(
         "DELETE FROM search_fts WHERE document_id=?1 AND origin='note'",
+        params![note_id],
+    )
+    .map_err(db_err)?;
+    conn.execute(
+        "DELETE FROM search_tri WHERE document_id=?1 AND origin='note'",
         params![note_id],
     )
     .map_err(db_err)?;
@@ -168,9 +219,9 @@ impl Storage {
                 out
             };
             let had_meta = document_meta(&tx, id)?.is_some();
-            replace_document_rows(&tx, id, &pages)?;
+            let chunk_count = replace_document_rows(&tx, id, &pages)?;
             if had_meta {
-                written += 1 + pages.len() as u64;
+                written += 1 + chunk_count as u64;
             }
         }
         // Notes rows: full rebuild refreshes all of them; a single-id
@@ -229,13 +280,23 @@ impl Storage {
             .conn
             .query_row("SELECT COUNT(*) FROM search_fts", [], |r| r.get(0))
             .map_err(db_err)?;
-        if fts_count > 0 {
+        let chunk_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
+            .map_err(db_err)?;
+        let text_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM page_texts", [], |r| r.get(0))
+            .map_err(db_err)?;
+        if fts_count > 0 && (chunk_count > 0 || text_count == 0) {
             return Ok(());
         }
         let doc_count: i64 = self
             .conn
             .query_row(
-                "SELECT (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes)",
+                "SELECT (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes)
+                 + CASE WHEN (SELECT COUNT(*) FROM chunks) = 0
+                        AND (SELECT COUNT(*) FROM page_texts) > 0 THEN 1 ELSE 0 END",
                 [],
                 |r| r.get(0),
             )
@@ -537,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn v4_migration_recreates_fts_with_origin_and_rebuilds() {
+    fn v5_migration_recreates_fts_chunks_and_rebuilds() {
         let path = std::env::temp_dir().join("hippo-fts-v4-migration-test.db");
         let _ = std::fs::remove_file(&path);
         {
@@ -563,10 +624,16 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         let hits = db.search_library("remarkable").unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].kind, "document");
+        assert!(hits[0].char_start.is_some() && hits[0].char_end.is_some());
+        let chunk_count: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
+            .unwrap();
+        assert!(chunk_count >= 1);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -599,6 +666,163 @@ mod tests {
             let hits = db.search_library(query).unwrap();
             eprintln!("query {query:?}: {} hits in {:?}", hits.len(), t.elapsed());
         }
+    }
+
+    #[test]
+    fn stage3_typo_tolerance_fallback() {
+        let mut db = Storage::in_memory().unwrap();
+        let id = sample(&mut db, "a", "Sample", "Ada");
+        db.save_page_texts(
+            &id,
+            &[(0, "Levels of consciousness vary greatly.".into())],
+            &[],
+        )
+        .unwrap();
+        // Exact query misses (typo), trigram+edit-distance fallback hits.
+        let hits = db.search_library("consciousnes").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].page, Some(0));
+        assert!(hits[0].score > 0.0);
+        // Short terms never fuzzy-expand (and prefix search above misses them).
+        assert!(db.search_library("zzq").unwrap().is_empty());
+        // Distant non-words still miss.
+        assert!(db.search_library("zebraxylophone").unwrap().is_empty());
+    }
+
+    #[test]
+    fn stage3_hits_carry_chunk_char_provenance() {
+        let mut db = Storage::in_memory().unwrap();
+        let id = sample(&mut db, "a", "Sample", "Ada");
+        let page0 = "Intro paragraph one is here.\n\nThe remarkable antecedent appears in this second paragraph block.";
+        db.save_page_texts(&id, &[(0, page0.to_string())], &[])
+            .unwrap();
+        let hits = db.search_library("antecedent").unwrap();
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        assert_eq!(hit.page, Some(0));
+        let (start, end) = (hit.char_start.unwrap(), hit.char_end.unwrap());
+        let slice: String = page0
+            .chars()
+            .skip(start as usize)
+            .take((end - start) as usize)
+            .collect();
+        assert!(slice.contains("antecedent"), "slice: {slice}");
+        // Both short paragraphs fit one 1200-char chunk starting at 0.
+        assert_eq!(start, 0, "slice: {slice}");
+    }
+
+    /// Stage 3 retrieval eval harness (SEARCH.md §8): synthetic corpus
+    /// with known relevant sets; reports recall@5/@10, MRR and per-query
+    /// latency. Manual run:
+    /// `cargo test -p hippo-storage search_eval_harness -- --ignored --nocapture`
+    #[test]
+    #[ignore = "eval harness; run manually"]
+    fn search_eval_harness() {
+        // Deterministic pseudo-text: LCG over a fixed vocabulary.
+        let vocab = [
+            "alpha", "bravo", "cedar", "delta", "ember", "fjord", "granite", "harbor", "indigo",
+            "juniper", "kindle", "lagoon", "marble", "nectar", "onyx", "prairie", "quartz",
+            "rowan", "saffron", "tundra", "umbra", "velvet", "willow", "xenon", "yonder", "zephyr",
+            "amber", "birch", "cinder", "dune",
+        ];
+        let mut state: u64 = 0x5eed_1234_5678_9abc;
+        let next_word = |state: &mut u64| -> &'static str {
+            *state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            vocab[((*state >> 33) as usize) % vocab.len()]
+        };
+        // 200 docs x 3 pages; every 10th doc also plants group term g{j}
+        // (10 groups x 3 docs each share a planted marker for recall math:
+        // docs g, g+50, g+100 where g in 0..10 step 10 → use doc%50 in 0..10?
+        // Simpler: docs where (doc % 50) < 10 plant marker{m = doc%50};
+        // each marker is in exactly 4 docs (doc, doc+50, doc+100, doc+150).
+        let mut db = Storage::in_memory().unwrap();
+        let mut doc_ids: Vec<String> = Vec::new();
+        for d in 0..200u32 {
+            let id = sample(&mut db, &format!("e{d:03}"), &format!("Doc {d}"), "Ada");
+            let marker: Option<String> = if (d % 50) < 10 {
+                Some(format!("marker{}", d % 50))
+            } else {
+                None
+            };
+            let mut pages: Vec<(u32, String)> = Vec::new();
+            for p in 0..3u32 {
+                let mut paras: Vec<String> = Vec::new();
+                for _ in 0..4 {
+                    let words: Vec<&str> = (0..18).map(|_| next_word(&mut state)).collect();
+                    paras.push(words.join(" "));
+                }
+                if p == 1
+                    && let Some(m) = &marker
+                {
+                    paras.push(format!("the {m} passage dwells here"));
+                }
+                pages.push((p, paras.join("\n\n")));
+            }
+            db.save_page_texts(&id, &pages, &[]).unwrap();
+            doc_ids.push(id);
+        }
+        // Relevant sets by construction.
+        let relevant_for = |m: u32| -> Vec<String> {
+            doc_ids
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| (*i as u32 % 50) == m)
+                .map(|(_, id)| id.clone())
+                .collect()
+        };
+        let mut recall5_sum = 0.0;
+        let mut recall10_sum = 0.0;
+        let mut mrr_sum = 0.0;
+        let mut queries = 0u32;
+        let mut total_latency = std::time::Duration::ZERO;
+        for m in 0..10u32 {
+            for query in [format!("marker{m}"), format!("\"marker{m} passage\"")] {
+                let relevant = relevant_for(m);
+                let t = std::time::Instant::now();
+                let hits = db.search_library(&query).unwrap();
+                total_latency += t.elapsed();
+                queries += 1;
+                let top = |k: usize| -> f64 {
+                    let got: std::collections::HashSet<&str> = hits
+                        .iter()
+                        .take(k)
+                        .map(|h| h.document_id.as_str())
+                        .collect();
+                    let hit_count = relevant
+                        .iter()
+                        .filter(|id| got.contains(id.as_str()))
+                        .count();
+                    hit_count as f64 / relevant.len() as f64
+                };
+                recall5_sum += top(5);
+                recall10_sum += top(10);
+                let rank = hits
+                    .iter()
+                    .position(|h| relevant.contains(&h.document_id))
+                    .map(|pos| 1.0 / (pos as f64 + 1.0))
+                    .unwrap_or(0.0);
+                mrr_sum += rank;
+                eprintln!(
+                    "q={query:?} hits={} recall@5={:.2} recall@10={:.2} rr={:.2} {:?}",
+                    hits.len(),
+                    top(5),
+                    top(10),
+                    rank,
+                    t.elapsed()
+                );
+            }
+        }
+        let recall5 = recall5_sum / queries as f64;
+        let recall10 = recall10_sum / queries as f64;
+        let mrr = mrr_sum / queries as f64;
+        eprintln!(
+            "EVAL: queries={queries} recall@5={recall5:.3} recall@10={recall10:.3} MRR={mrr:.3} avg_latency={:?}",
+            total_latency / queries
+        );
+        assert!(recall10 >= 0.9, "recall@10 {recall10}");
+        assert!(mrr >= 0.8, "MRR {mrr}");
     }
 
     #[test]

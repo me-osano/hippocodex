@@ -392,6 +392,50 @@ fn collect_terms(expr: &Expr, bare: &mut Vec<String>, phrases: &mut Vec<String>)
     }
 }
 
+/// If the query is a plain AND of bare terms (the typo-tolerance shape),
+/// return its terms; otherwise `None` (fields/operators/meta present).
+pub fn simple_terms(expr: &Expr) -> Option<Vec<String>> {
+    match expr {
+        Expr::Term(w) => {
+            let toks = tokens_of(w);
+            (!toks.is_empty()).then_some(toks)
+        }
+        Expr::And(parts) => {
+            let mut out = Vec::new();
+            for p in parts {
+                out.extend(simple_terms(p)?);
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+/// Bounded Levenshtein distance (early-exits above `limit`).
+pub fn edit_distance(a: &str, b: &str, limit: usize) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.len().abs_diff(b.len()) > limit {
+        return limit + 1;
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur: Vec<usize> = vec![0; b.len() + 1];
+    for i in 1..=a.len() {
+        cur[0] = i;
+        let mut row_min = cur[0];
+        for j in 1..=b.len() {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+            row_min = row_min.min(cur[j]);
+        }
+        if row_min > limit {
+            return limit + 1;
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
 pub struct TranslatedQuery {
     /// FTS5 MATCH expression (bound as the first parameter), if any.
     pub fts: Option<String>,

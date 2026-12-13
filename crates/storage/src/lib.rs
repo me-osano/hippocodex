@@ -8,6 +8,7 @@
 
 mod annotations;
 mod bookmarks;
+mod chunks;
 mod documents;
 mod jobs;
 mod labels;
@@ -100,14 +101,20 @@ impl Storage {
         if version < 3 {
             migrate_kind_column(&conn)?;
         }
-        if version < 4 {
-            // Recreate search_fts with the origin column; the
-            // opportunistic rebuild below refills it from canonical rows.
+        if version < 5 {
+            // Recreate the search virtual tables at the v5 shape
+            // (origin + chunk_id columns, trigram companion); the
+            // opportunistic rebuild below refills them from canonical rows.
             conn.execute_batch(
                 "DROP TABLE IF EXISTS search_fts;
+                 DROP TABLE IF EXISTS search_tri;
                  CREATE VIRTUAL TABLE search_fts USING fts5(
                     document_id UNINDEXED, page UNINDEXED, origin UNINDEXED,
-                    title, author, body, tokenize='porter unicode61');",
+                    chunk_id UNINDEXED, title, author, body,
+                    tokenize='porter unicode61');
+                 CREATE VIRTUAL TABLE search_tri USING fts5(
+                    document_id UNINDEXED, page UNINDEXED, origin UNINDEXED,
+                    chunk_id UNINDEXED, body, tokenize='trigram');",
             )
             .map_err(db_err)?;
         }
