@@ -7,7 +7,8 @@
 > differ — see its §4 mapping note.)
 > Companion docs: [SEARCH.md](SEARCH.md) (how library search evolves),
 > [DOCTOOLS.md](DOCTOOLS.md) (converters that read/write library documents),
-> [ARCHITECTURE.md](ARCHITECTURE.md) (shell/threading decisions).
+> [ARCHITECTURE.md](ARCHITECTURE.md) (shell/threading decisions),
+> [feature/](feature/README.md) (user-facing feature guides).
 
 ## 1. What the library is
 
