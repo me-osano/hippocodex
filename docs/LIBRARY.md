@@ -421,7 +421,10 @@ raw-HTML preservation in rich mode, and trash integration for notes.
 Whether notes should eventually become document rows is an explicit
 future decision — the separate-record model is the current architecture.
 
-The workspace chrome mirrors the previous build: a single toolbar
+The note list is resizable by drag or arrow keys (340px default,
+220–520px bounds, editor minimum 320px — the previous build's layout
+constants), with the width persisted locally like the sidebar's. The
+workspace chrome mirrors the previous build: a single toolbar
 (formatting left; list toggle, title, save, mode, reading-width, focus,
 versions, and a More menu right), a status-bar footer (version state,
 word count, created/edited dates), and a list pane in a slightly darker
