@@ -28,7 +28,9 @@ pub struct PdfEngine {
     #[cfg(feature = "ocr")]
     tessdata_dir: Option<PathBuf>,
     #[cfg(feature = "ocr")]
-    ocr_recognizer: std::sync::Mutex<Option<crate::ocr::TesseractOcr>>,
+    ocr_language: std::sync::Mutex<String>,
+    #[cfg(feature = "ocr")]
+    ocr_recognizer: std::sync::Mutex<Option<(String, crate::ocr::TesseractOcr)>>,
     #[cfg(feature = "ocr")]
     ocr_cache: std::sync::Mutex<std::collections::HashMap<PageIndex, Vec<hippo_core::OcrLine>>>,
     /// Pages whose text came from OCR in this session (provenance for
@@ -75,6 +77,8 @@ impl PdfEngine {
             #[cfg(feature = "ocr")]
             tessdata_dir: None,
             #[cfg(feature = "ocr")]
+            ocr_language: std::sync::Mutex::new("eng".to_string()),
+            #[cfg(feature = "ocr")]
             ocr_recognizer: std::sync::Mutex::new(None),
             #[cfg(feature = "ocr")]
             ocr_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -108,6 +112,23 @@ impl PdfEngine {
     /// than the embedded text layer (indexer provenance).
     pub fn page_was_ocrd(&self, page: PageIndex) -> bool {
         self.ocrd_pages.lock().unwrap().contains(&page)
+    }
+
+    /// Switch the OCR language (must have matching traineddata in the
+    /// tessdata dir). Drops the recognizer and cached OCR lines —
+    /// results in another language would be stale.
+    #[cfg(feature = "ocr")]
+    pub fn set_ocr_language(&self, language: &str) {
+        *self.ocr_language.lock().unwrap() = language.to_string();
+        *self.ocr_recognizer.lock().unwrap() = None;
+        self.reset_ocr_caches();
+    }
+
+    /// Session-cached OCR lines for `page`, if OCR already ran on it
+    /// (indexer persistence path).
+    #[cfg(all(feature = "ocr", feature = "pdfium"))]
+    pub fn cached_ocr_lines(&self, page: PageIndex) -> Option<Vec<hippo_core::OcrLine>> {
+        self.ocr_cache.lock().unwrap().get(&page).cloned()
     }
 
     fn reset_ocr_caches(&self) {
@@ -182,11 +203,15 @@ impl PdfEngine {
             .ok_or_else(|| CoreError::EngineUnavailable("OCR tessdata not configured".into()))?;
         let img = self.render_page_image(page, 300.0 / 72.0, 0)?;
         let rgb = img.to_rgb8();
+        let language = self.ocr_language.lock().unwrap().clone();
         let mut guard = self.ocr_recognizer.lock().unwrap();
-        if guard.is_none() {
-            *guard = Some(crate::ocr::TesseractOcr::new(&dir, "eng")?);
+        if guard.as_ref().map(|(lang, _)| lang.as_str()) != Some(language.as_str()) {
+            *guard = Some((
+                language.clone(),
+                crate::ocr::TesseractOcr::new(&dir, &language)?,
+            ));
         }
-        let lines = guard.as_mut().expect("just initialized").recognize(
+        let lines = guard.as_mut().expect("just initialized").1.recognize(
             rgb.width(),
             rgb.height(),
             rgb.as_raw(),

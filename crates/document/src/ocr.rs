@@ -150,10 +150,55 @@ impl TesseractOcr {
     }
 }
 
+/// Grayscale conversion + 1–99 percentile contrast stretch. Faded
+/// scans/photocopies benefit most; clean renders are barely affected
+/// (the stretch is anchored on near-extreme percentiles).
+pub fn grayscale_stretch(rgb: &[u8]) -> Vec<u8> {
+    let mut gray: Vec<u8> = Vec::with_capacity(rgb.len() / 3);
+    let mut hist = [0u32; 256];
+    for px in rgb.as_chunks::<3>().0 {
+        let g = (0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32).round() as u32;
+        let g = g.min(255) as u8;
+        hist[g as usize] += 1;
+        gray.push(g);
+    }
+    if gray.is_empty() {
+        return gray;
+    }
+    let pct = |p: f64| -> u8 {
+        let target = ((gray.len() as f64 * p).ceil() as u32).max(1);
+        let mut acc = 0u32;
+        for (v, count) in hist.iter().enumerate() {
+            acc += count;
+            if acc >= target {
+                return v as u8;
+            }
+        }
+        255
+    };
+    let (lo, hi) = (pct(0.01), pct(0.99));
+    if hi <= lo {
+        return gray;
+    }
+    let scale = 255.0 / (hi - lo) as f32;
+    for g in &mut gray {
+        let v = (*g as f32 - lo as f32) * scale;
+        *g = v.round().clamp(0.0, 255.0) as u8;
+    }
+    gray
+}
+
 #[cfg(feature = "ocr")]
 impl OcrEngine for TesseractOcr {
     fn recognize(&mut self, width: u32, height: u32, rgb: &[u8]) -> CoreResult<Vec<OcrLine>> {
-        let image = tesseract_ocr_static::Image::from_rgb(width, height, rgb)
+        // Contrast-stretched grayscale, expanded back to RGB for the
+        // binding (no from_gray constructor in tesseract-ocr-static).
+        let gray = grayscale_stretch(rgb);
+        let mut stretched: Vec<u8> = Vec::with_capacity(gray.len() * 3);
+        for g in &gray {
+            stretched.extend_from_slice(&[*g, *g, *g]);
+        }
+        let image = tesseract_ocr_static::Image::from_rgb(width, height, &stretched)
             .map_err(|_| CoreError::Parse("OCR rejected the raster".into()))?;
         let results = self
             .recognizer
@@ -197,6 +242,22 @@ mod tests {
         // Negative-confidence word dropped; line 2 keeps the other two.
         assert_eq!(lines[1].text, "second line");
         assert_eq!(lines[1].words.len(), 2);
+    }
+
+    #[test]
+    fn grayscale_stretch_normalizes_faded_range() {
+        // RGB pixels spanning only 100..=150 gray.
+        let mut rgb = Vec::new();
+        for v in [100u8, 120, 150, 150] {
+            rgb.extend_from_slice(&[v, v, v]);
+        }
+        let gray = grayscale_stretch(&rgb);
+        assert_eq!(gray.len(), 4);
+        assert_eq!(gray[0], 0);
+        assert_eq!(gray[2], 255);
+        assert_eq!(gray[3], 255);
+        assert!(gray[1] > 0 && gray[1] < 255);
+        assert!(grayscale_stretch(&[]).is_empty());
     }
 
     #[test]
