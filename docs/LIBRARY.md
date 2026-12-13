@@ -444,8 +444,12 @@ and font-size selects (locally persisted), plus previous-build reading
 backgrounds: Settings → Reading chooses a Light/Dark page for Word
 documents and a Light/Dark sheet for Excel tables
 (`wordDocumentTheme`/`sheetDocumentTheme` in NotesSettings, applied as
-CSS variables over the reading surface). Autosave is off by default
-for new installs. Tables gained the previous build's floating
+CSS variables over the reading surface). Text color and highlight are
+palette marks (`hc-color-*`/`hc-highlight-*` spans in Markdown, parsed
+back into marks on load) with split toolbar pickers mirroring the
+previous build. The slash menu has per-item icons, group dividers,
+match highlighting, keyboard scrolling, viewport clamping, and a
+key-hint footer. Autosave is off by default for new installs. Tables gained the previous build's floating
 +Row/+Column appenders, a ⋯ options menu (insert/delete row/column,
 delete table), Tab-through-cells with append-at-last-cell, and the
 toolbar submenu grew Add-row-above / Add-column-before. (Settings note:
