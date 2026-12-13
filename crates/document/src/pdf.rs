@@ -23,6 +23,17 @@ pub struct PdfEngine {
     /// extraction loads the document once instead of once per page.
     #[cfg(feature = "pdfium")]
     lopdf_cache: std::sync::Mutex<Option<(PathBuf, lopdf::Document)>>,
+    /// OCR language-data directory (feature `ocr`); OCR is disabled
+    /// entirely until the desktop resolves one.
+    #[cfg(feature = "ocr")]
+    tessdata_dir: Option<PathBuf>,
+    #[cfg(feature = "ocr")]
+    ocr_recognizer: std::sync::Mutex<Option<crate::ocr::TesseractOcr>>,
+    #[cfg(feature = "ocr")]
+    ocr_cache: std::sync::Mutex<std::collections::HashMap<PageIndex, Vec<hippo_core::OcrLine>>>,
+    /// Pages whose text came from OCR in this session (provenance for
+    /// the indexer; cleared on open/close).
+    ocrd_pages: std::sync::Mutex<std::collections::HashSet<PageIndex>>,
 }
 
 #[cfg(feature = "pdfium")]
@@ -61,6 +72,13 @@ impl PdfEngine {
             inner: None,
             #[cfg(feature = "pdfium")]
             lopdf_cache: std::sync::Mutex::new(None),
+            #[cfg(feature = "ocr")]
+            tessdata_dir: None,
+            #[cfg(feature = "ocr")]
+            ocr_recognizer: std::sync::Mutex::new(None),
+            #[cfg(feature = "ocr")]
+            ocr_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            ocrd_pages: std::sync::Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -78,9 +96,105 @@ impl PdfEngine {
         self
     }
 
+    /// Point OCR at a tessdata directory (must contain
+    /// `eng.traineddata`). Without this, OCR stays disabled.
+    #[cfg(feature = "ocr")]
+    pub fn with_tessdata(mut self, tessdata_dir: PathBuf) -> Self {
+        self.tessdata_dir = Some(tessdata_dir);
+        self
+    }
+
+    /// Whether `page`'s text in this session came from OCR rather
+    /// than the embedded text layer (indexer provenance).
+    pub fn page_was_ocrd(&self, page: PageIndex) -> bool {
+        self.ocrd_pages.lock().unwrap().contains(&page)
+    }
+
+    fn reset_ocr_caches(&self) {
+        #[cfg(feature = "ocr")]
+        self.ocr_cache.lock().unwrap().clear();
+        self.ocrd_pages.lock().unwrap().clear();
+    }
+
     #[cfg(feature = "pdfium")]
     fn render_err(context: &str, e: impl std::fmt::Display) -> CoreError {
         CoreError::Parse(format!("{context}: {e}"))
+    }
+
+    /// Render one page to an image (shared by PNG transport and OCR).
+    #[cfg(feature = "pdfium")]
+    fn render_page_image(
+        &self,
+        page: PageIndex,
+        scale: f32,
+        rotation: u8,
+    ) -> CoreResult<image::DynamicImage> {
+        use pdfium_render::prelude::*;
+        let inner = self
+            .inner
+            .as_ref()
+            .ok_or(CoreError::NotFound("no document open".into()))?;
+        let idx: PdfPageIndex = u16::try_from(page).map_err(|_| CoreError::InvalidPage(page))?;
+        let pdf_page = inner
+            .document
+            .pages()
+            .get(idx)
+            .map_err(|_| CoreError::InvalidPage(page))?;
+        let size = PageSize {
+            width: pdf_page.width().value,
+            height: pdf_page.height().value,
+        };
+        let swap = rotation % 2 == 1;
+        let (rw, rh) = if swap {
+            (size.height, size.width)
+        } else {
+            (size.width, size.height)
+        };
+        // Pixel budget: extreme zooms on huge pages render at the
+        // capped scale instead of allocating unbounded bitmaps.
+        let scale = crate::capped_render_scale(rw, rh, scale);
+        let width = ((rw * scale).round() as i32).max(1);
+        let height = ((rh * scale).round() as i32).max(1);
+        let rot = match rotation % 4 {
+            1 => Some(PdfPageRenderRotation::Degrees90),
+            2 => Some(PdfPageRenderRotation::Degrees180),
+            3 => Some(PdfPageRenderRotation::Degrees270),
+            _ => None,
+        };
+        let bitmap = pdf_page
+            .render(width, height, rot)
+            .map_err(|e| Self::render_err("render failed", e))?;
+        Ok(bitmap.as_image())
+    }
+
+    /// OCR one scanned page (feature `ocr`): render at 300 dpi
+    /// (pixel-budget capped) and recognize. Results are cached per
+    /// page for the session; the recognizer is created lazily once.
+    #[cfg(all(feature = "ocr", feature = "pdfium"))]
+    fn ocr_page_lines(&self, page: PageIndex) -> CoreResult<Vec<hippo_core::OcrLine>> {
+        use hippo_core::OcrEngine;
+        if let Some(cached) = self.ocr_cache.lock().unwrap().get(&page) {
+            return Ok(cached.clone());
+        }
+        let dir = self
+            .tessdata_dir
+            .clone()
+            .ok_or_else(|| CoreError::EngineUnavailable("OCR tessdata not configured".into()))?;
+        let img = self.render_page_image(page, 300.0 / 72.0, 0)?;
+        let rgb = img.to_rgb8();
+        let mut guard = self.ocr_recognizer.lock().unwrap();
+        if guard.is_none() {
+            *guard = Some(crate::ocr::TesseractOcr::new(&dir, "eng")?);
+        }
+        let lines = guard.as_mut().expect("just initialized").recognize(
+            rgb.width(),
+            rgb.height(),
+            rgb.as_raw(),
+        )?;
+        drop(guard);
+        self.ocr_cache.lock().unwrap().insert(page, lines.clone());
+        self.ocrd_pages.lock().unwrap().insert(page);
+        Ok(lines)
     }
 }
 
@@ -139,6 +253,7 @@ impl DocumentRenderer for PdfEngine {
 
     fn close(&mut self) {
         self.path = None;
+        self.reset_ocr_caches();
         #[cfg(feature = "pdfium")]
         {
             self.inner = None;
@@ -211,44 +326,8 @@ impl DocumentRenderer for PdfEngine {
     fn render_page_png(&self, page: PageIndex, scale: f32, rotation: u8) -> CoreResult<Vec<u8>> {
         #[cfg(feature = "pdfium")]
         {
-            use pdfium_render::prelude::*;
-            let inner = self
-                .inner
-                .as_ref()
-                .ok_or(CoreError::NotFound("no document open".into()))?;
-            let idx: PdfPageIndex =
-                u16::try_from(page).map_err(|_| CoreError::InvalidPage(page))?;
-            let pdf_page = inner
-                .document
-                .pages()
-                .get(idx)
-                .map_err(|_| CoreError::InvalidPage(page))?;
-            let size = PageSize {
-                width: pdf_page.width().value,
-                height: pdf_page.height().value,
-            };
-            let swap = rotation % 2 == 1;
-            let (rw, rh) = if swap {
-                (size.height, size.width)
-            } else {
-                (size.width, size.height)
-            };
-            // Pixel budget: extreme zooms on huge pages render at the
-            // capped scale instead of allocating unbounded bitmaps.
-            let scale = crate::capped_render_scale(rw, rh, scale);
-            let width = ((rw * scale).round() as i32).max(1);
-            let height = ((rh * scale).round() as i32).max(1);
-            let rot = match rotation % 4 {
-                1 => Some(PdfPageRenderRotation::Degrees90),
-                2 => Some(PdfPageRenderRotation::Degrees180),
-                3 => Some(PdfPageRenderRotation::Degrees270),
-                _ => None,
-            };
             let t0 = std::time::Instant::now();
-            let bitmap = pdf_page
-                .render(width, height, rot)
-                .map_err(|e| Self::render_err("render failed", e))?;
-            let img = bitmap.as_image();
+            let img = self.render_page_image(page, scale, rotation)?;
             let t1 = std::time::Instant::now();
             // Fast PNG settings. Measured alternatives at bucket 2 (debug
             // build): default PNG ~500ms, JPEG q88 ~900ms — the encoder,
@@ -267,8 +346,8 @@ impl DocumentRenderer for PdfEngine {
                 eprintln!(
                     "[timing] render p={} {}x{} render={}ms encode={}ms png={}B",
                     page,
-                    width,
-                    height,
+                    img.width(),
+                    img.height(),
                     t1.duration_since(t0).as_millis(),
                     t1.elapsed().as_millis(),
                     png.len()
@@ -337,10 +416,27 @@ impl DocumentRenderer for PdfEngine {
                 rotate_segment(seg, quarters, crop_w, crop_h);
             }
             let (pw, ph) = display_dims(crop_w, crop_h, quarters);
-            return Ok(segments
+            let lines: Vec<TextLine> = segments
                 .into_iter()
                 .map(|s| line_from(pw, ph, s.top, s.bottom, s.left, s.right, s.text))
-                .collect());
+                .collect();
+            // Scanned/image pages have no embedded chars: fall back to
+            // OCR over a 300 dpi render so selection/search still work.
+            // Embedded text always wins when present (never overwritten).
+            #[cfg(all(feature = "ocr", feature = "pdfium"))]
+            if lines.is_empty()
+                && self.tessdata_dir.is_some()
+                && let Ok(ocrd) = self.ocr_page_lines(page)
+            {
+                return Ok(ocrd
+                    .into_iter()
+                    .map(|l| TextLine {
+                        rect: l.rect,
+                        text: l.text,
+                    })
+                    .collect());
+            }
+            return Ok(lines);
         }
         #[cfg(not(feature = "pdfium"))]
         {
@@ -935,6 +1031,47 @@ mod tests {
         }
         drop(engine);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// End-to-end OCR over a scanned (image-only) PDF. Ignored by
+    /// default: needs a libpdfium (as above) plus a scanned fixture
+    /// and tessdata:
+    ///   HIPPO_TEST_SCANNED_PDF=/path/scan.pdf \
+    ///   HIPPO_TESSDATA_DIR=third_party/tessdata \
+    ///   cargo test -p hippo-document --features pdfium,ocr -- --ignored ocr
+    #[cfg(all(feature = "ocr", feature = "pdfium"))]
+    #[test]
+    #[ignore = "needs HIPPO_TEST_SCANNED_PDF fixture + HIPPO_TESSDATA_DIR"]
+    fn ocr_scanned_pdf_end_to_end() {
+        use hippo_core::DocumentRenderer;
+        let Ok(pdf) = std::env::var("HIPPO_TEST_SCANNED_PDF") else {
+            return;
+        };
+        let Ok(tessdata) = std::env::var("HIPPO_TESSDATA_DIR") else {
+            return;
+        };
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lib = std::env::var_os("PDFIUM_LIB_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| manifest_dir.join("../../third_party/pdfium/libpdfium.so"));
+        if !lib.exists() {
+            return;
+        }
+        let mut engine = PdfEngine::new()
+            .with_library(lib)
+            .with_tessdata(PathBuf::from(tessdata));
+        engine
+            .open(Path::new(&pdf), None)
+            .expect("open scanned pdf");
+        let lines = engine.page_text_lines(0).expect("ocr lines");
+        assert!(!lines.is_empty(), "expected OCR lines on a scanned page");
+        assert!(engine.page_was_ocrd(0), "fallback provenance flag set");
+        let text = engine.page_text(0).expect("ocr text");
+        assert!(
+            text.to_lowercase().contains("quick"),
+            "expected recognized text, got: {text:?}"
+        );
+        engine.close();
     }
 
     /// Build glyphs for `text` on one row: 6pt advance, 10pt tall.

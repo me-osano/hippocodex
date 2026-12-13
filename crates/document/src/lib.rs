@@ -16,6 +16,7 @@
 
 pub mod docx;
 pub mod formats;
+pub mod ocr;
 pub mod pdf;
 pub mod scheduling;
 pub mod zipguard;

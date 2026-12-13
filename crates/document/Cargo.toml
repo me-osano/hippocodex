@@ -10,6 +10,10 @@ default = []
 # reports EngineUnavailable, so scheduling/storage/UI still build and test
 # on machines without the native library.
 pdfium = ["dep:pdfium-render", "dep:lopdf"]
+# Native Tesseract OCR (statically linked prebuilt leptonica+tesseract,
+# hash-pinned download in its build script; needs libclang for bindgen
+# and a tessdata directory at runtime). See docs/OCR.md.
+ocr = ["dep:tesseract-ocr-static"]
 
 [dependencies]
 hippo-core = { path = "../core" }
@@ -18,6 +22,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 quick-xml = "0.41"
 pdfium-render = { version = "0.8", optional = true }
 lopdf = { version = "0.34", optional = true }
+tesseract-ocr-static = { version = "0.1.2", optional = true }
 
 [[example]]
 name = "smoke"

@@ -1,0 +1,208 @@
+//! OCR over rendered page rasters (feature `ocr`, native Tesseract).
+//!
+//! The recognizer is an in-process statically-linked Tesseract
+//! (`tesseract-ocr-static`): no subprocess, no shell, no network —
+//! language data is read from a local tessdata directory resolved by
+//! the desktop app (bundle resources / `HIPPO_TESSDATA_DIR`). Output
+//! arrives as Tesseract TSV (word boxes + confidences), parsed here
+//! into normalized lines/words. See `docs/OCR.md`.
+
+#[cfg(feature = "ocr")]
+use hippo_core::{CoreError, CoreResult, OcrEngine};
+use hippo_core::{NormalizedRect, OcrLine, OcrWord};
+
+/// Parse Tesseract TSV output (`TessBaseAPIGetTSVText`) into lines of
+/// words with boxes normalized to the image (fractions of width/height)
+/// and confidences in 0..100. Words are grouped by their
+/// (block, paragraph, line) keys in document order.
+pub fn parse_tsv(tsv: &str, image_w: u32, image_h: u32) -> Vec<OcrLine> {
+    if image_w == 0 || image_h == 0 {
+        return Vec::new();
+    }
+    let norm = |px: f32, py: f32, pw: f32, ph: f32| NormalizedRect {
+        x: (px / image_w as f32).clamp(0.0, 1.0),
+        y: (py / image_h as f32).clamp(0.0, 1.0),
+        width: (pw / image_w as f32).clamp(0.0, 1.0),
+        height: (ph / image_h as f32).clamp(0.0, 1.0),
+    };
+
+    let mut lines: Vec<OcrLine> = Vec::new();
+    let mut cur_key: Option<(i32, i32, i32)> = None;
+    for row in tsv.lines() {
+        let cols: Vec<&str> = row.split('\t').collect();
+        if cols.len() < 12 || cols[0] == "level" {
+            continue;
+        }
+        let Ok(level) = cols[0].parse::<i32>() else {
+            continue;
+        };
+        if level != 5 {
+            continue; // words only; lines are rebuilt below
+        }
+        let text = cols[11].trim();
+        if text.is_empty() {
+            continue;
+        }
+        let num = |i: usize| cols[i].parse::<f32>().unwrap_or(0.0);
+        let conf: f32 = cols[10].parse().unwrap_or(-1.0);
+        if conf < 0.0 {
+            continue;
+        }
+        let key = (
+            cols[2].parse().unwrap_or(0),
+            cols[3].parse().unwrap_or(0),
+            cols[4].parse().unwrap_or(0),
+        );
+        let word = OcrWord {
+            text: text.to_string(),
+            confidence: conf,
+            rect: norm(num(6), num(7), num(8), num(9)),
+        };
+        match lines.last_mut() {
+            Some(line) if cur_key == Some(key) => {
+                line.words.push(word);
+            }
+            _ => {
+                cur_key = Some(key);
+                lines.push(OcrLine {
+                    text: String::new(),
+                    confidence: 0.0,
+                    rect: word.rect,
+                    words: vec![word],
+                });
+            }
+        }
+    }
+    for line in &mut lines {
+        line.text = line
+            .words
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        line.confidence = if line.words.is_empty() {
+            0.0
+        } else {
+            line.words.iter().map(|w| w.confidence).sum::<f32>() / line.words.len() as f32
+        };
+        if let (Some(first), Some(last)) = (line.words.first(), line.words.last()) {
+            let x1 = first.rect.x;
+            let y1 = line
+                .words
+                .iter()
+                .map(|w| w.rect.y)
+                .fold(f32::INFINITY, f32::min);
+            let x2 = last.rect.x + last.rect.width;
+            let y2 = line
+                .words
+                .iter()
+                .map(|w| w.rect.y + w.rect.height)
+                .fold(f32::NEG_INFINITY, f32::max);
+            line.rect = NormalizedRect {
+                x: x1,
+                y: y1,
+                width: (x2 - x1).max(0.0),
+                height: (y2 - y1).max(0.0),
+            };
+        }
+    }
+    lines.retain(|l| !l.text.trim().is_empty());
+    lines
+}
+
+/// Native Tesseract recognizer over raw RGB rasters. Constructed once
+/// per engine/session; language data is read from `tessdata_dir`
+/// (must contain `<lang>.traineddata`, e.g. `eng`).
+#[cfg(feature = "ocr")]
+pub struct TesseractOcr {
+    recognizer: tesseract_ocr_static::TextRecognizer,
+}
+
+// SAFETY: the recognizer holds a raw TessBaseAPI pointer. It is only
+// ever accessed behind the engine's Mutex from the single PDFium
+// worker thread (same discipline as PdfiumInner), never concurrently.
+#[cfg(feature = "ocr")]
+unsafe impl Send for TesseractOcr {}
+
+#[cfg(feature = "ocr")]
+impl TesseractOcr {
+    pub fn new(tessdata_dir: &std::path::Path, language: &str) -> CoreResult<Self> {
+        use std::ffi::CString;
+        let trained = tessdata_dir.join(format!("{language}.traineddata"));
+        if !trained.is_file() {
+            return Err(CoreError::Parse(format!(
+                "OCR language data not found: {}",
+                trained.display()
+            )));
+        }
+        let dir_c = CString::new(tessdata_dir.to_string_lossy().as_bytes())
+            .map_err(|_| CoreError::Parse("tessdata path contains NUL".into()))?;
+        let lang_c = CString::new(language)
+            .map_err(|_| CoreError::Parse("OCR language contains NUL".into()))?;
+        let config = tesseract_ocr_static::Config {
+            data_dir: Some(&dir_c),
+            languages: &lang_c,
+            ocr_engine_mode: tesseract_ocr_static::OcrEngineMode::LstmOnly,
+        };
+        let recognizer = tesseract_ocr_static::TextRecognizer::with_config(config)
+            .map_err(|_| CoreError::Parse("Tesseract init failed (bad tessdata?)".into()))?;
+        Ok(Self { recognizer })
+    }
+}
+
+#[cfg(feature = "ocr")]
+impl OcrEngine for TesseractOcr {
+    fn recognize(&mut self, width: u32, height: u32, rgb: &[u8]) -> CoreResult<Vec<OcrLine>> {
+        let image = tesseract_ocr_static::Image::from_rgb(width, height, rgb)
+            .map_err(|_| CoreError::Parse("OCR rejected the raster".into()))?;
+        let results = self
+            .recognizer
+            .recognize_text(&image)
+            .map_err(|_| CoreError::Parse("Tesseract recognition failed".into()))?;
+        let tsv = results.get_tsv_text(0);
+        let text = tsv.as_c_str().to_string_lossy();
+        Ok(parse_tsv(&text, width, height))
+    }
+
+    fn engine_name(&self) -> &'static str {
+        "tesseract"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TSV: &str = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n\
+        1\t1\t0\t0\t0\t0\t0\t0\t800\t1000\t-1\t\n\
+        4\t1\t1\t1\t1\t0\t100\t200\t300\t40\t-1\t\n\
+        5\t1\t1\t1\t1\t1\t100\t200\t80\t30\t95.5\tHello\n\
+        5\t1\t1\t1\t1\t2\t190\t200\t90\t30\t88.0\tworld\n\
+        5\t1\t1\t1\t2\t1\t100\t260\t70\t30\t40.0\tsecond\n\
+        5\t1\t1\t1\t2\t2\t180\t260\t60\t30\t-1\t\n\
+        5\t1\t1\t1\t2\t3\t250\t260\t50\t30\t72.0\tline\n";
+
+    #[test]
+    fn parses_words_into_lines_normalized() {
+        let lines = parse_tsv(TSV, 800, 1000);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Hello world");
+        assert!((lines[0].confidence - 91.75).abs() < 0.01);
+        assert_eq!(lines[0].words.len(), 2);
+        // 100/800, 200/1000, union width (280-100)/800, height 30/1000
+        assert!((lines[0].rect.x - 0.125).abs() < 1e-6);
+        assert!((lines[0].rect.y - 0.2).abs() < 1e-6);
+        assert!((lines[0].rect.width - 0.225).abs() < 1e-6);
+        assert!((lines[0].rect.height - 0.03).abs() < 1e-6);
+        // Negative-confidence word dropped; line 2 keeps the other two.
+        assert_eq!(lines[1].text, "second line");
+        assert_eq!(lines[1].words.len(), 2);
+    }
+
+    #[test]
+    fn empty_and_garbage_tsv_yield_no_lines() {
+        assert!(parse_tsv("", 800, 1000).is_empty());
+        assert!(parse_tsv("nonsense\n1\t2\t3", 800, 1000).is_empty());
+        assert!(parse_tsv(TSV, 0, 0).is_empty());
+    }
+}
