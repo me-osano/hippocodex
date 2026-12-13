@@ -229,6 +229,7 @@
 ### 4.5 Library integration
 
 - [x] Library Markdown documents register as linked editable notes (`notes.document_id`, schema v6): import + startup/activation/bundle backfill create the note seeded from the document; the blob stays immutable, edits live in note versions — shipped
+- [x] Notes chrome parity: single toolbar (no header bar, no toolbar bottom border), status-bar footer (version/words/created/edited), darker list pane, list header with collection filter + new + sort + search below, reading-width and font-size selects (notes editor and Word/block viewer), Versions menu with restore-as-new-version — shipped
 - [ ] Editing other imported text/code records in place — **deferred deliberately**: a library document's identity is its content hash, so in-place editing needs a versioned-document model (like notes) rather than a textarea save; notes (separate records) are the editable surface today
 - [ ] Opened disk originals never edited in place (immutable blobs)
 - [ ] Notes workspace: searchable note list (left pane) + editor (right pane) with Reading/Source/Editing modes

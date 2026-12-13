@@ -421,6 +421,20 @@ raw-HTML preservation in rich mode, and trash integration for notes.
 Whether notes should eventually become document rows is an explicit
 future decision — the separate-record model is the current architecture.
 
+The workspace chrome mirrors the previous build: a single toolbar
+(formatting left; list toggle, title, save, mode, reading-width, focus,
+versions, and a More menu right), a status-bar footer (version state,
+word count, created/edited dates), and a list pane in a slightly darker
+palette (`--sidebar-bg`) than the editor/toolbar/footer
+(`--bg-elevated`). The list header carries a collection filter
+(linked notes inherit their document's collections), new-note and sort
+controls, with search below. Reading width (Comfortable/Wide/Full) and
+font size are toolbar MenuSelects; notes call them
+**versions** in the UI (`list_note_versions`/`get_note_version`
+commands; restoring a version loads it as a draft that saves as a new
+version). The Word/PPTX/EPUB/HTML viewer has the same reading-width
+and font-size selects (locally persisted).
+
 **Linked notes for library Markdown documents (schema v6).** Importing
 a Markdown document also registers a note (`notes.document_id`, partial
 unique index) seeded with the document's text, so every library `.md`
