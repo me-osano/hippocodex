@@ -777,7 +777,11 @@
 	// controls (+ Row / + Column at the table end) and a ⋯ options menu
 	// (insert/delete row/column/table). Registered via
 	// columnResizing({ View }) — its factory uses `new`, unlike a direct
-	// nodeViews entry (which PM calls as a plain function).
+	// nodeViews entry (which PM calls as a plain function). Controls
+	// only appear while the caret is inside the table (is-active class,
+	// maintained by tableActivePlugin below).
+	const liveTableViews = new Set<NotesTableView>();
+
 	class NotesTableView extends TableView {
 		private viewRef: EditorView | null;
 		private menu: HTMLDivElement;
@@ -787,6 +791,7 @@
 
 		constructor(node: ProseMirrorNode, defaultCellMinWidth: number, view?: EditorView) {
 			super(node, defaultCellMinWidth);
+			liveTableViews.add(this);
 			this.viewRef = view ?? null;
 			const controls = document.createElement("div");
 			controls.className = "md-table-controls";
@@ -882,12 +887,20 @@
 			if (this.controlsEl.contains(target) || this.menu.contains(target)) {
 				return true;
 			}
+			// Our own is-active/is-menu-open class toggles on the wrapper.
+			if (
+				target === this.dom &&
+				(mutation as MutationRecord).attributeName === "class"
+			) {
+				return true;
+			}
 			return super.ignoreMutation(mutation);
 		}
 
 		private toggleMenu() {
 			const opening = this.menu.hidden;
 			this.menu.hidden = !opening;
+			this.dom.classList.toggle("is-menu-open", opening);
 			this.menuButton.setAttribute("aria-expanded", String(opening));
 			if (opening) {
 				this.onDocPointerDown = (event) => {
@@ -901,6 +914,7 @@
 
 		private closeMenu() {
 			this.menu.hidden = true;
+			this.dom.classList.remove("is-menu-open");
 			this.menuButton.setAttribute("aria-expanded", "false");
 			if (this.onDocPointerDown) {
 				document.removeEventListener("pointerdown", this.onDocPointerDown, true);
@@ -910,6 +924,14 @@
 
 		destroy() {
 			this.closeMenu();
+			liveTableViews.delete(this);
+		}
+
+		isSelectionInside(view: EditorView): boolean {
+			const pos = this.tablePos();
+			if (pos === null) return false;
+			const { from, to } = view.state.selection;
+			return from >= pos && to <= pos + this.node.nodeSize;
 		}
 
 		private tablePos(): number | null {
@@ -988,6 +1010,27 @@
 		return true;
 	}
 
+	const tableActiveKey = new PluginKey("hippo-table-active");
+
+	// Toggles .is-active on each table wrapper while the selection is
+	// inside it — CSS shows the append controls only then (old parity).
+	function tableActivePlugin(): Plugin {
+		return new Plugin({
+			key: tableActiveKey,
+			view(editorView) {
+				const apply = () => {
+					for (const tv of liveTableViews) {
+						tv.dom.classList.toggle("is-active", tv.isSelectionInside(editorView));
+					}
+				};
+				apply();
+				return {
+					update: apply,
+				};
+			},
+		});
+	}
+
 	function createEditorState(): EditorState {
 		const schema = editorSchema;
 		const rules = [
@@ -1042,6 +1085,7 @@
 				gapCursor(),
 				columnResizing({ View: NotesTableView }),
 				tableEditing(),
+				tableActivePlugin(),
 			],
 		});
 	}
@@ -1497,14 +1541,6 @@
 			</div>
 			<div class="notes-header-actions">
 				<TooltipButton
-					class="notes-icon-button"
-					onclick={() => (listVisible = false)}
-					aria-label="Hide note list"
-					label="Hide note list"
-				>
-					<Icon name="chevron-left" size={16} />
-				</TooltipButton>
-				<TooltipButton
 					class="notes-icon-button notes-new-note-button"
 					onclick={() => void createNew()}
 					aria-label="Create a new note"
@@ -1522,6 +1558,14 @@
 					align="right"
 					renderValue={sortIcon}
 				/>
+				<TooltipButton
+					class="notes-icon-button notes-flush-icon"
+					onclick={() => (listVisible = false)}
+					aria-label="Hide note list"
+					label="Hide note list"
+				>
+					<Icon name="chevron-left" size={16} />
+				</TooltipButton>
 			</div>
 		</div>
 		<label class="notes-search">
@@ -1544,7 +1588,7 @@
 				</p>
 			{:else}
 				{#each visibleNotes as note (note.id)}
-					<div class="notes-row-wrap">
+					<div class={`notes-row-wrap ${note.id === selectedId ? "is-active" : ""}`}>
 						<button
 							type="button"
 							class={`notes-row ${note.id === selectedId ? "is-active" : ""}`}

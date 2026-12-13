@@ -142,6 +142,8 @@
    scoped padding would crush the glyph inside a 30px button. */
 .notes-header-actions .menu-select-main.notes-icon-button,
 .notes-toolbar .menu-select-main.notes-icon-button {
+	display: grid;
+	place-items: center;
 	padding: 0;
 }
 
@@ -866,12 +868,26 @@
 	color: var(--ink-faint);
 }
 
-/* Note-list rows: select button + hover ⋯ menu. */
+/* Note-list rows: select button + hover ⋯ menu inside the row chip. */
 .notes-row-wrap {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	gap: 2px;
 	position: relative;
+	padding: 2px;
+	border-radius: 8px;
+}
+
+.notes-row-wrap:hover {
+	background: var(--bg-elevated);
+}
+
+.notes-row-wrap.is-active {
+	background: var(--accent-soft);
+}
+
+.notes-row-wrap:has(.notes-row-menu) {
+	z-index: 30;
 }
 
 .notes-row-wrap .notes-row {
@@ -882,7 +898,6 @@
 .notes-row-menu-wrap {
 	position: relative;
 	flex: 0 0 auto;
-	padding-top: 4px;
 }
 
 .notes-row-menu-button {
@@ -900,8 +915,18 @@
 }
 
 .notes-row-wrap:hover .notes-row-menu-button,
-.notes-row-menu-wrap:focus-within .notes-row-menu-button {
+.notes-row-menu-wrap:focus-within .notes-row-menu-button,
+.notes-row-menu-button[aria-expanded="true"] {
 	opacity: 1;
+}
+
+.notes-flush-icon {
+	border-color: transparent;
+	background: transparent;
+}
+
+.notes-flush-icon:hover:not(:disabled) {
+	background: var(--bg-elevated);
 }
 
 .notes-row-menu-button:hover {
@@ -927,6 +952,16 @@
 	gap: 6px;
 	justify-content: flex-end;
 	padding: 4px 2px 2px;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 100ms ease;
+}
+
+.tableWrapper.is-active .md-table-controls,
+.tableWrapper:focus-within .md-table-controls,
+.tableWrapper.is-menu-open .md-table-controls {
+	opacity: 1;
+	pointer-events: auto;
 }
 
 .md-table-control-button {
