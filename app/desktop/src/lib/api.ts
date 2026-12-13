@@ -564,6 +564,7 @@ export interface ImportReport {
   pages: number;
   labelsLinked: number;
   notes: number;
+  attachments: number;
 }
 
 export interface ExportReport {
@@ -572,6 +573,7 @@ export interface ExportReport {
   pages: number;
   bytes: number;
   notes: number;
+  attachments: number;
 }
 
 export async function pickAvatarDialog(): Promise<string | null> {
@@ -584,6 +586,22 @@ export async function pickAvatarDialog(): Promise<string | null> {
 
 export function loadAvatar(path: string): Promise<string> {
   return invoke<string>("load_avatar", { path });
+}
+
+export async function pickImageFileDialog(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export function saveAttachment(id: string, dataBase64: string): Promise<string> {
+  return invoke<string>("save_attachment", { id, dataBase64 });
+}
+
+export function importAttachmentFile(id: string, path: string): Promise<string> {
+  return invoke<string>("import_attachment_file", { id, path });
 }
 
 export function rebuildSearchIndex(): Promise<number> {

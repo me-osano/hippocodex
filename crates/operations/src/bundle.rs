@@ -31,6 +31,7 @@ const BLOBS_DIR: &str = "blobs/";
 const MAX_ENTRIES: usize = 1024;
 const MAX_DOCS: usize = 512;
 const MAX_NOTES: usize = 512;
+const MAX_ATTACHMENTS: usize = 512;
 const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENVELOPE_BYTES: u64 = 8 * 1024;
 const MAX_BLOB_BYTES: u64 = 200 * 1024 * 1024;
@@ -47,6 +48,7 @@ pub struct ImportReport {
     pub pages: usize,
     pub labels_linked: usize,
     pub notes: usize,
+    pub attachments: usize,
 }
 
 /// What an export contained (shown in the export dialog's report).
@@ -61,6 +63,8 @@ pub struct ExportReport {
     pub bytes: u64,
     /// Created notes included (whole-library exports only).
     pub notes: usize,
+    /// Attachment files included (whole-library exports only).
+    pub attachments: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -99,6 +103,39 @@ struct BundleManifest {
     /// before notes were bundled readable (and older readers ignore it).
     #[serde(default)]
     notes: Vec<BundleNote>,
+    /// Note attachment files (whole-library exports only).
+    #[serde(default)]
+    attachments: Vec<BundleAttachment>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct BundleAttachment {
+    /// Stored filename (`<id>.<ext>`), referenced as
+    /// `hippo-attach://localhost/<id>` from note Markdown.
+    id: String,
+    sha256: String,
+    /// Entry name inside encrypted bundles (keyed opaque id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opaque: Option<String>,
+}
+
+fn is_attachment_name(name: &str) -> bool {
+    let Some((id, ext)) = name.split_once('.') else {
+        return false;
+    };
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp")
+}
+
+fn attachments_dir(blobs_dir: &Path) -> PathBuf {
+    blobs_dir
+        .parent()
+        .map(|p| p.join("attachments"))
+        .unwrap_or_else(|| PathBuf::from("attachments"))
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -300,19 +337,40 @@ pub fn export_bundle(
     } else {
         Vec::new()
     };
-    let manifest = BundleManifest {
+    // Attachment files (whole-library exports only, like notes).
+    let attachment_files: Vec<(String, PathBuf, String)> = if collection.is_none() {
+        let dir = attachments_dir(blobs_dir);
+        let mut found: Vec<(String, PathBuf, String)> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !is_attachment_name(&name) {
+                    continue;
+                }
+                let bytes = std::fs::read(entry.path())
+                    .map_err(|e| format!("Could not read an attachment: {e}"))?;
+                if bytes.len() as u64 > MAX_BLOB_BYTES {
+                    return Err("An attachment is too large to export.".into());
+                }
+                found.push((name, entry.path(), sha256_hex(&bytes)));
+            }
+        }
+        found.sort();
+        if found.len() > MAX_ATTACHMENTS {
+            return Err("This library has too many attachments to export in one backup.".into());
+        }
+        found
+    } else {
+        Vec::new()
+    };
+    let mut manifest = BundleManifest {
         format: BUNDLE_FORMAT.to_string(),
         version: BUNDLE_VERSION,
         exported_at: now_secs(),
         documents: snapshots.iter().map(|s| s.document.clone()).collect(),
         notes: bundle_notes.clone(),
+        attachments: Vec::new(), // filled below once crypto keys exist
     };
-    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
-        .map_err(|e| format!("Could not encode the backup manifest: {e}"))?;
-    if manifest_bytes.len() as u64 > MAX_MANIFEST_BYTES {
-        return Err("The backup manifest is too large to export.".into());
-    }
-
     let crypto = match passphrase {
         Some(passphrase) => {
             let (envelope, key) = VaultKeyEnvelope::create(passphrase)?;
@@ -320,6 +378,25 @@ pub fn export_bundle(
         }
         None => None,
     };
+
+    manifest.attachments = attachment_files
+        .iter()
+        .map(|(name, _, sha)| -> Result<BundleAttachment, String> {
+            Ok(BundleAttachment {
+                id: name.clone(),
+                sha256: sha.clone(),
+                opaque: crypto
+                    .as_ref()
+                    .map(|(_, key)| crypto::opaque_blob_id(key, ENCRYPTED_CONTEXT, sha))
+                    .transpose()?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|e| format!("Could not encode the backup manifest: {e}"))?;
+    if manifest_bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err("The backup manifest is too large to export.".into());
+    }
 
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -375,6 +452,35 @@ pub fn export_bundle(
             .map_err(|e| format!("Could not write a stored original: {e}"))?;
     }
 
+    for (name, path, sha) in &attachment_files {
+        let plaintext =
+            std::fs::read(path).map_err(|e| format!("Could not read an attachment: {e}"))?;
+        if sha256_hex(&plaintext) != *sha {
+            return Err("An attachment changed while the backup was being written.".into());
+        }
+        let next = total.saturating_add(plaintext.len() as u64);
+        if next > MAX_TOTAL_BYTES {
+            return Err("This library is too large to export in one backup.".into());
+        }
+        total = next;
+        let (entry_name, payload) = match &crypto {
+            Some((_, key)) => {
+                let opaque = crypto::opaque_blob_id(key, ENCRYPTED_CONTEXT, sha)?;
+                (
+                    format!("attachments/{opaque}"),
+                    crypto::encrypt_blob(key, ENCRYPTED_CONTEXT, sha, &plaintext)?,
+                )
+            }
+            None => (format!("attachments/{name}"), plaintext),
+        };
+        archive
+            .start_file(entry_name, stored)
+            .map_err(|e| format!("Could not start an attachment entry: {e}"))?;
+        archive
+            .write_all(&payload)
+            .map_err(|e| format!("Could not write an attachment: {e}"))?;
+    }
+
     let (manifest_name, payload, options) = match &crypto {
         Some((_, key)) => (
             ENCRYPTED_MANIFEST_FILE,
@@ -400,6 +506,7 @@ pub fn export_bundle(
     Ok(ExportReport {
         documents: snapshots.len(),
         notes: bundle_notes.len(),
+        attachments: attachment_files.len(),
         annotations: snapshots.iter().map(|s| s.document.annotations.len()).sum(),
         pages: snapshots.iter().map(|s| s.document.page_texts.len()).sum(),
         bytes: total,
@@ -534,6 +641,9 @@ pub fn import_bundle(
     if manifest.documents.len() > MAX_DOCS {
         return Err("This backup has too many documents to restore.".into());
     }
+    if manifest.attachments.len() > MAX_ATTACHMENTS {
+        return Err("This backup has too many attachments to restore.".into());
+    }
     if manifest.notes.len() > MAX_NOTES {
         return Err("This backup has too many notes to restore.".into());
     }
@@ -575,6 +685,24 @@ pub fn import_bundle(
             }
         }
     }
+    for att in &manifest.attachments {
+        if !is_attachment_name(&att.id) || !is_hex64(&att.sha256) {
+            return Err("A stored attachment has an invalid name or hash.".into());
+        }
+        let entry_name = match &key {
+            Some(_) => {
+                let opaque = att.opaque.as_deref().ok_or_else(|| {
+                    "This encrypted backup has an attachment without an entry.".to_string()
+                })?;
+                format!("attachments/{opaque}")
+            }
+            None => format!("attachments/{}", att.id),
+        };
+        if !names.contains(&entry_name) {
+            return Err("This backup is missing an attachment.".into());
+        }
+        expected.insert(entry_name);
+    }
     let mut total: u64 = 0;
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(|e| format!("zip: {e}"))?;
@@ -603,6 +731,7 @@ pub fn import_bundle(
         pages: 0,
         labels_linked: 0,
         notes: 0,
+        attachments: 0,
     };
     for doc in &manifest.documents {
         let Some(hash) = &doc.blob_hash else {
@@ -632,6 +761,42 @@ pub fn import_bundle(
             std::fs::write(&temp, &plaintext).map_err(|e| e.to_string())?;
             std::fs::rename(&temp, &dest).map_err(|e| e.to_string())?;
         }
+    }
+
+    // Attachment phase: verify hashes, store (replace-by-content).
+    for att in &manifest.attachments {
+        let entry_name = match &key {
+            Some(_) => format!("attachments/{}", att.opaque.as_deref().unwrap_or_default()),
+            None => format!("attachments/{}", att.id),
+        };
+        let mut entry = archive
+            .by_name(&entry_name)
+            .map_err(|e| format!("zip: {e}"))?;
+        let mut payload = Vec::new();
+        entry
+            .read_to_end(&mut payload)
+            .map_err(|e| format!("Could not read an attachment: {e}"))?;
+        let plaintext: Vec<u8> = match &key {
+            Some(key) => {
+                crypto::decrypt_blob(key, ENCRYPTED_CONTEXT, &att.sha256, &payload)?.to_vec()
+            }
+            None => payload,
+        };
+        if sha256_hex(&plaintext) != att.sha256 {
+            return Err("An attachment does not match its content hash.".into());
+        }
+        let dir = attachments_dir(blobs_dir);
+        let dest = dir.join(&att.id);
+        let current_matches = std::fs::read(&dest)
+            .map(|b| sha256_hex(&b) == att.sha256)
+            .unwrap_or(false);
+        if !current_matches {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let temp = dir.join(format!("{}.part", att.id));
+            std::fs::write(&temp, &plaintext).map_err(|e| e.to_string())?;
+            std::fs::rename(&temp, &dest).map_err(|e| e.to_string())?;
+        }
+        report.attachments += 1;
     }
 
     // Row phase: replace-by-hash, strict child inserts.
@@ -862,16 +1027,31 @@ mod tests {
             .unwrap();
         a.save_note("note-1", "# Trip\n\nquixotic packing list", 1, 0)
             .unwrap();
+        // Attachment file (workspace attachments dir is blobs-a's parent).
+        let attach_dir = root.join("attachments");
+        std::fs::create_dir_all(&attach_dir).unwrap();
+        let png_bytes: Vec<u8> = [
+            vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+            vec![7u8; 64],
+        ]
+        .concat();
+        std::fs::write(attach_dir.join("pic1.png"), &png_bytes).unwrap();
 
         // Plain export carries the note with its version history.
         let plain = root.join("notes.hippobundle");
         let exported = export_bundle(&mut a, &blobs_a, &plain, None, None).unwrap();
         assert_eq!(exported.notes, 1);
+        assert_eq!(exported.attachments, 1);
         let blobs_b = root.join("blobs-b");
         std::fs::create_dir_all(&blobs_b).unwrap();
         let mut b = Storage::in_memory().unwrap();
         let report = import_bundle(&mut b, &blobs_b, &plain, None).unwrap();
         assert_eq!(report.notes, 1);
+        assert_eq!(report.attachments, 1);
+        assert_eq!(
+            std::fs::read(attach_dir.join("pic1.png")).unwrap(),
+            png_bytes
+        );
         let note = b.get_note("note-1").unwrap().expect("note restored");
         assert_eq!(note.title, "Trip");
         assert_eq!(note.revision, 2);
@@ -890,6 +1070,7 @@ mod tests {
         let scoped = root.join("scoped.hippobundle");
         let scoped_report = export_bundle(&mut a, &blobs_a, &scoped, None, Some("Study")).unwrap();
         assert_eq!(scoped_report.notes, 0);
+        assert_eq!(scoped_report.attachments, 0);
         let blobs_c = root.join("blobs-c");
         std::fs::create_dir_all(&blobs_c).unwrap();
         let mut c = Storage::in_memory().unwrap();
@@ -907,6 +1088,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(enc_report.notes, 1);
+        assert_eq!(enc_report.attachments, 1);
+        std::fs::remove_file(attach_dir.join("pic1.png")).unwrap();
         let blobs_d = root.join("blobs-d");
         std::fs::create_dir_all(&blobs_d).unwrap();
         let mut d = Storage::in_memory().unwrap();
@@ -918,6 +1101,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.notes, 1);
+        assert_eq!(report.attachments, 1);
+        assert_eq!(
+            std::fs::read(attach_dir.join("pic1.png")).unwrap(),
+            png_bytes
+        );
         assert_eq!(d.get_note("note-1").unwrap().unwrap().revision, 2);
         let _ = std::fs::remove_dir_all(&root);
     }

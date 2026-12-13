@@ -241,6 +241,12 @@
 								<dd>{exportResult.notes}</dd>
 							</div>
 						{/if}
+						{#if exportResult.attachments > 0}
+							<div>
+								<dt>Attachments</dt>
+								<dd>{exportResult.attachments}</dd>
+							</div>
+						{/if}
 					</dl>
 				{/if}
 			</section>
@@ -307,6 +313,12 @@
 							<div>
 								<dt>Notes</dt>
 								<dd>{importResult.notes}</dd>
+							</div>
+						{/if}
+						{#if importResult.attachments > 0}
+							<div>
+								<dt>Attachments</dt>
+								<dd>{importResult.attachments}</dd>
 							</div>
 						{/if}
 						<div>
