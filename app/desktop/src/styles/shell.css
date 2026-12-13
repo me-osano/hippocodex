@@ -32,6 +32,10 @@
   grid-row: 1;
 }
 
+.app-shell.is-focus-mode .notes-workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .app-shell.is-resizing {
   transition: none;
 }

@@ -114,6 +114,84 @@
 	// svelte-ignore state_referenced_locally -- the setting is the initial visibility only; the toggle owns it afterwards
 	const initialListVisible = notesSettings.showNoteListByDefault;
 	let listVisible = $state(initialListVisible);
+
+	// Resizable note list (previous-build defaults: 340px, 220–520px,
+	// editor minimum 320px), persisted like the sidebar width.
+	const NOTES_LIST_MIN_WIDTH = 220;
+	const NOTES_LIST_MAX_WIDTH = 520;
+	const NOTES_EDITOR_MIN_WIDTH = 320;
+	const NOTES_LIST_WIDTH_KEY = "hippocodex.notesListWidth.v1";
+	const NOTES_LIST_DEFAULT_WIDTH = 340;
+	let workspaceEl = $state<HTMLDivElement | null>(null);
+
+	function clampNotesListWidth(w: number): number {
+		const total = workspaceEl?.clientWidth ?? w + NOTES_EDITOR_MIN_WIDTH;
+		const max = Math.max(
+			NOTES_LIST_MIN_WIDTH,
+			Math.min(NOTES_LIST_MAX_WIDTH, total - NOTES_EDITOR_MIN_WIDTH),
+		);
+		return Math.min(max, Math.max(NOTES_LIST_MIN_WIDTH, w));
+	}
+	function storedListWidth(): number {
+		try {
+			const n = Number(window.localStorage.getItem(NOTES_LIST_WIDTH_KEY));
+			return Number.isFinite(n) && n > 0
+				? clampNotesListWidth(n)
+				: NOTES_LIST_DEFAULT_WIDTH;
+		} catch {
+			return NOTES_LIST_DEFAULT_WIDTH;
+		}
+	}
+	let listWidth = $state(storedListWidth());
+	let listResizing = $state(false);
+	let listDrag: { startX: number; startWidth: number } | null = null;
+	const maxListWidth = $derived.by(() => {
+		void listWidth;
+		const total =
+			workspaceEl?.clientWidth ?? listWidth + NOTES_EDITOR_MIN_WIDTH;
+		return Math.max(
+			NOTES_LIST_MIN_WIDTH,
+			Math.min(NOTES_LIST_MAX_WIDTH, total - NOTES_EDITOR_MIN_WIDTH),
+		);
+	});
+	$effect(() => {
+		try {
+			window.localStorage.setItem(NOTES_LIST_WIDTH_KEY, String(listWidth));
+		} catch {
+			/* storage may be unavailable */
+		}
+	});
+
+	function beginListResize(event: PointerEvent) {
+		if (!listVisible) return;
+		event.preventDefault();
+		listResizing = true;
+		listDrag = { startX: event.clientX, startWidth: listWidth };
+		window.addEventListener("pointermove", handleListResizeMove);
+		window.addEventListener("pointerup", handleListResizeEnd);
+		window.addEventListener("pointercancel", handleListResizeEnd);
+	}
+	function handleListResizeMove(event: PointerEvent) {
+		if (!listDrag) return;
+		listWidth = clampNotesListWidth(
+			listDrag.startWidth + event.clientX - listDrag.startX,
+		);
+	}
+	function handleListResizeEnd() {
+		if (!listDrag) return;
+		listDrag = null;
+		listResizing = false;
+		window.removeEventListener("pointermove", handleListResizeMove);
+		window.removeEventListener("pointerup", handleListResizeEnd);
+		window.removeEventListener("pointercancel", handleListResizeEnd);
+	}
+	function resizeListKeyboard(event: KeyboardEvent) {
+		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+		event.preventDefault();
+		listWidth = clampNotesListWidth(
+			listWidth + (event.key === "ArrowLeft" ? -16 : 16),
+		);
+	}
 	let saveTimer: ReturnType<typeof setTimeout> | null = null;
 	let editorHost = $state<HTMLDivElement | null>(null);
 	let editorView: EditorView | null = null;
@@ -1059,7 +1137,11 @@
 
 <svelte:window onkeydown={handleWindowKeys} />
 
-<div class="notes-workspace {listVisible ? '' : 'is-list-hidden'}">
+<div
+	bind:this={workspaceEl}
+	class="notes-workspace {listVisible ? '' : 'is-list-hidden'}"
+	style={`--notes-list-width: ${listWidth}px`}
+>
 	<aside class="notes-list-pane" aria-label="Notes">
 		<div class="notes-list-header">
 			<div class="notes-menu-wrap notes-collection-wrap">
@@ -1157,6 +1239,23 @@
 			{/if}
 		</div>
 	</aside>
+
+	{#if listVisible}
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+		<div
+			class={`notes-resizer ${listResizing ? "is-active" : ""}`}
+			role="separator"
+			aria-label="Resize note list"
+			aria-orientation="vertical"
+			aria-valuemin={NOTES_LIST_MIN_WIDTH}
+			aria-valuemax={maxListWidth}
+			aria-valuenow={listWidth}
+			tabindex={0}
+			onpointerdown={beginListResize}
+			onkeydown={resizeListKeyboard}
+		></div>
+	{/if}
 
 	<section class="notes-editor-pane" aria-label="Note editor">
 		{#if selectedId}
