@@ -134,7 +134,7 @@
 | Tantivy library search | SQLite FTS5 behind the existing `search_library` signature | One storage system, transactional index+texts, no index↔SQLite sync to own. Tantivy stays the benchmark reference; revisit only on a measured Stage-3 deficit ([SEARCH.md](SEARCH.md)). |
 | Operations via external tools | Pure-Rust `hippo-tools` (lopdf + own layout writer) | Keeps the no-shell-out / no-network rules; layout fidelity limits accepted (DOCTOOLS.md §9). |
 | Multi-document sessions | One open document at a time; optional titlebar tab strip shows Home + the current document | Still Phase-1 scope. IDs/reading state support real multi-doc later; it is not built. |
-| OCR | Native Tesseract behind `ocr` feature (off by default) | Scanned pages are OCR'd during background indexing and for the selection layer when tessdata is present; English only, no preprocessing yet. See [OCR.md](OCR.md). |
+| OCR | Native Tesseract behind `ocr` feature (off by default) | Scanned pages are OCR'd during background indexing and for the selection layer when tessdata is present; language selectable from installed tessdata, grayscale contrast-stretch preprocessing, boxes persisted (`ocr_lines`). See [OCR.md](OCR.md). |
 
 ## Threading model
 
@@ -202,7 +202,14 @@
   UI refuses with a toast). Documents also support real multi-tab
   browsing (one titlebar tab per opened document, plus note tabs);
   explicit "Open in new tab" / "Open in split view" actions enable the
-  tab strip (Settings → Appearance) when it is off.
+  tab strip (Settings → Appearance) when it is off. A split pair
+  renders as one merged titlebar tab ("A | B"); the other half can be
+  a document, an embedded note, or an empty picker pane (opened when
+  split is invoked with no primary). Dragging a tab onto another and
+  dwelling (~650 ms) or dropping prompts to join them into the pair;
+  dropping on the merged tab replaces its other half. Split remains
+  anchored on a document primary: joining two note tabs is refused
+  with a toast.
 - **Icons** are generated from the 512×512 source (`tauri icon`);
   macOS/Windows installers are unverified (Linux `.deb` verified).
 - **Live GUI verification is incomplete**: flows are unit/type/build
