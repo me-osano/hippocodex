@@ -2,7 +2,7 @@
 	import { onMount, onDestroy, untrack } from "svelte";
 	import { EditorState, Plugin, PluginKey, type Transaction } from "prosemirror-state";
 	import { EditorView } from "prosemirror-view";
-	import { history, undo, redo } from "prosemirror-history";
+	import { history, undo, redo, undoDepth, redoDepth } from "prosemirror-history";
 	import { keymap } from "prosemirror-keymap";
 	import {
 		baseKeymap,
@@ -45,6 +45,8 @@
 		taskCheckboxPlugin,
 	} from "../lib/editor";
 	import FocusModeButton from "./FocusModeButton.svelte";
+	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
+	import TooltipButton from "./TooltipButton.svelte";
 	import Icon from "./Icons.svelte";
 	import {
 		createNote,
@@ -113,9 +115,59 @@
 	}
 	let slashMenu = $state<SlashMenuState | null>(null);
 
+	// Toolbar menus (replicated from the previous build's notes toolbar):
+	// Insert menu with a Table flyout + grid picker, and a More-formatting
+	// menu. One open at a time; outside pointerdown or Escape closes.
+	let toolbarMenu = $state<"insert" | "formatting" | null>(null);
+	let tableSubmenuOpen = $state(false);
+	let tablePickerOpen = $state(false);
+	let tablePickerSelection = $state({ rows: 3, columns: 3 });
+	const undoAvailable = $derived.by(() => {
+		void editorTick;
+		return !!editorView && undoDepth(editorView.state) > 0;
+	});
+	const redoAvailable = $derived.by(() => {
+		void editorTick;
+		return !!editorView && redoDepth(editorView.state) > 0;
+	});
+
+	const STYLE_OPTIONS: MenuSelectOption<string>[] = [
+		{ value: "normal", label: "Normal" },
+		{ value: "heading1", label: "Heading 1" },
+		{ value: "heading2", label: "Heading 2" },
+		{ value: "heading3", label: "Heading 3" },
+		{ value: "quote", label: "Quote" },
+		{ value: "code", label: "Code block" },
+	];
+
+	function closeToolbarMenus() {
+		toolbarMenu = null;
+		tableSubmenuOpen = false;
+		tablePickerOpen = false;
+	}
+
+	function toggleToolbarMenu(menu: "insert" | "formatting") {
+		tableSubmenuOpen = false;
+		tablePickerOpen = false;
+		toolbarMenu = toolbarMenu === menu ? null : menu;
+	}
+
+	$effect(() => {
+		if (!toolbarMenu) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (!(event.target as Element).closest(".notes-menu-wrap")) closeToolbarMenus();
+		};
+		window.addEventListener("pointerdown", onPointerDown, true);
+		return () => window.removeEventListener("pointerdown", onPointerDown, true);
+	});
+
 	function handleWindowKeys(event: KeyboardEvent) {
 		// The editor's own Escape handling dismisses the slash menu first;
-		// only an unadorned Escape leaves focus mode.
+		// toolbar menus close next; only an unadorned Escape leaves focus mode.
+		if (event.key === "Escape" && toolbarMenu) {
+			closeToolbarMenus();
+			return;
+		}
 		if (event.key === "Escape" && focusMode && !slashMenu) onToggleFocusMode?.();
 	}
 	let suppressEditorSync = false;
@@ -606,6 +658,63 @@
 		return false;
 	}
 
+	function inTableNow(): boolean {
+		void editorTick;
+		const state = editorView?.state;
+		if (!state) return false;
+		let depth = state.selection.$from.depth;
+		while (depth > 0) {
+			if (state.selection.$from.node(depth).type.name === "table") return true;
+			depth -= 1;
+		}
+		return false;
+	}
+
+	function listKindActive(kind: "bullet" | "ordered" | "task"): boolean {
+		void editorTick;
+		const state = editorView?.state;
+		if (!state) return false;
+		const wanted =
+			kind === "bullet" ? "bullet_list" : kind === "ordered" ? "ordered_list" : "task_list";
+		let depth = state.selection.$from.depth;
+		while (depth > 0) {
+			if (state.selection.$from.node(depth).type.name === wanted) return true;
+			depth -= 1;
+		}
+		return false;
+	}
+
+	function currentStyle(): string {
+		if (blockActive("heading", { level: 1 })) return "heading1";
+		if (blockActive("heading", { level: 2 })) return "heading2";
+		if (blockActive("heading", { level: 3 })) return "heading3";
+		if (blockActive("blockquote")) return "quote";
+		if (blockActive("code_block")) return "code";
+		return "normal";
+	}
+
+	function applyStyle(choice: string) {
+		switch (choice) {
+			case "heading1":
+				runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 1 })(st, di));
+				break;
+			case "heading2":
+				runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 2 })(st, di));
+				break;
+			case "heading3":
+				runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 3 })(st, di));
+				break;
+			case "quote":
+				if (!blockActive("blockquote")) toggleBlockquote();
+				break;
+			case "code":
+				runCommand((st, di) => setBlockType(editorSchema.nodes.code_block)(st, di));
+				break;
+			default:
+				runCommand((st, di) => setBlockType(editorSchema.nodes.paragraph)(st, di));
+		}
+	}
+
 	function toggleList(kind: "bullet" | "ordered") {
 		const view = editorView;
 		if (!view) return;
@@ -740,6 +849,12 @@
 		const m = answer.trim().match(/^(\d+)\s*x\s*(\d+)$/i);
 		const cols = Math.min(10, Math.max(1, Number.parseInt(m?.[1] ?? "3", 10) || 3));
 		const rows = Math.min(20, Math.max(1, Number.parseInt(m?.[2] ?? "3", 10) || 3));
+		insertTableSized(rows, cols);
+	}
+
+	function insertTableSized(rows: number, cols: number) {
+		const view = editorView;
+		if (!view) return;
 		const schema = editorSchema;
 		const cell = (header: boolean) =>
 			(header ? schema.nodes.table_header : schema.nodes.table_cell).create(
@@ -913,35 +1028,258 @@
 
 			<div class="notes-rich-wrap">
 				{#if editing}
-					<div class="notes-toolbar" role="toolbar" aria-label="Formatting">
-						<button type="button" class={`notes-tool-button ${markActive("strong") ? "is-active" : ""}`} title="Bold" aria-pressed={markActive("strong")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strong)(st, di))}><strong>B</strong></button>
-						<button type="button" class={`notes-tool-button ${markActive("em") ? "is-active" : ""}`} title="Italic" aria-pressed={markActive("em")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.em)(st, di))}><em>I</em></button>
-						<button type="button" class={`notes-tool-button ${markActive("strike") ? "is-active" : ""}`} title="Strikethrough" aria-pressed={markActive("strike")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strike)(st, di))}><s>S</s></button>
-						<button type="button" class={`notes-tool-button ${markActive("code") ? "is-active" : ""}`} title="Inline code" aria-pressed={markActive("code")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.code)(st, di))}>&lt;/&gt;</button>
-						<span class="notes-tool-sep" aria-hidden="true"></span>
-						<button type="button" class={`notes-tool-button ${blockActive("heading", { level: 1 }) ? "is-active" : ""}`} title="Heading 1" aria-pressed={blockActive("heading", { level: 1 })} onclick={() => runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 1 })(st, di))}>H1</button>
-						<button type="button" class={`notes-tool-button ${blockActive("heading", { level: 2 }) ? "is-active" : ""}`} title="Heading 2" aria-pressed={blockActive("heading", { level: 2 })} onclick={() => runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 2 })(st, di))}>H2</button>
-						<button type="button" class={`notes-tool-button ${blockActive("heading", { level: 3 }) ? "is-active" : ""}`} title="Heading 3" aria-pressed={blockActive("heading", { level: 3 })} onclick={() => runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 3 })(st, di))}>H3</button>
-						<button type="button" class={`notes-tool-button ${blockActive("paragraph") ? "is-active" : ""}`} title="Paragraph" aria-pressed={blockActive("paragraph")} onclick={() => runCommand((st, di) => setBlockType(editorSchema.nodes.paragraph)(st, di))}>P</button>
-						<span class="notes-tool-sep" aria-hidden="true"></span>
-						<button type="button" class="notes-tool-button" title="Bullet list" onclick={() => toggleList("bullet")}>•</button>
-						<button type="button" class="notes-tool-button" title="Numbered list" onclick={() => toggleList("ordered")}>1.</button>
-						<button type="button" class="notes-tool-button" title="Task list" onclick={toggleTaskList}>☑</button>
-						<button type="button" class={`notes-tool-button ${blockActive("blockquote") ? "is-active" : ""}`} title="Quote" aria-pressed={blockActive("blockquote")} onclick={toggleBlockquote}>❝</button>
-						<button type="button" class={`notes-tool-button ${blockActive("code_block") ? "is-active" : ""}`} title="Code block" aria-pressed={blockActive("code_block")} onclick={() => runCommand((st, di) => blockActive("code_block") ? setBlockType(editorSchema.nodes.paragraph)(st, di) : setBlockType(editorSchema.nodes.code_block)(st, di))}>&lt;&gt;</button>
-						<button type="button" class="notes-tool-button" title="Divider" onclick={() => runCommand((st, di) => { di(st.tr.replaceSelectionWith(editorSchema.nodes.horizontal_rule.create())); return true; })}>—</button>
-						<button type="button" class={`notes-tool-button ${markActive("link") ? "is-active" : ""}`} title="Link" aria-pressed={markActive("link")} onclick={toggleLink}>Link</button>
-						<button type="button" class="notes-tool-button" title="Insert image" onclick={() => void insertImageFromPicker()}>Image</button>
-						<span class="notes-tool-sep" aria-hidden="true"></span>
-						<button type="button" class="notes-tool-button" title="Undo" onclick={() => runCommand((st, di) => undo(st, di))}>↩</button>
-						<button type="button" class="notes-tool-button" title="Redo" onclick={() => runCommand((st, di) => redo(st, di))}>↪</button>
-						<span class="notes-tool-sep" aria-hidden="true"></span>
-						<button type="button" class="notes-tool-button" title="Insert table" onclick={insertTable}>Table</button>
-						<button type="button" class="notes-tool-button" title="Add column after" onclick={() => runCommand((st, di) => addColumnAfter(st, di))}>+Col</button>
-						<button type="button" class="notes-tool-button" title="Add row after" onclick={() => runCommand((st, di) => addRowAfter(st, di))}>+Row</button>
-						<button type="button" class="notes-tool-button" title="Delete column" onclick={() => runCommand((st, di) => deleteColumn(st, di))}>−Col</button>
-						<button type="button" class="notes-tool-button" title="Delete row" onclick={() => runCommand((st, di) => deleteRow(st, di))}>−Row</button>
-						<button type="button" class="notes-tool-button" title="Delete table" onclick={() => runCommand((st, di) => deleteTable(st, di))}>Del table</button>
+					<div
+						class="notes-toolbar"
+						role="toolbar"
+						aria-label="Formatting"
+						tabindex={-1}
+						onmousedown={(event) => event.preventDefault()}
+					>
+						<div class="notes-toolbar-left">
+							<div class="notes-menu-wrap">
+								<TooltipButton
+									class="tool-text-button"
+									onclick={() => toggleToolbarMenu("insert")}
+									aria-expanded={toolbarMenu === "insert"}
+									aria-haspopup="menu"
+									label="Insert Markdown block"
+								>
+									<Icon name="plus" size={14} /> Insert
+								</TooltipButton>
+								{#if toolbarMenu === "insert"}
+									<div class="notes-menu notes-menu-has-submenu" role="menu" aria-label="Insert">
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 2 })(st, di)); }}>
+											<span class="notes-menu-action-icon"><Icon name="hash" size={14} /></span>
+											<span class="notes-menu-action-copy"><span>Heading</span></span>
+										</button>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); toggleList("bullet"); }}>
+											<span class="notes-menu-action-icon"><Icon name="list" size={14} /></span>
+											<span class="notes-menu-action-copy"><span>Bullet list</span></span>
+										</button>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); toggleTaskList(); }}>
+											<span class="notes-menu-action-icon"><Icon name="list-check" size={14} /></span>
+											<span class="notes-menu-action-copy"><span>Checklist</span></span>
+										</button>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); runCommand((st, di) => setBlockType(editorSchema.nodes.code_block)(st, di)); }}>
+											<span class="notes-menu-action-icon"><Icon name="code" size={14} /></span>
+											<span class="notes-menu-action-copy"><span>Code block</span></span>
+										</button>
+										<div
+											class="notes-menu-submenu"
+											role="none"
+											onmouseenter={() => (tableSubmenuOpen = true)}
+											onmouseleave={() => (tableSubmenuOpen = false)}
+											onfocuscapture={() => (tableSubmenuOpen = true)}
+										>
+											<button
+												type="button"
+												role="menuitem"
+												class="notes-menu-submenu-trigger"
+												aria-label="Table options"
+												aria-haspopup="menu"
+												aria-expanded={tableSubmenuOpen}
+												onclick={() => {
+													if (tableSubmenuOpen) tablePickerOpen = false;
+													tableSubmenuOpen = !tableSubmenuOpen;
+												}}
+											>
+												<span class="notes-menu-action-icon"><Icon name="table" size={14} /></span>
+												<span class="notes-menu-action-copy"><span>Table</span></span>
+												<Icon name="chevron-right" size={13} class="notes-menu-submenu-arrow" />
+											</button>
+											{#if tableSubmenuOpen}
+												<div class="notes-menu notes-submenu-menu" role="menu" aria-label="Table options">
+													<button
+														type="button"
+														role="menuitem"
+														class="notes-menu-action notes-table-picker-trigger"
+														aria-label="Insert table"
+														aria-haspopup="grid"
+														aria-expanded={tablePickerOpen}
+														onclick={() => (tablePickerOpen = !tablePickerOpen)}
+													>
+														<span class="notes-menu-action-icon"><Icon name="table" size={14} /></span>
+														<span class="notes-menu-action-copy"><span>Insert table</span></span>
+														<Icon name="chevron-right" size={13} class="notes-menu-submenu-arrow" />
+													</button>
+													{#if tablePickerOpen}
+														<div class="notes-table-grid-picker" role="group" aria-label="Choose table size">
+															<span class="notes-table-grid-size" aria-live="polite">
+																{tablePickerSelection.columns} columns × {tablePickerSelection.rows} rows
+															</span>
+															<div class="notes-table-grid" role="group" aria-label="Table dimensions">
+																{#each Array.from({ length: 64 }, (_, index) => index) as index (index)}
+																	{@const rows = Math.floor(index / 8) + 1}
+																	{@const columns = (index % 8) + 1}
+																	<button
+																		type="button"
+																		class={rows <= tablePickerSelection.rows && columns <= tablePickerSelection.columns ? "is-selected" : ""}
+																		aria-label={`Insert ${columns} columns by ${rows} rows`}
+																		aria-pressed={rows === tablePickerSelection.rows && columns === tablePickerSelection.columns}
+																		title={`${columns} columns by ${rows} rows`}
+																		onmouseenter={() => (tablePickerSelection = { rows, columns })}
+																		onfocus={() => (tablePickerSelection = { rows, columns })}
+																		onclick={() => { closeToolbarMenus(); insertTableSized(rows, columns); }}
+																	>
+																		<span aria-hidden="true"></span>
+																	</button>
+																{/each}
+															</div>
+														</div>
+													{/if}
+													<div class="notes-menu-divider"></div>
+													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => addRowAfter(st, di)); }}>
+														<span class="notes-menu-action-icon"><Icon name="plus" size={14} /></span>
+														<span class="notes-menu-action-copy"><span>Add row below</span></span>
+													</button>
+													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => addColumnAfter(st, di)); }}>
+														<span class="notes-menu-action-icon"><Icon name="plus" size={14} /></span>
+														<span class="notes-menu-action-copy"><span>Add column right</span></span>
+													</button>
+													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => deleteRow(st, di)); }}>
+														<span class="notes-menu-action-icon"><Icon name="trash" size={14} /></span>
+														<span class="notes-menu-action-copy"><span>Delete row</span></span>
+													</button>
+													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => deleteColumn(st, di)); }}>
+														<span class="notes-menu-action-icon"><Icon name="trash" size={14} /></span>
+														<span class="notes-menu-action-copy"><span>Delete column</span></span>
+													</button>
+													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => deleteTable(st, di)); }}>
+														<span class="notes-menu-action-icon"><Icon name="trash" size={14} /></span>
+														<span class="notes-menu-action-copy"><span>Delete table</span></span>
+													</button>
+												</div>
+											{/if}
+										</div>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); toggleLink(); }}>
+											<span class="notes-menu-action-icon"><Icon name="link" size={14} /></span>
+											<span class="notes-menu-action-copy"><span>Link</span></span>
+										</button>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); void insertImageFromPicker(); }}>
+											<span class="notes-menu-action-icon"><Icon name="image" size={14} /></span>
+											<span class="notes-menu-action-copy"><span>Image</span></span>
+										</button>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); runCommand((st, di) => { di(st.tr.replaceSelectionWith(editorSchema.nodes.horizontal_rule.create())); return true; }); }}>
+											<span class="notes-menu-action-icon"><Icon name="more" size={14} /></span>
+											<span class="notes-menu-action-copy"><span>Divider</span></span>
+										</button>
+									</div>
+								{/if}
+							</div>
+
+							<span class="notes-toolbar-divider" aria-hidden="true"></span>
+
+							<div class="toolbar-group" role="group" aria-label="History">
+								<TooltipButton
+									class="tool-button"
+									onclick={() => runCommand((st, di) => undo(st, di))}
+									disabled={!undoAvailable}
+									aria-label="Undo"
+									label="Undo"
+								>
+									<Icon name="undo" size={16} />
+								</TooltipButton>
+								<TooltipButton
+									class="tool-button"
+									onclick={() => runCommand((st, di) => redo(st, di))}
+									disabled={!redoAvailable}
+									aria-label="Redo"
+									label="Redo"
+								>
+									<Icon name="redo" size={16} />
+								</TooltipButton>
+							</div>
+
+							<span class="notes-toolbar-divider" aria-hidden="true"></span>
+
+							<MenuSelect
+								class="notes-toolbar-menu notes-style-menu-select"
+								value={currentStyle()}
+								options={STYLE_OPTIONS}
+								label="Text style"
+								onChange={applyStyle}
+							/>
+
+							<span class="notes-toolbar-divider" aria-hidden="true"></span>
+
+							<div class="toolbar-group" role="group" aria-label="Text formatting">
+								<TooltipButton
+									class={`notes-format-button ${markActive("strong") ? "is-active" : ""}`}
+									onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strong)(st, di))}
+									aria-label="Bold"
+									aria-pressed={markActive("strong")}
+									label="Bold"
+								>
+									<strong>B</strong>
+								</TooltipButton>
+								<TooltipButton
+									class={`notes-format-button ${markActive("em") ? "is-active" : ""}`}
+									onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.em)(st, di))}
+									aria-label="Italic"
+									aria-pressed={markActive("em")}
+									label="Italic"
+								>
+									<em>I</em>
+								</TooltipButton>
+							</div>
+
+							<div class="notes-menu-wrap">
+								<TooltipButton
+									class="tool-button"
+									onclick={() => toggleToolbarMenu("formatting")}
+									aria-label="More formatting"
+									aria-expanded={toolbarMenu === "formatting"}
+									aria-haspopup="menu"
+									label="More formatting"
+								>
+									<Icon name="more" size={16} />
+								</TooltipButton>
+								{#if toolbarMenu === "formatting"}
+									<div class="notes-menu" role="menu" aria-label="More formatting">
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); runCommand((st, di) => toggleMark(editorSchema.marks.strike)(st, di)); }}>
+											<span class="notes-menu-action-icon"><Icon name="strikethrough" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Strikethrough</span></span>
+										</button>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); runCommand((st, di) => toggleMark(editorSchema.marks.code)(st, di)); }}>
+											<span class="notes-menu-action-icon"><Icon name="code" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Inline code</span></span>
+										</button>
+									</div>
+								{/if}
+							</div>
+
+							<span class="notes-toolbar-divider" aria-hidden="true"></span>
+
+							<div class="toolbar-group" role="group" aria-label="Lists">
+								<TooltipButton
+									class={`tool-button ${listKindActive("bullet") ? "is-active" : ""}`}
+									onclick={() => toggleList("bullet")}
+									aria-label="Bullet list"
+									aria-pressed={listKindActive("bullet")}
+									label="Bullet list"
+								>
+									<Icon name="list" size={15} />
+								</TooltipButton>
+								<TooltipButton
+									class={`tool-button ${listKindActive("ordered") ? "is-active" : ""}`}
+									onclick={() => toggleList("ordered")}
+									aria-label="Numbered list"
+									aria-pressed={listKindActive("ordered")}
+									label="Numbered list"
+								>
+									<Icon name="list-ordered" size={15} />
+								</TooltipButton>
+								<TooltipButton
+									class={`tool-button ${listKindActive("task") ? "is-active" : ""}`}
+									onclick={toggleTaskList}
+									aria-label="Checklist"
+									aria-pressed={listKindActive("task")}
+									label="Checklist"
+								>
+									<Icon name="list-check" size={15} />
+								</TooltipButton>
+							</div>
+						</div>
 					</div>
 				{/if}
 				<div class="notes-rich" style={editorStyle}>

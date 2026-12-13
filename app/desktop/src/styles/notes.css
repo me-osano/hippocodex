@@ -194,14 +194,248 @@
 	min-height: 0;
 }
 
+/* Notes toolbar — replicated from the previous build's viewer-toolbar
+   notes toolbar: grouped controls, borderless chrome, dropdown menus. */
 .notes-toolbar {
+	position: relative;
+	z-index: 20;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px;
-	padding: 8px 12px;
+	gap: 8px;
+	padding: 6px 12px;
 	border-bottom: 1px solid var(--line);
 	background: var(--surface);
+	overflow: visible;
+}
+
+.notes-toolbar-left {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.notes-toolbar-divider {
+	flex: 0 0 auto;
+	width: 1px;
+	height: 17px;
+	margin: 0 2px;
+	background: var(--line);
+}
+
+.toolbar-group {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+}
+
+.notes-toolbar .tool-button,
+.notes-toolbar .tool-text-button,
+.notes-toolbar .notes-format-button,
+.notes-toolbar .menu-select-trigger {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-width: 29px;
+	height: 29px;
+	padding: 0 7px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ink-soft);
+	font-size: 11px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: background 100ms ease, color 100ms ease;
+}
+
+.notes-toolbar .tool-text-button {
+	padding: 0 8px;
+	font-size: 10.5px;
+}
+
+.notes-format-button {
+	font-family: var(--font-serif);
+	font-size: 13px;
+}
+
+.notes-toolbar .tool-button:hover:not(:disabled),
+.notes-toolbar .tool-text-button:hover:not(:disabled),
+.notes-toolbar .notes-format-button:hover:not(:disabled),
+.notes-toolbar .menu-select-trigger:hover:not(:disabled),
+.notes-toolbar .menu-select-trigger.is-open {
+	background: color-mix(in srgb, var(--ink) 7%, transparent);
+	color: var(--ink);
+}
+
+.notes-toolbar .tool-button.is-active,
+.notes-toolbar .tool-text-button.is-active,
+.notes-toolbar .notes-format-button.is-active {
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+}
+
+.notes-toolbar .tool-button:disabled,
+.notes-toolbar .tool-text-button:disabled,
+.notes-toolbar .notes-format-button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.notes-toolbar-menu {
+	max-width: 116px;
+}
+
+.notes-style-menu-select {
+	max-width: 128px;
+}
+
+/* Toolbar dropdown menus (Insert / Table flyout / More formatting). */
+.notes-menu-wrap {
+	position: relative;
+	display: inline-flex;
+}
+
+.notes-menu {
+	position: absolute;
+	top: calc(100% + 4px);
+	left: 0;
+	z-index: 200;
+	min-width: 188px;
+	max-height: min(460px, calc(100dvh - 16px));
+	overflow: auto;
+	padding: 7px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg-elevated);
+	box-shadow: var(--shadow-float, 0 10px 28px rgb(0 0 0 / 22%));
+}
+
+.notes-menu-has-submenu {
+	overflow: visible;
+}
+
+.notes-menu-submenu {
+	position: relative;
+}
+
+.notes-menu-submenu-trigger {
+	justify-content: flex-start;
+}
+
+.notes-menu-submenu-arrow {
+	flex: 0 0 auto;
+	margin-left: auto;
+}
+
+.notes-submenu-menu {
+	top: -5px;
+	left: calc(100% - 1px);
+	min-width: 220px;
+}
+
+.notes-menu button {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	width: 100%;
+	min-height: 34px;
+	padding: 8px 10px;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--ink-soft);
+	font-size: 12px;
+	line-height: 1.25;
+	text-align: left;
+	cursor: pointer;
+}
+
+.notes-menu-action-icon {
+	display: inline-flex;
+	flex: 0 0 16px;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-faint);
+}
+
+.notes-menu-action-copy {
+	display: flex;
+	min-width: 0;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.notes-table-picker-trigger {
+	justify-content: flex-start;
+}
+
+.notes-table-grid-picker {
+	margin: 3px 4px 7px 25px;
+	padding: 8px;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	background: var(--bg);
+}
+
+.notes-table-grid-size {
+	display: block;
+	margin-bottom: 7px;
+	color: var(--ink-soft);
+	font-size: 11px;
+	text-align: center;
+}
+
+.notes-table-grid {
+	display: grid;
+	grid-template-columns: repeat(8, 20px);
+	gap: 3px;
+	justify-content: center;
+}
+
+.notes-menu .notes-table-grid button {
+	display: grid;
+	place-items: center;
+	width: 20px;
+	min-height: 20px;
+	height: 20px;
+	padding: 2px;
+	border: 1px solid var(--line-strong, var(--line));
+	border-radius: 3px;
+	background: transparent;
+	cursor: pointer;
+}
+
+.notes-table-grid button > span {
+	width: 100%;
+	height: 100%;
+	border-radius: 1px;
+	background: transparent;
+}
+
+.notes-menu .notes-table-grid button.is-selected {
+	border-color: var(--accent-strong, var(--accent));
+	background: var(--accent-soft);
+}
+
+.notes-menu button:hover:not(:disabled) {
+	background: var(--accent-soft);
+	color: var(--ink);
+}
+
+.notes-menu button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.notes-menu-divider {
+	height: 1px;
+	margin: 6px 3px;
+	background: var(--line);
 }
 
 .notes-tool-button {
