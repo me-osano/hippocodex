@@ -748,7 +748,7 @@
 		{ id: "bullet", label: "Bullet list", hint: "•", icon: "list", divider: true, apply: () => toggleList("bullet") },
 		{ id: "ordered", label: "Numbered list", hint: "1.", icon: "list-ordered", apply: () => toggleList("ordered") },
 		{ id: "task", label: "Task list", hint: "☑", icon: "list-check", apply: () => toggleTaskList() },
-		{ id: "table", label: "Table", hint: "3×3", icon: "table", divider: true, apply: () => insertTable() },
+		{ id: "table", label: "Table", hint: "3×3", icon: "table", divider: true, apply: () => insertTableSized(3, 3) },
 		{ id: "table-row-below", label: "Table row below", hint: "", icon: "chevron-down", apply: (v) => runCommand((st, di) => addRowAfter(st, di)) },
 		{ id: "table-col-right", label: "Table column right", hint: "", icon: "arrow-right", apply: (v) => runCommand((st, di) => addColumnAfter(st, di)) },
 		{ id: "table-delete-row", label: "Delete table row", hint: "", icon: "trash", apply: (v) => runCommand((st, di) => deleteRow(st, di)) },
@@ -1584,17 +1584,8 @@
 		}
 	}
 
-	function insertTable() {
-		const view = editorView;
-		if (!view) return;
-		const answer = window.prompt("Table size (columns x rows):", "3x3");
-		if (!answer) return;
-		const m = answer.trim().match(/^(\d+)\s*x\s*(\d+)$/i);
-		const cols = Math.min(10, Math.max(1, Number.parseInt(m?.[1] ?? "3", 10) || 3));
-		const rows = Math.min(20, Math.max(1, Number.parseInt(m?.[2] ?? "3", 10) || 3));
-		insertTableSized(rows, cols);
-	}
-
+	// Slash-command tables insert a fixed 3×3 (no size prompt); the
+	// toolbar Insert menu's grid picker calls insertTableSized directly.
 	function insertTableSized(rows: number, cols: number) {
 		const view = editorView;
 		if (!view) return;
