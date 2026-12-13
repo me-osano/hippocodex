@@ -551,6 +551,9 @@ export interface LibrarySearchHit {
   kind: string;
   title: string | null;
   score: number;
+  /** Char offsets into the hit page's text (chunk provenance). */
+  char_start: number | null;
+  char_end: number | null;
 }
 
 export interface ImportReport {
