@@ -50,6 +50,7 @@
 		TableView,
 	} from "prosemirror-tables";
 	import {
+		NOTE_HIGHLIGHT_VALUES,
 		editorSchema,
 		parseMarkdown,
 		serializeMarkdown,
@@ -62,7 +63,7 @@
 	import NoteVersionsDialog from "./NoteVersionsDialog.svelte";
 	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
-	import Icon from "./Icons.svelte";
+	import Icon, { type IconName } from "./Icons.svelte";
 	import {
 		createNote,
 		deleteNote,
@@ -264,6 +265,25 @@
 	const FONT_SIZE_OPTIONS: MenuSelectOption<string>[] = [11, 12, 13, 14, 15, 16, 18, 20].map(
 		(n) => ({ value: String(n), label: `${n} px` }),
 	);
+
+	const COLOR_OPTIONS: MenuSelectOption<string>[] = [
+		{ value: "default", label: "Default color", swatch: "var(--ink)" },
+		{ value: "ink", label: "Ink", swatch: "#20212a" },
+		{ value: "accent", label: "Accent", swatch: "#5b6ee1" },
+		{ value: "warm", label: "Warm", swatch: "#c2693b" },
+		{ value: "muted", label: "Muted", swatch: "#8a8b96" },
+		{ value: "red", label: "Red", swatch: "#c94f5b" },
+		{ value: "green", label: "Green", swatch: "#2f8f6b" },
+		{ value: "blue", label: "Blue", swatch: "#2f6fb5" },
+		{ value: "purple", label: "Purple", swatch: "#8a5fb0" },
+		{ value: "orange", label: "Orange", swatch: "#c47a24" },
+	];
+
+	const HIGHLIGHT_OPTIONS: MenuSelectOption<string>[] = NOTE_HIGHLIGHT_VALUES.map((v) => ({
+		value: v,
+		label: `${v[0].toUpperCase()}${v.slice(1)} highlight`,
+		swatch: `var(--note-highlight-${v})`,
+	}));
 
 	const STYLE_OPTIONS: MenuSelectOption<string>[] = [
 		{ value: "normal", label: "Normal" },
@@ -628,27 +648,50 @@
 		id: string;
 		label: string;
 		hint: string;
+		icon: IconName;
+		/** Render a separator before this item (group boundary). */
+		divider?: boolean;
 		apply: (view: EditorView) => void;
 	}
 
 	const SLASH_ITEMS: SlashItem[] = [
-		{ id: "h1", label: "Heading 1", hint: "#", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 1 })(v.state, v.dispatch.bind(v)) },
-		{ id: "h2", label: "Heading 2", hint: "##", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 2 })(v.state, v.dispatch.bind(v)) },
-		{ id: "h3", label: "Heading 3", hint: "###", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 3 })(v.state, v.dispatch.bind(v)) },
-		{ id: "bullet", label: "Bullet list", hint: "•", apply: () => toggleList("bullet") },
-		{ id: "task", label: "Task list", hint: "☑", apply: () => toggleTaskList() },
-		{ id: "ordered", label: "Numbered list", hint: "1.", apply: () => toggleList("ordered") },
-		{ id: "quote", label: "Quote", hint: "❝", apply: () => toggleBlockquote() },
-		{ id: "code", label: "Code block", hint: "</>", apply: (v) => setBlockType(editorSchema.nodes.code_block)(v.state, v.dispatch.bind(v)) },
+		{ id: "h1", label: "Heading 1", hint: "#", icon: "hash", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 1 })(v.state, v.dispatch.bind(v)) },
+		{ id: "h2", label: "Heading 2", hint: "##", icon: "hash", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 2 })(v.state, v.dispatch.bind(v)) },
+		{ id: "h3", label: "Heading 3", hint: "###", icon: "hash", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 3 })(v.state, v.dispatch.bind(v)) },
+		{ id: "bullet", label: "Bullet list", hint: "•", icon: "list", divider: true, apply: () => toggleList("bullet") },
+		{ id: "ordered", label: "Numbered list", hint: "1.", icon: "list-ordered", apply: () => toggleList("ordered") },
+		{ id: "task", label: "Task list", hint: "☑", icon: "list-check", apply: () => toggleTaskList() },
+		{ id: "table", label: "Table", hint: "3×3", icon: "table", divider: true, apply: () => insertTable() },
+		{ id: "table-row-below", label: "Table row below", hint: "", icon: "chevron-down", apply: (v) => runCommand((st, di) => addRowAfter(st, di)) },
+		{ id: "table-col-right", label: "Table column right", hint: "", icon: "arrow-right", apply: (v) => runCommand((st, di) => addColumnAfter(st, di)) },
+		{ id: "table-delete-row", label: "Delete table row", hint: "", icon: "trash", apply: (v) => runCommand((st, di) => deleteRow(st, di)) },
+		{ id: "table-delete-col", label: "Delete table column", hint: "", icon: "trash", apply: (v) => runCommand((st, di) => deleteColumn(st, di)) },
+		{ id: "table-delete", label: "Delete table", hint: "", icon: "trash", apply: (v) => runCommand((st, di) => deleteTable(st, di)) },
+		{ id: "quote", label: "Quote", hint: "❝", icon: "align-left", divider: true, apply: () => toggleBlockquote() },
+		{ id: "code", label: "Code block", hint: "</>", icon: "code", apply: (v) => setBlockType(editorSchema.nodes.code_block)(v.state, v.dispatch.bind(v)) },
 		{
 			id: "divider",
 			label: "Divider",
 			hint: "—",
+			icon: "more-horizontal",
 			apply: (v) => v.dispatch(v.state.tr.replaceSelectionWith(editorSchema.nodes.horizontal_rule.create())),
 		},
-		{ id: "table", label: "Table", hint: "3×3", apply: () => insertTable() },
-		{ id: "image", label: "Image", hint: "img", apply: () => void insertImageFromPicker() },
+		{ id: "link", label: "Link", hint: "⌘K", icon: "link", divider: true, apply: () => toggleLink() },
+		{ id: "image", label: "Image", hint: "img", icon: "image", apply: () => void insertImageFromPicker() },
 	];
+
+	function slashHighlight(label: string, query: string): [string, string, string] | null {
+		const q = query.trim().toLowerCase();
+		if (!q) return null;
+		const idx = label.toLowerCase().indexOf(q);
+		if (idx < 0) return null;
+		return [label.slice(0, idx), label.slice(idx, idx + q.length), label.slice(idx + q.length)];
+	}
+
+	let slashOptionRefs = $state<(HTMLButtonElement | null)[]>([]);
+	$effect(() => {
+		if (slashMenu) slashOptionRefs[slashMenu.active]?.scrollIntoView({ block: "nearest" });
+	});
 
 	function filteredSlashItems(query: string): SlashItem[] {
 		const q = query.toLowerCase();
@@ -754,8 +797,9 @@
 							active: slashMenu && slashMenu.from === field.from && slashMenu.query === field.query
 								? Math.min(slashMenu.active, items.length - 1)
 								: 0,
-							x: coords.left,
-							y: coords.bottom,
+							// Keep the menu inside the viewport (previous-build clamping).
+							x: Math.max(8, Math.min(coords.left, window.innerWidth - 248)),
+							y: Math.max(8, Math.min(coords.bottom, window.innerHeight - 340)),
 						};
 						if (
 							!slashMenu ||
@@ -1187,6 +1231,48 @@
 		editorView.focus();
 	}
 
+	let textColorChoice = $state("default");
+	let highlightChoice = $state("yellow");
+
+	function markColorAtCaret(markName: string): string | null {
+		void editorTick;
+		const state = editorView?.state;
+		if (!state) return null;
+		const mark = state.selection.$from
+			.marks()
+			.find((m) => m.type.name === markName);
+		const value = mark?.attrs.color;
+		return typeof value === "string" ? value : null;
+	}
+
+	// Keep the pending split-button choices synced with the caret.
+	$effect(() => {
+		const color = markColorAtCaret("textColor");
+		if (color) textColorChoice = color;
+		const hl = markColorAtCaret("highlight");
+		if (hl) highlightChoice = hl;
+	});
+
+	function applyTextColor(choice: string) {
+		textColorChoice = choice;
+		if (choice === "default") {
+			if (markColorAtCaret("textColor")) {
+				runCommand((st, di) => toggleMark(editorSchema.marks.textColor)(st, di));
+			}
+			return;
+		}
+		runCommand((st, di) =>
+			toggleMark(editorSchema.marks.textColor, { color: choice })(st, di),
+		);
+	}
+
+	function applyHighlight(choice: string) {
+		highlightChoice = choice;
+		runCommand((st, di) =>
+			toggleMark(editorSchema.marks.highlight, { color: choice })(st, di),
+		);
+	}
+
 	function markActive(name: string): boolean {
 		void editorTick;
 		const state = editorView?.state;
@@ -1488,6 +1574,17 @@
 	<Icon name="sort" size={16} />
 {/snippet}
 
+{#snippet colorGlyph(option: MenuSelectOption<string>)}
+	<span class="notes-letter-glyph" style="color: {option.swatch}">A</span>
+{/snippet}
+
+{#snippet highlightGlyph(option: MenuSelectOption<string>)}
+	<span class="notes-highlight-icon" aria-hidden="true">
+		<Icon name="highlight" size={16} />
+		<span class="notes-highlight-swatch" style="background: {option.swatch}"></span>
+	</span>
+{/snippet}
+
 {#snippet readingWidthIcon()}
 	<Icon name="reading-width" size={16} />
 {/snippet}
@@ -1502,20 +1599,20 @@
 	<aside class="notes-list-pane" aria-label="Notes">
 		<div class="notes-list-header">
 			<div class="notes-menu-wrap notes-collection-wrap">
-				<TooltipButton
+				<button
+					type="button"
 					class="notes-collection-toggle"
 					onclick={() => (collectionMenuOpen = !collectionMenuOpen)}
 					aria-label={`Collection: ${displayCollection(selectedCollection)}`}
 					aria-expanded={collectionMenuOpen}
 					aria-haspopup="menu"
-					label="Choose a collection"
 				>
 					<span class="notes-collection-name">
 						{displayCollection(selectedCollection)}
 						<span class="notes-collection-count">({collectionNoteCount})</span>
 					</span>
 					<Icon name="chevron-down" size={12} />
-				</TooltipButton>
+				</button>
 				{#if collectionMenuOpen}
 					<div class="notes-menu notes-collection-menu" role="menu" aria-label="Collections">
 						{#each [ALL_COLLECTIONS, ...collectionNames] as name (name)}
@@ -1937,6 +2034,35 @@
 								</TooltipButton>
 							</div>
 
+							<MenuSelect
+								class="notes-toolbar-menu notes-color-menu"
+								value={markColorAtCaret("textColor") ?? textColorChoice}
+								options={COLOR_OPTIONS}
+								label="Text color"
+								dropdownLabel="Choose text color"
+								buttonClass="notes-color-trigger"
+								hideValueSwatch
+								align="right"
+								split
+								renderValue={colorGlyph}
+								onMainClick={() => applyTextColor(textColorChoice)}
+								onChange={applyTextColor}
+							/>
+							<MenuSelect
+								class="notes-toolbar-menu notes-highlight-menu"
+								value={markColorAtCaret("highlight") ?? highlightChoice}
+								options={HIGHLIGHT_OPTIONS}
+								label="Highlight"
+								dropdownLabel="Choose highlight color"
+								buttonClass="notes-highlight-button"
+								hideValueSwatch
+								align="right"
+								split
+								renderValue={highlightGlyph}
+								onMainClick={() => applyHighlight(highlightChoice)}
+								onChange={applyHighlight}
+							/>
+
 							<div class="notes-menu-wrap">
 								<TooltipButton
 									class="tool-button"
@@ -1999,15 +2125,16 @@
 					<div class="toolbar-spacer"></div>
 
 					<div class="notes-toolbar-right">
-						<TooltipButton
-							class={`tool-button ${listVisible ? "is-active" : ""}`}
-							onclick={() => (listVisible = !listVisible)}
-							aria-label={listVisible ? "Hide note list" : "Show note list"}
-							aria-pressed={listVisible}
-							label={listVisible ? "Hide note list" : "Show note list"}
-						>
-							<Icon name="list" size={16} />
-						</TooltipButton>
+						{#if !listVisible}
+							<TooltipButton
+								class="tool-button"
+								onclick={() => (listVisible = true)}
+								aria-label="Show note list"
+								label="Show note list"
+							>
+								<Icon name="chevron-right" size={16} />
+							</TooltipButton>
+						{/if}
 						<span class="notes-editor-title" title={selectedTitle}>{selectedTitle}</span>
 						<TooltipButton
 							class="tool-button"
@@ -2192,18 +2319,32 @@
 				onmousedown={(e) => e.preventDefault()}
 			>
 				{#each filteredSlashItems(slashMenu.query) as item, i (item.id)}
+					{#if item.divider && i > 0}
+						<div class="slash-divider" aria-hidden="true"></div>
+					{/if}
 					<button
 						type="button"
 						role="option"
+						bind:this={slashOptionRefs[i]}
 						aria-selected={i === slashMenu.active}
 						class={`slash-item ${i === slashMenu.active ? "is-active" : ""}`}
 						onmouseenter={() => slashMenu && (slashMenu.active = i)}
 						onclick={() => applySlashItem(item)}
 					>
-						<span class="slash-item-label">{item.label}</span>
+						<span class="slash-item-icon"><Icon name={item.icon} size={14} /></span>
+						<span class="slash-item-label">
+							{#if slashHighlight(item.label, slashMenu.query)}
+								{slashHighlight(item.label, slashMenu.query)?.[0]}<strong
+									>{slashHighlight(item.label, slashMenu.query)?.[1]}</strong
+								>{slashHighlight(item.label, slashMenu.query)?.[2]}
+							{:else}
+								{item.label}
+							{/if}
+						</span>
 						<span class="slash-item-hint">{item.hint}</span>
 					</button>
 				{/each}
+				<div class="slash-footer">↑↓ to navigate · Enter to select · Esc to dismiss</div>
 			</div>
 		{/if}
 

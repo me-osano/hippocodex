@@ -1,4 +1,22 @@
 /* Notes workspace (thin Phase 4 slice): list pane + source/preview editor. */
+:root {
+	--note-highlight-yellow: #f1df9d;
+	--note-highlight-yellow-ink: #2d2510;
+	--note-highlight-green: #8fd0b6;
+	--note-highlight-green-ink: #102e24;
+	--note-highlight-blue: #a9c7ff;
+	--note-highlight-blue-ink: #12233f;
+	--note-highlight-pink: #ff9ba7;
+	--note-highlight-pink-ink: #3a1119;
+	--note-highlight-orange: #f6c98f;
+	--note-highlight-orange-ink: #3d2608;
+	--note-highlight-purple: #d8bdf5;
+	--note-highlight-purple-ink: #301446;
+	--note-highlight-teal: #a7ded2;
+	--note-highlight-teal-ink: #0c342c;
+	--note-highlight-gray: #d9dde5;
+	--note-highlight-gray-ink: #252932;
+}
 .notes-workspace {
 	display: grid;
 	grid-template-columns: var(--notes-list-width, 340px) 7px minmax(0, 1fr);
@@ -1071,6 +1089,98 @@
 	color: var(--ink);
 }
 
+/* Text color / highlight marks (previous-build palettes). */
+.notes-rich .hc-color-ink {
+	color: var(--ink);
+}
+.notes-rich .hc-color-accent {
+	color: var(--accent-strong);
+}
+.notes-rich .hc-color-warm {
+	color: #c2693b;
+}
+.notes-rich .hc-color-muted {
+	color: var(--ink-faint);
+}
+.notes-rich .hc-color-red {
+	color: #c94f5b;
+}
+.notes-rich .hc-color-green {
+	color: #2f8f6b;
+}
+.notes-rich .hc-color-blue {
+	color: #2f6fb5;
+}
+.notes-rich .hc-color-purple {
+	color: #8a5fb0;
+}
+.notes-rich .hc-color-orange {
+	color: #c47a24;
+}
+.notes-rich [class*="hc-highlight-"] {
+	padding: 0.08em 0.28em;
+	border-radius: 0.28em;
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
+}
+.notes-rich .hc-highlight-yellow {
+	background: var(--note-highlight-yellow);
+	color: var(--note-highlight-yellow-ink);
+}
+.notes-rich .hc-highlight-green {
+	background: var(--note-highlight-green);
+	color: var(--note-highlight-green-ink);
+}
+.notes-rich .hc-highlight-blue {
+	background: var(--note-highlight-blue);
+	color: var(--note-highlight-blue-ink);
+}
+.notes-rich .hc-highlight-pink {
+	background: var(--note-highlight-pink);
+	color: var(--note-highlight-pink-ink);
+}
+.notes-rich .hc-highlight-orange {
+	background: var(--note-highlight-orange);
+	color: var(--note-highlight-orange-ink);
+}
+.notes-rich .hc-highlight-purple {
+	background: var(--note-highlight-purple);
+	color: var(--note-highlight-purple-ink);
+}
+.notes-rich .hc-highlight-teal {
+	background: var(--note-highlight-teal);
+	color: var(--note-highlight-teal-ink);
+}
+.notes-rich .hc-highlight-gray {
+	background: var(--note-highlight-gray);
+	color: var(--note-highlight-gray-ink);
+}
+
+.notes-letter-glyph {
+	display: inline-block;
+	font-family: var(--font-serif);
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1;
+}
+
+.notes-highlight-icon {
+	position: relative;
+	display: inline-grid;
+	place-items: center;
+	width: 18px;
+	height: 18px;
+}
+
+.notes-highlight-swatch {
+	position: absolute;
+	right: 1px;
+	bottom: 0;
+	left: 3px;
+	height: 2px;
+	border-radius: 2px;
+}
+
 .notes-rich .ProseMirror {
 	outline: none;
 	min-height: 220px;
@@ -1239,7 +1349,37 @@
 	flex: 1;
 }
 
+.slash-item-label strong {
+	color: var(--accent-strong);
+	font-weight: 700;
+}
+
+.slash-item-icon {
+	display: inline-flex;
+	flex: 0 0 16px;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-faint);
+}
+
+.slash-item.is-active .slash-item-icon {
+	color: var(--accent-strong);
+}
+
 .slash-item-hint {
+	color: var(--ink-faint);
+	font-size: 10.5px;
+}
+
+.slash-divider {
+	height: 1px;
+	margin: 5px 8px;
+	background: var(--line);
+}
+
+.slash-footer {
+	padding: 5px 10px 2px;
+	border-top: 1px solid var(--line);
 	color: var(--ink-faint);
 	font-size: 10.5px;
 }

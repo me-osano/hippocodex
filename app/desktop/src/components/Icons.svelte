@@ -1,5 +1,5 @@
 <script lang="ts">
-	type IconName =
+	export type IconName =
 		| "alert"
 		| "align-center"
 		| "align-left"
