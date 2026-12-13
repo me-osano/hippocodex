@@ -1577,8 +1577,6 @@
 		onOpenSettings={() => (settingsOpen = true)}
 		onActivateWorkspace={(id) => void activateWorkspace(id)}
 		onAddWorkspace={() => (addWorkspaceOpen = true)}
-		onDeleteWorkspace={(id) => void deleteWorkspace(id)}
-		onRenameWorkspace={renameWorkspace}
 		onRenameUser={renameUser}
 		showLockVault={!!vault?.is_vault && !vault.locked}
 		onLockVault={() => void lockActiveVault()}

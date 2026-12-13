@@ -367,17 +367,42 @@
 	.workspace-passphrase-input {
 		display: flex;
 		align-items: center;
+		height: 32px;
+		padding: 0 4px 0 9px;
+		border: 1px solid var(--line);
+		border-radius: 7px;
+		background: var(--surface);
+	}
+
+	.workspace-passphrase-input:focus-within {
+		border-color: var(--accent);
+	}
+
+	.workspace-passphrase-input input {
+		flex: 1;
+		min-width: 0;
+		width: auto;
+		height: 100%;
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		outline: none;
 	}
 
 	.workspace-passphrase-toggle {
-		padding: 2px 6px;
+		display: grid;
+		flex: 0 0 auto;
+		place-items: center;
+		width: 26px;
+		height: 26px;
+		padding: 0;
 		border: 0;
 		border-radius: 6px;
 		background: transparent;
 		color: var(--ink-soft);
 		cursor: pointer;
 		line-height: 1;
-		margin-left: 6px;
 	}
 
 	.workspace-passphrase-toggle:hover {

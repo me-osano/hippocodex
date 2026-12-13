@@ -164,6 +164,17 @@
 	let rebuildResult = $state<string | null>(null);
 	let usernameDraft = $derived(identity.account.username);
 	let renamingId = $state<string | null>(null);
+	let renameInputEl: HTMLInputElement | null = $state(null);
+
+	$effect(() => {
+		if (renamingId) {
+			const frame = requestAnimationFrame(() => {
+				renameInputEl?.focus();
+				renameInputEl?.select();
+			});
+			return () => cancelAnimationFrame(frame);
+		}
+	});
 	let renameDraft = $state("");
 	let closeRef: HTMLButtonElement | null = $state(null);
 	let skipRenameBlur = false;
@@ -182,6 +193,17 @@
 
 	function normalizeUsername(name: string): string {
 		return name.trim().slice(0, 40);
+	}
+
+	function commitWorkspaceRename(ws: Workspace) {
+		if (renamingId !== ws.id) return;
+		renamingId = null;
+		const name = normalizeWorkspaceName(renameDraft);
+		if (name && name !== ws.name) {
+			void run(async () => {
+				await onWorkspaceRename(ws.id, name);
+			});
+		}
 	}
 
 	async function run(action: () => Promise<void>) {
@@ -593,10 +615,35 @@
 													<Icon name="vault" size={16} />
 												{/if}
 											</span>
-											<div class="workspace-details">
-												<span class="workspace-name">{ws.name}</span>
-												<span class="workspace-id">{ws.id}</span>
-											</div>
+											{#if renamingId === ws.id}
+												<input
+													class="workspace-rename-input"
+													bind:this={renameInputEl}
+													bind:value={renameDraft}
+													aria-label="Workspace name"
+													maxlength={40}
+													onkeydown={(event) => {
+														if (event.key === "Enter") {
+															commitWorkspaceRename(ws);
+														} else if (event.key === "Escape") {
+															skipRenameBlur = true;
+															renamingId = null;
+														}
+													}}
+													onblur={() => {
+														if (skipRenameBlur) {
+															skipRenameBlur = false;
+															return;
+														}
+														commitWorkspaceRename(ws);
+													}}
+												/>
+											{:else}
+												<div class="workspace-details">
+													<span class="workspace-name">{ws.name}</span>
+													<span class="workspace-id">{ws.id}</span>
+												</div>
+											{/if}
 										</div>
 										<div class="workspace-actions">
 											<TooltipButton
@@ -615,8 +662,9 @@
 												<Icon name="pencil" size={14} />
 											</TooltipButton>
 											<TooltipButton
-												label="Delete workspace"
+												label={ws.id === current.id ? "Current workspace cannot be deleted" : "Delete workspace"}
 												aria-label="Delete workspace"
+												disabled={ws.id === current.id || identity.workspaces.length <= 1}
 												onclick={() => { if (confirm(`Delete workspace "${ws.name}"? This cannot be undone.`)) onWorkspaceDelete(ws.id); }}
 												class="is-danger"
 											>
@@ -670,14 +718,14 @@
 										<input
 											id="settings-vault-new"
 											type="password"
-											bind:value={vaultConfirmPassphrase}
+											bind:value={vaultNewPassphrase}
 											class="settings-text-input"
 											placeholder="12+ characters"
 											autocomplete="new-password"
 										/>
 										<input
 											type="password"
-											bind:value={vaultNewPassphrase}
+											bind:value={vaultConfirmPassphrase}
 											class="settings-text-input"
 											placeholder="Confirm new passphrase"
 											aria-label="Confirm new passphrase"
@@ -688,13 +736,13 @@
 											class="tool-button"
 											disabled={busy ||
 												vaultOldPassphrase.length === 0 ||
-												vaultConfirmPassphrase.length < 12 ||
+												vaultNewPassphrase.length < 12 ||
 												vaultNewPassphrase !== vaultConfirmPassphrase}
 											onclick={async () => {
 												await run(async () => {
 													await onChangeVaultPassphrase(
 														vaultOldPassphrase,
-														vaultConfirmPassphrase,
+														vaultNewPassphrase,
 													);
 													vaultOldPassphrase = "";
 													vaultNewPassphrase = "";
@@ -1326,6 +1374,18 @@
 		font-weight: 500;
 		font-size: 13px;
 		color: var(--ink);
+	}
+
+	.workspace-rename-input {
+		width: 180px;
+		height: 28px;
+		padding: 0 8px;
+		border: 1px solid var(--accent);
+		border-radius: 6px;
+		background: var(--surface);
+		color: var(--ink);
+		font-size: 12.5px;
+		outline: none;
 	}
 
 	.workspace-id {

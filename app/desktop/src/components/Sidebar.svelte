@@ -32,8 +32,6 @@
 		onToggleShortcuts: () => void;
 		onActivateWorkspace: (id: string) => void;
 		onAddWorkspace: () => void;
-		onDeleteWorkspace: (id: string) => void;
-		onRenameWorkspace: (id: string, name: string) => void;
 		onRenameUser: (name: string) => void;
 		showLockVault?: boolean;
 		onLockVault?: () => void;
@@ -63,8 +61,6 @@
 		onToggleShortcuts,
 		onActivateWorkspace,
 		onAddWorkspace,
-		onDeleteWorkspace,
-		onRenameWorkspace,
 		onRenameUser,
 		showLockVault = false,
 		onLockVault
@@ -231,8 +227,6 @@
 					{identity}
 					onActivate={onActivateWorkspace}
 					{onAddWorkspace}
-					{onDeleteWorkspace}
-					{onRenameWorkspace}
 					{onRenameUser}
 					onClose={() => (menuOpen = false)}
 				/>
@@ -376,8 +370,6 @@
 							{identity}
 							onActivate={onActivateWorkspace}
 							{onAddWorkspace}
-							{onDeleteWorkspace}
-							{onRenameWorkspace}
 							{onRenameUser}
 							onClose={() => (menuOpen = false)}
 						/>
