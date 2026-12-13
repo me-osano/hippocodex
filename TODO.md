@@ -80,7 +80,7 @@
 - [x] Highlight annotations (drag-to-create with note, overlay, Notes sidebar tab, delete; page-scoped coordinates)
 - [x] Selection-driven marks (Paperwren-style): selecting PDF text shows Highlight/Underline/Strikeout/Copy; boxes come from the selection's own rects (per-line, column-split), stored per-box under one `group_id` (schema v8), listed/deleted as one mark — shipped. OCR for scanned PDFs assessed in `docs/OCR.md` (ocrs prototype recommended; not implemented)
 - [x] PDF type coverage pass: cropbox- and rotation-aware text-layer rects (were collapsed/offset on rotated/cropped pages), PDFium-geometry-first extraction text for FTS (column-major, lopdf fallback), embedded annotations listed read-only in Marks pane — shipped. Deferred: form filling (blob-fork problem), tiled rendering, OCR
-- [ ] OCR for scanned PDFs — plan in `docs/OCR.md` "Recommended implementation plan": ocrs behind an `OcrEngine` trait + `ocr` feature, eval-gated vs Tesseract, background job → `page_texts` (`pdfium-ocrs-v1`), then persisted line boxes (schema v9) for the selection layer
+- [ ] OCR for scanned PDFs — plan in `docs/OCR.md` "Recommended implementation plan": benchmark ocrs vs Tesseract.js (Paperwren-proven WASM) behind an `OcrEngine` trait, background job → `page_texts` (own parser version), then persisted line boxes (schema v9) for the selection layer
 - [x] Bookmarks UI (commands + panel, Ctrl+D / 🔖 button, delete; persistent per-document)
 - [x] Table of contents (PDFium outline → sidebar Outline tab, indent by level, click to jump)
 - [x] Two-page layout (book spreads), rotation (0/90/180/270), fullscreen (F11/⛶)

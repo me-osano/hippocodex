@@ -29,17 +29,49 @@ scans (garbage text indexed/confidently wrong selections).
 | **Tesseract** (`tesseract`/`leptess` dynamic, or `tesseract-ocr-static`) | Most mature for clean typed documents; 100+ languages; TSV/hOCR box output; battle-tested via ocrmypdf. | Native `libtesseract` + `leptonica` per platform (fetch scripts ×3 OSes, like PDFium but more libs); static builds are slow/fragile; each language's `tessdata` is ~10–30 MB; needs preprocessing (deskew/upscaling) for photos. |
 | **RapidOCR / PaddleOCR** via ONNX (`ort` crate) | Best multilingual accuracy (CJK, Arabic, …); small models (English recognition ≈13 MB, PP-OCRv6-tiny ≈6 MB); Apache-2.0. | `onnxruntime` native library per platform (fetch + rpath/lib-load quirks, esp. macOS); three-model pipeline (detect/classify/recognize) more code; model downloads must be vendored for offline use. |
 | **Python sidecar** (ocrmypdf, PaddleOCR, Surya, EasyOCR) | ocrmypdf is the reference searchable-PDF pipeline; Surya accuracy excellent. | Python + Ghostscript + deps = hundreds of MB, slow cold start, hardest Tauri packaging story. Rejected for this app's size/offline goals. |
-| **Tesseract.js** (WASM in webview) | Zero native dependencies. | Slow on the UI thread, large WASM+data payloads, poor fit for batch background OCR. Rejected. |
+| **Tesseract.js** (WASM in a Web Worker) | Zero native dependencies; the approach Paperwren ships (see below): LSTM core ≈3 MB raw / ~1 MB brotli, `tessdata_fast` ≈0.6–1.8 MB brotli per language; TSV word boxes + confidence; 100+ languages. Runs in a dedicated worker, so batch background OCR works (Paperwren: ~6 s/A4 page at 200 dpi on a laptop CPU, 41–57 MB heap). | WASM speed ceiling (~native Tesseract is faster); one language per run; Nastaliq-class scripts poor; JS-side engine behind the trait (still no network: core + data are local assets). |
 
-## Recommendation
+## What Paperwren does (studied 2026-12-14)
 
-Prototype **ocrs** behind an `ocr` cargo feature in `hippo-document`
-(mirroring the `pdfium` feature pattern), evaluated against a
-`TODO 1.5`-style real-corpus pass: accuracy on our own scanned samples
-vs a Tesseract CLI baseline, installer size delta, and tokens/sec.
-Keep the engine behind a small `OcrEngine` trait so a PaddleOCR/ONNX
-backend can replace it later if Latin-only accuracy disappoints —
-the integration points below don't change.
+Paperwren (Tauri, pdf.js viewer) ships OCR as **Tesseract.js in a
+worker** (`tesseract.js-core` LSTM/SIMD WASM), chosen over native
+builds on measured size/speed/accuracy (`docs/ocr-evaluation.md` in
+that repo): native Tesseract packaging, PaddleOCR (~8 MB/script →
+~45 MB for their script set, size-only comparison), ML Kit
+(~4 MB/script/arch, Android-only, missing Arabic), and OS system OCR
+(language-pack dependent) were all evaluated and rejected.
+Pipeline: skip pages that already have text → draw page at 200 dpi →
+`cleanPage` preprocessing (decisive: without it, harsh synthetic scans
+were 86–100% character errors) → Tesseract TSV → lines/words with
+normalized boxes and confidence thresholds. Results persist per
+document content-key in the app store (incremental per page, with
+Settings undo), and delivery can embed an invisible text layer into a
+*copy* of the PDF (original untouched; +~12 KB). Self-noted gaps:
+real scans/multi-column/tables untested, one language per run,
+long-document memory untested.
+
+## Recommendation (revised after Paperwren study)
+
+Benchmark **two** zero-native-dependency horses behind an
+`OcrEngine` trait in `hippo-document` / worker layer: **ocrs**
+(pure Rust, Latin-only, preview accuracy) vs **Tesseract.js**
+(multilingual, mature TSV/confidence, Paperwren-proven in a Tauri
+webview). The native-Tesseract path's bundling cost (libtesseract +
+leptonica per OS) is what both alternatives exist to avoid.
+Evaluation follows Paperwren's template: `TODO 1.5`-style golden set
+(clean scans + harsh synthetic degradations), character-error-rate
+per language/script, seconds/page, heap, and installer delta —
+then pick. A PaddleOCR/ONNX backend remains the later swap-in if
+both fall short on hard layouts. Design points adopted from the
+external proposal under review: provenance separation (our
+`parser_version` stamp is the equivalent of a `source` column;
+embedded and OCR text never overwrite each other), page-incremental
+processing with cancellation/progress, normalized boxes with the
+crop/rotation transform preserved (the class of bug fixed for
+embedded text this quarter), and searchable-OCR-in-database before
+any searchable-PDF export. Embeddings/sqlite-vec and Android/ML Kit
+are out of scope: no-embeddings is a standing v1 decision, and
+Hippocodex is desktop-only today.
 
 ## Integration sketch (when prioritized)
 
@@ -62,15 +94,14 @@ the integration points below don't change.
 
 ## Recommended implementation plan (best approach)
 
-**Engine decision: `ocrs` first, behind a trait.** ocrs is pure Rust
-(RTen ONNX inference, no native libraries to fetch or bundle per OS —
-the PDFium fetch-script pattern is avoided entirely), returns word and
-line boxes, and is a plain cargo dependency. Its weaknesses (Latin-only,
-early-preview accuracy) are acceptable for phase 1 and are exactly what
-the evaluation gate below measures. A `OcrEngine` trait in
-`hippo-document` (`fn recognize(page_image, w, h) -> Vec<OcrLine>`)
-keeps a PaddleOCR/ONNX backend swap-in later for multilingual support
-without touching callers. Models (~a few MB detection + recognition)
+**Engine decision: benchmark ocrs vs Tesseract.js behind a trait.**
+Both avoid native-library bundling (the PDFium fetch-script pattern);
+ocrs is pure Rust but Latin-only/preview-quality, Tesseract.js is
+multilingual with TSV boxes+confidence and a shipped Tauri precedent
+(Paperwren) but WASM-speed-bound. An `OcrEngine` trait
+(`fn recognize(page_image, w, h) -> Vec<OcrLine>`) in
+`hippo-document` / the desktop worker layer keeps a PaddleOCR/ONNX
+backend swap-in later without touching callers. Models/language data
 ship as Tauri bundle resources loaded from bytes — never downloaded
 at runtime, per the offline invariant.
 
@@ -106,13 +137,17 @@ at runtime, per the offline invariant.
 **Evaluation gate before shipping phase 1:** a golden set of ~20 real
 scanned pages (clean documents, book pages, forms, low-contrast
 photocopies) scored by character error rate against a Tesseract CLI
-baseline. Ship ocrs if it is within ~2 CER points of Tesseract on
-clean documents (its preprocessing-free pipeline usually is); if it
-lags badly, evaluate the PaddleOCR/ONNX backend behind the same trait
-instead. Also measure installer-size delta (models) and seconds/page
-on a mid-range laptop to set the background-job budget.
+baseline. Ship the winner if it is within ~2 CER points of the best
+candidate on clean documents; if both lag badly on hard layouts,
+evaluate the PaddleOCR/ONNX backend behind the same trait instead.
+Also measure installer-size delta (models) and seconds/page
+on a mid-range laptop to set the background-job budget. Include
+harsh degradations (low dpi, tilt, noise, shadow) in the corpus —
+Paperwren's numbers show preprocessing, not the engine, decides
+those pages.
 
-**Rollout:** (1) trait + ocrs spike under an `ocr` cargo feature with
+**Rollout:** (1) trait + both engines spiked (ocrs under an `ocr`
+cargo feature; Tesseract.js in a worker) with
 the eval harness, not user-visible; (2) indexing integration + detail
 pane/reader triggers; (3) persisted line boxes for selection;
 (4) multilingual backend only if user corpus demands it.
