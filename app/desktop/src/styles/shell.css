@@ -1239,6 +1239,47 @@
   background: var(--accent-soft);
 }
 
+/* Merged split tab ("A | B") gets room for both names. */
+.tab-item.is-split-tab {
+  max-width: 340px;
+}
+
+/* Drop target while dragging a tab to join split view. */
+.tab-item.is-drop-target {
+  border-color: var(--accent);
+  outline: 2px dashed color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: -3px;
+}
+
+.tab-item[draggable="true"] {
+  cursor: grab;
+}
+
+.tab-join-prompt {
+  position: fixed;
+  z-index: 1200;
+  width: 280px;
+  padding: 12px 14px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float);
+}
+
+.tab-join-prompt p {
+  margin: 0 0 12px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.tab-join-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .tab-item > .tooltip-wrap:first-child {
   flex: 1 1 0;
   min-width: 0;

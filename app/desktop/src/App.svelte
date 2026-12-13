@@ -44,6 +44,7 @@
 		searchLibrary,
 		ocrStatus,
 		setOcrLanguage,
+		listNotes,
 		loadAvatar,
 		pickAvatarDialog,
 		rebuildSearchIndex,
@@ -63,6 +64,7 @@
 		type LibraryOpenResult,
 		type OpenFileResult,
 		type OpenResult,
+		type NoteSummary,
 		type ReadingPosition,
 	} from "./lib/api";
 	import Titlebar from "./components/Titlebar.svelte";
@@ -81,6 +83,7 @@
 	import type { HippobundleExportResult } from "./components/HippobundleDialog.svelte";
 	import ToolsView from "./components/ToolsView.svelte";
 	import NotesView from "./components/NotesView.svelte";
+	import SplitPicker from "./components/SplitPicker.svelte";
 	import SettingsPanel from "./components/SettingsPanel.svelte";
 	import ShortcutHelp from "./components/ShortcutHelp.svelte";
 	import { MAX_NOTIFICATIONS, type AppNotification } from "./lib/notifications";
@@ -318,6 +321,34 @@
 	let docTabs = $state<DocTab[]>([]);
 	let activeDocTabId = $state<string | null>(null);
 	let splitTabId = $state<string | null>(null);
+	// Split other half can also be a note, or empty (picker). Exactly
+	// one of splitTabId / splitNoteId / splitOpenEmpty is set at a time
+	// (helpers below maintain the invariant); the titlebar renders the
+	// pair as ONE merged tab ("A | B").
+	let splitNoteId = $state<string | null>(null);
+	let splitNoteLabel = $state("");
+	let splitOpenEmpty = $state(false);
+	let splitNotes = $state<NoteSummary[]>([]);
+	const hasSplit = $derived(splitTabId !== null || splitNoteId !== null || splitOpenEmpty);
+
+	function setSplitDoc(id: string) {
+		splitTabId = id;
+		splitNoteId = null;
+		splitNoteLabel = "";
+		splitOpenEmpty = false;
+	}
+	function setSplitNote(id: string, label: string) {
+		splitTabId = null;
+		splitNoteId = id;
+		splitNoteLabel = label;
+		splitOpenEmpty = false;
+	}
+	function clearSplit() {
+		splitTabId = null;
+		splitNoteId = null;
+		splitNoteLabel = "";
+		splitOpenEmpty = false;
+	}
 	// Note tabs (previous-build parity): "Open in new tab" on a note row
 	// opens a titlebar tab targeted at that note.
 	let noteTabs = $state<Array<{ id: string; noteId: string; label: string }>>([]);
@@ -531,30 +562,49 @@
 
 	const tabs = $derived.by<AppTab[]>(() => {
 		const next: AppTab[] = [{ id: "home", kind: "home", label: "Home" }];
+		const docLabel = (t: DocTab) =>
+			t.kind === "pdf"
+				? (t.info.title ?? t.info.source_path?.split("/").pop() ?? "Document")
+				: (t.file.title ?? t.file.path.split("/").pop() ?? "Document");
 		for (const t of docTabs) {
-			if (t.kind === "pdf") {
-				next.push({
-					id: t.id,
-					kind: "document",
-					label: t.info.title ?? t.info.source_path?.split("/").pop() ?? "Document",
-					document: t.info,
-				});
-			} else {
-				next.push({
-					id: t.id,
-					kind: "document",
-					label: t.file.title ?? t.file.path.split("/").pop() ?? "Document",
-				});
-			}
+			next.push({
+				id: t.id,
+				kind: "document",
+				label: docLabel(t),
+				document: t.kind === "pdf" ? t.info : undefined,
+			});
 		}
 		for (const t of noteTabs) {
 			next.push({ id: t.id, kind: "note", label: t.label, noteId: t.noteId });
+		}
+		// Split pair renders as ONE merged tab ("A | B") at the primary's
+		// position; the other half's own tab is folded into it.
+		if (hasSplit && activeDocTab) {
+			const otherLabel = splitTab
+				? splitTitle
+				: splitNoteId
+					? splitNoteLabel || "Note"
+					: "Open…";
+			const merged: AppTab = {
+				id: "split",
+				kind: "document",
+				label: `${docLabel(activeDocTab)} | ${otherLabel}`,
+				document: activeDocTab.kind === "pdf" ? activeDocTab.info : undefined,
+			};
+			const otherId = splitTabId ?? (splitNoteId ? `note-${splitNoteId}` : null);
+			const filtered = next.filter((t) => t.id !== otherId);
+			const at = filtered.findIndex((t) => t.id === activeDocTab.id);
+			if (at >= 0) filtered[at] = merged;
+			else filtered.splice(1, 0, merged);
+			return filtered;
 		}
 		return next;
 	});
 	const activeTabId = $derived(
 		view === "reader" || view === "document"
-			? (activeDocTabId ?? "home")
+			? hasSplit
+				? "split"
+				: (activeDocTabId ?? "home")
 			: view === "home"
 				? "home"
 				: view === "notes"
@@ -1092,7 +1142,7 @@
 	async function doSwitchWorkspace(id: string) {
 		docTabs = [];
 		activeDocTabId = null;
-		splitTabId = null;
+		clearSplit();
 		noteTabs = [];
 		activeNoteTabId = null;
 		workerDocId = null;
@@ -1309,7 +1359,7 @@
 				};
 				docTabs = docTabs.map((t) => (t.id === id ? newTab : t));
 				// Promoting the split tab to primary clears the split pane.
-				if (splitTabId === id) splitTabId = null;
+				if (splitTabId === id) clearSplit();
 				activeDocTabId = newTab.id;
 				workerDocId = opened.info.id;
 				view = "reader";
@@ -1320,7 +1370,7 @@
 			}
 		}
 		// Promoting the split tab to primary clears the split pane.
-		if (splitTabId === id) splitTabId = null;
+		if (splitTabId === id) clearSplit();
 		activeDocTabId = id;
 		view = tab.kind === "pdf" ? "reader" : "document";
 	}
@@ -1334,7 +1384,7 @@
 		const wasActive = id === activeDocTabId;
 		const wasSplit = id === splitTabId;
 		docTabs = docTabs.filter((t) => t.id !== id);
-		if (wasSplit) splitTabId = null;
+		if (wasSplit) clearSplit();
 		if (wasActive) {
 			const next = docTabs[Math.min(idx, docTabs.length - 1)] ?? null;
 			if (next) {
@@ -1422,7 +1472,7 @@
 		// A PDF primary cannot coexist with a PDF split (single-doc worker).
 		if (splitTab?.kind === "pdf" && splitTab.id !== tab.id) {
 			docTabs = docTabs.filter((t) => t.id !== splitTab.id);
-			splitTabId = null;
+			clearSplit();
 		}
 		passwordPath = null;
 		passwordInput = "";
@@ -1502,11 +1552,80 @@
 	// Library/Home — split opens against it and returns to its tab.
 	const hasPrimaryDocument = $derived(!!doc || !!fileDoc);
 	const splitTitle = $derived.by(() => {
-		if (!splitTab) return "";
-		return splitTab.kind === "pdf"
-			? (splitTab.info.title ?? splitTab.info.source_path?.split("/").pop() ?? "Document")
-			: (splitTab.file.title ?? splitTab.file.path.split("/").pop() ?? "Document");
+		if (splitTab) {
+			return splitTab.kind === "pdf"
+				? (splitTab.info.title ?? splitTab.info.source_path?.split("/").pop() ?? "Document")
+				: (splitTab.file.title ?? splitTab.file.path.split("/").pop() ?? "Document");
+		}
+		if (splitNoteId) return splitNoteLabel || "Note";
+		if (splitOpenEmpty) return "Open a document or note";
+		return "";
 	});
+
+	// Notes for the empty-split picker, loaded on demand.
+	$effect(() => {
+		if (!splitOpenEmpty) return;
+		let cancelled = false;
+		void listNotes()
+			.then((n) => {
+				if (!cancelled) splitNotes = n;
+			})
+			.catch(() => {
+				if (!cancelled) splitNotes = [];
+			});
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	/** Join two tabs into one split pair (titlebar drag-to-join).
+	 *  The document side becomes primary; the other item (document or
+	 *  note) fills the second pane. PDF+PDF is refused (single-doc
+	 *  PDFium worker), as elsewhere. */
+	async function joinSplit(draggedId: string, targetId: string) {
+		ensureTabsEnabled();
+		type Side =
+			| { kind: "doc"; tab: DocTab }
+			| { kind: "note"; noteId: string; label: string };
+		const resolve = (id: string): Side | null => {
+			if (id === "split") {
+				return activeDocTab ? { kind: "doc", tab: activeDocTab } : null;
+			}
+			const docTab = docTabs.find((t) => t.id === id);
+			if (docTab) return { kind: "doc", tab: docTab };
+			const noteTab = noteTabs.find((t) => t.id === id);
+			if (noteTab) return { kind: "note", noteId: noteTab.noteId, label: noteTab.label };
+			return null;
+		};
+		const a = resolve(draggedId);
+		const b = resolve(targetId);
+		if (!a || !b) return;
+		const primary = b.kind === "doc" ? b : a.kind === "doc" ? a : null;
+		if (!primary || primary.kind !== "doc") {
+			showToast("Split view needs a document on one side — join onto a document tab.", "info");
+			return;
+		}
+		const other = primary === b ? a : b;
+		if (
+			primary.tab.kind === "pdf" &&
+			other.kind === "doc" &&
+			other.tab.kind === "pdf"
+		) {
+			showToast(
+				"Split view supports one PDF at a time — close the current PDF first.",
+				"info",
+			);
+			return;
+		}
+		await activateDocTab(primary.tab.id);
+		if (activeDocTabId !== primary.tab.id) return; // deferred by unsaved-note guard
+		if (other.kind === "doc") {
+			setSplitDoc(other.tab.id);
+			if (other.tab.kind === "pdf") workerDocId = other.tab.info.id;
+		} else {
+			setSplitNote(other.noteId, other.label);
+		}
+	}
 
 	function canSplitOpen(): boolean {
 		ensureTabsEnabled();
@@ -1524,7 +1643,11 @@
 				return;
 			}
 			if (!hasPrimaryDocument) {
-				void adopt(result.pdf);
+				// First half opens normally; the other half starts empty
+				// (picker) so a split pair can grow from either side.
+				void adopt(result.pdf).then(() => {
+					if (activeDocTabId) splitOpenEmpty = true;
+				});
 				return;
 			}
 			if (splitTab?.kind === "pdf") {
@@ -1538,7 +1661,7 @@
 				managed: result.pdf.in_library,
 			};
 			upsertTab(tab);
-			splitTabId = tab.id;
+			setSplitDoc(tab.id);
 			workerDocId = result.pdf.info.id;
 			view = "document";
 			return;
@@ -1546,6 +1669,7 @@
 		if (result.file) {
 			if (!hasPrimaryDocument) {
 				adoptFile(result.file);
+				splitOpenEmpty = true;
 				return;
 			}
 			if (fileDoc?.document_id === result.file.document_id) {
@@ -1558,7 +1682,7 @@
 				file: result.file,
 			};
 			upsertTab(tab);
-			splitTabId = tab.id;
+			setSplitDoc(tab.id);
 			view = doc ? "reader" : "document";
 		}
 	}
@@ -1586,7 +1710,9 @@
 				}
 				const opened = await openDocument(path);
 				if (!hasPrimaryDocument) {
-					void adopt(opened);
+					void adopt(opened).then(() => {
+						if (activeDocTabId) splitOpenEmpty = true;
+					});
 					return;
 				}
 				if (splitTab?.kind === "pdf") {
@@ -1600,11 +1726,12 @@
 					managed: opened.in_library,
 				};
 				upsertTab(tab);
-				splitTabId = tab.id;
+				setSplitDoc(tab.id);
 				workerDocId = opened.info.id;
 				view = "document";
 			} else if (!hasPrimaryDocument) {
 				adoptFile(file);
+				splitOpenEmpty = true;
 			} else {
 				const tab: DocTab = {
 					id: `file-${file.document_id}`,
@@ -1612,7 +1739,7 @@
 					file,
 				};
 				upsertTab(tab);
-				splitTabId = tab.id;
+				setSplitDoc(tab.id);
 				view = doc ? "reader" : "document";
 			}
 		} catch (cause) {
@@ -1627,6 +1754,7 @@
 
 	async function closeSplit() {
 		if (splitTabId) await closeTabById(splitTabId);
+		else clearSplit();
 	}
 
 	async function closeCurrent() {
@@ -1679,7 +1807,7 @@
 			// The managed copy gets a new tab id; drop the external preview tab.
 			if (oldTabId && activeDocTabId !== oldTabId) {
 				docTabs = docTabs.filter((t) => t.id !== oldTabId);
-				if (splitTabId === oldTabId) splitTabId = activeDocTabId;
+				if (splitTabId === oldTabId && activeDocTabId) setSplitDoc(activeDocTabId);
 			}
 			showToast("Added to library.");
 		} catch (cause) {
@@ -1699,6 +1827,11 @@
 	}
 
 	function handleTabClick(tab: AppTab) {
+		if (tab.id === "split") {
+			// Merged split tab: activating it returns to the primary pane.
+			if (activeDocTabId) void activateDocTab(activeDocTabId);
+			return;
+		}
 		if (tab.kind === "document") void activateDocTab(tab.id);
 		else if (tab.kind === "note" && tab.noteId) {
 			activeNoteTabId = tab.id;
@@ -1708,6 +1841,10 @@
 
 	function handleTabClose(tabId: string) {
 		if (tabId === "home") return;
+		if (tabId === "split") {
+			void closeSplit();
+			return;
+		}
 		if (tabId.startsWith("note-")) {
 			noteTabs = noteTabs.filter((t) => t.id !== tabId);
 			if (activeNoteTabId === tabId) activeNoteTabId = null;
@@ -1968,6 +2105,7 @@
 		{windowMaximized}
 		onTabClick={handleTabClick}
 		onTabClose={handleTabClose}
+		onJoinSplit={(draggedId, targetId) => void joinSplit(draggedId, targetId)}
 		onNewTab={handleNewTab}
 		onToggleSidebar={toggleSidebar}
 		onCloseWindow={closeWindow}
@@ -2020,7 +2158,7 @@
 			tabindex={0}
 		>
 			{#if (view === "reader" && doc) || (view === "document" && fileDoc)}
-				<div class={`document-split ${splitTab ? "is-split" : ""}`}>
+				<div class={`document-split ${hasSplit ? "is-split" : ""}`}>
 					<div class="document-pane">
 						{#if view === "reader" && doc}
 							{#key doc.id}
@@ -2049,7 +2187,7 @@
 							/>
 						{/if}
 					</div>
-					{#if splitTab}
+					{#if hasSplit}
 						<div class="document-pane document-pane-split">
 							<div class="document-pane-bar">
 								<span class="document-pane-title" title={splitTitle}>{splitTitle}</span>
@@ -2069,27 +2207,50 @@
 									</TooltipButton>
 								</div>
 							</div>
-							{#if splitTab.kind === "pdf"}
-								{#key splitTab.info.id}
-									<PdfReader
-										info={splitTab.info}
-										position={splitTab.position}
-										managed={splitTab.managed}
+							{#if splitTab}
+								{#if splitTab.kind === "pdf"}
+									{#key splitTab.info.id}
+										<PdfReader
+											info={splitTab.info}
+											position={splitTab.position}
+											managed={splitTab.managed}
+											onClose={() => void closeSplit()}
+											onToast={showToast}
+											{focusMode}
+											onToggleFocusMode={toggleFocusMode}
+											onPositionChange={(p) => updateTabPosition(splitTab.id, p)}
+										/>
+									{/key}
+								{:else}
+									<DocumentView
+										result={splitTab.file}
 										onClose={() => void closeSplit()}
-										onToast={showToast}
 										{focusMode}
 										onToggleFocusMode={toggleFocusMode}
-										onPositionChange={(p) => updateTabPosition(splitTab.id, p)}
+										wordTheme={notesSettings.wordDocumentTheme}
+										sheetTheme={notesSettings.sheetDocumentTheme}
+									/>
+								{/if}
+							{:else if splitNoteId}
+								{#key splitNoteId}
+									<NotesView
+										embeddedNoteId={splitNoteId}
+										onToast={showToast}
+										{notesSettings}
+										onNotesSettingsChange={changeNotesSettings}
+										documentCollections={noteDocumentCollections}
+										documentMeta={noteDocumentMeta}
+										onOpenDocumentSplit={(id) => void openSplitFromLibrary(id)}
+										onOpenNoteInNewTab={(noteId, label) => openNoteInNewTab(noteId, label)}
 									/>
 								{/key}
 							{:else}
-								<DocumentView
-									result={splitTab.file}
-									onClose={() => void closeSplit()}
-									{focusMode}
-									onToggleFocusMode={toggleFocusMode}
-									wordTheme={notesSettings.wordDocumentTheme}
-									sheetTheme={notesSettings.sheetDocumentTheme}
+								<SplitPicker
+									documents={libraryDocs}
+									notes={splitNotes}
+									onPickDocument={(id) => void openSplitFromLibrary(id)}
+									onPickNote={(note) =>
+										setSplitNote(note.id, note.title || "Untitled note")}
 								/>
 							{/if}
 						</div>

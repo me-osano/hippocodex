@@ -110,6 +110,10 @@
 		registerSaver?: (
 			saver: { save: () => Promise<boolean>; discard: () => void } | null,
 		) => void;
+		/** Split-pane mode: show only this note (no list). The shell
+		 *  guards dirty state itself, so onDirtyChange/registerSaver
+		 *  are not passed for embedded instances. */
+		embeddedNoteId?: string | null;
 	}
 
 	let {
@@ -125,6 +129,7 @@
 		onOpenNoteInNewTab,
 		onDirtyChange,
 		registerSaver,
+		embeddedNoteId = null,
 	}: NotesViewProps = $props();
 
 	// Rich-text (ProseMirror) editing with Markdown as canonical storage:
@@ -1707,7 +1712,8 @@
 		void (async () => {
 			try {
 				await refreshList();
-				if (notes[0]) await loadSelected(notes[0].id);
+				if (embeddedNoteId) await loadSelected(embeddedNoteId);
+				else if (notes[0]) await loadSelected(notes[0].id);
 			} catch (cause) {
 				toastError(cause);
 			}
@@ -1755,9 +1761,10 @@
 
 <div
 	bind:this={workspaceEl}
-	class="notes-workspace {listVisible ? '' : 'is-list-hidden'}"
+	class="notes-workspace {listVisible && !embeddedNoteId ? '' : 'is-list-hidden'}"
 	style={`--notes-list-width: ${listWidth}px`}
 >
+	{#if !embeddedNoteId}
 	<aside class="notes-list-pane" aria-label="Notes">
 		<div class="notes-list-header">
 			<div class="notes-menu-wrap notes-collection-wrap">
@@ -1995,8 +2002,9 @@
 			{/if}
 		</div>
 	</aside>
+	{/if}
 
-	{#if listVisible}
+	{#if listVisible && !embeddedNoteId}
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
@@ -2323,7 +2331,7 @@
 					<div class="toolbar-spacer"></div>
 
 					<div class="notes-toolbar-right">
-						{#if !listVisible}
+						{#if !listVisible && !embeddedNoteId}
 							<TooltipButton
 								class="tool-button"
 								onclick={() => (listVisible = true)}

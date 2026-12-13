@@ -27,6 +27,8 @@
 		onCloseNotifications: () => void;
 		onTabClick: (tab: AppTab) => void;
 		onTabClose: (tabId: string) => void;
+		/** Drag a tab onto another and dwell (or drop) to join split view. */
+		onJoinSplit?: (draggedId: string, targetId: string) => void;
 		onNewTab: () => void;
 		onToggleSidebar: () => void;
 		onCloseWindow: () => void;
@@ -48,6 +50,7 @@
 		onCloseNotifications,
 		onTabClick,
 		onTabClose,
+		onJoinSplit,
 		onNewTab,
 		onToggleSidebar,
 		onCloseWindow,
@@ -57,6 +60,65 @@
 	}: TitlebarProps = $props();
 
 	let notificationRef: HTMLDivElement | null = $state(null);
+
+	// Drag a tab onto another: dwelling (or dropping) prompts to join
+	// the pair into one split-view tab. The prompt survives dragend so
+	// it can be confirmed after releasing the tab.
+	let dragId = $state<string | null>(null);
+	let dropTargetId = $state<string | null>(null);
+	let joinPrompt = $state<{
+		draggedId: string;
+		targetId: string;
+		draggedLabel: string;
+		targetLabel: string;
+		x: number;
+		y: number;
+	} | null>(null);
+	let dwellTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function clearDwell() {
+		if (dwellTimer) {
+			clearTimeout(dwellTimer);
+			dwellTimer = undefined;
+		}
+	}
+
+	function showJoinPrompt(target: AppTab, rect: DOMRect) {
+		dropTargetId = null;
+		if (!dragId || !onJoinSplit) return;
+		const dragged = tabs.find((t) => t.id === dragId);
+		if (!dragged) return;
+		joinPrompt = {
+			draggedId: dragged.id,
+			targetId: target.id,
+			draggedLabel: dragged.label,
+			targetLabel: target.label,
+			x: rect.left + rect.width / 2,
+			y: rect.bottom + 8,
+		};
+	}
+
+	function isJoinTarget(tab: AppTab): boolean {
+		// The merged split tab is a valid target: joining replaces its
+		// other half (resolved against the active primary in App).
+		return !!dragId && tab.id !== dragId && tab.id !== "home" && tab.kind !== "home";
+	}
+
+	$effect(() => {
+		if (!joinPrompt) return;
+		const onDown = (event: PointerEvent) => {
+			if (!(event.target as Element).closest(".tab-join-prompt")) joinPrompt = null;
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") joinPrompt = null;
+		};
+		window.addEventListener("pointerdown", onDown, true);
+		window.addEventListener("keydown", onKey, true);
+		return () => {
+			window.removeEventListener("pointerdown", onDown, true);
+			window.removeEventListener("keydown", onKey, true);
+		};
+	});
 
 	$effect(() => {
 		if (!notificationsOpen) return;
@@ -107,7 +169,51 @@
 				data-tab-borders="focused"
 			>
 				{#each tabs as tab}
-					<div class="tab-item {tab.kind === 'home' ? 'tab-home-item' : ''} {tab.id === activeTabId ? 'is-active' : ''}">
+					<div
+						role="presentation"
+						class="tab-item {tab.kind === 'home' ? 'tab-home-item' : ''} {tab.id === activeTabId ? 'is-active' : ''} {tab.id === 'split' ? 'is-split-tab' : ''} {dropTargetId === tab.id ? 'is-drop-target' : ''}"
+						draggable={tab.id !== 'home' && tab.id !== 'split'}
+						ondragstart={(event) => {
+							dragId = tab.id;
+							if (event.dataTransfer) {
+								event.dataTransfer.setData('text/plain', tab.id);
+								event.dataTransfer.effectAllowed = 'move';
+							}
+						}}
+						ondragend={() => {
+							dragId = null;
+							dropTargetId = null;
+							clearDwell();
+						}}
+						ondragover={(event) => {
+							if (!isJoinTarget(tab)) return;
+							event.preventDefault();
+							if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+							if (dropTargetId !== tab.id) {
+								dropTargetId = tab.id;
+								clearDwell();
+								// Capture rect now: currentTarget is gone by timer fire.
+								const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+								dwellTimer = setTimeout(() => showJoinPrompt(tab, rect), 650);
+							}
+						}}
+						ondragleave={() => {
+							if (dropTargetId === tab.id) {
+								dropTargetId = null;
+								clearDwell();
+							}
+						}}
+						ondrop={(event) => {
+							if (!isJoinTarget(tab)) return;
+							event.preventDefault();
+							showJoinPrompt(
+								tab,
+								(event.currentTarget as HTMLElement).getBoundingClientRect(),
+							);
+							dropTargetId = null;
+							clearDwell();
+						}}
+					>
 						<button
 							class="tab-button {tab.kind === 'home' ? 'tab-home-button' : ''}"
 							role="tab"
@@ -145,6 +251,39 @@
 				<button class="tab-add-button" aria-label="New tab" onclick={onNewTab}>
 					<Icon name="plus" size={15} />
 				</button>
+			</div>
+		{/if}
+
+		{#if joinPrompt}
+			<div
+				class="tab-join-prompt"
+				role="dialog"
+				aria-label="Join split view?"
+				style="left: {joinPrompt.x}px; top: {joinPrompt.y}px"
+			>
+				<p>
+					Join <strong>{joinPrompt.draggedLabel}</strong> beside
+					<strong>{joinPrompt.targetLabel}</strong> in split view?
+				</p>
+				<div class="tab-join-actions">
+					<button
+						type="button"
+						class="btn-secondary"
+						onclick={() => (joinPrompt = null)}
+					>
+						Cancel
+					</button>
+					<button
+						type="button"
+						class="btn-primary"
+						onclick={() => {
+							onJoinSplit?.(joinPrompt!.draggedId, joinPrompt!.targetId);
+							joinPrompt = null;
+						}}
+					>
+						Join split view
+					</button>
+				</div>
 			</div>
 		{/if}
 
