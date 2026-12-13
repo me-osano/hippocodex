@@ -1278,8 +1278,12 @@
 	margin: 1.2em 0;
 }
 
+/* Tables span the full reading width; column widths come from the
+   colgroup (equal by default, adjusted by drag-resizing below). */
 .notes-rich .ProseMirror table {
 	border-collapse: collapse;
+	table-layout: fixed;
+	width: 100%;
 	margin: 0 0 1em;
 }
 
@@ -1288,6 +1292,29 @@
 	border: 1px solid var(--line);
 	padding: 4px 8px;
 	min-width: 2.2em;
+	position: relative;
+}
+
+/* Column resize handles (prosemirror-tables): absolutely positioned
+   at each cell's right edge; the plugin toggles .resize-cursor on the
+   editor while hovering a border. Shown subtly on table hover. */
+.notes-rich .ProseMirror .column-resize-handle {
+	position: absolute;
+	right: -2px;
+	top: 0;
+	bottom: -2px;
+	width: 4px;
+	z-index: 20;
+	pointer-events: none;
+}
+
+.notes-rich .tableWrapper:hover .ProseMirror .column-resize-handle {
+	background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.notes-rich .ProseMirror.resize-cursor {
+	cursor: ew-resize;
+	cursor: col-resize;
 }
 
 .notes-rich .ProseMirror th {
