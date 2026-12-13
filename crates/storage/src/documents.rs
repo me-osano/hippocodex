@@ -74,7 +74,13 @@ impl Storage {
                    needs_password=excluded.needs_password,
                    kind=excluded.kind,
                    last_opened_at=excluded.last_opened_at",
-                params![content_hash, info.title, info.author, eff_original_name, info.page_count as i64, byte_size, info.needs_password as i64, eff_kind.as_str(), now],
+                // Display-name semantics: `title` stores only an
+                // explicit user rename. Metadata titles from the file
+                // are deliberately NOT persisted — the library list
+                // shows the original filename (title ?? original_name
+                // in the UI) until the user renames. ON CONFLICT below
+                // preserves any existing (renamed) title.
+                params![content_hash, Option::<String>::None, info.author, eff_original_name, info.page_count as i64, byte_size, info.needs_password as i64, eff_kind.as_str(), now],
             )
             .map_err(db_err)?;
         // Title/author may have been refreshed: keep the FTS5

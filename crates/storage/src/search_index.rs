@@ -28,7 +28,9 @@ fn document_meta(
     document_id: &str,
 ) -> CoreResult<Option<(Option<String>, Option<String>)>> {
     conn.query_row(
-        "SELECT title, author FROM documents WHERE id=?1",
+        // FTS title = display name (user rename, else the original
+        // filename — documents.title is null until renamed).
+        "SELECT COALESCE(title, original_name), author FROM documents WHERE id=?1",
         params![document_id],
         |r| {
             Ok((
@@ -309,6 +311,9 @@ mod tests {
     fn fts_title_searchable_before_indexing_and_body_after() {
         let mut db = Storage::in_memory().unwrap();
         let id = sample(&mut db, "a", "Consciousness Studies", "Ada");
+        // Titles are user renames now (metadata titles aren't stored),
+        // so rename explicitly where a test needs a searchable title.
+        db.rename_document(&id, "Consciousness Studies").unwrap();
         // Never opened/indexed: title + author still find it.
         let by_title = db.search_library("studies").unwrap();
         assert_eq!(by_title.len(), 1);
@@ -451,6 +456,7 @@ mod tests {
     fn stage2_phrase_or_not_and_text_fields() {
         let mut db = Storage::in_memory().unwrap();
         let id = sample(&mut db, "a", "Consciousness Studies", "Ada");
+        db.rename_document(&id, "Consciousness Studies").unwrap();
         db.save_page_texts(
             &id,
             &[
@@ -546,6 +552,7 @@ mod tests {
     fn stage2_rerank_title_bonus_wins() {
         let mut db = Storage::in_memory().unwrap();
         let titled = sample(&mut db, "a", "Quixotic Studies", "Ada");
+        db.rename_document(&titled, "Quixotic Studies").unwrap();
         let body_doc = sample(&mut db, "b", "Plain", "Bob");
         db.save_page_texts(&titled, &[(0, "filler words here today".into())], &[])
             .unwrap();

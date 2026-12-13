@@ -366,7 +366,9 @@ mod tests {
         upsert_info(&mut db, &other, &"b".repeat(64), "other.pdf");
         let recent = db.list_recent(10).unwrap();
         assert_eq!(recent.len(), 2);
-        assert_eq!(recent[0].title.as_deref(), Some("Other"));
+        // Metadata titles are not stored at import; the filename is
+        // the display name until the user renames.
+        assert_eq!(recent[0].title, None);
     }
 
     #[test]
@@ -574,7 +576,8 @@ mod vault_tests {
         let db = Storage::open_encrypted(&path, &data_key, "default").unwrap();
         let docs = db.list_library().unwrap();
         assert_eq!(docs.len(), 1);
-        assert_eq!(docs[0].title.as_deref(), Some("Plain Sample"));
+        assert_eq!(docs[0].title, None); // metadata title not persisted
+        assert_eq!(docs[0].original_name, "sample.pdf");
         drop(db);
 
         // Plain open (no key) must not be able to read the vault.

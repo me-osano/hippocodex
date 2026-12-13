@@ -947,6 +947,12 @@ pub fn import_bundle_with_hooks(
         let new_id = storage
             .upsert_document(&info, hash, &original_name, doc.file_size)
             .map_err(err_string)?;
+        // upsert deliberately ignores metadata titles; a bundle title
+        // is an explicit user rename from the exporting library, so
+        // restore it as one.
+        if let Some(t) = doc.title.as_deref().filter(|t| !t.trim().is_empty()) {
+            storage.rename_document(&new_id, t).map_err(err_string)?;
+        }
         for bookmark in &doc.bookmarks {
             storage
                 .add_bookmark(
@@ -1042,6 +1048,8 @@ mod tests {
         let id = a
             .upsert_document(&info, &hash, "paper.pdf", Some(pdf_bytes.len() as i64))
             .unwrap();
+        // Simulate a user rename (metadata titles are no longer stored).
+        a.rename_document(&id, "Paper").unwrap();
         a.create_collection("c1", "Study").unwrap();
         a.add_document_to_collection(&id, "c1").unwrap();
         a.create_tag("t1", "exam").unwrap();
