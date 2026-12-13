@@ -19,26 +19,123 @@
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
+	/* Slightly darker than the editor pane (previous-build palette). */
+	background: var(--sidebar-bg);
+}
+
+.notes-list-header {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 10px 2px;
+}
+
+.notes-collection-wrap {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+
+.notes-collection-toggle {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: auto;
+	max-width: 100%;
+	min-width: 0;
+	height: 30px;
+	padding: 0 8px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ink);
+	text-align: left;
+	cursor: pointer;
+}
+
+.notes-collection-toggle:hover,
+.notes-collection-toggle[aria-expanded="true"] {
+	border-color: var(--line);
+	background: var(--bg-elevated);
+}
+
+.notes-collection-name {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	overflow: hidden;
+	font-family: var(--font-serif);
+	font-size: 15px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.notes-collection-count {
+	color: var(--ink-faint);
+	font-family: var(--font-ui);
+	font-size: 12px;
+	font-weight: 500;
+	letter-spacing: 0;
+}
+
+.notes-header-actions {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 6px;
+	margin-left: auto;
+}
+
+.notes-icon-button {
+	display: inline-grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	background: var(--bg-elevated);
+	color: var(--ink-soft);
+	cursor: pointer;
+}
+
+.notes-icon-button:hover:not(:disabled) {
+	color: var(--ink);
 	background: var(--surface);
 }
 
-.notes-list-head {
-	display: flex;
-	gap: 8px;
-	padding: 12px;
-	border-bottom: 1px solid var(--line);
+.notes-menu-check {
+	display: inline-flex;
+	flex: 0 0 16px;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-faint);
 }
 
 .notes-search {
-	flex: 1;
-	min-width: 0;
-	background: var(--bg-elevated);
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	margin: 6px 10px 10px;
+	padding: 6px 9px;
 	border: 1px solid var(--line);
 	border-radius: 6px;
+	background: var(--bg-elevated);
+	color: var(--ink-faint);
+}
+
+.notes-search input {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+	background: transparent;
 	color: var(--ink);
-	padding: 6px 10px;
 	font: inherit;
 	font-size: 13px;
+	outline: none;
 }
 
 .notes-new-button {
@@ -174,8 +271,8 @@
 	align-items: center;
 	gap: 8px;
 	padding: 6px 12px;
-	border-bottom: 1px solid var(--line);
-	background: var(--surface);
+	border-bottom: 0;
+	background: var(--bg-elevated);
 	overflow: visible;
 }
 
@@ -429,6 +526,57 @@
 	background: var(--line);
 }
 
+.notes-versions-menu {
+	min-width: 240px;
+}
+
+.notes-versions-menu small {
+	color: var(--ink-faint);
+	font-size: 11px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.notes-versions-empty,
+.notes-versions-hint {
+	margin: 4px 8px;
+	color: var(--ink-faint);
+	font-size: 11px;
+}
+
+/* Note status bar (previous-build footer): tags/meta row under the editor. */
+.notes-statusbar {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 16px;
+	min-height: 36px;
+	padding: 6px 12px;
+	border-top: 1px solid var(--line);
+	background: var(--bg-elevated);
+	color: var(--ink-soft);
+	font-size: 11px;
+}
+
+.notes-status-version {
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.notes-status-meta {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-left: auto;
+	color: var(--ink-faint);
+	white-space: nowrap;
+}
+
+.notes-status-divider {
+	color: var(--ink-faint);
+}
+
 .notes-tool-button {
 	min-width: 28px;
 	height: 28px;
@@ -471,6 +619,8 @@
 .notes-rich .ProseMirror {
 	outline: none;
 	min-height: 220px;
+	max-width: var(--notes-reading-width, 896px);
+	margin-inline: auto;
 }
 
 .notes-rich .ProseMirror h1 {

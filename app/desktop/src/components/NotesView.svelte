@@ -53,23 +53,30 @@
 		exportDocumentDialog,
 		exportNote,
 		getNote,
+		getNoteVersion,
 		importAttachmentFile,
+		listNoteVersions,
 		listNotes,
 		pickImageFileDialog,
 		saveAttachment,
 		saveNote,
 		type NoteSummary,
+		type NoteVersionEntry,
 	} from "../lib/api";
+	import { READING_WIDTHS, type NotesSettings } from "../lib/theme";
 
 	import "../styles/notes.css";
 
 	interface NotesViewProps {
 		onToast: (message: string, tone?: "info" | "error") => void;
-		notesSettings: import("../lib/theme").NotesSettings;
+		notesSettings: NotesSettings;
 		/** Search-hit deep link: select this note when it appears. */
 		focusNote?: { id: string; nonce: number } | null;
 		focusMode?: boolean;
 		onToggleFocusMode?: () => void;
+		onNotesSettingsChange?: (next: NotesSettings) => void;
+		/** Library document id → collection names (for the list filter). */
+		documentCollections?: Record<string, string[]>;
 	}
 
 	let {
@@ -78,6 +85,8 @@
 		focusNote = null,
 		focusMode = false,
 		onToggleFocusMode,
+		onNotesSettingsChange,
+		documentCollections = {},
 	}: NotesViewProps = $props();
 
 	// Rich-text (ProseMirror) editing with Markdown as canonical storage:
@@ -94,6 +103,12 @@
 	let revision = $state(0);
 	let editing = $state(true);
 	let search = $state("");
+	let sort = $state<"newest" | "oldest" | "title">("newest");
+	const ALL_COLLECTIONS = "__all__";
+	let selectedCollection = $state(ALL_COLLECTIONS);
+	let collectionMenuOpen = $state(false);
+	let selectedCreatedAt = $state<number | null>(null);
+	let noteVersions = $state<NoteVersionEntry[]>([]);
 	let saving = $state(false);
 	let confirmDelete = $state(false);
 	// svelte-ignore state_referenced_locally -- the setting is the initial visibility only; the toggle owns it afterwards
@@ -117,7 +132,7 @@
 	// Toolbar menus (replicated from the previous build's notes toolbar):
 	// Insert menu with a Table flyout + grid picker, and a More-formatting
 	// menu. One open at a time; outside pointerdown or Escape closes.
-	let toolbarMenu = $state<"insert" | "formatting" | "more" | null>(null);
+	let toolbarMenu = $state<"insert" | "formatting" | "more" | "versions" | null>(null);
 	let tableSubmenuOpen = $state(false);
 	let tablePickerOpen = $state(false);
 	let tablePickerSelection = $state({ rows: 3, columns: 3 });
@@ -129,6 +144,22 @@
 		void editorTick;
 		return !!editorView && redoDepth(editorView.state) > 0;
 	});
+
+	const SORT_OPTIONS: MenuSelectOption<string>[] = [
+		{ value: "newest", label: "Newest first" },
+		{ value: "oldest", label: "Oldest first" },
+		{ value: "title", label: "Name A–Z" },
+	];
+
+	const READING_WIDTH_OPTIONS: MenuSelectOption<string>[] = [
+		{ value: "comfortable", label: "Comfortable", description: "Centred readable column ≈ 896px" },
+		{ value: "wide", label: "Wide", description: "Expanded centred width ≈ 1152px" },
+		{ value: "full", label: "Full width", description: "Uses the whole editor pane" },
+	];
+
+	const FONT_SIZE_OPTIONS: MenuSelectOption<string>[] = [11, 12, 13, 14, 15, 16, 18, 20].map(
+		(n) => ({ value: String(n), label: `${n} px` }),
+	);
 
 	const STYLE_OPTIONS: MenuSelectOption<string>[] = [
 		{ value: "normal", label: "Normal" },
@@ -145,11 +176,22 @@
 		tablePickerOpen = false;
 	}
 
-	function toggleToolbarMenu(menu: "insert" | "formatting" | "more") {
+	function toggleToolbarMenu(menu: "insert" | "formatting" | "more" | "versions") {
 		tableSubmenuOpen = false;
 		tablePickerOpen = false;
 		toolbarMenu = toolbarMenu === menu ? null : menu;
 	}
+
+	$effect(() => {
+		if (!collectionMenuOpen) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (!((event.target as Element).closest(".notes-collection-wrap"))) {
+				collectionMenuOpen = false;
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown, true);
+		return () => window.removeEventListener("pointerdown", onPointerDown, true);
+	});
 
 	$effect(() => {
 		if (!toolbarMenu) return;
@@ -179,15 +221,50 @@
 		mono: "var(--font-mono)",
 	};
 	const editorStyle = $derived(
-		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}`,
+		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}`,
 	);
 
 	const dirty = $derived(selectedId !== null && draft !== savedBody);
-	const visibleNotes = $derived.by(() => {
-		const q = search.trim().toLowerCase();
-		if (!q) return notes;
-		return notes.filter((n) => n.title.toLowerCase().includes(q));
+	const wordCount = $derived(draft.trim() ? draft.trim().split(/\s+/).length : 0);
+	const collectionNames = $derived.by(() => {
+		const names = new Set<string>();
+		for (const cols of Object.values(documentCollections)) {
+			for (const c of cols) names.add(c);
+		}
+		return [...names].sort((a, b) => a.localeCompare(b));
 	});
+	const displayCollection = (name: string) =>
+		name === ALL_COLLECTIONS ? "All notes" : name;
+	const collectionNoteCount = $derived.by(() => {
+		if (selectedCollection === ALL_COLLECTIONS) return notes.length;
+		return notes.filter((n) =>
+			n.document_id
+				? (documentCollections[n.document_id] ?? []).includes(selectedCollection)
+				: false,
+		).length;
+	});
+	const visibleNotes = $derived.by(() => {
+		let list = notes;
+		if (selectedCollection !== ALL_COLLECTIONS) {
+			list = list.filter((n) =>
+				n.document_id
+					? (documentCollections[n.document_id] ?? []).includes(selectedCollection)
+					: false,
+			);
+		}
+		const q = search.trim().toLowerCase();
+		if (q) list = list.filter((n) => n.title.toLowerCase().includes(q));
+		const sorted = [...list];
+		if (sort === "title") {
+			sorted.sort((a, b) => a.title.localeCompare(b.title));
+		} else if (sort === "oldest") {
+			sorted.sort((a, b) => a.updated_at - b.updated_at || a.id.localeCompare(b.id));
+		} else {
+			sorted.sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id));
+		}
+		return sorted;
+	});
+	const selectedSummary = $derived(notes.find((n) => n.id === selectedId) ?? null);
 	const selectedTitle = $derived(notes.find((n) => n.id === selectedId)?.title ?? "Note");
 	function toastError(cause: unknown) {
 		onToast(cause instanceof Error ? cause.message : String(cause), "error");
@@ -195,6 +272,28 @@
 
 	async function refreshList() {
 		notes = await listNotes();
+	}
+
+	async function loadVersions() {
+		if (!selectedId) return;
+		try {
+			noteVersions = await listNoteVersions(selectedId);
+		} catch (cause) {
+			toastError(cause);
+		}
+	}
+
+	async function restoreVersion(version: number) {
+		if (!selectedId) return;
+		try {
+			const body = await getNoteVersion(selectedId, version);
+			if (body === null) return;
+			confirmDelete = false;
+			draft = body;
+			syncEditorFromDraft();
+		} catch (cause) {
+			toastError(cause);
+		}
 	}
 
 	function discardChanges() {
@@ -243,12 +342,14 @@
 			draft = "";
 			savedBody = "";
 			revision = 0;
+			selectedCreatedAt = null;
 			return;
 		}
 		selectedId = note.id;
 		draft = note.body;
 		savedBody = note.body;
 		revision = note.revision;
+		selectedCreatedAt = note.created_at;
 		confirmDelete = false;
 		editing = notesSettings.defaultMode !== "reading";
 		syncEditorFromDraft();
@@ -311,6 +412,14 @@
 		} catch (cause) {
 			toastError(cause);
 		}
+	}
+
+	function formatDateOnly(unixSecs: number): string {
+		return new Date(unixSecs * 1000).toLocaleDateString(undefined, {
+			month: "short",
+			day: "numeric",
+			year: "numeric",
+		});
 	}
 
 	function formatWhen(unixSecs: number): string {
@@ -940,26 +1049,95 @@
 	});
 </script>
 
+{#snippet sortIcon()}
+	<Icon name="sort" size={16} />
+{/snippet}
+
+{#snippet readingWidthIcon()}
+	<Icon name="reading-width" size={16} />
+{/snippet}
+
 <svelte:window onkeydown={handleWindowKeys} />
 
 <div class="notes-workspace {listVisible ? '' : 'is-list-hidden'}">
 	<aside class="notes-list-pane" aria-label="Notes">
-		<div class="notes-list-head">
+		<div class="notes-list-header">
+			<div class="notes-menu-wrap notes-collection-wrap">
+				<TooltipButton
+					class="notes-collection-toggle"
+					onclick={() => (collectionMenuOpen = !collectionMenuOpen)}
+					aria-label={`Collection: ${displayCollection(selectedCollection)}`}
+					aria-expanded={collectionMenuOpen}
+					aria-haspopup="menu"
+					label="Choose a collection"
+				>
+					<span class="notes-collection-name">
+						{displayCollection(selectedCollection)}
+						<span class="notes-collection-count">({collectionNoteCount})</span>
+					</span>
+					<Icon name="chevron-down" size={12} />
+				</TooltipButton>
+				{#if collectionMenuOpen}
+					<div class="notes-menu notes-collection-menu" role="menu" aria-label="Collections">
+						{#each [ALL_COLLECTIONS, ...collectionNames] as name (name)}
+							<button
+								type="button"
+								role="menuitemradio"
+								aria-checked={selectedCollection === name}
+								onclick={() => {
+									selectedCollection = name;
+									collectionMenuOpen = false;
+								}}
+							>
+								<span class="notes-menu-check" aria-hidden="true">
+									{#if selectedCollection === name}
+										<Icon name="check" size={12} />
+									{/if}
+								</span>
+								{displayCollection(name)}
+							</button>
+						{/each}
+					</div>
+				{/if}
+			</div>
+			<div class="notes-header-actions">
+				<TooltipButton
+					class="notes-icon-button notes-new-note-button"
+					onclick={() => void createNew()}
+					aria-label="Create a new note"
+					label="New note"
+				>
+					<Icon name="plus" size={17} />
+				</TooltipButton>
+				<MenuSelect
+					value={sort}
+					options={SORT_OPTIONS}
+					onChange={(v) => (sort = v as typeof sort)}
+					label="Sort notes"
+					buttonClass="notes-icon-button"
+					hideChevron
+					align="right"
+					renderValue={sortIcon}
+				/>
+			</div>
+		</div>
+		<label class="notes-search">
+			<Icon name="search" size={14} />
 			<input
-				class="notes-search"
 				type="search"
-				placeholder="Search notes…"
+				placeholder="Search notes"
 				aria-label="Search notes"
 				bind:value={search}
 			/>
-			<button type="button" class="notes-new-button" onclick={() => void createNew()}>
-				<Icon name="plus" size={14} /> New
-			</button>
-		</div>
+		</label>
 		<div class="notes-list">
 			{#if visibleNotes.length === 0}
 				<p class="notes-empty">
-					{notes.length === 0 ? "No notes yet. Create one to start writing." : "No notes match your search."}
+					{notes.length === 0
+						? "No notes yet. Use + to create one."
+						: search.trim()
+							? "No notes match your search."
+							: `No notes in "${displayCollection(selectedCollection)}".`}
 				</p>
 			{:else}
 				{#each visibleNotes as note (note.id)}
@@ -971,7 +1149,7 @@
 						<span class="notes-row-copy">
 							<span class="notes-row-title">{note.title}</span>
 							<span class="notes-row-meta">
-								{formatWhen(note.updated_at)} · rev {note.revision}
+								{formatWhen(note.updated_at)} · Version {note.revision}
 							</span>
 						</span>
 					</button>
@@ -1156,6 +1334,18 @@
 								onChange={applyStyle}
 							/>
 
+							<MenuSelect
+								class="notes-toolbar-menu"
+								value={String(notesSettings.fontSize)}
+								options={FONT_SIZE_OPTIONS}
+								label="Font size"
+								onChange={(v) =>
+									onNotesSettingsChange?.({
+										...notesSettings,
+										fontSize: Number(v),
+									})}
+							/>
+
 							<span class="notes-toolbar-divider" aria-hidden="true"></span>
 
 							<div class="toolbar-group" role="group" aria-label="Text formatting">
@@ -1251,15 +1441,53 @@
 							<Icon name="list" size={16} />
 						</TooltipButton>
 						<span class="notes-editor-title" title={selectedTitle}>{selectedTitle}</span>
-						<span class="notes-save-state" role="status">
-							{#if saving}
-								Saving…
-							{:else if dirty}
-								Unsaved changes
-							{:else}
-								Saved · rev {revision}
+						<div class="notes-menu-wrap">
+							<TooltipButton
+								class="tool-button"
+								onclick={() => {
+									toggleToolbarMenu("versions");
+									if (toolbarMenu === "versions") void loadVersions();
+								}}
+								aria-label="Version history"
+								aria-expanded={toolbarMenu === "versions"}
+								aria-haspopup="menu"
+								label="Version history"
+							>
+								<Icon name="restore" size={16} />
+							</TooltipButton>
+							{#if toolbarMenu === "versions"}
+								<div class="notes-menu notes-menu-right notes-versions-menu" role="menu" aria-label="Version history">
+									{#if noteVersions.length === 0}
+										<p class="notes-versions-empty">No versions yet.</p>
+									{:else}
+										{#each [...noteVersions].reverse() as version (version.revision)}
+											<button
+												type="button"
+												role="menuitemradio"
+												aria-checked={version.revision === revision}
+												disabled={version.revision === revision}
+												onclick={() => {
+													closeToolbarMenus();
+													void restoreVersion(version.revision);
+												}}
+											>
+												<span class="notes-menu-check" aria-hidden="true">
+													{#if version.revision === revision}
+														<Icon name="check" size={12} />
+													{/if}
+												</span>
+												<span class="notes-menu-action-copy">
+													<span>Version {version.revision} · {formatWhen(version.created_at)}</span>
+													<small>{version.preview}</small>
+												</span>
+											</button>
+										{/each}
+									{/if}
+									<div class="notes-menu-divider"></div>
+									<p class="notes-versions-hint">Restoring a version saves it as a new version.</p>
+								</div>
 							{/if}
-						</span>
+						</div>
 						<TooltipButton
 							class="tool-button"
 							onclick={() => void persist()}
@@ -1278,6 +1506,21 @@
 						>
 							<Icon name={editing ? "pencil" : "book"} size={16} />
 						</TooltipButton>
+						<MenuSelect
+							class="notes-toolbar-menu"
+							value={notesSettings.readingWidth}
+							options={READING_WIDTH_OPTIONS}
+							label="Reading width"
+							buttonClass="notes-icon-button"
+							hideChevron
+							align="right"
+							renderValue={readingWidthIcon}
+							onChange={(v) =>
+								onNotesSettingsChange?.({
+									...notesSettings,
+									readingWidth: v as NotesSettings["readingWidth"],
+								})}
+						/>
 						<FocusModeButton
 							class="tool-button"
 							active={focusMode}
@@ -1329,6 +1572,25 @@
 					<div bind:this={editorHost} class="notes-rich-host"></div>
 				</div>
 			</div>
+
+			<footer class="notes-statusbar">
+				<span class="notes-status-version" role="status">
+					{#if saving}
+						Saving…
+					{:else if dirty}
+						Unsaved changes · Version {revision}
+					{:else}
+						Version {revision} saved
+					{/if}
+				</span>
+				<div class="notes-status-meta">
+					<span>{wordCount.toLocaleString()} words</span>
+					<span class="notes-status-divider" aria-hidden="true">·</span>
+					<span>Created {selectedCreatedAt ? formatDateOnly(selectedCreatedAt) : "—"}</span>
+					<span class="notes-status-divider" aria-hidden="true">·</span>
+					<span>Edited {selectedSummary ? formatWhen(selectedSummary.updated_at) : "—"}</span>
+				</div>
+			</footer>
 		{/if}
 
 		{#if editing && bubblePos && !slashMenu}

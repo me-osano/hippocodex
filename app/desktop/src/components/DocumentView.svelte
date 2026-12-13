@@ -5,8 +5,10 @@
 	import FocusModeButton from "./FocusModeButton.svelte";
 	import Icon from "./Icons.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
+	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
 	import { docFileUrl, type OpenFileResult } from "../lib/api";
 	import { formatBytes } from "../lib/format";
+	import { READING_WIDTHS, type ReadingWidth } from "../lib/theme";
 
 	import "../styles/document.css";
 
@@ -56,6 +58,45 @@
 			result.kind === "epub" ||
 			result.kind === "html",
 	);
+
+	// Reading width + font size for block documents (previous-build
+	// parity), persisted locally across sessions.
+	const DOC_FONT_SIZES = [13, 15, 17, 19, 21];
+	function storedReadingWidth(): ReadingWidth {
+		try {
+			const v = window.localStorage.getItem("hippocodex.doc.readingWidth.v1");
+			return v === "wide" || v === "full" ? v : "comfortable";
+		} catch {
+			return "comfortable";
+		}
+	}
+	function storedDocFontSize(): number {
+		try {
+			const n = Number(window.localStorage.getItem("hippocodex.doc.fontSize.v1"));
+			return DOC_FONT_SIZES.includes(n) ? n : 15;
+		} catch {
+			return 15;
+		}
+	}
+	let readingWidth = $state<ReadingWidth>(storedReadingWidth());
+	let docFontSize = $state<number>(storedDocFontSize());
+	const DOC_WIDTH_OPTIONS: MenuSelectOption<string>[] = [
+		{ value: "comfortable", label: "Comfortable", description: "Centred readable column ≈ 896px" },
+		{ value: "wide", label: "Wide", description: "Expanded centred width ≈ 1152px" },
+		{ value: "full", label: "Full width", description: "Uses the whole viewer pane" },
+	];
+	const DOC_FONT_OPTIONS: MenuSelectOption<string>[] = DOC_FONT_SIZES.map((n) => ({
+		value: String(n),
+		label: `${n} px`,
+	}));
+	$effect(() => {
+		try {
+			window.localStorage.setItem("hippocodex.doc.readingWidth.v1", readingWidth);
+			window.localStorage.setItem("hippocodex.doc.fontSize.v1", String(docFontSize));
+		} catch {
+			/* storage may be unavailable */
+		}
+	});
 
 	// Table state (CSV/XLSX): active sheet + how many rows to mount.
 	// Parsers cap at 10k rows; mounting all of them would freeze the
@@ -142,6 +183,10 @@
 		else onClose();
 	}
 </script>
+
+{#snippet readingWidthIcon()}
+	<Icon name="reading-width" size={15} />
+{/snippet}
 
 <svelte:window onkeydown={handleKeys} />
 
@@ -239,6 +284,26 @@
 					Wrap
 				</button>
 			{/if}
+			{#if isBlockKind}
+				<MenuSelect
+					value={readingWidth}
+					options={DOC_WIDTH_OPTIONS}
+					label="Reading width"
+					buttonClass="doc-tool-button"
+					hideChevron
+					align="right"
+					renderValue={readingWidthIcon}
+					onChange={(v) => (readingWidth = v as ReadingWidth)}
+				/>
+				<MenuSelect
+					value={String(docFontSize)}
+					options={DOC_FONT_OPTIONS}
+					label="Font size"
+					buttonClass="doc-tool-button"
+					align="right"
+					onChange={(v) => (docFontSize = Number(v))}
+				/>
+			{/if}
 			<FocusModeButton
 				class="doc-tool-button"
 				active={focusMode}
@@ -324,7 +389,10 @@
 		</div>
 	{:else if isBlockKind}
 		<div class="doc-scroll">
-			<article class="doc-markdown word-doc">
+			<article
+				class="doc-markdown word-doc"
+				style={`--doc-reading-width: ${READING_WIDTHS[readingWidth]}; font-size: ${docFontSize}px`}
+			>
 				{#each result.word_blocks as block, i (`${i}-${block.text.slice(0, 24)}`)}
 					{#if block.kind === "heading"}
 						<h2>{block.text}</h2>

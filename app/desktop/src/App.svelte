@@ -309,6 +309,14 @@
 	let externalRecents = $state<ExternalRecent[]>(loadExternalRecents());
 
 	let libraryDocs = $state<LibraryDocument[]>([]);
+	// Library document id → collection names (notes list filter).
+	const noteDocumentCollections = $derived.by(() => {
+		const map: Record<string, string[]> = {};
+		for (const d of libraryDocs) {
+			if (d.collections.length > 0) map[d.id] = d.collections;
+		}
+		return map;
+	});
 	let visibleRecents = $derived.by<DocumentInfo[]>(() => {
 		const libEntries: DocumentInfo[] = libraryDocs
 			.filter((d) => d.deleted_at_unix == null)
@@ -1799,6 +1807,8 @@
 					focusNote={pendingNoteFocus}
 					{focusMode}
 					onToggleFocusMode={toggleFocusMode}
+					onNotesSettingsChange={changeNotesSettings}
+					documentCollections={noteDocumentCollections}
 				/>
 			{:else if view === "library" || view === "trash"}
 				<LibraryView

@@ -112,7 +112,7 @@
 /* ------------------------------- markdown --------------------------------- */
 
 .doc-markdown {
-  max-width: 780px;
+  max-width: var(--doc-reading-width, 780px);
   margin: 0 auto;
   padding: 36px 40px 72px;
   color: var(--ink);
