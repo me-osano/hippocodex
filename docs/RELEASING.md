@@ -1,6 +1,6 @@
 # Releasing Hippocodex
 
-> Current version: **0.1.1** (Cargo workspace crates, `tauri.conf.json`,
+> Current version: **0.1.2** (Cargo workspace crates, `tauri.conf.json`,
 > and `app/desktop/package.json` all carry it; keep them in sync when
 > bumping). The project is pre-release and was never distributed
 > before v0.1.0, so databases are always created fresh at the current
@@ -93,7 +93,7 @@ dispatch, draft by default there):
    maintains `latest.json` on the GitHub release
    (`includeUpdaterJson: true`).
 
-To ship v0.1.0: bump versions, commit, tag `v0.1.0`, push the tag.
+To ship a release: bump versions, commit, tag `vX.Y.Z`, push the tag.
 Verify the release page has the AppImage, `.sig`, and `latest.json`;
 then confirm in-app: Settings → About → *Check for updates* on the
 previous build finds it.

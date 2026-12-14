@@ -1043,7 +1043,7 @@
 						<section class="settings-section" aria-labelledby="settings-about-heading">
 							<h2 id="settings-about-heading">About</h2>
 							<p class="settings-lede">Hippocodex v2 — Offline-first document reader.</p>
-							<p>Version {appVersion || "0.1.1"}</p>
+							<p>Version {appVersion || "0.1.2"}</p>
 							<p class="settings-help">Built with Tauri, Svelte 5, and PDFium.</p>
 							<p class="settings-help">No telemetry. No network. Your data stays on your device.</p>
 
