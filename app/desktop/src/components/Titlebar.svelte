@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
-	import logoMark from "../../../../assets/logo/hippocodex-mark.svg";
+	import logoIcon from "../../../../assets/logo/hippocodex-icon.svg";
 	import type { DocumentInfo } from "../lib/api";
 	import type { AppNotification } from "../lib/notifications";
 
@@ -152,7 +152,7 @@
 			aria-expanded={sidebarOpen}
 			label="Toggle sidebar"
 		>
-			<img src={logoMark} alt="" class="topbar-brand-logo" draggable="false" />
+			<img src={logoIcon} alt="" class="topbar-brand-logo" draggable="false" />
 		</TooltipButton>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<span class="topbar-brand-name" data-tauri-drag-region ondblclick={onToggleMaximize}>

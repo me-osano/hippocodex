@@ -48,10 +48,9 @@ Desktop builds can update themselves via signed GitHub Releases
 The master logo is the teal brain-over-codex mark: source vector at
 `assets/logo/hippocodex-icon.svg` (user-supplied; the cream-tiled
 app-icon composition is `hippocodex-mark.svg`, wordmark lockup in
-`hippocodex-wordmark.svg`; the earlier hand-built seahorse mark is
-archived as `hippocodex-mark-seahorse.svg`, and `hippocodex.png` is
-the provided brand sheet). Regenerate the Tauri icon set from the
-tiled master with `rsvg-convert` (PNG sizes) + ImageMagick (ICO/ICNS)
+`hippocodex-wordmark.svg`; `hippocodex.png` is the provided brand
+sheet). Regenerate the Tauri icon set from the tiled master with 
+`rsvg-convert` (PNG sizes) + ImageMagick (ICO/ICNS)
 into `app/desktop/src-tauri/icons/`; the titlebar brand and favicon
 use the same source.
 
