@@ -130,8 +130,14 @@
 	type View = "home" | "reader" | "library" | "trash" | "document" | "tools" | "notes";
 	type ToastTone = "info" | "error";
 
-	/** Shell sections that get their own titlebar tab once visited. */
+	/** Shell sections that get their own titlebar tab once visited.
+	 *  Notes is a navigation target only — it never gets a standalone
+	 *  section tab, because notes always open as a specific note tab. */
 	type SectionView = "library" | "trash" | "tools" | "notes";
+	/** The first tab slot mirrors section navigation: it can show Home
+	 *  or a section (never Notes), changing in place as the user
+	 *  navigates from it. Documents never open *into* the first tab. */
+	type FirstTabSection = "home" | "library" | "trash" | "tools";
 	const SECTION_LABELS: Record<SectionView, string> = {
 		library: "Library",
 		trash: "Trash",
@@ -374,6 +380,10 @@
 	// titlebar tab (changing section/view shows in tabs), closable like
 	// any other tab. Reset on workspace switch.
 	let visitedSections = $state<SectionView[]>([]);
+	// What the first tab slot currently shows (section-changing first
+	// tab; see FirstTabSection). The slot's section is never also in
+	// visitedSections.
+	let firstTabSection = $state<FirstTabSection>("home");
 	// Extra Home tabs from the titlebar "+" (each is its own tab shell
 	// showing the default Home view; the base "home" tab always exists).
 	let extraHomeTabs = $state<string[]>([]);
@@ -699,19 +709,36 @@
 		const isSection = (v: View | null): v is SectionView =>
 			v === "library" || v === "trash" || v === "tools" || v === "notes";
 		const prevSection: SectionView | null =
-			prev === "library" || prev === "trash" || prev === "tools"
-				? prev
-				: prev === "notes" && !activeNoteTabId
-					? "notes"
-					: null;
+			prev === "library" || prev === "trash" || prev === "tools" ? prev : null;
+		if (entered === "notes") {
+			// No standalone Notes tab: notes always open as a specific
+			// note tab, so entering Notes never creates a section slot
+			// (and clears any stale one).
+			if (visitedSections.includes("notes")) {
+				visitedSections = visitedSections.filter((s) => s !== "notes");
+			}
+			return;
+		}
 		if (isSection(entered)) {
+			if (entered === firstTabSection) {
+				// Already the first tab's section: just activate it.
+				ensureTabsEnabled();
+				return;
+			}
 			if (suppress) {
 				if (!untrack(() => visitedSections.includes(entered))) {
 					visitedSections = [...visitedSections, entered];
 				}
 				return;
 			}
-			if (prevSection && prevSection !== entered) {
+			const wasFirstSlot =
+				(prev === "home" && !activeHomeTabId && firstTabSection === "home") ||
+				(prevSection !== null && prevSection === firstTabSection);
+			if (wasFirstSlot) {
+				// The first tab changes section in place.
+				firstTabSection = entered;
+				visitedSections = visitedSections.filter((s) => s !== entered);
+			} else if (prevSection && prevSection !== entered) {
 				const at = Math.max(0, visitedSections.indexOf(prevSection));
 				const next = visitedSections.filter((s) => s !== entered && s !== prevSection);
 				next.splice(Math.min(at, next.length), 0, entered);
@@ -729,18 +756,37 @@
 				visitedSections = [...visitedSections, entered];
 			}
 			ensureTabsEnabled();
-		} else if (entered === "home" && !suppress && prevSection) {
-			// Home takes over the current section tab's slot.
-			visitedSections = visitedSections.filter((s) => s !== prevSection);
+		} else if (entered === "home" && !suppress) {
+			if (prevSection && prevSection === firstTabSection) {
+				// The first tab changes back to Home.
+				firstTabSection = "home";
+			} else if (prevSection) {
+				// Home takes over the current section tab's slot.
+				visitedSections = visitedSections.filter((s) => s !== prevSection);
+			} else if (!activeHomeTabId && firstTabSection !== "home") {
+				firstTabSection = "home";
+			}
 		}
 	});
 
 	const tabs = $derived.by<AppTab[]>(() => {
-		const next: AppTab[] = [{ id: "home", kind: "home", label: "Home" }];
+		// First slot: Home, or whichever section it was navigated to.
+		const next: AppTab[] =
+			firstTabSection === "home"
+				? [{ id: "home", kind: "home", label: "Home" }]
+				: [
+						{
+							id: `section-${firstTabSection}`,
+							kind: "section",
+							label: SECTION_LABELS[firstTabSection],
+							section: firstTabSection,
+						},
+					];
 		for (const id of extraHomeTabs) {
 			next.push({ id, kind: "home", label: "Home" });
 		}
 		for (const section of visitedSections) {
+			if (section === firstTabSection) continue;
 			next.push({
 				id: `section-${section}`,
 				kind: "section",
@@ -791,7 +837,7 @@
 			: view === "home"
 				? (activeHomeTabId ?? "home")
 				: view === "notes"
-					? (activeNoteTabId ?? "section-notes")
+					? (activeNoteTabId ?? "")
 					: `section-${view}`,
 	);
 
@@ -1344,6 +1390,7 @@
 		noteTabs = [];
 		activeNoteTabId = null;
 		visitedSections = [];
+		firstTabSection = "home";
 		extraHomeTabs = [];
 		activeHomeTabId = null;
 		workerDocId = null;
@@ -1537,7 +1584,11 @@
 		const id = activeTabId;
 		if (id.startsWith("section-")) {
 			const section = id.slice("section-".length) as SectionView;
-			visitedSections = visitedSections.filter((s) => s !== section);
+			// Documents never open into the first tab: if the taken-over
+			// slot is the first tab's section, the first tab reverts to
+			// Home instead of disappearing.
+			if (section === firstTabSection) firstTabSection = "home";
+			else visitedSections = visitedSections.filter((s) => s !== section);
 		} else if (id.startsWith("home-")) {
 			extraHomeTabs = extraHomeTabs.filter((h) => h !== id);
 			if (activeHomeTabId === id) activeHomeTabId = null;
@@ -2103,7 +2154,8 @@
 		if (tabId === "home") return;
 		if (tabId.startsWith("section-")) {
 			const section = tabId.slice("section-".length) as SectionView;
-			visitedSections = visitedSections.filter((s) => s !== section);
+			if (section === firstTabSection) firstTabSection = "home";
+			else visitedSections = visitedSections.filter((s) => s !== section);
 			if (view === section) guardNoteClose(() => (view = "home"));
 			return;
 		}
