@@ -1,50 +1,74 @@
 # Hippocodex
 
-Offline-first document viewer (Rust + Tauri 2 + Svelte 5), built foundation-first
-so it can grow into a library / annotation / search / study application without
-an architectural rewrite. See `docs/ARCHITECTURE.md` for the design and the
-deliberate deviations from the original plan.
+![Hippocodex — Home screen](assets/screenshots/hippocodex-home.png)
 
-## Status: viewer + library + tools ✅ · FTS5 search Stages 1–3 ✅ · rich-text notes ✅ · CSV/XLSX/PPTX/EPUB/HTML ✅ · focus mode ✅ · encrypted vault ✅
+Offline-first document viewer and personal library (Rust + Tauri 2 + Svelte 5).
+Open a paper, a chapter, or a page of notes — everything renders, searches,
+and is stored on this device, with no accounts and no telemetry. Hippocodex
+is built foundation-first so it can keep growing (library, annotation,
+search, notes, study tools) without architectural rewrites; see
+`docs/ARCHITECTURE.md` for the design and the deliberate deviations from the
+original plan.
 
-- [x] Cargo workspace: `core`, `document`, `storage`, `search`, `operations`, `tools`
-- [x] PDFium rendering via `pdfium-render` (native lib fetched by script)
-- [x] Open/close PDFs, page rendering over a `pdfpage://` custom protocol
-      (disk cache, no base64-over-JSON)
-- [x] Virtualized continuous scrolling (only nearby pages mounted),
-      scale bucketing, LRU-cache + render-scheduler logic in `hippo-document`
-- [x] Zoom in/out, fit width, fit page, page navigation, thumbnails sidebar
-- [x] In-document search (extracted text, jump-to-hit)
-- [x] Reading position persistence (SQLite), recent documents, drag & drop
-- [x] Six themes (Light, Dark, AMOLED, Paper, Darkish, Whitish) + reduce-effects
-      and text scale in Settings (Ctrl+,), keyboard shortcuts, command palette (Ctrl+K)
-- [x] Text selection/copy (char geometry text layer via PDFium)
-- [x] Highlight annotations (drag-to-create with note, overlay, Notes tab, delete)
-- [x] Bookmarks (Ctrl+D, panel, delete)
-- [x] Table of contents from the PDF outline (sidebar Outline tab)
-- [x] Two-page book-spread view, rotation 0–270°, fullscreen (F11)
-- [x] Password-protected PDFs: detection + unlock prompt
-- [x] Search result highlighting overlay on pages (text layer)
-- [x] Library: content-addressed blobs, trash/undo, collections/tags, import
-      dialog, Hippobundle v1 export/import (optionally encrypted), workspaces
-- [x] Library-wide FTS5 search (BM25, page-anchored highlighted snippets, query
-      syntax with fields/phrases/Boolean, notes included; `docs/SEARCH.md`)
-- [x] Local document tools (merge/split/rotate/compress/convert — pure Rust)
-- [x] Notes workspace: versioned Markdown notes, revision-checked autosave,
-      rich-text (ProseMirror) editing with Markdown round-trip (rich-only notes UI),
-      Settings panel (Ctrl+,), command palette (Ctrl+K)
-- [x] Word (.docx) viewer: guarded native parse to text blocks (heading/list/paragraph),
-      library import + full-text indexing; other ZIP packages rejected with a message
-- [x] Format breadth: CSV/TSV table viewer, XLSX worksheets, PPTX slide text, EPUB
-      chapters, HTML text blocks — all bounded parsers behind the same guarded ZIP
-      boundary, all full-text indexed; focus mode (Ctrl+Shift+F) for PDF/document/notes
-- [x] Bundled libpdfium + generated app icons (`tauri build` verified)
+## Features
 
-Roadmap and remaining phases: see `TODO.md` (status snapshot included).
-The reader sidebar has Pages / Outline / Bookmarks / Annotations tabs;
-enable 🖍 Highlight and drag on a page to annotate. App views: Home,
-Library, Notes, Tools, Trash — see `docs/LIBRARY.md` for the store,
-`docs/SEARCH.md` for search, and `docs/DOCTOOLS.md` for converters.
+- **Library** — content-addressed blob store (originals are only ever read),
+  collections/tags, trash with undo, bulk actions, import dialog and
+  drag-and-drop, document thumbnails, explicit renames with content-derived
+  display names, workspaces, and Hippobundle v1 export/import (optionally
+  encrypted) for portable whole-library backups.
+- **PDF reader** — virtualized continuous scrolling over a `pdfpage://`
+  custom protocol (disk cache, no base64-over-JSON), zoom/fit-width/fit-page,
+  two-page book spread, rotation, fullscreen, thumbnails sidebar, table of
+  contents from the outline, bookmarks, password-protected PDF unlock, and
+  reading-position persistence.
+- **Text selection & marks** — selection is driven by PDFium per-character
+  geometry (drag, double-click word, triple-click line, full keyboard
+  control) and stays independent across columns and text sections. Select
+  text to highlight, underline, strikethrough, or squiggle it — with colour,
+  opacity, and an attached note; marks are grouped, listed in the Marks
+  pane, recoloured/annotated/deleted from a click popover, and undoable.
+  Embedded PDF annotations can be adopted, and annotated copies exported
+  (live annotations or flattened) without ever modifying the original.
+  Scanned pages are handled by optional OCR (Tesseract).
+- **Notes** — versioned rich-text notes (vanilla ProseMirror) with Markdown
+  as the canonical storage format: tasks, tables, code blocks with syntax
+  highlighting, math, image attachments, text colour/highlight, and link
+  editing. Library Markdown documents get a linked editable note (the file
+  blob stays immutable), notes carry tags/version history/properties, and
+  saving is revision-checked autosave plus manual Ctrl+S.
+- **Tabs & split view** — one tab per document/note, and a fixed 50/50 split
+  pairing a document with a document, an embedded note, or an empty picker
+  (drag one tab onto another to join them). Focus mode (Ctrl+Shift+F) is
+  available in the PDF reader, document viewer, and notes.
+- **Search** — library-wide FTS5 full-text search (BM25, highlighted
+  page-anchored snippets with character provenance, field/phrase/Boolean
+  query syntax, typo fallback, notes included) plus in-document find.
+  Search results quote your own documents — nothing is generated.
+- **Formats** — PDFium-first PDF extraction with a guarded, bounded parser
+  boundary shared by Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and
+  EPUB; CSV/TSV table viewer and HTML text blocks round out the set. Every
+  format is full-text indexed.
+- **Tools** — local document utilities (merge/split/rotate/compress/convert)
+  implemented in pure Rust; no files leave the machine.
+- **Encrypted vault** — optional per-workspace encryption (SQLCipher store,
+  encrypted blobs/attachments, Argon2id-wrapped data key) with unlock,
+  lock, and passphrase-management flows.
+- **Shell** — six themes plus reduce-effects and text scale, command palette
+  (Ctrl+K), shortcuts sheet, notifications, and signed self-updates from
+  GitHub releases (manual check in Settings → About; the opt-in startup
+  check is off by default — see `docs/RELEASING.md`).
+
+## Status
+
+Viewer + library + tools, FTS5 search (Stages 1–3), rich-text notes,
+multi-format breadth, split view, selection-driven marks with PDF export,
+optional OCR, encrypted vaults, and signed updates are all implemented.
+Roadmap and remaining work: see `TODO.md` (status snapshot included).
+
+Feature guides live in `docs/feature/` (library, notes, PDF reader, search,
+OCR, vault, tools); design notes in `docs/ARCHITECTURE.md`, `docs/LIBRARY.md`,
+`docs/SEARCH.md`, `docs/DOCTOOLS.md`, and `docs/RELEASING.md`.
 
 ## Prerequisites
 
@@ -65,11 +89,15 @@ the per-platform `tauri.<platform>.conf.json` overlays — run
 to bundle (verified: the Linux `.deb` contains
 `/usr/lib/Hippocodex/libpdfium.so`).
 
+Optional: OCR builds (`--features ocr`) additionally need `libclang` and
+Tesseract language data — `./scripts/fetch-tesseract.sh` fetches a pinned
+English model; see `docs/OCR.md`.
+
 ## Run
 
 ```bash
 # from repo root
-cargo test --workspace                 # 96 Rust tests (+3 ignored: 2 perf spikes + eval harness)
+cargo test --workspace                  # Rust test suite
 cargo clippy --workspace --all-targets && cargo fmt --check
 cargo run -p hippo-document --features pdfium --example smoke -- path/to/file.pdf
 
@@ -91,17 +119,18 @@ Manual binary: `cargo build -p hippocodex-desktop && ./target/debug/hippocodex-d
 
 ```
 crates/core        types, traits (DocumentRenderer/Search/Storage), errors — no UI/native deps
-crates/document    PDFium renderer + lopdf text extraction (feature `pdfium`); guarded .docx text parser; scheduling: scale bucketing, visible range, LRU, epochs
-crates/storage     SQLite (rusqlite): documents, blobs metadata, reading progress, bookmarks, annotations, labels, page texts, FTS5 index, notes
+crates/document    PDFium renderer + geometry-first text extraction (XY-cut layout, per-char boxes); lopdf fallback/export; guarded ZIP text parsers (docx/xlsx/pptx/epub); CSV/HTML; OCR; thumbnails
+crates/storage     SQLite: documents, blobs metadata, reading progress, bookmarks, annotations (+quads), OCR lines, labels, page texts, FTS5 index, notes + versions
 crates/search      in-document search over extracted text
-crates/operations  Hippobundle v1 export/import (+ encryption)
+crates/operations  Hippobundle v1 export/import (+ encryption), garbage collection
 crates/tools       pure-Rust document converters (byte-in/byte-out)
-app/desktop        Tauri 2 shell + Svelte 5 frontend (virtualized viewer)
-scripts/           fetch-pdfium.sh
-docs/              architecture notes
+app/desktop        Tauri 2 shell + Svelte 5 frontend (virtualized viewer, notes editor)
+scripts/           fetch-pdfium.sh, fetch-tesseract.sh
+docs/              architecture notes + per-feature guides (docs/feature/)
+assets/            logo, file-type icons, screenshots
 ```
 
 Data locations (via Tauri path APIs): per-workspace SQLite DB + blob store
-under the app-data dir (`workspaces/<id>/`), rendered-page PNG cache under
-the app-cache dir. Documents are managed copies (content-addressed);
-originals are only ever read.
+under the app-data dir (`workspaces/<id>/`; vault workspaces are encrypted
+in place), rendered-page PNG cache under the app-cache dir. Documents are
+managed copies (content-addressed); originals are only ever read.
