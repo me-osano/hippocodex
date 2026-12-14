@@ -63,6 +63,20 @@
 	background: rgb(125 211 255 / 28%);
 	pointer-events: none;
 }
+
+/* Visually hidden but available to assistive tech (selection live
+   region in Viewer). */
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+	border: 0;
+}
 .text-layer.off {
 	display: none;
 }

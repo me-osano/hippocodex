@@ -279,6 +279,7 @@
       linesInflight.clear();
       sel = null;
       selBar = null;
+      selAnnouncement = "";
     }
   });
 
@@ -414,6 +415,9 @@
   let selBar = $state<{ x: number; y: number; below: boolean; parts: PickedPart[] } | null>(null);
   let sel = $state<SelRange | null>(null);
   let selDragging = false;
+  // Screen-reader announcement of the settled selection (custom
+  // selections are invisible to AT; see announceSelection).
+  let selAnnouncement = $state("");
 
   function rotateRect(r: NormalizedRect, rot: number): NormalizedRect {
     const { x, y, width: w, height: h } = r;
@@ -648,6 +652,26 @@
     selBar = { x, y: below ? bottom : top, below, parts };
   }
 
+  // Speak the settled selection into the live region: on pointer
+  // release and on shift-extension/Ctrl+A, not per drag move (that
+  // would flood assistive tech). Collapsed selections announce as
+  // cleared only from the pointer path; bare caret moves stay silent.
+  function announceSelection() {
+    if (!sel || cmpRef(sel.anchor, sel.focus) === 0) {
+      selAnnouncement = "Selection cleared.";
+      return;
+    }
+    const text = partsForRange(sel)
+      .map((p) => p.text)
+      .join("\n\n")
+      .trim();
+    if (!text) {
+      selAnnouncement = "";
+      return;
+    }
+    selAnnouncement = `Selected: ${text.length > 240 ? `${text.slice(0, 240)}…` : text}`;
+  }
+
   // Refresh the bar when lazily loaded line geometry arrives mid-drag.
   $effect(() => {
     void linesCache;
@@ -746,6 +770,7 @@
   function onSelUp() {
     selDragging = false;
     updateSelBar();
+    announceSelection();
   }
 
   function allRefs(): CharRef[] {
@@ -808,6 +833,7 @@
         e.stopImmediatePropagation();
         sel = { anchor: refs[0], focus: refs[refs.length - 1] };
         updateSelBar();
+        announceSelection();
       }
       return;
     }
@@ -821,6 +847,8 @@
     const next = moveRef(sel.focus, k, mod);
     sel = e.shiftKey ? { anchor: sel.anchor, focus: next } : { anchor: next, focus: next };
     updateSelBar();
+    if (e.shiftKey) announceSelection();
+    else selAnnouncement = "";
   }
 
   onMount(() => {
@@ -940,6 +968,8 @@
     {/each}
   </div>
 </div>
+
+<div class="sr-only" aria-live="polite" aria-atomic="true">{selAnnouncement}</div>
 
 {#if selBar && !annotateMode}
   <div
