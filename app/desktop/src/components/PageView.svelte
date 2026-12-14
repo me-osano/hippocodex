@@ -51,6 +51,8 @@
     textLines?: TextLine[];
     /** Active find query; matching line segments are highlighted. */
     highlightQuery?: string;
+    /** Custom-selection boxes for this page (display space, normalized). */
+    selectionRects?: NormalizedRect[];
   }
 
   let {
@@ -75,6 +77,7 @@
     epoch = 0,
     textLines = [],
     highlightQuery = "",
+    selectionRects = [],
     annotateLabel = "Highlight",
   }: Props = $props();
 
@@ -422,6 +425,15 @@
       {/each}
     </div>
   {/if}
+
+  {#each selectionRects as sr, si (si)}
+    <div
+      class="sel-box"
+      style="left: {pct(sr.x)}; top: {pct(sr.y)}; width: {pct(sr.width)}; height: {pct(
+        sr.height,
+      )};"
+    ></div>
+  {/each}
 
   {#each annotations as ann (ann.id)}
     {#each annBoxes(ann) as box, bi (bi)}

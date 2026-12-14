@@ -45,15 +45,23 @@
 .page img.hi.ready {
 	opacity: 1;
 }
-/* The layer itself takes pointer events (like PDF.js) so a drag can
-   start in margins/gutters and snap to the nearest line; hidden while
+/* The layer is display-only: selection hit-testing is owned by the
+   Viewer's custom char-geometry controller (pointer-events none so
+   drags never start a flaky native DOM selection). Hidden while
    annotating so drag-to-highlight keeps the page. */
 .text-layer {
 	position: absolute;
 	inset: 0;
 	overflow: hidden;
-	pointer-events: auto;
-	user-select: text;
+	pointer-events: none;
+	user-select: none;
+}
+
+.sel-box {
+	position: absolute;
+	z-index: 1;
+	background: rgb(125 211 255 / 28%);
+	pointer-events: none;
 }
 .text-layer.off {
 	display: none;

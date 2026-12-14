@@ -169,9 +169,16 @@ export function listEmbeddedAnnotations(): Promise<EmbeddedAnnotation[]> {
   return invoke<EmbeddedAnnotation[]>("list_embedded_annotations");
 }
 
+export interface TextChar {
+  rect: NormalizedRect;
+  text: string;
+}
+
 export interface TextLine {
   rect: NormalizedRect;
   text: string;
+  /** Per-character boxes concatenating to `text` (custom selection hit-testing). */
+  chars?: TextChar[];
 }
 
 export interface EngineStatus {

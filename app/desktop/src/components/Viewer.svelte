@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import {
     getPageTextLines,
     type Annotation,
     type DocumentInfo,
     type NormalizedRect,
+    type TextChar,
     type TextLine,
   } from "../lib/api";
   import PageView from "./PageView.svelte";
@@ -275,6 +277,8 @@
       linesForDoc = info.id;
       linesCache = {};
       linesInflight.clear();
+      sel = null;
+      selBar = null;
     }
   });
 
@@ -333,9 +337,30 @@
   }
 
   function handleCopy(event: ClipboardEvent) {
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
-    const range = sel.getRangeAt(0);
+    // Custom char-geometry selection takes precedence over any DOM
+    // selection (the text layer is pointer-transparent now).
+    if (sel && cmpRef(sel.anchor, sel.focus) !== 0) {
+      const parts = partsForRange(sel);
+      if (parts.length) {
+        const esc = (s: string) =>
+          s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        event.preventDefault();
+        event.clipboardData?.setData(
+          "text/plain",
+          parts.map((p) => p.text).join("\n\n"),
+        );
+        event.clipboardData?.setData(
+          "text/html",
+          parts
+            .map((p) => p.text.split("\n").map((l) => `<p>${esc(l)}</p>`).join(""))
+            .join(""),
+        );
+        return;
+      }
+    }
+    const domSel = window.getSelection();
+    if (!domSel || domSel.isCollapsed || domSel.rangeCount === 0) return;
+    const range = domSel.getRangeAt(0);
     const root = container;
     if (!root || !root.contains(range.commonAncestorContainer)) return;
 
@@ -359,134 +384,378 @@
     event.clipboardData?.setData("text/html", html);
   }
 
-  // --- Selection-driven marks (Paperwren-style) ----------------------
-  // A live text selection becomes per-line boxes from the range's own
-  // client rects (normalized to the page element), merged per visual
-  // line with wide gaps (columns) left split. All boxes of one capture
-  // share a group id. Requires managed documents: the parent gates via
-  // `annotateMode`-independent prop below (PdfReader hides the bar for
-  // external previews by not rendering marks UI there — handled by
-  // passing onCreateAnnotation always, annotations list empty then).
+  // --- Custom char-geometry selection -------------------------------
+  // Pointer hit-testing runs over backend char boxes (nearest line by
+  // vertical distance, nearest char by centre) instead of native DOM
+  // selection over transformed line spans — a slight pointer veer can
+  // no longer jump the selection to a neighbouring line/column.
+  // Range model is anchor/focus char refs (page/line/char); storage
+  // stays the existing rect+quad annotation rows.
   interface PickedPart {
     page: number;
     boxes: NormalizedRect[];
     text: string;
   }
+  interface CharRef {
+    page: number;
+    line: number;
+    ch: number;
+  }
+  interface SelRange {
+    anchor: CharRef;
+    focus: CharRef;
+  }
+  interface FlatChar {
+    ref: CharRef;
+    rect: NormalizedRect;
+    text: string;
+  }
 
   let selBar = $state<{ x: number; y: number; below: boolean; parts: PickedPart[] } | null>(null);
+  let sel = $state<SelRange | null>(null);
+  let selDragging = false;
 
-  function mergeBoxes(rects: NormalizedRect[]): NormalizedRect[] {
-    const sorted = rects
-      .filter((r) => r.width > 0 && r.height > 0)
-      .sort((a, b) => a.y + a.height / 2 - (b.y + b.height / 2));
-    const lines: NormalizedRect[][] = [];
-    for (const rect of sorted) {
-      const middle = rect.y + rect.height / 2;
-      const line = lines[lines.length - 1];
-      const first = line?.[0];
-      if (first && middle >= first.y && middle <= first.y + first.height) line.push(rect);
-      else lines.push([rect]);
+  function rotateRect(r: NormalizedRect, rot: number): NormalizedRect {
+    const { x, y, width: w, height: h } = r;
+    switch (((rot % 4) + 4) % 4) {
+      case 1:
+        return { x: 1 - (y + h), y: x, width: h, height: w };
+      case 2:
+        return { x: 1 - (x + w), y: 1 - (y + h), width: w, height: h };
+      case 3:
+        return { x: y, y: 1 - (x + w), width: h, height: w };
+      default:
+        return r;
     }
-    const boxes: NormalizedRect[] = [];
-    for (const line of lines) {
-      line.sort((a, b) => a.x - b.x);
-      let now: NormalizedRect | null = null;
-      for (const rect of line) {
-        if (now && rect.x - (now.x + now.width) <= rect.height * 3) {
-          const right = Math.max(now.x + now.width, rect.x + rect.width);
-          const top = Math.min(now.y, rect.y);
-          const bottom = Math.max(now.y + now.height, rect.y + rect.height);
-          now = { x: now.x, y: top, width: right - now.x, height: bottom - top };
-          boxes[boxes.length - 1] = now;
-        } else {
-          now = { ...rect };
-          boxes.push(now);
-        }
-      }
-    }
-    return boxes;
   }
 
-  function pickRange(range: Range): PickedPart[] {
-    const root = container;
-    if (!root) return [];
-    const picked: PickedPart[] = [];
-    for (const pageEl of root.querySelectorAll<HTMLElement>(".page")) {
-      if (!range.intersectsNode(pageEl)) continue;
-      const page = Number(pageEl.dataset.page);
-      const layer = pageEl.querySelector(".text-layer");
-      if (Number.isNaN(page) || !layer) continue;
-      const frame = pageEl.getBoundingClientRect();
-      if (frame.width === 0 || frame.height === 0) continue;
-      const rects: NormalizedRect[] = [];
-      for (const node of textNodesOf(layer)) {
-        if (!range.intersectsNode(node)) continue;
-        const sub = document.createRange();
-        sub.selectNodeContents(node);
-        if (node === range.startContainer) sub.setStart(node, range.startOffset);
-        if (node === range.endContainer) sub.setEnd(node, range.endOffset);
-        if (sub.collapsed) continue;
-        for (const r of sub.getClientRects()) {
-          if (r.width <= 0 || r.height <= 0) continue;
-          rects.push({
-            x: Math.min(1, Math.max(0, (r.left - frame.left) / frame.width)),
-            y: Math.min(1, Math.max(0, (r.top - frame.top) / frame.height)),
-            width: Math.min(1, (r.right - frame.left) / frame.width) - Math.min(1, Math.max(0, (r.left - frame.left) / frame.width)),
-            height: Math.min(1, (r.bottom - frame.top) / frame.height) - Math.min(1, Math.max(0, (r.top - frame.top) / frame.height)),
-          });
-        }
-      }
-      const lineTexts: string[] = [];
-      for (const el of layer.querySelectorAll(".tline")) {
-        if (!range.intersectsNode(el)) continue;
-        const full = textNodesOf(el).map((n) => n.textContent).join("");
-        const start = lineOffset(el, range.startContainer, range.startOffset);
-        const end = lineOffset(el, range.endContainer, range.endOffset);
-        const slice = full.slice(Math.min(start, end), Math.max(start, end)).trim();
-        if (slice) lineTexts.push(slice);
-      }
-      const boxes = mergeBoxes(rects);
-      if (boxes.length && lineTexts.length) {
-        picked.push({ page, boxes, text: lineTexts.join("\n") });
-      }
-    }
-    return picked;
+  function synthChars(line: TextLine): TextChar[] {
+    const arr = [...line.text];
+    const n = arr.length || 1;
+    const w = line.rect.width / n;
+    return arr.map((text, i) => ({
+      rect: { x: line.rect.x + i * w, y: line.rect.y, width: w, height: line.rect.height },
+      text,
+    }));
   }
 
-  $effect(() => {
-    const onSelectionChange = () => {
-      if (annotateMode) {
-        selBar = null;
-        return;
-      }
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-        selBar = null;
-        return;
-      }
-      const range = sel.getRangeAt(0);
-      if (!container?.contains(range.commonAncestorContainer)) {
-        selBar = null;
-        return;
-      }
-      const parts = pickRange(range);
-      if (parts.length === 0) {
-        selBar = null;
-        return;
-      }
-      const rect = range.getBoundingClientRect();
-      const halfW = 215;
-      const x = Math.min(
-        Math.max(rect.left + rect.width / 2, halfW + 8),
-        window.innerWidth - halfW - 8,
+  function lineChars(page: number, li: number): { rect: NormalizedRect; text: string }[] {
+    const line = linesCache[page]?.[li];
+    if (!line) return [];
+    const chars = line.chars && line.chars.length > 0 ? line.chars : synthChars(line);
+    return chars.map((c) => ({ rect: rotateRect(c.rect, rotation), text: c.text }));
+  }
+
+  function flatChars(page: number): FlatChar[] {
+    const out: FlatChar[] = [];
+    const lines = linesCache[page] ?? [];
+    lines.forEach((_line, li) => {
+      lineChars(page, li).forEach((c, ci) => {
+        out.push({ ref: { page, line: li, ch: ci }, rect: c.rect, text: c.text });
+      });
+    });
+    return out;
+  }
+
+  function loadedPages(): number[] {
+    return Object.keys(linesCache)
+      .map(Number)
+      .filter((p) => (linesCache[p]?.length ?? 0) > 0)
+      .sort((a, b) => a - b);
+  }
+
+  function cmpRef(a: CharRef, b: CharRef): number {
+    return a.page - b.page || a.line - b.line || a.ch - b.ch;
+  }
+  function sameRef(a: CharRef, b: CharRef): boolean {
+    return a.page === b.page && a.line === b.line && a.ch === b.ch;
+  }
+  function orderedRange(r: SelRange): [CharRef, CharRef] {
+    return cmpRef(r.anchor, r.focus) <= 0 ? [r.anchor, r.focus] : [r.focus, r.anchor];
+  }
+
+  function partsForRange(range: SelRange): PickedPart[] {
+    const [lo, hi] = orderedRange(range);
+    const parts: PickedPart[] = [];
+    for (const page of loadedPages()) {
+      if (page < lo.page || page > hi.page) continue;
+      const chars = flatChars(page).filter(
+        (f) => cmpRef(f.ref, lo) >= 0 && cmpRef(f.ref, hi) <= 0,
       );
-      const below = rect.top < 80;
-      selBar = { x, y: below ? rect.bottom : rect.top, below, parts };
-    };
-    document.addEventListener("selectionchange", onSelectionChange);
-    return () => document.removeEventListener("selectionchange", onSelectionChange);
+      if (!chars.length) continue;
+      const byLine = new Map<number, FlatChar[]>();
+      for (const f of chars) {
+        const arr = byLine.get(f.ref.line) ?? [];
+        arr.push(f);
+        byLine.set(f.ref.line, arr);
+      }
+      const boxes: NormalizedRect[] = [];
+      const texts: string[] = [];
+      for (const [, lineCharsArr] of byLine) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        let text = "";
+        for (const f of lineCharsArr) {
+          x0 = Math.min(x0, f.rect.x);
+          y0 = Math.min(y0, f.rect.y);
+          x1 = Math.max(x1, f.rect.x + f.rect.width);
+          y1 = Math.max(y1, f.rect.y + f.rect.height);
+          text += f.text;
+        }
+        boxes.push({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+        if (text.trim()) texts.push(text);
+      }
+      if (boxes.length && texts.length) parts.push({ page, boxes, text: texts.join("\n") });
+    }
+    return parts;
+  }
+
+  const selRectsByPage = $derived.by(() => {
+    const m = new Map<number, NormalizedRect[]>();
+    if (sel && cmpRef(sel.anchor, sel.focus) !== 0) {
+      for (const p of partsForRange(sel)) m.set(p.page, p.boxes);
+    }
+    return m;
   });
 
+  function charAtPoint(page: number, nx: number, ny: number): CharRef | null {
+    const lines = linesCache[page];
+    if (!lines?.length) return null;
+    let bestLine = -1;
+    let bestScore = Infinity;
+    lines.forEach((l, li) => {
+      const r = rotateRect(l.rect, rotation);
+      const dy = ny < r.y ? r.y - ny : ny > r.y + r.height ? ny - (r.y + r.height) : 0;
+      const score = dy * 1000 + Math.abs(ny - (r.y + r.height / 2));
+      if (score < bestScore) {
+        bestScore = score;
+        bestLine = li;
+      }
+    });
+    if (bestLine < 0) return null;
+    const chars = lineChars(page, bestLine);
+    if (!chars.length) return null;
+    let bestCh = 0;
+    let bestDx = Infinity;
+    chars.forEach((c, ci) => {
+      const dx = Math.abs(nx - (c.rect.x + c.rect.width / 2));
+      if (dx < bestDx) {
+        bestDx = dx;
+        bestCh = ci;
+      }
+    });
+    return { page, line: bestLine, ch: bestCh };
+  }
+
+  function pageHit(clientX: number, clientY: number): { page: number; nx: number; ny: number } | null {
+    const root = container;
+    if (!root) return null;
+    let fallback: { page: number; nx: number; ny: number; dy: number } | null = null;
+    for (const el of root.querySelectorAll<HTMLElement>(".page")) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0) continue;
+      const page = Number(el.dataset.page);
+      const nx = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+      const ny = Math.min(1, Math.max(0, (clientY - r.top) / r.height));
+      if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+        return { page, nx, ny };
+      }
+      const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+      if (!fallback || dy < fallback.dy) fallback = { page, nx, ny, dy };
+    }
+    return fallback;
+  }
+
+  function expandToWord(ref: CharRef): SelRange {
+    const flat = flatChars(ref.page);
+    const idx = flat.findIndex((f) => sameRef(f.ref, ref));
+    if (idx < 0) return { anchor: ref, focus: ref };
+    let lo = idx;
+    let hi = idx;
+    while (lo > 0 && flat[lo - 1].ref.line === ref.line && flat[lo - 1].text !== " ") lo--;
+    while (hi < flat.length - 1 && flat[hi + 1].ref.line === ref.line && flat[hi + 1].text !== " ") hi++;
+    return { anchor: flat[lo].ref, focus: flat[hi].ref };
+  }
+
+  function expandToLine(ref: CharRef): SelRange {
+    const flat = flatChars(ref.page).filter((f) => f.ref.line === ref.line);
+    if (!flat.length) return { anchor: ref, focus: ref };
+    return { anchor: flat[0].ref, focus: flat[flat.length - 1].ref };
+  }
+
+  function updateSelBar() {
+    const current = sel;
+    if (!current || cmpRef(current.anchor, current.focus) === 0 || annotateMode) {
+      selBar = null;
+      return;
+    }
+    const parts = partsForRange(current);
+    if (!parts.length) {
+      selBar = null;
+      return;
+    }
+    const focusChar = flatChars(current.focus.page).find((f) => sameRef(f.ref, current.focus));
+    const pageEl = container?.querySelector<HTMLElement>(`.page[data-page="${current.focus.page}"]`);
+    if (!focusChar || !pageEl) {
+      selBar = null;
+      return;
+    }
+    const pr = pageEl.getBoundingClientRect();
+    const cx = pr.left + (focusChar.rect.x + focusChar.rect.width / 2) * pr.width;
+    const top = pr.top + focusChar.rect.y * pr.height;
+    const bottom = top + focusChar.rect.height * pr.height;
+    const halfW = 215;
+    const x = Math.min(Math.max(cx, halfW + 8), window.innerWidth - halfW - 8);
+    const below = top < 80;
+    selBar = { x, y: below ? bottom : top, below, parts };
+  }
+
+  // Refresh the bar when lazily loaded line geometry arrives mid-drag.
+  $effect(() => {
+    void linesCache;
+    if (sel) updateSelBar();
+  });
+
+  // Click-streak detection (PointerEvent.detail is unreliable across
+  // WebKitGTK/CDP): 2nd rapid click = word, 3rd = line.
+  let clickStreak = 0;
+  let lastClickAt = 0;
+  let lastClickXY = { x: 0, y: 0 };
+
+  function onSelDown(e: PointerEvent) {
+    if (annotateMode || e.button !== 0) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest(".ann-popover, .ann-editor")) {
+      // A rapid second click aimed at a marked word should select the
+      // word (closing the popover), not be swallowed by it.
+      const rapid =
+        performance.now() - lastClickAt < 450 &&
+        Math.hypot(e.clientX - lastClickXY.x, e.clientY - lastClickXY.y) < 6;
+      if (rapid && t.closest(".ann-popover")) onCloseMarkPopover?.();
+      else return;
+    }
+    const cr = container?.getBoundingClientRect();
+    if (cr && e.clientX > cr.right - 14) return; // scrollbar gutter
+    const hit = pageHit(e.clientX, e.clientY);
+    if (!hit) return;
+    const ref = charAtPoint(hit.page, hit.nx, hit.ny);
+    if (!ref) return;
+    selDragging = true;
+    container?.setPointerCapture?.(e.pointerId);
+    const now = performance.now();
+    clickStreak =
+      now - lastClickAt < 450 &&
+      Math.hypot(e.clientX - lastClickXY.x, e.clientY - lastClickXY.y) < 6
+        ? clickStreak + 1
+        : 1;
+    lastClickAt = now;
+    lastClickXY = { x: e.clientX, y: e.clientY };
+    sel =
+      clickStreak === 2
+        ? expandToWord(ref)
+        : clickStreak >= 3
+          ? expandToLine(ref)
+          : { anchor: ref, focus: ref };
+    updateSelBar();
+  }
+
+  function onSelMove(e: PointerEvent) {
+    if (!selDragging || !sel || !container) return;
+    const cr = container.getBoundingClientRect();
+    if (e.clientY < cr.top + 28) container.scrollTop -= 14;
+    else if (e.clientY > cr.bottom - 28) container.scrollTop += 14;
+    const hit = pageHit(e.clientX, e.clientY);
+    if (!hit) return;
+    const ref = charAtPoint(hit.page, hit.nx, hit.ny);
+    if (ref) {
+      sel = { anchor: sel.anchor, focus: ref };
+      updateSelBar();
+    }
+  }
+
+  function onSelUp() {
+    selDragging = false;
+    updateSelBar();
+  }
+
+  function allRefs(): CharRef[] {
+    const out: CharRef[] = [];
+    for (const p of loadedPages()) for (const f of flatChars(p)) out.push(f.ref);
+    return out;
+  }
+
+  function moveRef(ref: CharRef, key: string, mod: boolean): CharRef {
+    const refs = allRefs();
+    const idx = refs.findIndex((r) => sameRef(r, ref));
+    if (idx < 0) return ref;
+    const clampIdx = (i: number) => Math.min(refs.length - 1, Math.max(0, i));
+    if (key === "arrowleft" || key === "arrowright") {
+      const dir = key === "arrowright" ? 1 : -1;
+      if (!mod) return refs[clampIdx(idx + dir)];
+      // Word jump: skip spaces, then non-spaces.
+      let i = idx;
+      const step = () => {
+        const f = flatChars(refs[i].page).find((x) => sameRef(x.ref, refs[i]));
+        return f?.text === " ";
+      };
+      if (dir > 0) {
+        while (i < refs.length - 1 && step()) i++;
+        while (i < refs.length - 1 && !step()) i++;
+      } else {
+        while (i > 0 && step()) i--;
+        while (i > 0 && !step()) i--;
+      }
+      return refs[i];
+    }
+    if (key === "home" || key === "end") {
+      if (mod) return key === "home" ? refs[0] : refs[refs.length - 1];
+      const lineRefs = refs.filter((r) => r.page === ref.page && r.line === ref.line);
+      return key === "home" ? lineRefs[0] : lineRefs[lineRefs.length - 1];
+    }
+    // ArrowUp/Down: same char index in the neighbouring line.
+    const lines: { page: number; line: number }[] = [];
+    for (const p of loadedPages()) (linesCache[p] ?? []).forEach((_l, li) => lines.push({ page: p, line: li }));
+    const li = lines.findIndex((x) => x.page === ref.page && x.line === ref.line);
+    const target = lines[li + (key === "arrowdown" ? 1 : -1)];
+    if (!target) return ref;
+    const targetChars = flatChars(target.page).filter((f) => f.ref.line === target.line);
+    if (!targetChars.length) return ref;
+    return targetChars[Math.min(ref.ch, targetChars.length - 1)].ref;
+  }
+
+  function onSelKeyDown(e: KeyboardEvent) {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+    const inViewer =
+      !!container &&
+      (!t || t === container || container.contains(t) || t.contains(container) || t === document.body);
+    const k = e.key.toLowerCase();
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && k === "a" && inViewer && sel) {
+      const refs = allRefs();
+      if (refs.length) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sel = { anchor: refs[0], focus: refs[refs.length - 1] };
+        updateSelBar();
+      }
+      return;
+    }
+    if (!sel) return;
+    if (!["arrowleft", "arrowright", "arrowup", "arrowdown", "home", "end"].includes(k)) return;
+    if (!inViewer) return;
+    e.preventDefault();
+    // Capture-phase listener: stopImmediatePropagation also blocks the
+    // PdfReader's bubble-phase page-navigation keys for the same event.
+    e.stopImmediatePropagation();
+    const next = moveRef(sel.focus, k, mod);
+    sel = e.shiftKey ? { anchor: sel.anchor, focus: next } : { anchor: next, focus: next };
+    updateSelBar();
+  }
+
+  onMount(() => {
+    window.addEventListener("keydown", onSelKeyDown, true);
+    return () => window.removeEventListener("keydown", onSelKeyDown, true);
+  });
   // Pending style for the next selection mark: the colour box in the
   // selection bar is the single source of truth (clicked colour is
   // the colour used, per-kind defaults only seed the initial picks).
@@ -523,6 +792,7 @@
       }
     }
     window.getSelection()?.removeAllRanges();
+    sel = null;
     selBar = null;
   }
 
@@ -536,6 +806,7 @@
       /* clipboard unavailable */
     }
     window.getSelection()?.removeAllRanges();
+    sel = null;
     selBar = null;
   }
 
@@ -557,6 +828,12 @@
   bind:clientHeight={viewportH}
   onscroll={handleScroll}
   oncopy={handleCopy}
+  onpointerdown={onSelDown}
+  onpointermove={onSelMove}
+  onpointerup={onSelUp}
+  onpointercancel={onSelUp}
+  role="region"
+  aria-label={info.title ?? "Document"}
 >
   <div class="spacer" style="height: {totalHeight}px">
     {#each visiblePages as page (page)}
@@ -571,6 +848,7 @@
           top={pl.top}
           left={pl.left}
           annotations={annByPage.get(page) ?? []}
+          selectionRects={selRectsByPage.get(page) ?? []}
           {annotateMode}
           {annotateLabel}
           priority={corePageSet.has(page) ? 1 : 2}
