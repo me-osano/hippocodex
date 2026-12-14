@@ -118,6 +118,12 @@
 		readTextScale,
 	} from "./lib/textScale";
 	import {
+		applyUiFont,
+		persistUiFont,
+		readUiFont,
+		type UiFontId,
+	} from "./lib/fonts";
+	import {
 		addExternalRecent,
 		clearExternalRecents,
 		loadExternalRecents,
@@ -302,6 +308,7 @@
 	let notesSettings = $state<NotesSettings>(readNotesSettings());
 	let settingsOpen = $state(false);
 	let textScale = $state(readTextScale());
+	let uiFont = $state<UiFontId>(readUiFont());
 
 	let ocrLanguages = $state<string[]>([]);
 	// Version found by a startup/manual update check (Settings → About
@@ -322,6 +329,12 @@
 	function changeNotesSettings(next: NotesSettings) {
 		notesSettings = next;
 		persistNotesSettings(next);
+	}
+
+	function changeUiFont(next: UiFontId) {
+		uiFont = next;
+		persistUiFont(next);
+		applyUiFont(next);
 	}
 
 	function stepTextScale(direction: 1 | -1) {
@@ -2475,6 +2488,7 @@
 
 	$effect(() => {
 		applyAppearance(appearance);
+		applyUiFont(uiFont);
 	});
 </script>
 
@@ -2784,12 +2798,14 @@
 		{appearance}
 		{notesSettings}
 		{textScale}
+		{uiFont}
 		{ocrLanguages}
 		updateAvailableVersion={availableUpdateVersion}
 		hasUnsavedNotes={notesDirty}
 		onClose={() => (settingsOpen = false)}
 		onAppearanceChange={changeAppearance}
 		onTextScaleStep={stepTextScale}
+		onUiFontChange={changeUiFont}
 		onDocumentTabsChange={(enabled) => changeAppearance({ ...appearance, showTabs: enabled })}
 		onNotesSettingsChange={changeNotesSettings}
 		onUsernameSave={async (name) => renameUser(name)}

@@ -28,6 +28,12 @@
               document.documentElement.dataset.reduceEffects = "true";
             }
           }
+          var uiFont = "inter";
+          var savedFont = localStorage.getItem("hippocodex.uiFont.v1");
+          if (["inter", "google-sans", "roboto", "system"].includes(savedFont)) {
+            uiFont = savedFont;
+          }
+          document.documentElement.dataset.uiFont = uiFont;
           document.documentElement.dataset.theme = theme;
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute("content", colors[theme]);

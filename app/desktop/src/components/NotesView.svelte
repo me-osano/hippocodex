@@ -490,6 +490,7 @@
 		serif: "var(--font-serif)",
 		sans: "var(--font-ui)",
 		mono: "var(--font-mono)",
+		handwriting: "var(--font-handwriting)",
 	};
 	const editorStyle = $derived(
 		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}`,

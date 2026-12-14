@@ -9,6 +9,7 @@
 	import TooltipButton from "./TooltipButton.svelte";
 	import Tooltip from "./Tooltip.svelte";
 	import { DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
+	import { UI_FONT_OPTIONS, type UiFontId } from "../lib/fonts";
 	import type { Appearance, NotesSettings } from "../lib/theme";
 	import type { LocalIdentity, Workspace } from "../lib/identity";
 	import type { VaultStatus } from "../lib/api";
@@ -80,8 +81,14 @@
 		{ value: "system", label: "System UI" },
 		{ value: "serif", label: "Serif" },
 		{ value: "sans", label: "Sans" },
-		{ value: "mono", label: "Mono" }
+		{ value: "mono", label: "Mono" },
+		{ value: "handwriting", label: "Handwriting" }
 	] as const;
+
+	const UI_FONT_MENU_OPTIONS = UI_FONT_OPTIONS.map((option) => ({
+		value: option.id,
+		label: option.label,
+	}));
 
 	const NOTE_LINE_HEIGHT_OPTIONS = [
 		{ value: "1.5", label: "1.5" },
@@ -116,6 +123,7 @@
 		appearance: Appearance;
 		notesSettings: NotesSettings;
 		textScale: number;
+		uiFont: UiFontId;
 		/** Tessdata language codes present on this install (OCR). */
 		ocrLanguages?: string[];
 		/** Version found by a startup update check, if any. */
@@ -125,6 +133,7 @@
 		onClose: () => void;
 		onAppearanceChange: (next: Appearance) => void;
 		onTextScaleStep: (direction: 1 | -1) => void;
+		onUiFontChange: (next: UiFontId) => void;
 		onDocumentTabsChange: (enabled: boolean) => void;
 		onNotesSettingsChange: (next: NotesSettings) => void;
 		onUsernameSave: (username: string) => Promise<void>;
@@ -148,12 +157,14 @@
 		appearance,
 		notesSettings,
 		textScale,
+		uiFont,
 		ocrLanguages = [],
 		updateAvailableVersion = null,
 		hasUnsavedNotes = false,
 		onClose,
 		onAppearanceChange,
 		onTextScaleStep,
+		onUiFontChange,
 		onDocumentTabsChange,
 		onNotesSettingsChange,
 		onUsernameSave,
@@ -462,6 +473,30 @@
 										<span class="scale-value" aria-live="polite">{Math.round(textScale * 100)}%</span>
 										<button type="button" class="tool-button" onclick={() => onTextScaleStep(1)}>A+</button>
 									</div>
+								</div>
+							</div>
+
+							<div class="settings-group">
+								<h3 class="settings-group-title">Typography</h3>
+
+								<div class="settings-field">
+									<span id="settings-ui-font">Interface font</span>
+									<MenuSelect
+										value={uiFont}
+										options={UI_FONT_MENU_OPTIONS}
+										onChange={(value) => onUiFontChange(value as UiFontId)}
+										label="Interface font"
+										align="right"
+									/>
+									<p class="settings-help">
+										{(UI_FONT_OPTIONS.find((o) => o.id === uiFont) ?? UI_FONT_OPTIONS[0])
+											.description}
+										<span
+											style={`font-family: ${(UI_FONT_OPTIONS.find((o) => o.id === uiFont) ?? UI_FONT_OPTIONS[0])
+												.previewFamily}`}
+										>AaBbCc 0123</span
+										>
+									</p>
 								</div>
 							</div>
 

@@ -5,6 +5,91 @@
    surfaces share one token vocabulary.
 --------------------------------------------------------------------------- */
 
+/* Bundled subset woff2 fonts (public/fonts/, ~80KB per family).
+   Inter + Roboto Flex + Handwriting are variable fonts (weight
+   ranges); Google Sans is static instances. Licenses: OFL texts
+   sit alongside the files in public/fonts/. Autography is reserved
+   for the future signature feature (--font-signature) and only
+   downloads if/when used. "Handwriting" is Edu VIC WA NT Hand
+   registered under a friendlier family name. */
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-latin-italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans-700-italic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Roboto";
+  src: url("/fonts/roboto-latin.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Handwriting";
+  src: url("/fonts/handwriting-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Autography";
+  src: url("/fonts/autography.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Aliases for component styles ported from the reference build, whose
    token vocabulary differs from this shell's. */
 :root {
@@ -25,9 +110,11 @@
 
 :root,
 :root[data-theme="light"] {
-  --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, "Helvetica Neue", sans-serif;
+  --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
   --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --font-mono: "SFMono-Regular", ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --font-handwriting: "Handwriting", "Edu VIC WA NT Hand", cursive;
+  --font-signature: "Autography", cursive;
 
   /* Light: clean and minimal. */
   --bg: #ffffff;
@@ -105,6 +192,21 @@
 }
 
 /* Dark: nearby graphite surfaces with a pale pearl highlight. */
+/* Interface font overrides (Settings → Appearance; lib/fonts.ts).
+   Placed after the light block so they win the specificity tie. */
+:root[data-ui-font="inter"] {
+  --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+}
+:root[data-ui-font="google-sans"] {
+  --font-ui: "Google Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+}
+:root[data-ui-font="roboto"] {
+  --font-ui: "Roboto", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+}
+:root[data-ui-font="system"] {
+  --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+}
+
 :root[data-theme="dark"] {
   --bg: #16171b;
   --bg-elevated: #121316;
