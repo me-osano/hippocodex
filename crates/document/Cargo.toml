@@ -18,7 +18,9 @@ ocr = ["dep:tesseract-ocr-static"]
 
 [dependencies]
 hippo-core = { path = "../core" }
-image = { version = "0.25", default-features = false, features = ["png"] }
+# png: PDF page renders. jpeg/gif: first-frame thumbnails for image
+# documents (see thumbnail.rs). WebP deliberately excluded (badge fallback).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 quick-xml = "0.41"
 pdfium-render = { version = "0.8", optional = true }

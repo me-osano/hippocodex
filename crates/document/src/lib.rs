@@ -19,6 +19,7 @@ pub mod formats;
 pub mod ocr;
 pub mod pdf;
 pub mod scheduling;
+pub mod thumbnail;
 pub mod zipguard;
 
 pub use docx::{blocks_to_text, parse_docx};

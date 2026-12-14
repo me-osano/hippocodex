@@ -996,6 +996,69 @@ fn line_from(
     }
 }
 
+/// Render a PDF's first page as a small PNG thumbnail (library list/
+/// grid icons), from in-memory bytes — independent of any open
+/// PdfEngine session, so library browsing never disturbs the reader's
+/// single-document worker. Encrypted/password PDFs yield an error and
+/// callers fall back to the type badge.
+pub fn first_page_thumbnail_png(
+    bytes: &[u8],
+    max_width_px: u32,
+    lib_path: Option<PathBuf>,
+) -> CoreResult<Vec<u8>> {
+    #[cfg(feature = "pdfium")]
+    {
+        use pdfium_render::prelude::*;
+        let bindings = match &lib_path {
+            Some(p) => Pdfium::bind_to_library(p),
+            None => Pdfium::bind_to_system_library(),
+        }
+        .map_err(|e| CoreError::EngineUnavailable(format!("could not load libpdfium ({e})")))?;
+        let pdfium = Pdfium::new(bindings);
+        let document = pdfium
+            .load_pdf_from_byte_slice(bytes, None)
+            .map_err(|e| CoreError::Parse(format!("thumbnail open: {e}")))?;
+        let idx: PdfPageIndex = 0u16;
+        let page = document
+            .pages()
+            .get(idx)
+            .map_err(|e| CoreError::Parse(format!("thumbnail page: {e}")))?;
+        let pw = page.width().value;
+        let ph = page.height().value;
+        if pw <= 0.0 || ph <= 0.0 {
+            return Err(CoreError::Parse("thumbnail: zero-size page".into()));
+        }
+        let swap = matches!(
+            page.rotation(),
+            Ok(PdfPageRenderRotation::Degrees90) | Ok(PdfPageRenderRotation::Degrees270)
+        );
+        let (display_w, display_h) = if swap { (ph, pw) } else { (pw, ph) };
+        let width = max_width_px.max(1) as i32;
+        let height = ((display_h * (width as f32 / display_w)).round() as i32).max(1);
+        let bitmap = page
+            .render(width, height, None)
+            .map_err(|e| CoreError::Parse(format!("thumbnail render: {e}")))?;
+        let img = bitmap.as_image();
+        let mut png = Vec::new();
+        {
+            use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+            let cursor = std::io::Cursor::new(&mut png);
+            let encoder =
+                PngEncoder::new_with_quality(cursor, CompressionType::Fast, FilterType::Sub);
+            img.write_with_encoder(encoder)
+                .map_err(|e| CoreError::Parse(format!("thumbnail encode: {e}")))?;
+        }
+        Ok(png)
+    }
+    #[cfg(not(feature = "pdfium"))]
+    {
+        let _ = (bytes, max_width_px, lib_path);
+        Err(CoreError::EngineUnavailable(
+            "built without the `pdfium` feature".into(),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

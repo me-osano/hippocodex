@@ -1621,6 +1621,7 @@ dependencies = [
 name = "hippocodex-desktop"
 version = "0.1.1"
 dependencies = [
+ "base64 0.23.1",
  "hippo-core",
  "hippo-document",
  "hippo-operations",
