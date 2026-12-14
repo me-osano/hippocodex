@@ -93,7 +93,10 @@ dispatch, draft by default there):
    maintains `latest.json` on the GitHub release
    (`includeUpdaterJson: true`).
 
-To ship a release: bump versions, commit, tag `vX.Y.Z`, push the tag.
+To ship a release: bump versions, add the new section to
+`CHANGELOG.md` (Keep a Changelog format — it is the source of truth
+for release notes), commit, tag `vX.Y.Z`, push the tag. Copy that
+version's changelog section into the GitHub release description.
 Verify the release page has the AppImage, `.sig`, and `latest.json`;
 then confirm in-app: Settings → About → *Check for updates* on the
 previous build finds it.
