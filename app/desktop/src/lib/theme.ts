@@ -82,6 +82,8 @@ export interface Appearance {
   resumeReading: boolean;
   /** OCR language code (tessdata stem, e.g. "eng"); see docs/OCR.md. */
   ocrLanguage: string;
+  /** Check for app updates on startup (default off: offline-first). */
+  autoUpdateCheck: boolean;
 }
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -93,6 +95,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   tabBorders: "focused",
   resumeReading: true,
   ocrLanguage: "eng",
+  autoUpdateCheck: false,
 };
 
 /** Editor defaults for created notes (Settings → Editor). Consumed by
@@ -230,6 +233,7 @@ export function readAppearance(): Appearance {
         typeof value.ocrLanguage === "string" && /^[a-z][a-z_]{0,19}$/.test(value.ocrLanguage)
           ? value.ocrLanguage
           : "eng",
+      autoUpdateCheck: value.autoUpdateCheck === true,
     };
   } catch {
     return { ...DEFAULT_APPEARANCE };

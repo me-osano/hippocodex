@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
+	import PasswordInput from "./PasswordInput.svelte";
 
 	interface AddWorkspaceDialogProps {
 		open: boolean;
@@ -19,7 +20,6 @@
 	let confirmation = $state("");
 	let busy = $state(false);
 	let error = $state<string | null>(null);
-	let showPassphrase = $state(false);
 	let nameInputEl: HTMLInputElement | null = $state(null);
 
 	$effect(() => {
@@ -30,7 +30,6 @@
 		confirmation = "";
 		busy = false;
 		error = null;
-		showPassphrase = false;
 		const frame = requestAnimationFrame(() => nameInputEl?.focus());
 		return () => cancelAnimationFrame(frame);
 	});
@@ -138,43 +137,21 @@
 					<div class="workspace-encrypt-fields">
 						<label class="workspace-field" for="add-workspace-passphrase">
 							<span>Passphrase</span>
-							<div class="workspace-passphrase-input">
-								<input
-									id="add-workspace-passphrase"
-									type={showPassphrase ? "text" : "password"}
-									bind:value={passphrase}
-									autocomplete="new-password"
-									disabled={busy}
-								/>
-								<button
-									type="button"
-									class="workspace-passphrase-toggle"
-									aria-label={showPassphrase ? "Hide passphrase" : "Show passphrase"}
-									onclick={() => (showPassphrase = !showPassphrase)}
-								>
-									<Icon name="eye" size={13} />
-								</button>
-							</div>
+							<PasswordInput
+								id="add-workspace-passphrase"
+								bind:value={passphrase}
+								autocomplete="new-password"
+								disabled={busy}
+							/>
 						</label>
 						<label class="workspace-field" for="add-workspace-confirm">
 							<span>Confirm passphrase</span>
-							<div class="workspace-passphrase-input">
-								<input
-									id="add-workspace-confirm"
-									type={showPassphrase ? "text" : "password"}
-									bind:value={confirmation}
-									autocomplete="new-password"
-									disabled={busy}
-								/>
-								<button
-									type="button"
-									class="workspace-passphrase-toggle"
-									aria-label={showPassphrase ? "Hide passphrase" : "Show passphrase"}
-									onclick={() => (showPassphrase = !showPassphrase)}
-								>
-									<Icon name="eye" size={13} />
-								</button>
-							</div>
+							<PasswordInput
+								id="add-workspace-confirm"
+								bind:value={confirmation}
+								autocomplete="new-password"
+								disabled={busy}
+							/>
 						</label>
 						<p class="passphrase-warning">
 							Hippocodex cannot recover a lost passphrase. The passphrase stays on this
@@ -364,52 +341,11 @@
 		padding-left: 2px;
 	}
 
-	.workspace-passphrase-input {
-		display: flex;
-		align-items: center;
-		height: 32px;
-		padding: 0 4px 0 9px;
-		border: 1px solid var(--line);
-		border-radius: 7px;
-		background: var(--surface);
-	}
-
-	.workspace-passphrase-input:focus-within {
-		border-color: var(--accent);
-	}
-
-	.workspace-passphrase-input input {
-		flex: 1;
-		min-width: 0;
-		width: auto;
-		height: 100%;
-		padding: 0;
-		border: 0;
-		border-radius: 0;
-		background: transparent;
-		outline: none;
-	}
-
-	.workspace-passphrase-toggle {
-		display: grid;
-		flex: 0 0 auto;
-		place-items: center;
-		width: 26px;
-		height: 26px;
-		padding: 0;
-		border: 0;
-		border-radius: 6px;
-		background: transparent;
-		color: var(--ink-soft);
-		cursor: pointer;
-		line-height: 1;
-	}
-
-	.workspace-passphrase-toggle:hover {
-		color: var(--ink);
-		background: var(--surface);
-	}
-
+	
+	
+	
+	
+	
 	.passphrase-error {
 		margin: 0 0 14px;
 		padding: 9px 11px;

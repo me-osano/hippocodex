@@ -71,6 +71,8 @@
 	import AddWorkspaceDialog from "./components/AddWorkspaceDialog.svelte";
 	import FocusModeButton from "./components/FocusModeButton.svelte";
 	import Icon from "./components/Icons.svelte";
+	import PasswordInput from "./components/PasswordInput.svelte";
+	import { checkForUpdate } from "./lib/updater";
 	import TooltipButton from "./components/TooltipButton.svelte";
 	import Sidebar from "./components/Sidebar.svelte";
 	import HomeView from "./components/HomeView.svelte";
@@ -283,6 +285,9 @@
 	let textScale = $state(readTextScale());
 
 	let ocrLanguages = $state<string[]>([]);
+	// Version found by a startup/manual update check (Settings → About
+	// offers the install); null when nothing is pending.
+	let availableUpdateVersion = $state<string | null>(null);
 
 	function changeAppearance(next: Appearance) {
 		const languageChanged = next.ocrLanguage !== appearance.ocrLanguage;
@@ -2021,6 +2026,23 @@
 		void refreshRecent();
 		void refreshLibrary();
 		void refreshVaultStatus();
+		if (appearance.autoUpdateCheck) {
+			// Offline-first: only when explicitly enabled. One check a
+			// few seconds after launch; failures stay silent.
+			setTimeout(() => {
+				void checkForUpdate()
+					.then((info) => {
+						if (info) {
+							availableUpdateVersion = info.version;
+							showToast(
+								`Update available: Hippocodex ${info.version} — open Settings → About to install.`,
+								"info",
+							);
+						}
+					})
+					.catch(() => undefined);
+			}, 4000);
+		}
 		void ocrStatus()
 			.then((status) => {
 				ocrLanguages = status.languages;
@@ -2457,6 +2479,8 @@
 		{notesSettings}
 		{textScale}
 		{ocrLanguages}
+		updateAvailableVersion={availableUpdateVersion}
+		hasUnsavedNotes={notesDirty}
 		onClose={() => (settingsOpen = false)}
 		onAppearanceChange={changeAppearance}
 		onTextScaleStep={stepTextScale}
@@ -2517,13 +2541,12 @@
 						this device. Nothing is uploaded or shared.
 					</p>
 					<label for="vault-passphrase">Passphrase</label>
-					<input
+					<PasswordInput
 						id="vault-passphrase"
-						bind:this={vaultInputEl}
+						bind:inputEl={vaultInputEl}
 						bind:value={vaultPassphrase}
-						type="password"
 						autocomplete="current-password"
-						aria-label="Vault passphrase"
+						ariaLabel="Vault passphrase"
 					/>
 					{#if vaultError}
 						<p class="password-error">{vaultError}</p>
@@ -2555,12 +2578,11 @@
 				>
 					<h2 id="password-heading">Password required</h2>
 					<p>This PDF is protected. The passphrase stays on this device.</p>
-					<input
-						bind:this={passwordInputEl}
-						type="password"
+					<PasswordInput
+						bind:inputEl={passwordInputEl}
 						bind:value={passwordInput}
 						placeholder="Password"
-						aria-label="PDF password"
+						ariaLabel="PDF password"
 					/>
 					{#if passwordError}
 						<p class="password-error">{passwordError}</p>
@@ -2705,7 +2727,7 @@
 		line-height: 1.5;
 	}
 
-	.password-dialog input {
+	.password-dialog :global(input) {
 		height: 36px;
 		padding: 0 10px;
 		border: 1px solid var(--line-strong);
@@ -2716,7 +2738,7 @@
 		outline: none;
 	}
 
-	.password-dialog input:focus {
+	.password-dialog :global(input:focus) {
 		border-color: var(--accent);
 		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
 	}

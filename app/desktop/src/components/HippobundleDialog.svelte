@@ -2,6 +2,7 @@
 	import { onMount, untrack } from "svelte";
 	import Icon from "./Icons.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
+	import PasswordInput from "./PasswordInput.svelte";
 	import type { ExportReport, ImportReport } from "../lib/api";
 	import { formatBytes } from "../lib/format";
 
@@ -185,17 +186,15 @@
 				{#if encryptExport}
 					<div class="hippobundle-passphrase">
 						<label for="hippobundle-export-passphrase">Passphrase</label>
-						<input
+						<PasswordInput
 							id="hippobundle-export-passphrase"
-							type="password"
 							bind:value={exportPassphrase}
 							disabled={busy}
 							autocomplete="new-password"
 						/>
 						<label for="hippobundle-export-confirm">Confirm passphrase</label>
-						<input
+						<PasswordInput
 							id="hippobundle-export-confirm"
-							type="password"
 							bind:value={exportConfirm}
 							disabled={busy}
 							autocomplete="new-password"
@@ -260,9 +259,8 @@
 				</p>
 				<div class="hippobundle-passphrase">
 					<label for="hippobundle-import-passphrase">Passphrase (encrypted bundles only)</label>
-					<input
+					<PasswordInput
 						id="hippobundle-import-passphrase"
-						type="password"
 						bind:value={importPassphrase}
 						disabled={busy}
 						autocomplete="current-password"

@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { onMount } from "svelte";
+	import { getVersion } from "@tauri-apps/api/app";
 	import Icon from "./Icons.svelte";
+	import { checkForUpdate, downloadAndInstallUpdate } from "../lib/updater";
 	import MenuSelect from "./MenuSelect.svelte";
+	import PasswordInput from "./PasswordInput.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import { DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
 	import type { Appearance, NotesSettings } from "../lib/theme";
@@ -113,6 +116,10 @@
 		textScale: number;
 		/** Tessdata language codes present on this install (OCR). */
 		ocrLanguages?: string[];
+		/** Version found by a startup update check, if any. */
+		updateAvailableVersion?: string | null;
+		/** True while the open note has unsaved changes (install guard). */
+		hasUnsavedNotes?: boolean;
 		onClose: () => void;
 		onAppearanceChange: (next: Appearance) => void;
 		onTextScaleStep: (direction: 1 | -1) => void;
@@ -140,6 +147,8 @@
 		notesSettings,
 		textScale,
 		ocrLanguages = [],
+		updateAvailableVersion = null,
+		hasUnsavedNotes = false,
 		onClose,
 		onAppearanceChange,
 		onTextScaleStep,
@@ -165,6 +174,55 @@
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let rebuildResult = $state<string | null>(null);
+
+	// App updates (Settings → About). Manual check always available;
+	// startup check only when appearance.autoUpdateCheck is on.
+	let appVersion = $state("");
+	let updateBusy = $state<"checking" | "downloading" | null>(null);
+	let updateProgress = $state(0);
+	let updateError = $state<string | null>(null);
+	let checkedUpToDate = $state(false);
+	let locallyFoundVersion = $state<string | null>(null);
+	const pendingUpdateVersion = $derived(locallyFoundVersion ?? updateAvailableVersion);
+
+	$effect(() => {
+		if (open && !appVersion) {
+			void getVersion()
+				.then((v) => (appVersion = v))
+				.catch(() => undefined);
+		}
+	});
+
+	async function runUpdateCheck() {
+		updateBusy = "checking";
+		updateError = null;
+		checkedUpToDate = false;
+		try {
+			const info = await checkForUpdate();
+			locallyFoundVersion = info?.version ?? null;
+			checkedUpToDate = !info;
+		} catch (cause) {
+			updateError = `Could not check for updates (${String(cause)}).`;
+		} finally {
+			updateBusy = null;
+		}
+	}
+
+	async function runUpdateInstall() {
+		if (hasUnsavedNotes) {
+			updateError = "Save your open note before installing the update.";
+			return;
+		}
+		updateBusy = "downloading";
+		updateProgress = 0;
+		updateError = null;
+		try {
+			await downloadAndInstallUpdate((pct) => (updateProgress = pct));
+		} catch (cause) {
+			updateError = `Update failed: ${String(cause)}`;
+			updateBusy = null;
+		}
+	}
 	let usernameDraft = $derived(identity.account.username);
 	let renamingId = $state<string | null>(null);
 	let renameInputEl: HTMLInputElement | null = $state(null);
@@ -815,9 +873,8 @@
 								{#if onChangeVaultPassphrase && !vaultStatus.locked}
 									<div class="settings-field">
 										<label for="settings-vault-old">Current passphrase</label>
-										<input
+										<PasswordInput
 											id="settings-vault-old"
-											type="password"
 											bind:value={vaultOldPassphrase}
 											class="settings-text-input"
 											autocomplete="current-password"
@@ -825,20 +882,18 @@
 									</div>
 									<div class="settings-field">
 										<label for="settings-vault-new">New passphrase</label>
-										<input
+										<PasswordInput
 											id="settings-vault-new"
-											type="password"
 											bind:value={vaultNewPassphrase}
 											class="settings-text-input"
 											placeholder="12+ characters"
 											autocomplete="new-password"
 										/>
-										<input
-											type="password"
+										<PasswordInput
 											bind:value={vaultConfirmPassphrase}
 											class="settings-text-input"
 											placeholder="Confirm new passphrase"
-											aria-label="Confirm new passphrase"
+											ariaLabel="Confirm new passphrase"
 											autocomplete="new-password"
 										/>
 										<button
@@ -879,9 +934,8 @@
 							{:else if onEncryptWorkspace}
 								<div class="settings-field">
 									<label for="settings-vault-encrypt">Vault passphrase</label>
-									<input
+									<PasswordInput
 										id="settings-vault-encrypt"
-										type="password"
 										bind:value={vaultNewPassphrase}
 										class="settings-text-input"
 										placeholder="12+ characters — remember it; there is no recovery"
@@ -966,9 +1020,71 @@
 						<section class="settings-section" aria-labelledby="settings-about-heading">
 							<h2 id="settings-about-heading">About</h2>
 							<p class="settings-lede">Hippocodex v2 — Offline-first document reader.</p>
-							<p>Version 0.1.0</p>
+							<p>Version {appVersion || "0.1.0"}</p>
 							<p class="settings-help">Built with Tauri, Svelte 5, and PDFium.</p>
 							<p class="settings-help">No telemetry. No network. Your data stays on your device.</p>
+
+							<div class="settings-row">
+								<div>
+									<span class="settings-row-label">App updates</span>
+									<p class="settings-help">
+										{#if updateBusy === "downloading"}
+											Downloading update… {updateProgress}%
+										{:else if pendingUpdateVersion}
+											Version {pendingUpdateVersion} is available.
+										{:else if checkedUpToDate}
+											You’re up to date.
+										{:else if updateError}
+											{updateError}
+										{:else}
+											Checks fetch the signed release manifest from GitHub; nothing is
+											downloaded until you install.
+										{/if}
+									</p>
+								</div>
+								{#if pendingUpdateVersion && updateBusy !== "downloading"}
+									<button
+										type="button"
+										class="btn-primary"
+										disabled={updateBusy !== null}
+										onclick={() => void runUpdateInstall()}
+									>
+										{updateBusy === "checking" ? "Checking…" : `Install ${pendingUpdateVersion}`}
+									</button>
+								{:else}
+									<button
+										type="button"
+										class="tool-button"
+										disabled={updateBusy !== null}
+										onclick={() => void runUpdateCheck()}
+									>
+										{updateBusy === "checking" ? "Checking…" : "Check for updates"}
+									</button>
+								{/if}
+							</div>
+
+							<div class="settings-toggle-row">
+								<div class="settings-toggle-copy">
+									<label id="settings-auto-update-label" class="settings-row-label" for="settings-auto-update">
+										Check for updates on startup
+									</label>
+									<p class="settings-help">
+										Off by default (offline-first). When on, one check runs a few
+										seconds after launch and notifies you if an update exists.
+									</p>
+								</div>
+								<button
+									id="settings-auto-update"
+									type="button"
+									role="switch"
+									aria-checked={appearance.autoUpdateCheck}
+									aria-labelledby="settings-auto-update-label"
+									class={`settings-switch ${appearance.autoUpdateCheck ? "is-on" : ""}`}
+									onclick={() => onAppearanceChange({ ...appearance, autoUpdateCheck: !appearance.autoUpdateCheck })}
+								>
+									<span class="settings-switch-thumb"></span>
+								</button>
+							</div>
 							{#if onRebuildSearchIndex}
 								<div class="settings-row">
 									<div>
