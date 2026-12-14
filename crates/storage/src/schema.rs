@@ -1,5 +1,8 @@
 //! Database schema and shared extraction constants.
 
+use super::db_err;
+use hippo_core::CoreResult;
+
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS documents (
     id            TEXT PRIMARY KEY,
@@ -156,6 +159,37 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// annotation `opacity` + `note` (mark popup contents); v11 (current)
 /// adds `annotation_quads` (per-line quad geometry for marks).
 pub(crate) const SCHEMA_VERSION: i64 = 11;
+
+/// Additive repair for databases created before v10/v11: the fresh-DDL
+/// policy means `CREATE TABLE IF NOT EXISTS` never adds columns to an
+/// existing `annotations` table, so a pre-v10 database would fail every
+/// annotation insert (`table annotations has no column named opacity`).
+/// Add any missing columns in place (data-preserving, idempotent).
+/// New tables (e.g. `annotation_quads`) need no repair — the schema
+/// batch already creates them when absent.
+pub(crate) fn ensure_annotation_columns(conn: &rusqlite::Connection) -> CoreResult<()> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(annotations)")
+        .map_err(db_err)?;
+    let mut cols: Vec<String> = Vec::new();
+    let rows = stmt.query_map([], |r| r.get::<_, String>(1));
+    for row in rows.map_err(db_err)? {
+        cols.push(row.map_err(db_err)?);
+    }
+    drop(stmt);
+    if !cols.iter().any(|c| c == "opacity") {
+        conn.execute(
+            "ALTER TABLE annotations ADD COLUMN opacity REAL NOT NULL DEFAULT 1",
+            [],
+        )
+        .map_err(db_err)?;
+    }
+    if !cols.iter().any(|c| c == "note") {
+        conn.execute("ALTER TABLE annotations ADD COLUMN note TEXT", [])
+            .map_err(db_err)?;
+    }
+    Ok(())
+}
 /// Parser/extractor version recorded with every indexed page text
 /// (provenance only; reindexing is count-based, not version-gated).
 pub const PARSER_VERSION: &str = "pdfium-layout-v2";

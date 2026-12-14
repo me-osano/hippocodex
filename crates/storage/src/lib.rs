@@ -192,6 +192,9 @@ impl Storage {
         conn.execute_batch("PRAGMA foreign_keys = ON;")
             .map_err(db_err)?;
         conn.execute_batch(schema::SCHEMA).map_err(db_err)?;
+        // Additive repair for pre-v10 databases (missing columns on
+        // existing tables are not covered by CREATE IF NOT EXISTS).
+        schema::ensure_annotation_columns(&conn)?;
         conn.execute_batch(&format!(
             "PRAGMA user_version = {};",
             schema::SCHEMA_VERSION
@@ -306,6 +309,63 @@ mod tests {
         assert_eq!(listed[0].rect.x, ann.rect.x);
         db.delete_annotation("a1").unwrap();
         assert!(db.list_annotations(&id, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pre_v10_database_gains_annotation_columns() {
+        // Simulate a database created before v10 (annotations without
+        // opacity/note): opening it must repair columns in place so
+        // annotation inserts stop failing with "no column named opacity".
+        let dir = std::env::temp_dir().join("hippo-pre-v10-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE annotations (
+                    id TEXT PRIMARY KEY,
+                    document_id TEXT NOT NULL,
+                    page INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
+                    color TEXT NOT NULL,
+                    text TEXT,
+                    group_id TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );",
+            )
+            .unwrap();
+        }
+        let mut db = Storage::open(&path).unwrap();
+        let id = upsert_sample(&mut db);
+        let ann = Annotation {
+            id: "a-old".into(),
+            document_id: id.clone(),
+            page: 0,
+            kind: AnnotationKind::Highlight,
+            rect: NormalizedRect {
+                x: 0.1,
+                y: 0.1,
+                width: 0.4,
+                height: 0.02,
+            },
+            color: "#7FD3FF".into(),
+            opacity: 0.4,
+            text: Some("quote".into()),
+            note: None,
+            group_id: None,
+            quads: Vec::new(),
+            created_at: 1,
+            updated_at: 1,
+        };
+        db.create_annotation(&ann).unwrap();
+        let listed = db.list_annotations(&id, None).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].opacity, 0.4);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
