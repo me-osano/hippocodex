@@ -654,6 +654,34 @@
     if (sel) updateSelBar();
   });
 
+  // Bound the geometry cache: without eviction, every visited page's
+  // char boxes accumulate for the whole session (a problem on
+  // book-length documents). Evict farthest-from-viewport pages
+  // first; core pages are re-fetched on scroll-back, and pages
+  // holding the active selection stay pinned.
+  const MAX_CACHED_LINE_PAGES = 40;
+  $effect(() => {
+    const pages = Object.keys(linesCache)
+      .map(Number)
+      .filter((p) => (linesCache[p]?.length ?? 0) > 0);
+    if (pages.length <= MAX_CACHED_LINE_PAGES) return;
+    const pinned = new Set(corePages);
+    if (sel) {
+      const lo = Math.min(sel.anchor.page, sel.focus.page);
+      const hi = Math.max(sel.anchor.page, sel.focus.page);
+      for (let p = lo; p <= hi; p++) pinned.add(p);
+    }
+    const evictable = pages.filter((p) => !pinned.has(p));
+    if (!evictable.length) return;
+    const dist = (p: number) =>
+      corePages.length ? Math.min(...corePages.map((c) => Math.abs(c - p))) : Math.abs(p - currentPage);
+    evictable.sort((a, b) => dist(b) - dist(a));
+    const drop = new Set(evictable.slice(0, pages.length - MAX_CACHED_LINE_PAGES));
+    const next = { ...linesCache };
+    for (const p of drop) delete next[p];
+    linesCache = next;
+  });
+
   // Click-streak detection (PointerEvent.detail is unreliable across
   // WebKitGTK/CDP): 2nd rapid click = word, 3rd = line.
   let clickStreak = 0;
