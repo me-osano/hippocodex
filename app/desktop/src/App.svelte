@@ -527,11 +527,32 @@
 		action?.();
 	}
 
-	function upsertNoteTab(noteId: string, label: string) {
+	/**
+	 * Place an opened note in the tab strip. Default opens reuse the
+	 * current note tab slot (changing notes in the Notes view changes
+	 * the note in the current tab); an explicit "Open in new tab"
+	 * appends its own tab instead. A note that already has a tab
+	 * simply activates it.
+	 */
+	function upsertNoteTab(noteId: string, label: string, opts?: { newTab?: boolean }) {
 		const tid = `note-${noteId}`;
-		noteTabs = noteTabs.some((t) => t.id === tid)
-			? noteTabs.map((t) => (t.id === tid ? { ...t, label } : t))
-			: [...noteTabs, { id: tid, noteId, label }];
+		const existing = noteTabs.find((t) => t.id === tid);
+		if (existing) {
+			if (existing.label !== label) {
+				noteTabs = noteTabs.map((t) => (t.id === tid ? { ...t, label } : t));
+			}
+			activeNoteTabId = tid;
+			return;
+		}
+		if (!opts?.newTab && activeNoteTabId && noteTabs.some((t) => t.id === activeNoteTabId)) {
+			noteTabs = noteTabs.map((t) =>
+				t.id === activeNoteTabId ? { id: tid, noteId, label } : t,
+			);
+			activeNoteTabId = tid;
+			return;
+		}
+		ensureTabsEnabled();
+		noteTabs = [...noteTabs, { id: tid, noteId, label }];
 		activeNoteTabId = tid;
 	}
 
@@ -848,28 +869,25 @@
 	}
 
 	/** Opened notes show in tabs: any note opened/selected in the Notes
-	 *  workspace (list click, creation, search deep link) upserts its
-	 *  titlebar tab and becomes the active note tab; later title edits
-	 *  just relabel it. */
+	 *  workspace (list click, creation, search deep link) reuses the
+	 *  current note tab (see upsertNoteTab); later title edits just
+	 *  relabel it. The embedded split-pane instance only relabels —
+	 *  it must not hijack the main note tab slot. */
 	function onNoteTitleChange(noteId: string, title: string) {
-		const tid = `note-${noteId}`;
-		if (!noteTabs.some((t) => t.id === tid)) {
-			ensureTabsEnabled();
-			noteTabs = [...noteTabs, { id: tid, noteId, label: title }];
-		} else if (noteTabs.some((t) => t.id === tid && t.label !== title)) {
-			noteTabs = noteTabs.map((t) => (t.id === tid ? { ...t, label: title } : t));
+		if (splitNoteId === noteId) {
+			splitNoteLabel = title;
+			const tid = `note-${noteId}`;
+			if (noteTabs.some((t) => t.id === tid && t.label !== title)) {
+				noteTabs = noteTabs.map((t) => (t.id === tid ? { ...t, label: title } : t));
+			}
+			return;
 		}
-		activeNoteTabId = tid;
-		if (splitNoteId === noteId) splitNoteLabel = title;
+		upsertNoteTab(noteId, title);
 	}
 
 	function openNoteInNewTab(noteId: string, label: string) {
 		ensureTabsEnabled();
-		const id = `note-${noteId}`;
-		noteTabs = noteTabs.some((t) => t.id === id)
-			? noteTabs.map((t) => (t.id === id ? { ...t, label } : t))
-			: [...noteTabs, { id, noteId, label }];
-		activeNoteTabId = id;
+		upsertNoteTab(noteId, label, { newTab: true });
 		openNoteById(noteId);
 	}
 	const accountName = $derived(identity.account.username);
@@ -2169,8 +2187,25 @@
 			return;
 		}
 		if (tabId.startsWith("note-")) {
+			const idx = noteTabs.findIndex((t) => t.id === tabId);
+			if (idx < 0) return;
+			const wasActive = activeNoteTabId === tabId;
 			noteTabs = noteTabs.filter((t) => t.id !== tabId);
-			if (activeNoteTabId === tabId) activeNoteTabId = null;
+			if (wasActive && view === "notes") {
+				const next = noteTabs[Math.min(idx, noteTabs.length - 1)] ?? null;
+				if (next) {
+					// Another note tab remains: activate its neighbour.
+					activeNoteTabId = next.id;
+					openNoteById(next.noteId);
+				} else {
+					// Last opened note closed: back to Home.
+					activeNoteTabId = null;
+					guardNoteClose(() => (view = "home"));
+				}
+			} else if (wasActive) {
+				activeNoteTabId =
+					noteTabs[Math.min(idx, noteTabs.length - 1)]?.id ?? null;
+			}
 			return;
 		}
 		void closeTabById(tabId);
