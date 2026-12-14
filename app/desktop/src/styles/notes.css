@@ -1242,6 +1242,11 @@
 	gap: 0.45em;
 }
 
+.notes-rich .ProseMirror .task-item-content {
+  flex: 1;
+  min-width: 0;
+}
+
 .notes-rich .ProseMirror .task-checkbox {
 	margin-top: 0.28em;
 	flex-shrink: 0;

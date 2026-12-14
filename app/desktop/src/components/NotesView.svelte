@@ -678,6 +678,10 @@
 	}
 
 	async function loadSelected(id: string) {
+		// Start each note at the top: the scroll container outlives the
+		// per-note EditorView, so a retained scrollTop from the previous
+		// note otherwise leaves an ever-growing blank gap at the top.
+		workspaceEl?.querySelector(".notes-rich")?.scrollTo(0, 0);
 		const note = await getNote(id);
 		if (!note) {
 			selectedId = null;
@@ -1351,6 +1355,44 @@
 		editorView?.destroy();
 		editorView = new EditorView(host, {
 			state: createEditorState(),
+			nodeViews: {
+				// Live checkbox for task items (the schema toDOM spec
+				// cannot contain it next to the content hole). Clicks
+				// are handled by taskCheckboxPlugin (mousedown).
+				task_item(node, _view, _getPos) {
+					const li = document.createElement("li");
+					li.className = "task-item";
+					li.dataset.checked = String(node.attrs.checked);
+					const box = document.createElement("input");
+					box.type = "checkbox";
+					box.className = "task-checkbox";
+					box.checked = !!node.attrs.checked;
+					const content = document.createElement("div");
+					content.className = "task-item-content";
+					li.append(box, content);
+					let current = node;
+					return {
+						dom: li,
+						contentDOM: content,
+						update(updated) {
+							if (updated.type !== current.type) return false;
+							current = updated;
+							box.checked = !!updated.attrs.checked;
+							li.dataset.checked = String(updated.attrs.checked);
+							return true;
+						},
+						ignoreMutation(mutation) {
+							const t = mutation.target as Node;
+							return (
+								t === box ||
+								(t === li &&
+									mutation.type === "attributes" &&
+									mutation.attributeName === "data-checked")
+							);
+						},
+					};
+				},
+			},
 			editable: () => editing,
 			handlePaste(view, event) {
 				const files = [...(event.clipboardData?.files ?? [])].filter((f) =>

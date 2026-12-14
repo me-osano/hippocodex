@@ -48,17 +48,15 @@ const taskNodes: Record<string, NodeSpec> = {
 				}),
 			},
 		],
+		// NOTE: the checkbox <input> cannot live in this spec — a
+		// content hole (0) must be the only child in current
+		// prosemirror-model (renderSpec throws otherwise, which broke
+		// every note containing tasks). The live checkbox is rendered
+		// by a node view (see NotesView); this spec carries only the
+		// data-checked attr for clipboard/parse round-trips.
 		toDOM: (node: PMNode) => [
 			"li",
 			{ class: "task-item", "data-checked": String(node.attrs.checked) },
-			[
-				"input",
-				{
-					type: "checkbox",
-					class: "task-checkbox",
-					...(node.attrs.checked ? { checked: "checked" } : {}),
-				},
-			],
 			0,
 		],
 	},
