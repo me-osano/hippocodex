@@ -351,7 +351,7 @@
 					aria-label="Add this document to your library"
 					label="Copy into the library"
 				>
-					<Icon name="plus" size={14} /> Add to library
+					<Icon name="folder" size={14} /> Add to library
 				</TooltipButton>
 			{/if}
 			{#if !inSplit}

@@ -143,7 +143,7 @@
 				onclick={onPickFiles}
 			>
 				<span class="import-dialog-choice-icon" aria-hidden="true">
-					<Icon name="plus" size={18} />
+					<Icon name="folder" size={18} />
 				</span>
 				<span class="import-dialog-choice-copy">
 					<span class="import-dialog-choice-title">Choose files</span>

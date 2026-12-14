@@ -558,7 +558,7 @@
 					</button>
 				{/if}
 				<button type="button" class="btn-secondary" disabled={busy} onclick={onImportFile}>
-					<Icon name="plus" size={15} /> Import
+					<Icon name="folder" size={15} /> Import
 				</button>
 				<button type="button" class="btn-secondary" disabled={busy} onclick={onHippobundle}>
 					<Icon name="vault" size={15} /> Hippobundle
@@ -1036,7 +1036,7 @@
 							device. Your originals are never modified.
 						</p>
 						<button type="button" class="library-action" disabled={busy} onclick={onImportFile}>
-							<Icon name="open" size={14} /> Import a PDF
+							<Icon name="folder" size={14} /> Import a PDF
 						</button>
 					{:else}
 						<h2>Nothing matches</h2>

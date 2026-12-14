@@ -677,7 +677,7 @@
 					aria-label="Add this document to your library"
 					label="Copy into the library and keep highlights/bookmarks here"
 				>
-					<Icon name="plus" size={14} /> Add to library
+					<Icon name="folder" size={14} /> Add to library
 				</TooltipButton>
 			{/if}
 			<FocusModeButton active={focusMode} onToggle={() => onToggleFocusMode?.()} />
