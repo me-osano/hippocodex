@@ -189,10 +189,18 @@
   display: flex;
 }
 
-.welcome-recent-wrap > .tooltip-wrap {
+/* Only the card's own tooltip wrapper stretches; the split button's
+   wrapper must not become a second flex:1 item (it squeezed cards to
+   half width when the split button gained a TooltipButton wrapper —
+   its button is absolutely positioned, so the wrapper is box-less). */
+.welcome-recent-wrap > .tooltip-wrap:first-child {
   display: flex;
   flex: 1;
   min-width: 0;
+}
+
+.welcome-recent-wrap > .tooltip-wrap:nth-child(2) {
+  display: contents;
 }
 
 .welcome-recent-split {
