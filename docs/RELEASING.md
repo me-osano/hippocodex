@@ -45,13 +45,15 @@ Desktop builds can update themselves via signed GitHub Releases
 
 ## App icon
 
-The master logo is the hand-built vector at `assets/logo/hippocodex-mark.svg`
-(seahorse — the hippocampus — rising from an open book; wordmark lockup
-in `hippocodex-wordmark.svg`). Regenerate the Tauri icon set from it
-with `rsvg-convert` (PNG sizes) + ImageMagick (ICO/ICNS) into
-`app/desktop/src-tauri/icons/`; the titlebar brand and favicon use the
-same source. Image generation services weren’t credentialed in the
-build environment, so the mark is fully hand-authored SVG.
+The master logo is the teal brain-over-codex mark: source vector at
+`assets/logo/hippocodex-icon.svg` (user-supplied; the cream-tiled
+app-icon composition is `hippocodex-mark.svg`, wordmark lockup in
+`hippocodex-wordmark.svg`; the earlier hand-built seahorse mark is
+archived as `hippocodex-mark-seahorse.svg`, and `hippocodex.png` is
+the provided brand sheet). Regenerate the Tauri icon set from the
+tiled master with `rsvg-convert` (PNG sizes) + ImageMagick (ICO/ICNS)
+into `app/desktop/src-tauri/icons/`; the titlebar brand and favicon
+use the same source.
 
 ## Building the Linux AppImage
 
