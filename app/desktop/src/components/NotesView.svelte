@@ -466,12 +466,28 @@
 		return () => window.removeEventListener("pointerdown", onPointerDown, true);
 	});
 
+	function toggleTypewriterMode() {
+		onNotesSettingsChange?.({
+			...notesSettings,
+			typewriterMode: !notesSettings.typewriterMode,
+		});
+		// When turning it on, immediately settle the caret line to
+		// mid-screen (the padding alone only helps once scrolled).
+		if (!notesSettings.typewriterMode) requestAnimationFrame(() => centerCaretLine());
+	}
+
 	function handleWindowKeys(event: KeyboardEvent) {
 		// Manual save from anywhere in the Notes workspace (the editor
 		// keymap covers editor focus; this covers title/tag inputs).
 		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
 			event.preventDefault();
 			void persist();
+			return;
+		}
+		// Typewriter mode toggle (Ctrl+T), anywhere in Notes.
+		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "t") {
+			event.preventDefault();
+			toggleTypewriterMode();
 			return;
 		}
 		// The editor's own Escape handling dismisses the slash menu first;
@@ -1785,6 +1801,10 @@
 					lastSyncedDraft = draft;
 					scheduleAutosave();
 				}
+				// Typewriter mode centring is driven by the editorTick
+				// effect below (post-typing), timestamped here so bare
+				// caret moves don't yank the scroll position.
+				if (tr.docChanged) lastDocChangeAt = performance.now();
 			},
 		});
 		lastSyncedDraft = untrack(() => draft);
@@ -1794,6 +1814,37 @@
 			editorView = null;
 		};
 		});
+	});
+
+	let lastDocChangeAt = 0;
+
+	/** Scroll so the caret line sits at the vertical centre of the
+	 *  editor pane (typewriter mode). No-op without a collapsed caret. */
+	function centerCaretLine() {
+		const view = editorView;
+		if (!view || !editorHost) return;
+		const container = editorHost.closest<HTMLElement>(".notes-rich");
+		if (!container) return;
+		const sel = view.state.selection;
+		if (!sel.empty) return;
+		const coords = view.coordsAtPos(sel.from);
+		const cr = container.getBoundingClientRect();
+		const delta = (coords.top + coords.bottom) / 2 - (cr.top + cr.height / 2);
+		if (Math.abs(delta) > 1) container.scrollTop += delta;
+	}
+
+	// Typewriter centring after typing settles: runs on the tick the
+	// typing transaction produced (double-rAF so PM's own
+	// caret-into-view scrolling lands first and ours wins).
+	$effect(() => {
+		void editorTick;
+		if (!notesSettings.typewriterMode || !editing) return;
+		if (performance.now() - lastDocChangeAt > 400) return;
+		requestAnimationFrame(() =>
+			requestAnimationFrame(() => {
+				if (notesSettings.typewriterMode) centerCaretLine();
+			}),
+		);
 	});
 
 	function runCommand(
@@ -2225,7 +2276,9 @@
 	bind:this={workspaceEl}
 	class="notes-workspace {listVisible && !embeddedNoteId ? '' : 'is-list-hidden'} {editing
 		? ''
-		: 'is-reading'} {embeddedNoteId ? 'is-embedded' : ''}"
+		: 'is-reading'} {embeddedNoteId ? 'is-embedded' : ''} {notesSettings.typewriterMode
+		? 'is-typewriter'
+		: ''}"
 	style={`--notes-list-width: ${listWidth}px`}
 >
 	{#if !embeddedNoteId}
@@ -2896,6 +2949,21 @@
 									>
 										<span class="notes-menu-action-icon"><Icon name="eye" size={13} /></span>
 										<span class="notes-menu-action-copy"><span>Properties</span></span>
+									</button>
+									<button
+										type="button"
+										role="menuitemcheckbox"
+										aria-checked={notesSettings.typewriterMode}
+										onclick={() => {
+											closeToolbarMenus();
+											toggleTypewriterMode();
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="align-left" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Typewriter mode</span></span>
+										{#if notesSettings.typewriterMode}
+											<Icon name="check" size={13} />
+										{/if}
 									</button>
 									<div class="notes-menu-divider"></div>
 									{#if confirmDelete}

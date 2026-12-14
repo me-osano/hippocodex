@@ -121,6 +121,7 @@ export const READING_WIDTHS: Record<ReadingWidth, string> = {
 export interface NotesSettings {
   showNoteListByDefault: boolean;
   autosave: boolean;
+  typewriterMode: boolean;
   maxVersions: number;
   fontFamily: NoteFontFamily;
   fontSize: number;
@@ -137,6 +138,7 @@ export const NOTES_SETTINGS_STORAGE_KEY = "hippocodex.notes-settings.v1";
 export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
   showNoteListByDefault: true,
   autosave: false,
+  typewriterMode: false,
   maxVersions: 25,
   fontFamily: "system",
   fontSize: 13,
@@ -166,6 +168,7 @@ export function readNotesSettings(): NotesSettings {
     return {
       showNoteListByDefault: value.showNoteListByDefault !== false,
       autosave: value.autosave === true,
+      typewriterMode: value.typewriterMode === true,
       maxVersions: Math.round(clampNumber(value.maxVersions, DEFAULT_NOTES_SETTINGS.maxVersions, 1, 100)),
       fontFamily: families.includes(value.fontFamily as NoteFontFamily)
         ? (value.fontFamily as NoteFontFamily)

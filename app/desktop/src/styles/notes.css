@@ -1185,6 +1185,14 @@
 	color: var(--ink);
 }
 
+/* Typewriter mode: half a viewport of trailing space inside the
+   editor content, so the last/empty line can rest at mid-screen
+   instead of hugging the bottom edge while editing. Caret-line
+   centring while typing lives in NotesView.dispatchTransaction. */
+.notes-workspace.is-typewriter .notes-rich .ProseMirror {
+	padding-bottom: 50vh;
+}
+
 /* Empty-line placeholder ("Start writing here…" on new empty
    paragraphs; decorative node class from emptyLinePlaceholderPlugin,
    hidden in reading mode). */

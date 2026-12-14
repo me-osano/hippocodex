@@ -605,6 +605,26 @@
 								</button>
 							</div>
 
+							<div class="settings-toggle-row">
+								<div class="settings-toggle-copy">
+									<label id="settings-typewriter-label" class="settings-row-label" for="settings-typewriter">
+										Typewriter mode
+									</label>
+									<p class="settings-help">Keeps the line you're typing centred with space after the last line, so you never strain at the bottom edge. Shortcut: Ctrl+T.</p>
+								</div>
+								<button
+									id="settings-typewriter"
+									type="button"
+									role="switch"
+									aria-checked={notesSettings.typewriterMode}
+									aria-labelledby="settings-typewriter-label"
+									class={`settings-switch ${notesSettings.typewriterMode ? "is-on" : ""}`}
+									onclick={() => onNotesSettingsChange({ ...notesSettings, typewriterMode: !notesSettings.typewriterMode })}
+								>
+									<span class="settings-switch-thumb"></span>
+								</button>
+							</div>
+
 							<div class="settings-row">
 								<div>
 									<span class="settings-row-label">Maximum saved versions</span>
