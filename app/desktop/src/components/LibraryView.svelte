@@ -52,10 +52,10 @@
 		onSearchText: (query: string) => Promise<LibrarySearchHit[]>;
 		onOpenNote: (noteId: string) => void;
 		/** Toolbar scope group (previous-build parity): jump between
-		 *  Notes / Library / Trash. Optional so embedders can omit. */
+		 *  Notes / Library. Optional so embedders can omit. (Trash is
+		 *  reached from the sidebar, not the search container.) */
 		onGoNotes?: () => void;
 		onGoLibrary?: () => void;
-		onGoTrash?: () => void;
 		noteCount?: number;
 		/** Heading "New note" action (library scope only). */
 		onNewNote?: () => void;
@@ -96,7 +96,6 @@
 		onOpenNote,
 		onGoNotes,
 		onGoLibrary,
-		onGoTrash,
 		noteCount,
 		onNewNote,
 	}: LibraryViewProps = $props();
@@ -397,14 +396,72 @@
 		}
 	});
 
+	// Entering a scope (library/trash) starts with its first document
+	// selected *and focused*, so the detail pane is always populated and
+	// ↑/↓ (list) or arrow keys (grid) navigate from there immediately.
+	// Selections/confirms also reset per scope. Runs once per scope —
+	// later filter changes never steal selection or focus.
+	let focusInitView: LibraryScope | null = null;
 	$effect(() => {
-		// Selections/confirms belong to one scope; reset when it changes.
-		void view;
-		selectedId = null;
+		if (focusInitView === view) return;
+		const first = filtered[0];
+		if (!first) return; // docs still loading; rerun when they arrive
+		focusInitView = view;
+		selectedId = first.id;
 		checkedIds = new Set();
 		confirmDialog = null;
 		confirmLabelKey = null;
+		const id = first.id;
+		requestAnimationFrame(() => focusDocRow(id));
 	});
+
+	function focusDocRow(id: string) {
+		document
+			.querySelector<HTMLElement>(`[data-doc-id="${CSS.escape(id)}"]`)
+			?.focus({ preventScroll: false });
+	}
+
+	function gridColumns(): number {
+		if (layout !== "grid") return 1;
+		const cards = [...document.querySelectorAll<HTMLElement>(".library-card-main")];
+		if (cards.length < 2) return 1;
+		const top0 = cards[0].offsetTop;
+		let n = 0;
+		for (const card of cards) {
+			if (card.offsetTop !== top0) break;
+			n += 1;
+		}
+		return Math.max(1, n);
+	}
+
+	/** ↑/↓ move through the list; ←/→ step sideways (grid columns for
+	 *  ↑/↓ there). Selection follows focus, so details stay in sync. */
+	function handleListKeydown(event: KeyboardEvent) {
+		if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+		const target = event.target as HTMLElement | null;
+		if (target?.closest(".library-row-menu-wrap")) return;
+		const list = filtered;
+		if (list.length === 0) return;
+		const currentId = target?.closest<HTMLElement>("[data-doc-id]")?.dataset.docId ?? selectedId;
+		let idx = list.findIndex((d) => d.id === currentId);
+		event.preventDefault();
+		if (idx < 0) idx = 0;
+		else {
+			const cols = layout === "grid" ? gridColumns() : 1;
+			const delta =
+				event.key === "ArrowDown"
+					? cols
+					: event.key === "ArrowUp"
+						? -cols
+						: event.key === "ArrowRight"
+							? 1
+							: -1;
+			idx = Math.min(list.length - 1, Math.max(0, idx + delta));
+		}
+		const next = list[idx];
+		selectDoc(next.id);
+		focusDocRow(next.id);
+	}
 
 	function docTitle(doc: LibraryDocument): string {
 		return libraryDisplayName(doc);
@@ -874,19 +931,6 @@
 						>{activeCount}</span
 					>
 				</button>
-				{#if onGoTrash}
-					<button
-						type="button"
-						class={view === "trash" ? "is-active" : ""}
-						aria-label="Trash"
-						aria-pressed={view === "trash"}
-						onclick={onGoTrash}
-					>
-						<Icon name="trash" size={13} /> Trash<span class="library-scope-count"
-							>{trashCount}</span
-						>
-					</button>
-				{/if}
 			</div>
 
 			<div class="library-layout" role="group" aria-label="Layout">
@@ -1057,7 +1101,13 @@
 							<button
 								type="button"
 								class="library-row-main"
+								data-doc-id={doc.id}
+								tabindex={selectedId === doc.id ? 0 : -1}
 								onclick={() => selectDoc(doc.id)}
+								onfocus={() => {
+									if (selectedId !== doc.id) selectDoc(doc.id);
+								}}
+								onkeydown={handleListKeydown}
 								ondblclick={() => onOpenDocument(doc)}
 								aria-label={`Select ${docTitle(doc)}`}
 							>
@@ -1170,7 +1220,13 @@
 							<button
 								type="button"
 								class="library-card-main"
+								data-doc-id={doc.id}
+								tabindex={selectedId === doc.id ? 0 : -1}
 								onclick={() => selectDoc(doc.id)}
+								onfocus={() => {
+									if (selectedId !== doc.id) selectDoc(doc.id);
+								}}
+								onkeydown={handleListKeydown}
 								aria-label={`Select ${docTitle(doc)}`}
 							>
 								<span class="library-card-title">{docTitle(doc)}</span>
