@@ -5,6 +5,7 @@
 	import { checkForUpdate, downloadAndInstallUpdate } from "../lib/updater";
 	import MenuSelect from "./MenuSelect.svelte";
 	import PasswordInput from "./PasswordInput.svelte";
+	import EncryptWorkspaceDialog from "./EncryptWorkspaceDialog.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import { DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
 	import type { Appearance, NotesSettings } from "../lib/theme";
@@ -261,6 +262,24 @@
 	let vaultNewPassphrase = $state("");
 	let vaultOldPassphrase = $state("");
 	let vaultConfirmPassphrase = $state("");
+	// Encrypt-workspace dialog (opened from a workspace's ⋯ menu).
+	let encryptDialogOpen = $state(false);
+	let encryptBusy = $state(false);
+	let encryptError = $state<string | null>(null);
+
+	async function confirmEncryptWorkspace(passphrase: string) {
+		if (!onEncryptWorkspace) return;
+		encryptBusy = true;
+		encryptError = null;
+		try {
+			await onEncryptWorkspace(passphrase);
+			encryptDialogOpen = false;
+		} catch (cause) {
+			encryptError = cause instanceof Error ? cause.message : String(cause);
+		} finally {
+			encryptBusy = false;
+		}
+	}
 
 	function activeWorkspace(identity: LocalIdentity): Workspace {
 		return identity.workspaces.find((w) => w.id === identity.activeWorkspaceId) ?? identity.workspaces[0];
@@ -729,24 +748,16 @@
 							<h2 id="settings-workspaces-heading">Workspaces</h2>
 							<p class="settings-lede">Workspaces are isolated libraries with their own documents, notes, and settings.</p>
 
-							<div class="settings-row">
-								<div>
-									<span class="settings-row-label">Active workspace</span>
-									<p class="settings-help">The workspace currently in use.</p>
-								</div>
-								<MenuSelect
-									value={current.id}
-									options={identity.workspaces.map((w) => ({ value: w.id, label: w.name + (w.encrypted ? " 🔒" : "") }))}
-									onChange={(id) => onWorkspaceActivate(id)}
-									label="Active workspace"
-									align="right"
-								/>
-							</div>
+							<p class="settings-help settings-workspace-hint">
+								Click a workspace to switch to it. The active workspace is highlighted; use
+								its ⋯ menu to rename, encrypt, or delete.
+							</p>
 
 							<div class="workspace-list" role="list" aria-label="Workspaces">
 								{#each identity.workspaces as ws}
 									<div class={`workspace-item ${ws.id === current.id ? "is-active" : ""} ${ws.encrypted ? "is-encrypted" : ""}`} role="listitem">
-										<div class="workspace-info">
+										{#if renamingId === ws.id}
+											<div class="workspace-info">
 											<span class="workspace-icon" aria-hidden="true">
 												{#if ws.encrypted}
 													<Icon name="lock" size={16} />
@@ -754,7 +765,6 @@
 													<Icon name="vault" size={16} />
 												{/if}
 											</span>
-											{#if renamingId === ws.id}
 												<input
 													class="workspace-rename-input"
 													bind:this={renameInputEl}
@@ -777,13 +787,48 @@
 														commitWorkspaceRename(ws);
 													}}
 												/>
+											</div>
 											{:else}
-												<div class="workspace-details">
-													<span class="workspace-name">{ws.name}</span>
-													<span class="workspace-id">{ws.id}</span>
-												</div>
+												<button
+													type="button"
+													class="workspace-main"
+													disabled={busy || ws.id === current.id}
+													aria-current={ws.id === current.id ? "true" : undefined}
+													aria-label={ws.id === current.id
+														? `${ws.name} (active workspace)`
+														: `Switch to workspace ${ws.name}`}
+													onclick={() => {
+														if (ws.id !== current.id) {
+															void run(async () => {
+																await onWorkspaceActivate(ws.id);
+															});
+														}
+													}}
+												>
+													<span class="workspace-icon" aria-hidden="true">
+														{#if ws.encrypted}
+															<Icon name="lock" size={16} />
+														{:else}
+															<Icon name="vault" size={16} />
+														{/if}
+													</span>
+													<span class="workspace-details">
+														<span class="workspace-name">
+															{ws.name}
+															{#if ws.id === current.id}
+																<span class="workspace-active-badge">Active</span>
+															{/if}
+														</span>
+														<span class="workspace-id">
+															{ws.encrypted
+																? ws.locked
+																	? "Encrypted · locked"
+																	: "Encrypted"
+																: "Not encrypted"}
+														</span>
+													</span>
+												</button>
 											{/if}
-										</div>
 										<div class="workspace-menu-wrap">
 											<TooltipButton
 												class="tool-button workspace-menu-button"
@@ -798,18 +843,19 @@
 											</TooltipButton>
 											{#if workspaceMenuId === ws.id}
 												<div class="workspace-action-menu" role="menu" aria-label="Workspace actions">
-													<button
-														type="button"
-														role="menuitem"
-														disabled={ws.id === current.id}
-														onclick={() => {
-															workspaceMenuId = null;
-															if (ws.id !== current.id) onWorkspaceActivate(ws.id);
-														}}
-													>
-														<Icon name="open" size={13} />
-														{ws.id === current.id ? "Current workspace" : "Switch to workspace"}
-													</button>
+													{#if ws.id === current.id && !ws.encrypted && onEncryptWorkspace}
+														<button
+															type="button"
+															role="menuitem"
+															onclick={() => {
+																workspaceMenuId = null;
+																encryptError = null;
+																encryptDialogOpen = true;
+															}}
+														>
+															<Icon name="lock" size={13} /> Encrypt this workspace…
+														</button>
+													{/if}
 													<button
 														type="button"
 														role="menuitem"
@@ -863,7 +909,7 @@
 										{:else}
 											This workspace is stored unencrypted. Encrypting protects its database and
 											files with a passphrase — lose the passphrase and the workspace cannot
-											be recovered.
+											be recovered. Use the active workspace’s ⋯ menu above to encrypt it.
 										{/if}
 									</p>
 								</div>
@@ -931,31 +977,6 @@
 										</button>
 									</div>
 								{/if}
-							{:else if onEncryptWorkspace}
-								<div class="settings-field">
-									<label for="settings-vault-encrypt">Vault passphrase</label>
-									<PasswordInput
-										id="settings-vault-encrypt"
-										bind:value={vaultNewPassphrase}
-										class="settings-text-input"
-										placeholder="12+ characters — remember it; there is no recovery"
-										autocomplete="new-password"
-									/>
-									<button
-										type="button"
-										class="tool-button tool-button-primary"
-										disabled={busy || vaultNewPassphrase.length < 12}
-										onclick={async () => {
-											await run(async () => {
-												await onEncryptWorkspace(vaultNewPassphrase);
-												vaultNewPassphrase = "";
-											});
-										}}
-									>
-										<Icon name="lock" size={14} />
-										{busy ? "Encrypting…" : "Encrypt this workspace"}
-									</button>
-								</div>
 							{/if}
 						</section>
 					{:else if tab === "account"}
@@ -1116,6 +1137,17 @@
 			</div>
 		</div>
 	</div>
+
+	<EncryptWorkspaceDialog
+		open={encryptDialogOpen}
+		workspaceName={current.name}
+		busy={encryptBusy}
+		error={encryptError}
+		onConfirm={(passphrase) => void confirmEncryptWorkspace(passphrase)}
+		onCancel={() => {
+			if (!encryptBusy) encryptDialogOpen = false;
+		}}
+	/>
 {/if}
 
 <style>
@@ -1137,9 +1169,9 @@
 
 	.settings-panel {
 		display: grid;
-		grid-template-columns: 190px minmax(0, 1fr);
-		width: min(780px, 94vw);
-		height: min(640px, 88vh);
+		grid-template-columns: 212px minmax(0, 1fr);
+		width: min(880px, 95vw);
+		height: min(680px, 90vh);
 		overflow: hidden;
 		border: 1px solid var(--line);
 		border-radius: 14px;
@@ -1156,14 +1188,14 @@
 
 	.settings-header {
 		position: sticky;
-		top: -20px;
+		top: -26px;
 		z-index: 2;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		margin: -20px -24px 18px;
-		padding: 20px 24px 12px;
+		margin: -26px -32px 22px;
+		padding: 26px 32px 14px;
 		background: var(--bg-elevated);
 	}
 
@@ -1248,21 +1280,21 @@
 		position: relative;
 		min-width: 0;
 		overflow-y: auto;
-		padding: 20px 24px 28px;
+		padding: 26px 32px 34px;
 	}
 
 	.settings-nav {
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
-		padding: 18px 12px;
+		padding: 20px 14px;
 		border-right: 1px solid var(--line);
 		background: var(--surface);
 		overflow-y: auto;
 	}
 
 	.settings-nav-title {
-		padding: 0 8px 12px;
+		padding: 0 8px 14px;
 		color: var(--ink-faint);
 		font-size: 10px;
 		font-weight: 700;
@@ -1275,7 +1307,7 @@
 		align-items: center;
 		gap: 10px;
 		width: 100%;
-		padding: 9px 10px;
+		padding: 10px 12px;
 		border: 0;
 		border-radius: 8px;
 		background: transparent;
@@ -1300,25 +1332,25 @@
 	}
 
 	.settings-section {
-		max-width: 640px;
+		max-width: 680px;
 	}
 
 	.settings-section h2 {
-		margin: 0 0 6px;
+		margin: 0 0 8px;
 		color: var(--ink);
-		font-size: 14px;
+		font-size: 16px;
 		font-weight: 700;
 	}
 
 	.settings-lede {
-		margin: 0 0 20px;
+		margin: 0 0 26px;
 		color: var(--ink-faint);
-		font-size: 12px;
-		line-height: 1.5;
+		font-size: 12.5px;
+		line-height: 1.6;
 	}
 
 	.settings-group {
-		margin-bottom: 28px;
+		margin-bottom: 34px;
 	}
 
 	.settings-group:last-child {
@@ -1331,6 +1363,10 @@
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
 		color: var(--ink-muted);
+		margin: 0 0 18px;
+	}
+
+	.settings-workspace-hint {
 		margin: 0 0 16px;
 	}
 
@@ -1339,8 +1375,8 @@
 	.settings-field {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		margin-bottom: 16px;
+		gap: 9px;
+		margin-bottom: 20px;
 	}
 
 	.settings-field:last-child {
@@ -1397,6 +1433,22 @@
 
 	.settings-toggle-copy {
 		flex: 1;
+	}
+
+	/* Rows read as one spaced list: generous padding, hairline
+	   separators between direct section/group rows. */
+	.settings-section > .settings-row,
+	.settings-section > .settings-toggle-row,
+	.settings-group > .settings-toggle-row {
+		padding: 15px 2px;
+		border-bottom: 1px solid var(--line);
+		margin-bottom: 0;
+	}
+
+	.settings-section > .settings-row:last-child,
+	.settings-section > .settings-toggle-row:last-child,
+	.settings-group > .settings-toggle-row:last-child {
+		border-bottom: 0;
 	}
 
 	.settings-switch {
@@ -1564,12 +1616,51 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 12px 16px;
+		gap: 10px;
+		padding: 14px 16px;
 		border: 1px solid var(--border);
-		border-radius: 8px;
-		margin-bottom: 8px;
+		border-radius: 10px;
+		margin-bottom: 10px;
 		background: var(--surface);
 		transition: border-color 0.15s, background 0.15s;
+	}
+
+	/* The row itself is the switch target: clicking a workspace
+	   activates it (the old dropdown row is gone). */
+	.workspace-main {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		flex: 1;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.workspace-main:disabled {
+		cursor: default;
+	}
+
+	.workspace-main:not(:disabled):hover .workspace-name {
+		color: var(--accent-strong);
+	}
+
+	.workspace-active-badge {
+		display: inline-flex;
+		align-items: center;
+		margin-left: 8px;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: var(--accent-soft);
+		color: var(--accent-strong);
+		font-size: 10.5px;
+		font-weight: 650;
+		vertical-align: 1px;
 	}
 
 	.workspace-item:hover {
