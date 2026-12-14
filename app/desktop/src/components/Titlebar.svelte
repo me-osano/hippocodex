@@ -5,7 +5,7 @@
 	import type { DocumentInfo } from "../lib/api";
 	import type { AppNotification } from "../lib/notifications";
 
-	type TabKind = "home" | "document" | "note";
+	type TabKind = "home" | "document" | "note" | "section";
 
 	interface AppTab {
 		id: string;
@@ -13,6 +13,7 @@
 		label: string;
 		document?: DocumentInfo;
 		noteId?: string;
+		section?: "library" | "trash" | "tools" | "notes";
 	}
 
 	interface TitlebarProps {
@@ -102,7 +103,14 @@
 	function isJoinTarget(tab: AppTab): boolean {
 		// The merged split tab is a valid target: joining replaces its
 		// other half (resolved against the active primary in App).
-		return !!dragId && tab.id !== dragId && tab.id !== "home" && tab.kind !== "home";
+		// Section/home tabs are navigation shells, never split halves.
+		return (
+			!!dragId &&
+			tab.id !== dragId &&
+			tab.id !== "home" &&
+			tab.kind !== "home" &&
+			tab.kind !== "section"
+		);
 	}
 
 	$effect(() => {
@@ -137,8 +145,18 @@
 		};
 	});
 
-	function tabIcon(tab: AppTab): "file-pdf" | "home" | "note" {
-		return tab.kind === "document" ? "file-pdf" : tab.kind === "note" ? "note" : "home";
+	function tabIcon(
+		tab: AppTab,
+	): "file-pdf" | "home" | "note" | "book" | "trash" | "tools" | "pencil" {
+		if (tab.kind === "document") return "file-pdf";
+		if (tab.kind === "note") return "note";
+		if (tab.kind === "section") {
+			if (tab.section === "library") return "book";
+			if (tab.section === "trash") return "trash";
+			if (tab.section === "tools") return "tools";
+			return "pencil";
+		}
+		return "home";
 	}
 </script>
 
@@ -173,7 +191,7 @@
 					<div
 						role="presentation"
 						class="tab-item {tab.kind === 'home' ? 'tab-home-item' : ''} {tab.id === activeTabId ? 'is-active' : ''} {tab.id === 'split' ? 'is-split-tab' : ''} {dropTargetId === tab.id ? 'is-drop-target' : ''}"
-						draggable={tab.kind !== 'home' && tab.id !== 'split'}
+						draggable={(tab.kind === 'document' || tab.kind === 'note') && tab.id !== 'split'}
 						ondragstart={(event) => {
 							dragId = tab.id;
 							if (event.dataTransfer) {

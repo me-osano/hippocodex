@@ -129,12 +129,22 @@
 	type View = "home" | "reader" | "library" | "trash" | "document" | "tools" | "notes";
 	type ToastTone = "info" | "error";
 
+	/** Shell sections that get their own titlebar tab once visited. */
+	type SectionView = "library" | "trash" | "tools" | "notes";
+	const SECTION_LABELS: Record<SectionView, string> = {
+		library: "Library",
+		trash: "Trash",
+		tools: "Tools",
+		notes: "Notes",
+	};
+
 	interface AppTab {
 		id: string;
-		kind: "home" | "document" | "note";
+		kind: "home" | "document" | "note" | "section";
 		label: string;
 		document?: DocumentInfo;
 		noteId?: string;
+		section?: SectionView;
 	}
 
 	const SIDEBAR_WIDTH_KEY = "hippocodex.sidebar.width.v1";
@@ -359,6 +369,10 @@
 	// Note tabs (previous-build parity): "Open in new tab" on a note row
 	// opens a titlebar tab targeted at that note.
 	let noteTabs = $state<Array<{ id: string; noteId: string; label: string }>>([]);
+	// Sections visited this session, in visit order — each gains a
+	// titlebar tab (changing section/view shows in tabs), closable like
+	// any other tab. Reset on workspace switch.
+	let visitedSections = $state<SectionView[]>([]);
 	// Extra Home tabs from the titlebar "+" (each is its own tab shell
 	// showing the default Home view; the base "home" tab always exists).
 	let extraHomeTabs = $state<string[]>([]);
@@ -642,10 +656,28 @@
 			: (t.file.title ?? stripExtension(t.file.path.split("/").pop() ?? "Document"));
 	}
 
+	// Every section visited earns a tab, appended in visit order.
+	$effect(() => {
+		if (view === "library" || view === "trash" || view === "tools" || view === "notes") {
+			if (!visitedSections.includes(view)) {
+				visitedSections = [...visitedSections, view];
+				ensureTabsEnabled();
+			}
+		}
+	});
+
 	const tabs = $derived.by<AppTab[]>(() => {
 		const next: AppTab[] = [{ id: "home", kind: "home", label: "Home" }];
 		for (const id of extraHomeTabs) {
 			next.push({ id, kind: "home", label: "Home" });
+		}
+		for (const section of visitedSections) {
+			next.push({
+				id: `section-${section}`,
+				kind: "section",
+				label: SECTION_LABELS[section],
+				section,
+			});
 		}
 		const docLabel = docTabLabel;
 		for (const t of docTabs) {
@@ -690,8 +722,8 @@
 			: view === "home"
 				? (activeHomeTabId ?? "home")
 				: view === "notes"
-					? (activeNoteTabId ?? "")
-					: "",
+					? (activeNoteTabId ?? "section-notes")
+					: `section-${view}`,
 	);
 
 	/** Explicit "Open in new tab" / "Open in split view" actions enable
@@ -700,12 +732,19 @@
 		if (!appearance.showTabs) changeAppearance({ ...appearance, showTabs: true });
 	}
 
-	/** Open a note in its own titlebar tab (previous-build parity). */
+	/** Opened notes show in tabs: any note opened/selected in the Notes
+	 *  workspace (list click, creation, search deep link) upserts its
+	 *  titlebar tab and becomes the active note tab; later title edits
+	 *  just relabel it. */
 	function onNoteTitleChange(noteId: string, title: string) {
 		const tid = `note-${noteId}`;
-		if (noteTabs.some((t) => t.id === tid && t.label !== title)) {
+		if (!noteTabs.some((t) => t.id === tid)) {
+			ensureTabsEnabled();
+			noteTabs = [...noteTabs, { id: tid, noteId, label: title }];
+		} else if (noteTabs.some((t) => t.id === tid && t.label !== title)) {
 			noteTabs = noteTabs.map((t) => (t.id === tid ? { ...t, label: title } : t));
 		}
+		activeNoteTabId = tid;
 		if (splitNoteId === noteId) splitNoteLabel = title;
 	}
 
@@ -1235,6 +1274,7 @@
 		clearSplit();
 		noteTabs = [];
 		activeNoteTabId = null;
+		visitedSections = [];
 		extraHomeTabs = [];
 		activeHomeTabId = null;
 		workerDocId = null;
@@ -1922,6 +1962,13 @@
 			if (activeDocTabId) void activateDocTab(activeDocTabId);
 			return;
 		}
+		if (tab.kind === "section" && tab.section) {
+			// Section tab: navigate like the sidebar entry for it.
+			const section = tab.section;
+			if (section === "notes") view = "notes";
+			else guardNoteClose(() => (view = section));
+			return;
+		}
 		if (tab.kind === "document") void activateDocTab(tab.id);
 		else if (tab.kind === "note" && tab.noteId) {
 			activeNoteTabId = tab.id;
@@ -1934,6 +1981,12 @@
 
 	function handleTabClose(tabId: string) {
 		if (tabId === "home") return;
+		if (tabId.startsWith("section-")) {
+			const section = tabId.slice("section-".length) as SectionView;
+			visitedSections = visitedSections.filter((s) => s !== section);
+			if (view === section) guardNoteClose(() => (view = "home"));
+			return;
+		}
 		if (tabId.startsWith("home-")) {
 			extraHomeTabs = extraHomeTabs.filter((id) => id !== tabId);
 			if (activeHomeTabId === tabId) activeHomeTabId = null;
