@@ -204,7 +204,8 @@
 			locallyFoundVersion = info?.version ?? null;
 			checkedUpToDate = !info;
 		} catch (cause) {
-			updateError = `Could not check for updates (${String(cause)}).`;
+			const msg = cause instanceof Error ? cause.message : String(cause);
+			updateError = `Could not check for updates (${msg}).`;
 		} finally {
 			updateBusy = null;
 		}

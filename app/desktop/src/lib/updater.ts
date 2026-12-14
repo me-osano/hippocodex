@@ -14,7 +14,21 @@ let pending: Update | null = null;
 
 /** Check for a newer signed release. Returns info when one exists. */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
-	const update = await check({ timeout: 20_000 });
+	let update: Update | null;
+	try {
+		update = await check({ timeout: 20_000 });
+	} catch (cause) {
+		const msg = String(cause);
+		// The plugin's raw error for a missing/invalid feed is opaque;
+		// the common cause is that no release has been published yet
+		// (e.g. the repo is still private, so the endpoint 404s).
+		if (/valid release JSON|404|not found/i.test(msg)) {
+			throw new Error(
+				"No published release found yet — the update feed goes live when a version tag is pushed to a public repository",
+			);
+		}
+		throw cause;
+	}
 	pending = update ?? null;
 	return update
 		? { version: update.version, notes: update.body ?? undefined }
