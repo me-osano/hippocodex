@@ -91,6 +91,18 @@
   line-height: 1.5;
 }
 
+/* Narrow windows: slim the fixed side panels so the list column
+   keeps a usable width instead of being squeezed out. */
+@media (max-width: 1180px) {
+  .library-section {
+    flex-basis: 200px;
+  }
+
+  .library-detail {
+    flex-basis: 260px;
+  }
+}
+
 @media (max-width: 900px) {
   .library-columns {
     flex-direction: column;
@@ -638,7 +650,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 760px;
+  width: 100%;
   margin-bottom: 22px;
 }
 
@@ -700,10 +712,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  width: 100%;
   margin: 0;
   padding: 0;
   list-style: none;
-  max-width: 880px;
 }
 
 .library-row {
@@ -746,13 +758,13 @@
   text-align: left;
 }
 
-/* Keyboard focus (roving tabindex; arrow-key navigation) must be
-   visible on top of the selected-row wash. */
+/* No extra focus outline on rows/cards: keyboard focus follows the
+   selection, whose wash/border on the row/card is the indicator (the
+   global accent outline read as a doubled bright border inside the
+   selected row's own border). */
 .library-row-main:focus-visible,
 .library-card-main:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-  border-radius: 6px;
+  outline: none;
 }
 
 .library-doc-icon {
@@ -918,7 +930,9 @@
 
 .library-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  /* min() keeps a single track from exceeding a narrow container
+     (a bare 220px minimum overflowed the list card at small widths). */
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 12px;
 }
 
