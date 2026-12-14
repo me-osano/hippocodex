@@ -12,6 +12,7 @@
     "test:editor": "node scripts/check-editor-roundtrip.mjs"
   },
   "dependencies": {
+    "@lucide/svelte": "^1.91.0",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-process": "^2.4.0",
