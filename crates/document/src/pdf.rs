@@ -1081,6 +1081,61 @@ fn order_segments(segs: Vec<Segment>, pw: f32, median_h: f32) -> Vec<Segment> {
         return out;
     }
 
+    // 1b. Gutter bridged by spanning segments: a full-width title or
+    //     abstract sitting closer than a peel-gap above two columns
+    //     bridges the gutter in the all-segments x-projection, hiding
+    //     the column split (the leaf fallback would then interleave
+    //     columns row-by-row). Detect the gutter in the projection of
+    //     non-wide segments only, pull out the wide segments that
+    //     bridge it, and order the rest band-by-band between them —
+    //     recursive calls find the column split inside each band.
+    let mut segs = segs;
+    {
+        let (wide, rest): (Vec<Segment>, Vec<Segment>) = std::mem::take(&mut segs)
+            .into_iter()
+            .partition(|s| s.right - s.left >= pw * 0.55);
+        let gutter = if wide.is_empty() || rest.len() < 2 {
+            None
+        } else {
+            let rest_gaps = gaps(rest.iter().map(|s| (s.left, s.right)).collect());
+            let min_side_rest = if rest.len() >= 4 { 2 } else { 1 };
+            widest(&rest_gaps)
+                .filter(|&&(gl, gr)| {
+                    gr - gl >= (median_h * 1.25).max(10.0)
+                        && gl >= pw * 0.05
+                        && gr <= pw * 0.95
+                        && rest.iter().filter(|s| s.right <= gl).count() >= min_side_rest
+                        && rest.iter().filter(|s| s.left >= gr).count() >= min_side_rest
+                })
+                .copied()
+                .filter(|&(gl, gr)| wide.iter().any(|s| s.left < gr && s.right > gl))
+        };
+        match gutter {
+            Some((gl, gr)) => {
+                let (mut bridges, others): (Vec<Segment>, Vec<Segment>) =
+                    wide.into_iter().partition(|s| s.left < gr && s.right > gl);
+                bridges.sort_by(|a, b| b.center_y().partial_cmp(&a.center_y()).unwrap());
+                let mut pool: Vec<Segment> = rest;
+                pool.extend(others);
+                let mut out: Vec<Segment> = Vec::new();
+                for bridge in bridges {
+                    let cy = bridge.center_y();
+                    let (above, remaining): (Vec<Segment>, Vec<Segment>) =
+                        pool.into_iter().partition(|s| s.center_y() > cy);
+                    pool = remaining;
+                    out.extend(order_segments(above, pw, median_h));
+                    out.push(bridge);
+                }
+                out.extend(order_segments(pool, pw, median_h));
+                return out;
+            }
+            None => {
+                segs = rest;
+                segs.extend(wide);
+            }
+        }
+    }
+
     // 2. Vertical gutter: widest x-gap in the central page area with
     //    substantial segments on both sides.
     let x_gaps = gaps(segs.iter().map(|s| (s.left, s.right)).collect());
@@ -1128,7 +1183,6 @@ fn order_segments(segs: Vec<Segment>, pw: f32, median_h: f32) -> Vec<Segment> {
     }
 
     // Leaf: top-to-bottom, left-to-right.
-    let mut segs = segs;
     segs.sort_by(|a, b| {
         b.center_y()
             .partial_cmp(&a.center_y())
@@ -1423,6 +1477,25 @@ mod tests {
         assert_eq!(
             texts(&lines),
             ["FULL WIDTH TITLE", "L1", "L2", "R1", "R2", "PAGE FOOTER"]
+        );
+    }
+
+    #[test]
+    fn close_spanning_title_does_not_interleave_columns() {
+        // A full-width title closer than a peel-gap to the columns
+        // bridges the gutter in the all-segments x-projection; the
+        // split must still be found (in non-wide segments) so columns
+        // stay independent instead of interleaving row-by-row.
+        let title = "FULL WIDTH TITLE ".repeat(4); // 408pt wide, spans gutter
+        let mut chars = glyphs(&title, 722.0, 80.0);
+        for (i, top) in [700.0, 680.0, 660.0].iter().enumerate() {
+            chars.extend(glyphs(&format!("R{}", i + 1), *top, 320.0));
+            chars.extend(glyphs(&format!("L{}", i + 1), *top, 60.0));
+        }
+        let lines = layout_text_lines(chars, 612.0, 792.0);
+        assert_eq!(
+            texts(&lines),
+            [title.as_str(), "L1", "L2", "L3", "R1", "R2", "R3"]
         );
     }
 
