@@ -1213,45 +1213,65 @@
 	color: var(--note-highlight-gray-ink);
 }
 
-/* Text-colour trigger glyph: the letter takes the chosen colour and
-   carries a matching bar beneath it (reads as "colour for this A"). */
+/* Colour trigger glyphs — previous-build (archive2) parity: the
+   letter takes the chosen colour; the highlight pen carries a
+   swatch bar beneath its tip. */
 .notes-letter-glyph {
-	position: relative;
 	display: inline-block;
-	padding-bottom: 4px;
 	font-family: var(--font-serif);
 	font-size: 14px;
 	font-weight: 600;
 	line-height: 1;
 }
 
-.notes-letter-glyph::after {
-	content: "";
-	position: absolute;
-	right: 0;
-	bottom: 0;
-	left: 0;
-	height: 3px;
-	border-radius: 2px;
-	background: currentColor;
+.notes-highlight-icon {
+	position: relative;
+	display: inline-grid;
+	place-items: center;
+	width: 18px;
+	height: 18px;
 }
 
-/* Highlight trigger glyph: the letter sits on a swatch of the chosen
-   highlight colour — parallels the text-colour glyph and replaces
-   the old pen icon, which read as a generic edit tool. */
-.notes-highlight-glyph {
+.notes-highlight-swatch {
+	position: absolute;
+	right: 1px;
+	bottom: 0;
+	left: 3px;
+	height: 2px;
+	border-radius: 2px;
+}
+
+.notes-underline-glyph {
+	font-family: var(--font-serif);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+/* Split colour menus inside the selection bubble match the bubble's
+   own button rhythm (the toolbar-scoped menu sizing doesn't reach here). */
+.bubble-menu .menu-select-main {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	min-width: 19px;
-	height: 18px;
-	padding: 0 4px;
-	border-radius: 3px;
-	color: var(--ink);
-	font-family: var(--font-serif);
-	font-size: 13px;
-	font-weight: 600;
-	line-height: 1;
+	min-width: 28px;
+	height: 28px;
+	padding: 0 7px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ink-soft);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.bubble-menu .menu-select-dropdown {
+	width: 18px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--ink-soft);
+	cursor: pointer;
 }
 
 .notes-rich .ProseMirror {

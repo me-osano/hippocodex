@@ -1765,7 +1765,7 @@
 			const end = view.coordsAtPos(sel.to);
 			rect = { left: start.left, right: end.right, top: end.top, bottom: end.bottom };
 		}
-		const menuHalfW = 120;
+		const menuHalfW = 190;
 		const menuH = 44;
 		const x = Math.min(
 			Math.max(rect.left + (rect.right - rect.left) / 2, menuHalfW + 8),
@@ -1814,7 +1814,10 @@
 {/snippet}
 
 {#snippet highlightGlyph(option: MenuSelectOption<string>)}
-	<span class="notes-highlight-glyph" style="background: {option.swatch}" aria-hidden="true">A</span>
+	<span class="notes-highlight-icon" aria-hidden="true">
+		<Icon name="highlight" size={16} />
+		<span class="notes-highlight-swatch" style="background: {option.swatch}"></span>
+	</span>
 {/snippet}
 
 {#snippet readingWidthIcon()}
@@ -2305,6 +2308,15 @@
 								>
 									<em>I</em>
 								</TooltipButton>
+								<TooltipButton
+									class={`notes-format-button ${markActive("underline") ? "is-active" : ""}`}
+									onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.underline)(st, di))}
+									aria-label="Underline"
+									aria-pressed={markActive("underline")}
+									label="Underline"
+								>
+									<span class="notes-underline-glyph">U</span>
+								</TooltipButton>
 							</div>
 
 							<MenuSelect
@@ -2577,8 +2589,23 @@
 				<TooltipButton class={`notes-tool-button ${markActive("strong") ? "is-active" : ""}`} label="Bold" aria-label="Bold" aria-pressed={markActive("strong")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strong)(st, di))}><strong>B</strong></TooltipButton>
 				<TooltipButton class={`notes-tool-button ${markActive("em") ? "is-active" : ""}`} label="Italic" aria-label="Italic" aria-pressed={markActive("em")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.em)(st, di))}><em>I</em></TooltipButton>
 				<TooltipButton class={`notes-tool-button ${markActive("strike") ? "is-active" : ""}`} label="Strikethrough" aria-label="Strikethrough" aria-pressed={markActive("strike")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strike)(st, di))}><s>S</s></TooltipButton>
-				<TooltipButton class={`notes-tool-button ${markActive("code") ? "is-active" : ""}`} label="Inline code" aria-label="Inline code" aria-pressed={markActive("code")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.code)(st, di))}>&lt;/&gt;</TooltipButton>
+				<TooltipButton class={`notes-tool-button ${markActive("underline") ? "is-active" : ""}`} label="Underline" aria-label="Underline" aria-pressed={markActive("underline")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.underline)(st, di))}><span class="notes-underline-glyph">U</span></TooltipButton>
+				<MenuSelect
+					class="notes-toolbar-menu notes-highlight-menu"
+					value={markColorAtCaret("highlight") ?? highlightChoice}
+					options={HIGHLIGHT_OPTIONS}
+					label="Highlight"
+					dropdownLabel="Choose highlight color"
+					buttonClass="notes-highlight-button"
+					hideValueSwatch
+					split
+					renderValue={highlightGlyph}
+					onMainClick={() => applyHighlight(highlightChoice)}
+					onChange={applyHighlight}
+				/>
+				<span class="notes-tool-sep" aria-hidden="true"></span>
 				<TooltipButton class={`notes-tool-button ${markActive("link") ? "is-active" : ""}`} label="Link" aria-label="Link" aria-pressed={markActive("link")} onclick={toggleLink}>Link</TooltipButton>
+				<TooltipButton class={`notes-tool-button ${markActive("code") ? "is-active" : ""}`} label="Inline code" aria-label="Inline code" aria-pressed={markActive("code")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.code)(st, di))}>&lt;/&gt;</TooltipButton>
 			</div>
 		{/if}
 
