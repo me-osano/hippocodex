@@ -21,6 +21,8 @@
     left: number;
     /** Annotations on this page (normalized rects, rendered as overlays). */
     annotations: Annotation[];
+    /** Active annotate-mode kind ("sticky_note" places by click). */
+    annotateKind?: string;
     annotateMode: boolean;
     annotateLabel?: string;
     onCreateAnnotation: (
@@ -61,6 +63,7 @@
     left,
     annotations,
     annotateMode,
+    annotateKind = "",
     onCreateAnnotation,
     selectedMarks = null,
     onSelectMark,
@@ -226,6 +229,19 @@
     if (!annotateMode || e.button !== 0) return;
     const el = e.currentTarget as HTMLElement;
     const pos = toNormalized(e, el);
+    // Sticky notes place by click: fixed 18px box, editor opens at once.
+    if (annotateKind === "sticky_note" || annotateKind === "note") {
+      const rect = el.getBoundingClientRect();
+      draft = {
+        x: pos.x,
+        y: pos.y,
+        width: rect.width > 0 ? 18 / rect.width : 0.03,
+        height: rect.height > 0 ? 18 / rect.height : 0.02,
+      };
+      noteText = "";
+      showEditor = true;
+      return;
+    }
     dragStart = pos;
     draft = { x: pos.x, y: pos.y, width: 0, height: 0 };
     showEditor = false;
@@ -299,6 +315,35 @@
 
   function pct(v: number): string {
     return `${(v * 100).toFixed(3)}%`;
+  }
+
+  // Render boxes per quad when geometry carries quads (one div per
+  // line quad), else the single envelope rect.
+  function annBoxes(
+    ann: Annotation,
+  ): { rect: NormalizedRect; quad: import("../lib/api").NormalizedQuad | null }[] {
+    if (ann.quads && ann.quads.length > 0) {
+      return ann.quads.map((q) => {
+        const xs = [q.x1, q.x2, q.x3, q.x4];
+        const ys = [q.y1, q.y2, q.y3, q.y4];
+        const x = Math.min(...xs);
+        const y = Math.min(...ys);
+        return {
+          rect: { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y },
+          quad: q,
+        };
+      });
+    }
+    return [{ rect: ann.rect, quad: null }];
+  }
+
+  function quadClip(
+    q: import("../lib/api").NormalizedQuad,
+    env: NormalizedRect,
+  ): string {
+    const px = (x: number) => `${(((x - env.x) / env.width) * 100).toFixed(2)}%`;
+    const py = (y: number) => `${(((y - env.y) / env.height) * 100).toFixed(2)}%`;
+    return `polygon(${px(q.x1)} ${py(q.y1)}, ${px(q.x2)} ${py(q.y2)}, ${px(q.x3)} ${py(q.y3)}, ${px(q.x4)} ${py(q.y4)})`;
   }
 
   // Mark popover: shown on this page when the selected group starts here.
@@ -376,19 +421,26 @@
   {/if}
 
   {#each annotations as ann (ann.id)}
-    <div
-      class="ann"
-      class:kind-underline={ann.kind === "underline"}
-      class:kind-strikethrough={ann.kind === "strikethrough"}
-      class:is-selected={selectedMarks?.some((m) => m.id === ann.id)}
-      data-ann-id={ann.id}
-      style="left: {pct(ann.rect.x)}; top: {pct(ann.rect.y)}; width: {pct(
-        ann.rect.width,
-      )}%; height: {pct(ann.rect.height)}%; {ann.kind === 'highlight'
-        ? `background: ${markColorWithOpacity(ann.color, ann.opacity ?? 1)};`
-        : ''} border-color: {markColorWithOpacity(ann.color, ann.opacity ?? 1)};"
-      title={ann.text ?? `${ann.kind} on page ${ann.page + 1}`}
-    ></div>
+    {#each annBoxes(ann) as box, bi (bi)}
+      <div
+        class="ann"
+        class:kind-underline={ann.kind === "underline"}
+        class:kind-strikethrough={ann.kind === "strikethrough"}
+        class:kind-squiggly={ann.kind === "squiggly"}
+        class:kind-note={ann.kind === "sticky_note" || ann.kind === "note"}
+        class:is-selected={selectedMarks?.some((m) => m.id === ann.id)}
+        data-ann-id={ann.id}
+        style="left: {pct(box.rect.x)}; top: {pct(box.rect.y)}; width: {pct(
+          box.rect.width,
+        )}%; height: {pct(box.rect.height)}%; {ann.kind === 'highlight'
+          ? `background: ${markColorWithOpacity(ann.color, ann.opacity ?? 1)};`
+          : ''} border-color: {markColorWithOpacity(ann.color, ann.opacity ?? 1)}; --ann-color: {markColorWithOpacity(ann.color, ann.opacity ?? 1)}; {ann.kind ===
+        'highlight' && box.quad
+          ? `clip-path: ${quadClip(box.quad, box.rect)};`
+          : ''}"
+        title={ann.text ?? `${ann.kind} on page ${ann.page + 1}`}
+      ></div>
+    {/each}
   {/each}
 
   {#if popoverMarks}

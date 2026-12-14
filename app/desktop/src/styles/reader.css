@@ -470,6 +470,35 @@
 
 /* ------------------------------ annotations ------------------------------- */
 
+.mark-export-row {
+  display: flex;
+  gap: 6px;
+  padding: 0 12px 10px;
+}
+
+.mark-export-row .tooltip-wrap {
+  display: inline-flex;
+}
+
+.mark-export-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.mark-export-row button:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
 .mark-filters {
   display: flex;
   flex-wrap: wrap;

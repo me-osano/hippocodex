@@ -111,6 +111,7 @@ export type AnnotationKind =
   | "highlight"
   | "underline"
   | "strikethrough"
+  | "squiggly"
   | "note"
   | "sticky_note"
   | "drawing";
@@ -120,6 +121,19 @@ export interface NormalizedRect {
   y: number;
   width: number;
   height: number;
+}
+
+/** One quad of a markup annotation, normalized display-space corners
+ *  in spec order: upper-left, upper-right, lower-left, lower-right. */
+export interface NormalizedQuad {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  x3: number;
+  y3: number;
+  x4: number;
+  y4: number;
 }
 
 export interface Annotation {
@@ -136,6 +150,8 @@ export interface Annotation {
   note: string | null;
   /** Shared by the per-line boxes of one selection-driven mark. */
   group_id?: string | null;
+  /** Per-line quad geometry; empty = derive from rect. */
+  quads?: NormalizedQuad[];
   created_at: number;
   updated_at: number;
 }
@@ -145,6 +161,7 @@ export interface EmbeddedAnnotation {
   page: number;
   kind: string;
   rect: NormalizedRect;
+  quads?: NormalizedQuad[];
   text: string | null;
 }
 
@@ -531,6 +548,16 @@ export function deleteAnnotation(id: string): Promise<void> {
 
 export function updateAnnotation(annotation: Annotation): Promise<void> {
   return invoke<void>("update_annotation", { annotation });
+}
+
+/** Write this document's marks into a copy of the PDF at `dest`:
+ *  live annotations, or flattened into page content when `flattened`. */
+export function exportAnnotatedPdf(
+  documentId: string,
+  dest: string,
+  flattened: boolean,
+): Promise<number> {
+  return invoke<number>("export_annotated_pdf", { documentId, dest, flattened });
 }
 
 export function searchDocument(query: string): Promise<SearchHit[]> {

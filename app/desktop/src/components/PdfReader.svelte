@@ -11,6 +11,8 @@
 		createAnnotation,
 		deleteAnnotation,
 		updateAnnotation,
+		exportAnnotatedPdf,
+		exportDocumentDialog,
 		deleteBookmark,
 		getOutline,
 		listEmbeddedAnnotations,
@@ -103,6 +105,8 @@
 			label: "Strikeout",
 			color: MARK_KIND_DEFAULTS.strikethrough.color,
 		},
+		{ id: "squiggly", label: "Squiggly", color: MARK_KIND_DEFAULTS.squiggly.color },
+		{ id: "sticky_note", label: "Note", color: MARK_KIND_DEFAULTS.sticky_note.color },
 	] as const;
 	type MarkKind = (typeof MARK_KINDS)[number]["id"];
 	const MARK_LABELS: Record<string, string> = {
@@ -473,6 +477,7 @@
 		groupId?: string,
 		colorOverride?: string,
 		opacityOverride?: number,
+		quadsOverride?: import("../lib/api").NormalizedQuad[],
 	) {
 		const now = Math.floor(Date.now() / 1000);
 		const kind = (MARK_KINDS.find((k) => k.id === kindOverride)?.id ?? markKind) as Annotation["kind"];
@@ -491,6 +496,18 @@
 			text: isDraft ? null : text,
 			note: isDraft ? text : null,
 			group_id: groupId ?? null,
+			quads: quadsOverride ?? [
+				{
+					x1: rect.x,
+					y1: rect.y,
+					x2: rect.x + rect.width,
+					y2: rect.y,
+					x3: rect.x,
+					y3: rect.y + rect.height,
+					x4: rect.x + rect.width,
+					y4: rect.y + rect.height,
+				},
+			],
 			created_at: now,
 			updated_at: now,
 		};
@@ -549,6 +566,79 @@
 			if (t && lines[lines.length - 1] !== t) lines.push(t);
 		}
 		return lines.join("\n") || items[0]?.note?.trim() || "";
+	}
+
+	// Embedded (in-file) annotations can be adopted into editable
+	// sidecar marks, preserving quads/colour defaults/text.
+	let adoptedEmbKeys = $state<string[]>([]);
+	const ADOPTABLE_KINDS: Record<string, Annotation["kind"]> = {
+		highlight: "highlight",
+		underline: "underline",
+		strikethrough: "strikethrough",
+		squiggly: "squiggly",
+		note: "sticky_note",
+	};
+	function embKey(emb: EmbeddedAnnotation, index: number): string {
+		return `${emb.page}:${emb.kind}:${index}`;
+	}
+	async function adoptEmbedded(emb: EmbeddedAnnotation, index: number) {
+		const kind = ADOPTABLE_KINDS[emb.kind];
+		if (!kind) return;
+		const defaults = MARK_KIND_DEFAULTS[kind] ?? MARK_KIND_DEFAULTS.highlight;
+		const now = Math.floor(Date.now() / 1000);
+		const annotation: Annotation = {
+			id: crypto.randomUUID(),
+			document_id: info.id,
+			page: emb.page,
+			kind,
+			rect: emb.rect,
+			color: defaults.color,
+			opacity: defaults.opacity,
+			text: emb.text,
+			note: null,
+			group_id: null,
+			quads:
+				emb.quads && emb.quads.length > 0
+					? emb.quads
+					: [
+							{
+								x1: emb.rect.x,
+								y1: emb.rect.y,
+								x2: emb.rect.x + emb.rect.width,
+								y2: emb.rect.y,
+								x3: emb.rect.x,
+								y3: emb.rect.y + emb.rect.height,
+								x4: emb.rect.x + emb.rect.width,
+								y4: emb.rect.y + emb.rect.height,
+							},
+						],
+			created_at: now,
+			updated_at: now,
+		};
+		try {
+			await createAnnotation(annotation);
+			annotations = [...annotations, annotation];
+			pushMarkHistory({ type: "create", items: [annotation] });
+			adoptedEmbKeys = [...adoptedEmbKeys, embKey(emb, index)];
+		} catch (cause) {
+			onToast(String(cause), "error");
+		}
+	}
+
+	// Export marks into a copy of the PDF (original stays immutable):
+	// live annotations by default, or flattened into page content.
+	async function exportMarks(flattened: boolean) {
+		const base = info.title?.trim() ? info.title : "document";
+		const dest = await exportDocumentDialog(
+			flattened ? `${base} (flattened).pdf` : `${base} (annotated).pdf`,
+		);
+		if (!dest) return;
+		try {
+			const n = await exportAnnotatedPdf(info.id, dest, flattened);
+			onToast(`Exported ${n} ${n === 1 ? "mark" : "marks"} to ${dest}`);
+		} catch (cause) {
+			onToast(String(cause), "error");
+		}
 	}
 
 	async function copyGroupQuote(items: Annotation[]) {
@@ -1048,6 +1138,26 @@
 						<span>{annotationGroups.length ? `${annotationGroups.length} marks` : ""}</span>
 					</div>
 					{#if annotationGroups.length > 0}
+						<div class="mark-export-row">
+							<TooltipButton
+								class="annotation-delete"
+								label="Write marks into a copy as PDF annotations"
+								aria-label="Export annotated PDF copy"
+								onclick={() => void exportMarks(false)}
+							>
+								<Icon name="save" size={14} /> Annotated copy…
+							</TooltipButton>
+							<TooltipButton
+								class="annotation-delete"
+								label="Bake marks into the page content (not editable)"
+								aria-label="Export flattened PDF"
+								onclick={() => void exportMarks(true)}
+							>
+								<Icon name="save" size={14} /> Flattened…
+							</TooltipButton>
+						</div>
+					{/if}
+					{#if annotationGroups.length > 0}
 						<div class="mark-filters">
 							<button
 								type="button"
@@ -1176,6 +1286,16 @@
 											<span class="annotation-row-text">{emb.text ?? meta.label}</span>
 										</span>
 									</button>
+									{#if emb.kind in ADOPTABLE_KINDS && !adoptedEmbKeys.includes(embKey(emb, index))}
+										<TooltipButton
+											class="annotation-delete"
+											label="Copy into my marks (editable)"
+											aria-label={`Adopt annotation on page ${emb.page + 1} into my marks`}
+											onclick={() => void adoptEmbedded(emb, index)}
+										>
+											<Icon name="copy" size={14} />
+										</TooltipButton>
+									{/if}
 								</div>
 							{/each}
 						{/if}
@@ -1205,6 +1325,7 @@
 				onDeleteMarks={(ids) => void deleteMarks(ids)}
 				onCloseMarkPopover={() => (selectedGroupId = null)}
 				draftMarkDefaults={MARK_KIND_DEFAULTS[markKind]}
+				annotateKind={markKind}
 				canMark={managed}
 				{epoch}
 				highlightQuery={pane === "search" ? searchQuery : ""}

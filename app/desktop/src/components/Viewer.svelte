@@ -35,7 +35,10 @@
       groupId?: string,
       color?: string,
       opacity?: number,
+      quads?: import("../lib/api").NormalizedQuad[],
     ) => void;
+    /** Current annotate-mode kind (for sticky-note click placement). */
+    annotateKind?: string;
     /** Mark selected on the page (popover target rows, all pages of the group). */
     selectedMarks?: Annotation[] | null;
     onSelectMark?: (ann: Annotation) => void;
@@ -66,6 +69,7 @@
     onPageChange,
     onPosition,
     onCreateAnnotation,
+    annotateKind = "",
     selectedMarks = null,
     onSelectMark,
     onUpdateMarks,
@@ -496,7 +500,18 @@
     const opacity = opacityTouched ? pendingOpacity : defaults.opacity;
     for (const part of bar.parts) {
       for (const box of part.boxes) {
-        onCreateAnnotation(part.page, box, part.text, kind, groupId, color, opacity);
+        onCreateAnnotation(part.page, box, part.text, kind, groupId, color, opacity, [
+          {
+            x1: box.x,
+            y1: box.y,
+            x2: box.x + box.width,
+            y2: box.y,
+            x3: box.x,
+            y3: box.y + box.height,
+            x4: box.x + box.width,
+            y4: box.y + box.height,
+          },
+        ]);
       }
     }
     window.getSelection()?.removeAllRanges();
@@ -556,6 +571,7 @@
           {highlightQuery}
           onCreateAnnotation={(rect, text, color, opacity) =>
             onCreateAnnotation(page, rect, text, undefined, undefined, color, opacity)}
+          {annotateKind}
           {selectedMarks}
           {draftMarkDefaults}
           {onSelectMark}
@@ -587,6 +603,9 @@
         </button>
         <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("strikethrough")}>
           <span class="pdf-sel-swatch" style="background: #E56B6F" aria-hidden="true"></span>Strikeout
+        </button>
+        <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("squiggly")}>
+          <span class="pdf-sel-swatch" style="background: #F2994A" aria-hidden="true"></span>Squiggly
         </button>
       {/if}
       <button type="button" class="pdf-sel-bar-btn" onclick={() => void copySelection()}>Copy</button>
