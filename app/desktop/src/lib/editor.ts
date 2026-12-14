@@ -574,8 +574,20 @@ export function emptyLinePlaceholderPlugin(text = "Start writing here..."): Plug
 				if (!sel.empty) return null;
 				const decos: Decoration[] = [];
 				state.doc.descendants((node, pos) => {
+					// Never in table cells: "Start writing here..." inside
+					// a grid cell is noise, not a writing prompt.
+					const inTableCell = (() => {
+						if (node.type.name !== "paragraph") return false;
+						const resolved = state.doc.resolve(pos);
+						for (let d = resolved.depth; d >= 0; d--) {
+							const name = resolved.node(d).type.name;
+							if (name === "table_cell" || name === "table_header") return true;
+						}
+						return false;
+					})();
 					if (
 						node.type.name === "paragraph" &&
+						!inTableCell &&
 						node.content.size === 0 &&
 						sel.from >= pos &&
 						sel.from < pos + node.nodeSize
@@ -623,13 +635,71 @@ function highlightLanguage(lang: string): string | null {
 	return alias && hljs.getLanguage(alias) ? alias : null;
 }
 
+/** Parse hljs HTML output back into flat text runs, verifying the
+ *  runs reconstruct the exact source text (else null = stay plain). */
+function parseHljsRuns(html: string, text: string): HlRun[] | null {
+	const parsed: HlRun[] = [];
+	const stack: string[] = [];
+	const re = /<span class="([^"]*)">|<\/span>|([^<]+)/g;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(html))) {
+		if (m[1] !== undefined) stack.push(m[1]);
+		else if (m[0] === "</span>") stack.pop();
+		else if (m[2] !== undefined) {
+			parsed.push({
+				text: unescapeHtml(m[2]),
+				cls: stack.length ? stack.join(" ") : null,
+			});
+		}
+	}
+	return parsed.map((r) => r.text).join("") === text ? parsed : null;
+}
+
+// Blocks created in the editor UI (slash / Insert menu / style select)
+// carry no fence language, so without a guess they would never
+// highlight while typing. Auto-detect over a curated subset is weak
+// on tiny snippets (relevance is noisy), so it only kicks in above a
+// relevance floor and a modest size cap, and results are cached per
+// exact text. Setting a fence language in Markdown always wins.
+const AUTO_LANGUAGES = [
+	"javascript", "typescript", "python", "rust", "go", "java", "c", "cpp",
+	"csharp", "php", "ruby", "swift", "kotlin", "scala", "sql", "json",
+	"bash", "yaml", "xml", "css", "markdown",
+];
+const autoCache = new Map<string, HlRun[] | null>();
+
+function autoHighlightRuns(text: string): HlRun[] | null {
+	if (text.length > 4_000) return null;
+	const cached = autoCache.get(text);
+	if (cached !== undefined) {
+		autoCache.delete(text);
+		autoCache.set(text, cached);
+		return cached;
+	}
+	let runs: HlRun[] | null = null;
+	try {
+		const auto = hljs.highlightAuto(text, AUTO_LANGUAGES);
+		if (auto.language && auto.relevance >= 3) {
+			runs = parseHljsRuns(auto.value, text);
+		}
+	} catch {
+		runs = null;
+	}
+	while (autoCache.size > 48) {
+		const oldest = autoCache.keys().next().value;
+		if (oldest === undefined) break;
+		autoCache.delete(oldest);
+	}
+	autoCache.set(text, runs);
+	return runs;
+}
+
 function highlightRuns(text: string, lang: string | null): HlRun[] | null {
-	if (!lang) return null;
 	// Typing smoothness bound: re-highlighting runs on every keystroke,
 	// so very large blocks stay plain instead of lagging the editor.
 	if (text.length > 20_000) return null;
-	const clean = highlightLanguage(lang);
-	if (!clean) return null;
+	const clean = lang ? highlightLanguage(lang) : null;
+	if (!clean) return autoHighlightRuns(text);
 	const key = `${clean}\0${text}`;
 	const cached = hlCache.get(key);
 	if (cached !== undefined) {
@@ -641,21 +711,7 @@ function highlightRuns(text: string, lang: string | null): HlRun[] | null {
 	let runs: HlRun[] | null = null;
 	try {
 		const html = hljs.highlight(text, { language: clean }).value;
-		const parsed: HlRun[] = [];
-		const stack: string[] = [];
-		const re = /<span class="([^"]*)">|<\/span>|([^<]+)/g;
-		let m: RegExpExecArray | null;
-		while ((m = re.exec(html))) {
-			if (m[1] !== undefined) stack.push(m[1]);
-			else if (m[0] === "</span>") stack.pop();
-			else if (m[2] !== undefined) {
-				parsed.push({
-					text: unescapeHtml(m[2]),
-					cls: stack.length ? stack.join(" ") : null,
-				});
-			}
-		}
-		if (parsed.map((r) => r.text).join("") === text) runs = parsed;
+		runs = parseHljsRuns(html, text);
 	} catch {
 		runs = null;
 	}
