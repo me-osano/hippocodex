@@ -881,6 +881,30 @@
   >
     <div class="pdf-sel-bar-row">
       {#if canMark}
+        <span class="pdf-sel-colorbox" role="group" aria-label="Mark colour and opacity">
+          {#each MARK_PALETTE as c (c)}
+            <button
+              type="button"
+              class={`pdf-sel-swatch-btn ${pendingColor === c ? "is-active" : ""}`}
+              style={`background: ${c}`}
+              aria-label={`Highlight with colour ${c}`}
+              aria-pressed={pendingColor === c}
+              title={`Highlight ${c}`}
+              onclick={() => {
+                pendingColor = c;
+                markSelection("highlight");
+              }}
+            ></button>
+          {/each}
+          <MenuSelect
+            value={String(Math.round(pendingOpacity * 100))}
+            options={OPACITY_OPTIONS}
+            label="Mark opacity"
+            buttonClass="pdf-sel-opacity-btn"
+            align="right"
+            onChange={(v) => (pendingOpacity = Number(v) / 100)}
+          />
+        </span>
         <TooltipButton
           class="pdf-sel-bar-btn"
           label="Underline"
@@ -914,32 +938,6 @@
       >
         <Icon name="copy" size={15} />
       </TooltipButton>
-      {#if canMark}
-        <span class="pdf-sel-colorbox" role="group" aria-label="Mark colour and opacity">
-          {#each MARK_PALETTE as c (c)}
-            <button
-              type="button"
-              class={`pdf-sel-swatch-btn ${pendingColor === c ? "is-active" : ""}`}
-              style={`background: ${c}`}
-              aria-label={`Highlight with colour ${c}`}
-              aria-pressed={pendingColor === c}
-              title={`Highlight ${c}`}
-              onclick={() => {
-                pendingColor = c;
-                markSelection("highlight");
-              }}
-            ></button>
-          {/each}
-          <MenuSelect
-            value={String(Math.round(pendingOpacity * 100))}
-            options={OPACITY_OPTIONS}
-            label="Mark opacity"
-            buttonClass="pdf-sel-opacity-btn"
-            align="right"
-            onChange={(v) => (pendingOpacity = Number(v) / 100)}
-          />
-        </span>
-      {/if}
     </div>
   </div>
 {/if}

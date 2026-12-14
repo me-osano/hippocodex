@@ -244,8 +244,8 @@
 }
 
 /* Colour box: bordered container grouping swatches + opacity dropdown
-   at the end of the selection bar. A clicked swatch is the colour the
-   next mark uses. */
+   at the start of the selection bar (highlighting is the primary
+   action). A clicked swatch is the colour the next mark uses. */
 .pdf-sel-colorbox {
 	display: inline-flex;
 	align-items: center;
