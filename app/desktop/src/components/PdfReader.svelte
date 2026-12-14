@@ -10,6 +10,7 @@
 		addBookmark,
 		createAnnotation,
 		deleteAnnotation,
+		updateAnnotation,
 		deleteBookmark,
 		getOutline,
 		listEmbeddedAnnotations,
@@ -27,6 +28,7 @@
 		type ReadingPosition,
 		type SearchHit,
 	} from "../lib/api";
+	import { MARK_KIND_DEFAULTS } from "../lib/marks";
 
 	import "../styles/reader.css";
 
@@ -94,9 +96,13 @@
 	let twoPage = $state(false);
 	let annotateMode = $state(false);
 	const MARK_KINDS = [
-		{ id: "highlight", label: "Highlight", color: "#7FD3FF" },
-		{ id: "underline", label: "Underline", color: "#6BA8E8" },
-		{ id: "strikethrough", label: "Strikeout", color: "#E56B6F" },
+		{ id: "highlight", label: "Highlight", color: MARK_KIND_DEFAULTS.highlight.color },
+		{ id: "underline", label: "Underline", color: MARK_KIND_DEFAULTS.underline.color },
+		{
+			id: "strikethrough",
+			label: "Strikeout",
+			color: MARK_KIND_DEFAULTS.strikethrough.color,
+		},
 	] as const;
 	type MarkKind = (typeof MARK_KINDS)[number]["id"];
 	const MARK_LABELS: Record<string, string> = {
@@ -329,23 +335,161 @@
 		}
 	}
 
+	// --- Mark ops with undo/redo ------------------------------------
+	// One history entry per create call; a selection capture creates
+	// its line boxes back-to-back under one group id, and undo
+	// coalesces consecutive same-group creates into one step.
+	type MarkHistoryOp =
+		| { type: "create"; items: Annotation[] }
+		| { type: "delete"; items: Annotation[] }
+		| { type: "update"; before: Annotation[]; after: Annotation[] };
+	let undoStack = $state<MarkHistoryOp[]>([]);
+	let redoStack = $state<MarkHistoryOp[]>([]);
+	let selectedGroupId = $state<string | null>(null);
+	const selectedMarks = $derived(
+		selectedGroupId
+			? annotations.filter((a) => (a.group_id ?? a.id) === selectedGroupId)
+			: null,
+	);
+
+	function pushMarkHistory(op: MarkHistoryOp) {
+		undoStack = [...undoStack.slice(-99), op];
+		redoStack = [];
+	}
+
+	async function applyCreateMarks(items: Annotation[]) {
+		for (const a of items) await createAnnotation(a);
+		annotations = [
+			...annotations.filter((x) => !items.some((i) => i.id === x.id)),
+			...items,
+		];
+	}
+
+	async function applyDeleteMarks(items: Annotation[]) {
+		for (const a of items) await deleteAnnotation(a.id);
+		annotations = annotations.filter((x) => !items.some((i) => i.id === x.id));
+	}
+
+	async function applyUpdateMarks(rows: Annotation[]) {
+		for (const a of rows) await updateAnnotation(a);
+		annotations = annotations.map((x) => rows.find((r) => r.id === x.id) ?? x);
+	}
+
+	async function undoMarks() {
+		const top = undoStack[undoStack.length - 1];
+		if (!top) return;
+		try {
+			if (top.type === "create") {
+				const gid = top.items[0]?.group_id ?? null;
+				const items = [...top.items];
+				let rest = undoStack.slice(0, -1);
+				if (gid) {
+					for (;;) {
+						const prev = rest[rest.length - 1];
+						if (!prev || prev.type !== "create" || prev.items[0]?.group_id !== gid) break;
+						items.unshift(...prev.items);
+						rest = rest.slice(0, -1);
+					}
+				}
+				await applyDeleteMarks(items);
+				undoStack = rest;
+				redoStack = [...redoStack, { type: "create", items }];
+			} else if (top.type === "delete") {
+				await applyCreateMarks(top.items);
+				undoStack = undoStack.slice(0, -1);
+				redoStack = [...redoStack, top];
+			} else {
+				await applyUpdateMarks(top.before);
+				undoStack = undoStack.slice(0, -1);
+				redoStack = [...redoStack, top];
+			}
+		} catch (cause) {
+			onToast(String(cause), "error");
+		}
+	}
+
+	async function redoMarks() {
+		const top = redoStack[redoStack.length - 1];
+		if (!top) return;
+		try {
+			if (top.type === "create") await applyCreateMarks(top.items);
+			else if (top.type === "delete") await applyDeleteMarks(top.items);
+			else await applyUpdateMarks(top.after);
+			redoStack = redoStack.slice(0, -1);
+			undoStack = [...undoStack, top];
+		} catch (cause) {
+			onToast(String(cause), "error");
+		}
+	}
+
+	async function updateMarks(
+		ids: string[],
+		patch: { color?: string; opacity?: number; note?: string | null },
+	) {
+		const before = annotations.filter((a) => ids.includes(a.id));
+		if (before.length === 0) return;
+		const now = Math.floor(Date.now() / 1000);
+		const after = before.map((a) => ({
+			...a,
+			...(patch.color ? { color: patch.color } : {}),
+			...(patch.opacity !== undefined ? { opacity: patch.opacity } : {}),
+			...("note" in patch ? { note: patch.note } : {}),
+			updated_at: now,
+		}));
+		try {
+			await applyUpdateMarks(after);
+			pushMarkHistory({ type: "update", before, after });
+		} catch (cause) {
+			onToast(String(cause), "error");
+		}
+	}
+
+	async function deleteMarks(ids: string[]) {
+		const items = annotations.filter((a) => ids.includes(a.id));
+		if (items.length === 0) return;
+		try {
+			await applyDeleteMarks(items);
+			pushMarkHistory({ type: "delete", items });
+			if (
+				selectedGroupId &&
+				items.some((i) => (i.group_id ?? i.id) === selectedGroupId)
+			) {
+				selectedGroupId = null;
+			}
+		} catch (cause) {
+			onToast(String(cause), "error");
+		}
+	}
+
+	function selectMark(ann: Annotation) {
+		selectedGroupId = ann.group_id ?? ann.id;
+	}
+
 	async function handleCreateAnnotation(
 		page: number,
 		rect: NormalizedRect,
 		text: string | null,
 		kindOverride?: string,
 		groupId?: string,
+		colorOverride?: string,
+		opacityOverride?: number,
 	) {
 		const now = Math.floor(Date.now() / 1000);
 		const kind = (MARK_KINDS.find((k) => k.id === kindOverride)?.id ?? markKind) as Annotation["kind"];
+		const defaults = MARK_KIND_DEFAULTS[kind] ?? MARK_KIND_DEFAULTS.highlight;
+		// Selection captures carry the quote in `text`; drag-draft marks
+		// (no kind override) carry the user's note instead.
+		const isDraft = !kindOverride;
 		const annotation: Annotation = {
 			id: crypto.randomUUID(),
 			document_id: info.id,
 			page,
 			kind,
 			rect,
-			color: MARK_KINDS.find((k) => k.id === kind)?.color ?? "#7FD3FF",
-			text,
+			color: colorOverride ?? defaults.color,
+			opacity: opacityOverride ?? defaults.opacity,
+			text: isDraft ? null : text,
+			note: isDraft ? text : null,
 			group_id: groupId ?? null,
 			created_at: now,
 			updated_at: now,
@@ -353,18 +497,14 @@
 		try {
 			await createAnnotation(annotation);
 			annotations = [...annotations, annotation];
+			pushMarkHistory({ type: "create", items: [annotation] });
 		} catch (cause) {
 			onToast(String(cause), "error");
 		}
 	}
 
 	async function removeAnnotation(id: string) {
-		try {
-			await deleteAnnotation(id);
-			annotations = annotations.filter((annotation) => annotation.id !== id);
-		} catch (cause) {
-			onToast(String(cause), "error");
-		}
+		await deleteMarks([id]);
 	}
 
 	// Selection-driven marks store one row per line box under a shared
@@ -383,11 +523,42 @@
 	});
 
 	async function removeAnnotationGroup(ids: string[]) {
+		await deleteMarks(ids);
+	}
+
+	// Marks pane: kind filter + text search over quote/note.
+	let markKindFilter = $state<string>("all");
+	let markSearch = $state("");
+	const visibleMarkGroups = $derived(
+		annotationGroups.filter((g) => {
+			if (markKindFilter !== "all" && g.first.kind !== markKindFilter) return false;
+			const q = markSearch.trim().toLowerCase();
+			if (!q) return true;
+			return g.items.some((a) =>
+				`${a.text ?? ""}\n${a.note ?? ""}`.toLowerCase().includes(q),
+			);
+		}),
+	);
+	let editingGroupKey = $state<string | null>(null);
+	let markNoteDraft = $state("");
+
+	function groupQuote(items: Annotation[]): string {
+		const lines: string[] = [];
+		for (const a of items) {
+			const t = a.text?.trim();
+			if (t && lines[lines.length - 1] !== t) lines.push(t);
+		}
+		return lines.join("\n") || items[0]?.note?.trim() || "";
+	}
+
+	async function copyGroupQuote(items: Annotation[]) {
+		const quote = groupQuote(items);
+		if (!quote) return;
 		try {
-			for (const id of ids) await deleteAnnotation(id);
-			annotations = annotations.filter((annotation) => !ids.includes(annotation.id));
-		} catch (cause) {
-			onToast(String(cause), "error");
+			await navigator.clipboard.writeText(quote);
+			onToast("Quote copied.");
+		} catch {
+			onToast("Clipboard unavailable.", "error");
 		}
 	}
 
@@ -442,12 +613,24 @@
 			return;
 		}
 		if (event.key === "Escape") {
-			if (pane) pane = null;
+			if (selectedGroupId) selectedGroupId = null;
+			else if (pane) pane = null;
 			else if (annotateMode) annotateMode = false;
 			else if (focusMode) onToggleFocusMode?.();
 			return;
 		}
 		if (typing) return;
+
+		if (mod && event.key.toLowerCase() === "z" && !event.shiftKey) {
+			event.preventDefault();
+			void undoMarks();
+			return;
+		}
+		if (mod && ((event.key.toLowerCase() === "z" && event.shiftKey) || event.key.toLowerCase() === "y")) {
+			event.preventDefault();
+			void redoMarks();
+			return;
+		}
 
 		if (mod && event.key.toLowerCase() === "d") {
 			event.preventDefault();
@@ -864,20 +1047,81 @@
 						<h2>Annotations</h2>
 						<span>{annotationGroups.length ? `${annotationGroups.length} marks` : ""}</span>
 					</div>
+					{#if annotationGroups.length > 0}
+						<div class="mark-filters">
+							<button
+								type="button"
+								class={`mark-filter-chip ${markKindFilter === "all" ? "is-active" : ""}`}
+								aria-pressed={markKindFilter === "all"}
+								onclick={() => (markKindFilter = "all")}
+							>
+								All
+							</button>
+							{#each MARK_KINDS as kind (kind.id)}
+								<button
+									type="button"
+									class={`mark-filter-chip ${markKindFilter === kind.id ? "is-active" : ""}`}
+									aria-pressed={markKindFilter === kind.id}
+									onclick={() => (markKindFilter = kind.id)}
+								>
+									{kind.label}
+								</button>
+							{/each}
+							<input
+								class="mark-search"
+								type="search"
+								bind:value={markSearch}
+								placeholder="Search marks"
+								aria-label="Search marks"
+							/>
+						</div>
+					{/if}
 					<div class="pane-scroll">
 						{#if annotationGroups.length === 0}
 							<p class="pane-empty">No marks yet. Select text on a page and highlight it, or turn on Highlight and drag.</p>
+						{:else if visibleMarkGroups.length === 0}
+							<p class="pane-empty">No marks match.</p>
 						{:else}
-							{#each annotationGroups as group (group.key)}
+							{#each visibleMarkGroups as group (group.key)}
 								{@const annotation = group.first}
 								<div class="annotation-row">
-									<button type="button" class="annotation-row-main" onclick={() => gotoPage(annotation.page)}>
+									<button
+										type="button"
+										class="annotation-row-main"
+										onclick={() => {
+											selectedGroupId = group.key;
+											gotoPage(annotation.page);
+										}}
+									>
 										<span class="annotation-swatch" style="background: {annotation.color}"></span>
 										<span class="annotation-row-body">
 											<span class="annotation-row-kind">Page {annotation.page + 1} · {annotation.kind}{group.items.length > 1 ? ` · ${group.items.length} lines` : ""}</span>
-											<span class="annotation-row-text">{annotation.text ?? MARK_LABELS[annotation.kind] ?? "Mark"}</span>
+											<span class="annotation-row-text">{annotation.note ?? annotation.text ?? MARK_LABELS[annotation.kind] ?? "Mark"}</span>
 										</span>
 									</button>
+									<TooltipButton
+										class="annotation-delete"
+										label="Copy quote"
+										aria-label={`Copy quote from page ${annotation.page + 1}`}
+										onclick={() => void copyGroupQuote(group.items)}
+									>
+										<Icon name="copy" size={14} />
+									</TooltipButton>
+									<TooltipButton
+										class="annotation-delete"
+										label="Edit note"
+										aria-label={`Edit note for mark on page ${annotation.page + 1}`}
+										onclick={() => {
+											if (editingGroupKey === group.key) {
+												editingGroupKey = null;
+											} else {
+												editingGroupKey = group.key;
+												markNoteDraft = annotation.note ?? "";
+											}
+										}}
+									>
+										<Icon name="pencil" size={14} />
+									</TooltipButton>
 									<TooltipButton
 										class="annotation-delete"
 										label="Delete annotation"
@@ -887,6 +1131,37 @@
 										<Icon name="trash" size={14} />
 									</TooltipButton>
 								</div>
+								{#if editingGroupKey === group.key}
+									<div class="mark-note-editor">
+										<textarea
+											bind:value={markNoteDraft}
+											rows="2"
+											placeholder="Note (optional)…"
+											aria-label="Mark note"
+										></textarea>
+										<div class="mark-note-actions">
+											<button
+												type="button"
+												class="btn-primary"
+												onclick={async () => {
+													await updateMarks(group.items.map((a) => a.id), {
+														note: markNoteDraft.trim() ? markNoteDraft : null,
+													});
+													editingGroupKey = null;
+												}}
+											>
+												Save note
+											</button>
+											<button
+												type="button"
+												class="btn-secondary"
+												onclick={() => (editingGroupKey = null)}
+											>
+												Cancel
+											</button>
+										</div>
+									</div>
+								{/if}
 							{/each}
 						{/if}
 						{#if embeddedAnnotations.length > 0}
@@ -924,6 +1199,12 @@
 				onPageChange={(page) => (currentPage = page)}
 				onPosition={savePosition}
 				onCreateAnnotation={handleCreateAnnotation}
+				{selectedMarks}
+				onSelectMark={selectMark}
+				onUpdateMarks={(ids, patch) => void updateMarks(ids, patch)}
+				onDeleteMarks={(ids) => void deleteMarks(ids)}
+				onCloseMarkPopover={() => (selectedGroupId = null)}
+				draftMarkDefaults={MARK_KIND_DEFAULTS[markKind]}
 				canMark={managed}
 				{epoch}
 				highlightQuery={pane === "search" ? searchQuery : ""}

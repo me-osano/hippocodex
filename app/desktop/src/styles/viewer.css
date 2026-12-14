@@ -163,6 +163,7 @@
 	position: fixed;
 	z-index: 960;
 	display: flex;
+	flex-direction: column;
 	gap: 2px;
 	padding: 4px;
 	transform: translate(-50%, calc(-100% - 8px));
@@ -201,4 +202,116 @@
 	height: 11px;
 	border-radius: 3px;
 	border: 1px solid var(--line);
+}
+
+.pdf-sel-bar-row {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.pdf-sel-bar-style {
+	gap: 6px;
+	padding: 2px 6px 0;
+}
+
+.pdf-sel-swatch-btn {
+	width: 16px;
+	height: 16px;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	cursor: pointer;
+	flex: 0 0 auto;
+}
+
+.pdf-sel-swatch-btn.is-active {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.pdf-sel-opacity {
+	width: 72px;
+	accent-color: var(--accent);
+}
+
+.ann.is-selected {
+	outline: 2px solid var(--accent);
+	outline-offset: -1px;
+}
+
+.ann-popover {
+	position: absolute;
+	z-index: 6;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 238px;
+	padding: 10px;
+	border: 1px solid var(--line-strong);
+	border-radius: 9px;
+	background: var(--surface);
+	box-shadow: var(--shadow-float);
+	color: var(--ink);
+}
+
+.ann-popover-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.ann-popover-kind {
+	font-size: 10px;
+	font-weight: 650;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--accent-strong);
+	margin-right: 2px;
+}
+
+.ann-popover-opacity {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 12px;
+	color: var(--ink-soft);
+}
+
+.ann-popover-note {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 6px 8px;
+	border: 1px solid var(--line-strong);
+	border-radius: 6px;
+	background: var(--bg-elevated);
+	color: var(--ink);
+	font: inherit;
+	font-size: 12.5px;
+	resize: vertical;
+}
+
+.ann-popover button {
+	padding: 5px 10px;
+	border: 1px solid var(--line);
+	background: var(--bg-elevated);
+	border-radius: 6px;
+	color: var(--ink);
+	cursor: pointer;
+}
+
+.ann-popover button.is-danger {
+	border-color: var(--danger-border, var(--line));
+	color: var(--danger, var(--ink));
+}
+
+.ann-editor {
+	flex-wrap: wrap;
+}
+
+.ann-draft-style {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 }

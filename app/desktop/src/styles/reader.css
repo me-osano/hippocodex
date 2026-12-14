@@ -470,6 +470,72 @@
 
 /* ------------------------------ annotations ------------------------------- */
 
+.mark-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 10px;
+}
+
+.mark-filter-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.mark-filter-chip:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.mark-filter-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.mark-search {
+  flex: 1;
+  min-width: 110px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.mark-note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 8px 10px 36px;
+}
+
+.mark-note-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.mark-note-actions {
+  display: flex;
+  gap: 6px;
+}
+
 .annotation-row {
   display: flex;
   align-items: center;

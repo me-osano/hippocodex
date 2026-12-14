@@ -7,6 +7,7 @@
     type TextLine,
   } from "../lib/api";
   import PageView from "./PageView.svelte";
+  import { MARK_KIND_DEFAULTS, MARK_PALETTE } from "../lib/marks";
 
   import "../styles/viewer.css";
 
@@ -32,7 +33,17 @@
       text: string | null,
       kind?: string,
       groupId?: string,
+      color?: string,
+      opacity?: number,
     ) => void;
+    /** Mark selected on the page (popover target rows, all pages of the group). */
+    selectedMarks?: Annotation[] | null;
+    onSelectMark?: (ann: Annotation) => void;
+    onUpdateMarks?: (ids: string[], patch: { color?: string; opacity?: number; note?: string | null }) => void;
+    onDeleteMarks?: (ids: string[]) => void;
+    onCloseMarkPopover?: () => void;
+    /** Defaults for the drag-draft editor palette (current mark kind). */
+    draftMarkDefaults?: { color: string; opacity: number };
     /** Render epoch mirror (from App); forwarded to PageView URLs. */
     epoch?: number;
     /** Active find query for text-layer highlighting. */
@@ -55,6 +66,12 @@
     onPageChange,
     onPosition,
     onCreateAnnotation,
+    selectedMarks = null,
+    onSelectMark,
+    onUpdateMarks,
+    onDeleteMarks,
+    onCloseMarkPopover,
+    draftMarkDefaults,
     epoch = 0,
     highlightQuery = "",
     canMark = true,
@@ -451,7 +468,7 @@
         return;
       }
       const rect = range.getBoundingClientRect();
-      const halfW = 130;
+      const halfW = 175;
       const x = Math.min(
         Math.max(rect.left + rect.width / 2, halfW + 8),
         window.innerWidth - halfW - 8,
@@ -463,13 +480,23 @@
     return () => document.removeEventListener("selectionchange", onSelectionChange);
   });
 
+  // Pending style for the next selection mark: palette/opacity picks
+  // in the selection bar override the per-kind defaults.
+  let pendingColor = $state<string>("#7FD3FF");
+  let pendingOpacity = $state(0.4);
+  let colorTouched = $state(false);
+  let opacityTouched = $state(false);
+
   function markSelection(kind: string) {
     const bar = selBar;
     if (!bar) return;
     const groupId = crypto.randomUUID();
+    const defaults = MARK_KIND_DEFAULTS[kind] ?? MARK_KIND_DEFAULTS.highlight;
+    const color = colorTouched ? pendingColor : defaults.color;
+    const opacity = opacityTouched ? pendingOpacity : defaults.opacity;
     for (const part of bar.parts) {
       for (const box of part.boxes) {
-        onCreateAnnotation(part.page, box, part.text, kind, groupId);
+        onCreateAnnotation(part.page, box, part.text, kind, groupId, color, opacity);
       }
     }
     window.getSelection()?.removeAllRanges();
@@ -527,7 +554,14 @@
           {epoch}
           textLines={linesCache[page] ?? []}
           {highlightQuery}
-          onCreateAnnotation={(rect, text) => onCreateAnnotation(page, rect, text)}
+          onCreateAnnotation={(rect, text, color, opacity) =>
+            onCreateAnnotation(page, rect, text, undefined, undefined, color, opacity)}
+          {selectedMarks}
+          {draftMarkDefaults}
+          {onSelectMark}
+          {onUpdateMarks}
+          {onDeleteMarks}
+          {onCloseMarkPopover}
         />
       {/if}
     {/each}
@@ -543,17 +577,48 @@
     aria-label="Selection actions"
     onmousedown={(e) => e.preventDefault()}
   >
+    <div class="pdf-sel-bar-row">
+      {#if canMark}
+        <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("highlight")}>
+          <span class="pdf-sel-swatch" style="background: #7FD3FF" aria-hidden="true"></span>Highlight
+        </button>
+        <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("underline")}>
+          <span class="pdf-sel-swatch" style="background: #6BA8E8" aria-hidden="true"></span>Underline
+        </button>
+        <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("strikethrough")}>
+          <span class="pdf-sel-swatch" style="background: #E56B6F" aria-hidden="true"></span>Strikeout
+        </button>
+      {/if}
+      <button type="button" class="pdf-sel-bar-btn" onclick={() => void copySelection()}>Copy</button>
+    </div>
     {#if canMark}
-      <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("highlight")}>
-        <span class="pdf-sel-swatch" style="background: #7FD3FF" aria-hidden="true"></span>Highlight
-      </button>
-      <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("underline")}>
-        <span class="pdf-sel-swatch" style="background: #6BA8E8" aria-hidden="true"></span>Underline
-      </button>
-      <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("strikethrough")}>
-        <span class="pdf-sel-swatch" style="background: #E56B6F" aria-hidden="true"></span>Strikeout
-      </button>
+      <div class="pdf-sel-bar-row pdf-sel-bar-style">
+        {#each MARK_PALETTE as c (c)}
+          <button
+            type="button"
+            class={`pdf-sel-swatch-btn ${colorTouched && pendingColor === c ? "is-active" : ""}`}
+            style={`background: ${c}`}
+            aria-label={`Mark colour ${c}`}
+            aria-pressed={colorTouched && pendingColor === c}
+            onclick={() => {
+              pendingColor = c;
+              colorTouched = true;
+            }}
+          ></button>
+        {/each}
+        <input
+          class="pdf-sel-opacity"
+          type="range"
+          min="10"
+          max="100"
+          value={Math.round(pendingOpacity * 100)}
+          aria-label="Mark opacity"
+          oninput={(e) => {
+            pendingOpacity = Number((e.currentTarget as HTMLInputElement).value) / 100;
+            opacityTouched = true;
+          }}
+        />
+      </div>
     {/if}
-    <button type="button" class="pdf-sel-bar-btn" onclick={() => void copySelection()}>Copy</button>
   </div>
 {/if}

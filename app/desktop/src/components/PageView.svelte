@@ -5,6 +5,7 @@
     type NormalizedRect,
     type TextLine,
   } from "../lib/api";
+  import { MARK_PALETTE, markColorWithOpacity } from "../lib/marks";
 
   import "../styles/viewer.css";
 
@@ -22,7 +23,24 @@
     annotations: Annotation[];
     annotateMode: boolean;
     annotateLabel?: string;
-    onCreateAnnotation: (rect: NormalizedRect, text: string | null) => void;
+    onCreateAnnotation: (
+      rect: NormalizedRect,
+      text: string | null,
+      color?: string,
+      opacity?: number,
+    ) => void;
+    /** Group rows selected for the mark popover (all pages); rendered
+     *  only on the page of its first row. */
+    selectedMarks?: Annotation[] | null;
+    onSelectMark?: (ann: Annotation) => void;
+    onUpdateMarks?: (
+      ids: string[],
+      patch: { color?: string; opacity?: number; note?: string | null },
+    ) => void;
+    onDeleteMarks?: (ids: string[]) => void;
+    onCloseMarkPopover?: () => void;
+    /** Colour/opacity defaults for the drag-draft editor. */
+    draftMarkDefaults?: { color: string; opacity: number };
     /** Worker priority: 1 = in core viewport, 2 = overscan. */
     priority?: number;
     /** Render epoch (server mirror); changing it regenerates image URLs. */
@@ -44,6 +62,12 @@
     annotations,
     annotateMode,
     onCreateAnnotation,
+    selectedMarks = null,
+    onSelectMark,
+    onUpdateMarks,
+    onDeleteMarks,
+    onCloseMarkPopover,
+    draftMarkDefaults,
     priority = 2,
     epoch = 0,
     textLines = [],
@@ -182,7 +206,23 @@
     };
   }
 
+  // Click (not drag) hit-testing for existing marks: marks stay
+  // pointer-events:none so text selection starting on highlighted
+  // glyphs keeps working; a stationary click picks the topmost mark
+  // box under the pointer instead.
+  let downPos: { x: number; y: number } | null = null;
+  let draftColor = $state("#7FD3FF");
+  let draftOpacity = $state(0.4);
+
+  $effect(() => {
+    if (showEditor) {
+      draftColor = draftMarkDefaults?.color ?? "#7FD3FF";
+      draftOpacity = draftMarkDefaults?.opacity ?? 0.4;
+    }
+  });
+
   function onPointerDown(e: PointerEvent) {
+    downPos = { x: e.clientX, y: e.clientY };
     if (!annotateMode || e.button !== 0) return;
     const el = e.currentTarget as HTMLElement;
     const pos = toNormalized(e, el);
@@ -190,6 +230,23 @@
     draft = { x: pos.x, y: pos.y, width: 0, height: 0 };
     showEditor = false;
     el.setPointerCapture(e.pointerId);
+  }
+
+  function handleMarkClick(e: PointerEvent) {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(".ann-popover, .ann-editor")) return;
+    const root = pageEl;
+    if (!root) return;
+    const els = [...root.querySelectorAll<HTMLElement>(".ann[data-ann-id]")].reverse();
+    for (const el of els) {
+      const r = el.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        const ann = annotations.find((a) => a.id === el.dataset.annId);
+        if (ann) onSelectMark?.(ann);
+        return;
+      }
+    }
+    onCloseMarkPopover?.();
   }
 
   function onPointerMove(e: PointerEvent) {
@@ -204,7 +261,15 @@
     };
   }
 
-  function onPointerUp() {
+  function onPointerUp(e: PointerEvent) {
+    if (!annotateMode) {
+      const down = downPos;
+      downPos = null;
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) {
+        handleMarkClick(e);
+      }
+      return;
+    }
     if (!draft) return;
     dragStart = null;
     if (draft.width < 0.005 || draft.height < 0.002) {
@@ -217,7 +282,12 @@
 
   function saveDraft() {
     if (!draft) return;
-    onCreateAnnotation(draft, noteText.trim() ? noteText.trim() : null);
+    onCreateAnnotation(
+      draft,
+      noteText.trim() ? noteText.trim() : null,
+      draftColor,
+      draftOpacity,
+    );
     draft = null;
     showEditor = false;
   }
@@ -230,6 +300,22 @@
   function pct(v: number): string {
     return `${(v * 100).toFixed(3)}%`;
   }
+
+  // Mark popover: shown on this page when the selected group starts here.
+  const popoverMarks = $derived(
+    selectedMarks && selectedMarks[0]?.page === page ? selectedMarks : null,
+  );
+  const popoverKey = $derived(
+    popoverMarks ? (popoverMarks[0].group_id ?? popoverMarks[0].id) : null,
+  );
+  let popNote = $state("");
+  let popNoteFor: string | null = null;
+  $effect(() => {
+    if (popoverKey && popoverKey !== popNoteFor) {
+      popNoteFor = popoverKey;
+      popNote = popoverMarks?.[0]?.note ?? "";
+    }
+  });
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -294,12 +380,84 @@
       class="ann"
       class:kind-underline={ann.kind === "underline"}
       class:kind-strikethrough={ann.kind === "strikethrough"}
+      class:is-selected={selectedMarks?.some((m) => m.id === ann.id)}
+      data-ann-id={ann.id}
       style="left: {pct(ann.rect.x)}; top: {pct(ann.rect.y)}; width: {pct(
         ann.rect.width,
-      )}%; height: {pct(ann.rect.height)}%; background: {ann.color}59; border-color: {ann.color};"
+      )}%; height: {pct(ann.rect.height)}%; {ann.kind === 'highlight'
+        ? `background: ${markColorWithOpacity(ann.color, ann.opacity ?? 1)};`
+        : ''} border-color: {markColorWithOpacity(ann.color, ann.opacity ?? 1)};"
       title={ann.text ?? `${ann.kind} on page ${ann.page + 1}`}
     ></div>
   {/each}
+
+  {#if popoverMarks}
+    {@const first = popoverMarks[0]}
+    {@const popIds = popoverMarks.map((m) => m.id)}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="ann-popover"
+      role="dialog"
+      tabindex="-1"
+      aria-label="Mark settings"
+      style="left: {pct(Math.min(first.rect.x + first.rect.width, 0.55))}; top: {pct(
+        Math.min(first.rect.y + first.rect.height, 0.82),
+      )};"
+      onpointerdown={(e) => e.stopPropagation()}
+    >
+      <div class="ann-popover-row">
+        <span class="ann-popover-kind">{first.kind}</span>
+        {#each MARK_PALETTE as c (c)}
+          <button
+            type="button"
+            class={`pdf-sel-swatch-btn ${first.color === c ? "is-active" : ""}`}
+            style={`background: ${c}`}
+            aria-label={`Mark colour ${c}`}
+            aria-pressed={first.color === c}
+            onclick={() => onUpdateMarks?.(popIds, { color: c })}
+          ></button>
+        {/each}
+      </div>
+      <label class="ann-popover-opacity">
+        Opacity
+        <input
+          type="range"
+          min="10"
+          max="100"
+          value={Math.round((first.opacity ?? 1) * 100)}
+          aria-label="Mark opacity"
+          onchange={(e) =>
+            onUpdateMarks?.(popIds, {
+              opacity: Number((e.currentTarget as HTMLInputElement).value) / 100,
+            })}
+        />
+      </label>
+      <textarea
+        class="ann-popover-note"
+        bind:value={popNote}
+        placeholder="Note (optional)…"
+        rows="2"
+        aria-label="Mark note"
+      ></textarea>
+      <div class="ann-popover-row">
+        <button
+          type="button"
+          onclick={() =>
+            onUpdateMarks?.(popIds, { note: popNote.trim() ? popNote : null })}
+        >
+          Save note
+        </button>
+        <button
+          type="button"
+          class="is-danger"
+          onclick={() => onDeleteMarks?.(popIds)}
+        >
+          Delete mark
+        </button>
+        <button type="button" onclick={() => onCloseMarkPopover?.()}>Done</button>
+      </div>
+    </div>
+  {/if}
 
   {#if draft}
     <div
@@ -325,6 +483,28 @@
           if (e.key === "Escape") cancelDraft();
         }}
       />
+      <span class="ann-draft-style">
+        {#each MARK_PALETTE as c (c)}
+          <button
+            type="button"
+            class={`pdf-sel-swatch-btn ${draftColor === c ? "is-active" : ""}`}
+            style={`background: ${c}`}
+            aria-label={`Mark colour ${c}`}
+            aria-pressed={draftColor === c}
+            onclick={() => (draftColor = c)}
+          ></button>
+        {/each}
+        <input
+          class="pdf-sel-opacity"
+          type="range"
+          min="10"
+          max="100"
+          value={Math.round(draftOpacity * 100)}
+          aria-label="Mark opacity"
+          oninput={(e) =>
+            (draftOpacity = Number((e.currentTarget as HTMLInputElement).value) / 100)}
+        />
+      </span>
       <button onclick={saveDraft}>{annotateLabel}</button>
       <button onclick={cancelDraft}>Cancel</button>
     </div>

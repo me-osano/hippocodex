@@ -129,7 +129,11 @@ export interface Annotation {
   kind: AnnotationKind;
   rect: NormalizedRect;
   color: string;
+  /** Opacity 0..1 (highlight washes default below 1). */
+  opacity: number;
   text: string | null;
+  /** User note attached to the mark (popup contents). */
+  note: string | null;
   /** Shared by the per-line boxes of one selection-driven mark. */
   group_id?: string | null;
   created_at: number;
@@ -523,6 +527,10 @@ export function createAnnotation(annotation: Annotation): Promise<void> {
 
 export function deleteAnnotation(id: string): Promise<void> {
   return invoke<void>("delete_annotation", { id });
+}
+
+export function updateAnnotation(annotation: Annotation): Promise<void> {
+  return invoke<void>("update_annotation", { annotation });
 }
 
 export function searchDocument(query: string): Promise<SearchHit[]> {
