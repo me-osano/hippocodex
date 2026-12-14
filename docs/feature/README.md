@@ -1,5 +1,7 @@
 # Hippocodex feature guides
 
+![Hippocodex](../../assets/logo/hippocodex-wordmark.svg)
+
 User-facing guides to each major feature: what it does, how to use
 it, and where it lives in the code. Design/implementation references
 stay in the top-level docs (`../LIBRARY.md`, `../ARCHITECTURE.md`,

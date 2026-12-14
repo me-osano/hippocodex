@@ -43,6 +43,16 @@ Desktop builds can update themselves via signed GitHub Releases
   key that embeds the new pubkey, then signing subsequent releases
   with the new key.
 
+## App icon
+
+The master logo is the hand-built vector at `assets/logo/hippocodex-mark.svg`
+(seahorse — the hippocampus — rising from an open book; wordmark lockup
+in `hippocodex-wordmark.svg`). Regenerate the Tauri icon set from it
+with `rsvg-convert` (PNG sizes) + ImageMagick (ICO/ICNS) into
+`app/desktop/src-tauri/icons/`; the titlebar brand and favicon use the
+same source. Image generation services weren’t credentialed in the
+build environment, so the mark is fully hand-authored SVG.
+
 ## Building the Linux AppImage
 
 Prerequisites: Rust, Node 22, Tauri Linux deps (WebKitGTK 4.1, GTK3,
