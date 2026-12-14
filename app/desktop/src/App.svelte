@@ -656,20 +656,60 @@
 			: (t.file.title ?? stripExtension(t.file.path.split("/").pop() ?? "Document"));
 	}
 
-	// Every section visited earns a tab, appended in visit order.
-	// Keyed on view *changes* only: a document opened from a section may
-	// take over that section's tab (see placeDocTab), which must not be
-	// instantly re-added while the section is still showing.
+	// Section navigation reuses the current tab (previous-build
+	// placeSection parity): arriving at a section while a section tab is
+	// active replaces that slot in place; arriving from a document/note
+	// tab reuses the target's existing slot or appends a new one so the
+	// document stays available. Keyed on view *changes* only — a
+	// document opened from a section may take over that section's tab
+	// (see placeDocTab), which must not be instantly re-added.
+	// Explicit tab clicks set suppressSectionReplace so activating a
+	// tab never rewrites the strip.
 	let lastViewForSectionTab: View | null = null;
+	let suppressSectionReplace = false;
 	$effect(() => {
 		const entered = view;
 		if (entered === lastViewForSectionTab) return;
+		const prev = lastViewForSectionTab;
 		lastViewForSectionTab = entered;
-		if (entered === "library" || entered === "trash" || entered === "tools" || entered === "notes") {
-			if (!untrack(() => visitedSections.includes(entered))) {
-				visitedSections = [...visitedSections, entered];
-				ensureTabsEnabled();
+		const suppress = suppressSectionReplace;
+		suppressSectionReplace = false;
+		const isSection = (v: View | null): v is SectionView =>
+			v === "library" || v === "trash" || v === "tools" || v === "notes";
+		const prevSection: SectionView | null =
+			prev === "library" || prev === "trash" || prev === "tools"
+				? prev
+				: prev === "notes" && !activeNoteTabId
+					? "notes"
+					: null;
+		if (isSection(entered)) {
+			if (suppress) {
+				if (!untrack(() => visitedSections.includes(entered))) {
+					visitedSections = [...visitedSections, entered];
+				}
+				return;
 			}
+			if (prevSection && prevSection !== entered) {
+				const at = Math.max(0, visitedSections.indexOf(prevSection));
+				const next = visitedSections.filter((s) => s !== entered && s !== prevSection);
+				next.splice(Math.min(at, next.length), 0, entered);
+				visitedSections = next;
+			} else if (prev === "home" && activeHomeTabId) {
+				// An extra Home shell is taken over by the new section;
+				// the base Home tab always remains.
+				const extraHome = activeHomeTabId;
+				extraHomeTabs = extraHomeTabs.filter((h) => h !== extraHome);
+				activeHomeTabId = null;
+				if (!visitedSections.includes(entered)) {
+					visitedSections = [...visitedSections, entered];
+				}
+			} else if (!visitedSections.includes(entered)) {
+				visitedSections = [...visitedSections, entered];
+			}
+			ensureTabsEnabled();
+		} else if (entered === "home" && !suppress && prevSection) {
+			// Home takes over the current section tab's slot.
+			visitedSections = visitedSections.filter((s) => s !== prevSection);
 		}
 	});
 
@@ -2017,17 +2057,21 @@
 			return;
 		}
 		if (tab.kind === "section" && tab.section) {
-			// Section tab: navigate like the sidebar entry for it.
+			// Section tab: navigate like the sidebar entry for it, but
+			// activating an existing tab never rewrites the strip.
 			const section = tab.section;
+			suppressSectionReplace = true;
 			if (section === "notes") view = "notes";
 			else guardNoteClose(() => (view = section));
 			return;
 		}
 		if (tab.kind === "document") void activateDocTab(tab.id);
 		else if (tab.kind === "note" && tab.noteId) {
+			suppressSectionReplace = true;
 			activeNoteTabId = tab.id;
 			openNoteById(tab.noteId);
 		} else if (tab.kind === "home") {
+			suppressSectionReplace = true;
 			activeHomeTabId = tab.id === "home" ? null : tab.id;
 			guardNoteClose(() => (view = "home"));
 		} else guardNoteClose(() => (view = "home"));
