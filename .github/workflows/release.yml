@@ -1,0 +1,95 @@
+name: Release
+
+# Tag-driven releases: push a `v*` tag (or run manually) to build the
+# Linux AppImage with updater artifacts + latest.json. Signing uses
+# the TAURI_SIGNING_PRIVATE_KEY secret; without it the build still
+# produces installers but no signed update artifacts (tauri-action
+# warns). See docs/RELEASING.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: "Create a draft GitHub release"
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-linux:
+    name: Linux AppImage (+ updater)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Tauri Linux dependencies + libclang (bindgen for OCR)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libclang-dev \
+            patchelf
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: app/desktop
+        run: npm ci
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "app/desktop/src-tauri -> target"
+
+      - name: Fetch bundled natives (libpdfium + tessdata)
+        run: |
+          ./scripts/fetch-pdfium.sh
+          ./scripts/fetch-tesseract.sh
+
+      - name: Check signing key presence
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: this release carries no signed update artifacts."
+          fi
+
+      # tauri-action builds the AppImage (+ updater bundles/signatures)
+      # and maintains latest.json on the release. The draft input only
+      # applies to manual runs; tag pushes publish directly.
+      - name: Build with Tauri Action
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Hippocodex ${{ github.ref_name }}"
+          releaseBody: "See docs/RELEASING.md and the feature guides in docs/feature/."
+          releaseDraft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
+          prerelease: false
+          args: --features ocr --bundles appimage
+          includeUpdaterJson: true
