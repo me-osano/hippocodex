@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from "svelte";
+	import { onMount, onDestroy, untrack } from "svelte";
 	import { currentMonitor, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 	import { listen } from "@tauri-apps/api/event";
 	import {
@@ -657,10 +657,17 @@
 	}
 
 	// Every section visited earns a tab, appended in visit order.
+	// Keyed on view *changes* only: a document opened from a section may
+	// take over that section's tab (see placeDocTab), which must not be
+	// instantly re-added while the section is still showing.
+	let lastViewForSectionTab: View | null = null;
 	$effect(() => {
-		if (view === "library" || view === "trash" || view === "tools" || view === "notes") {
-			if (!visitedSections.includes(view)) {
-				visitedSections = [...visitedSections, view];
+		const entered = view;
+		if (entered === lastViewForSectionTab) return;
+		lastViewForSectionTab = entered;
+		if (entered === "library" || entered === "trash" || entered === "tools" || entered === "notes") {
+			if (!untrack(() => visitedSections.includes(entered))) {
+				visitedSections = [...visitedSections, entered];
 				ensureTabsEnabled();
 			}
 		}
@@ -1037,8 +1044,8 @@
 		ensureTabsEnabled();
 		try {
 			const result = await openLibraryDocumentCmd(id);
-			if (result.kind === "pdf" && result.pdf) await adopt(result.pdf);
-			else if (result.file) adoptFile(result.file);
+			if (result.kind === "pdf" && result.pdf) await adopt(result.pdf, { newTab: true });
+			else if (result.file) adoptFile(result.file, { newTab: true });
 		} catch (cause) {
 			showToast(String(cause), "error");
 		}
@@ -1458,6 +1465,55 @@
 		return tab;
 	}
 
+	/**
+	 * Remove the currently active shell tab (section / extra Home /
+	 * note) from the strip — a document opened by default takes over
+	 * the current tab instead of spawning a new one (previous-build
+	 * placeOpenedDocumentTab parity). The base Home tab always remains.
+	 */
+	function takeOverActiveTab() {
+		const id = activeTabId;
+		if (id.startsWith("section-")) {
+			const section = id.slice("section-".length) as SectionView;
+			visitedSections = visitedSections.filter((s) => s !== section);
+		} else if (id.startsWith("home-")) {
+			extraHomeTabs = extraHomeTabs.filter((h) => h !== id);
+			if (activeHomeTabId === id) activeHomeTabId = null;
+		} else if (id.startsWith("note-")) {
+			noteTabs = noteTabs.filter((t) => t.id !== id);
+			if (activeNoteTabId === id) activeNoteTabId = null;
+		}
+	}
+
+	/**
+	 * Place an opened document:
+	 * - already open → activate its tab;
+	 * - default open → reuse the current document tab slot, or take
+	 *   over the active shell tab (no new tab appears);
+	 * - explicit "Open in new tab" → append a new tab.
+	 */
+	function placeDocTab(tab: DocTab, opts?: { newTab?: boolean }) {
+		const existing = docTabs.find((t) => t.id === tab.id);
+		if (existing) {
+			docTabs = docTabs.map((t) => (t.id === tab.id ? tab : t));
+			activeDocTabId = tab.id;
+			return;
+		}
+		if (!opts?.newTab) {
+			const current = activeDocTabId
+				? docTabs.find((t) => t.id === activeDocTabId)
+				: null;
+			if (current && current.id !== splitTabId) {
+				docTabs = docTabs.map((t) => (t.id === current.id ? tab : t));
+				activeDocTabId = tab.id;
+				return;
+			}
+			takeOverActiveTab();
+		}
+		docTabs = [...docTabs, tab];
+		activeDocTabId = tab.id;
+	}
+
 	function updateTabPosition(id: string, pos: ReadingPosition) {
 		docTabs = docTabs.map((t) =>
 			t.id === id && t.kind === "pdf" ? { ...t, position: pos } : t,
@@ -1538,8 +1594,8 @@
 		void refreshLibrary();
 	}
 
-	function adoptFile(result: OpenFileResult) {
-		if (deferForUnsaved(() => adoptFile(result))) return;
+	function adoptFile(result: OpenFileResult, opts?: { newTab?: boolean }) {
+		if (deferForUnsaved(() => adoptFile(result, opts))) return;
 		unhideRecentIds([result.document_id, result.document_id.replace(/^external:/, "")]);
 		if (!result.in_library) {
 			recordExternalRecent(
@@ -1555,8 +1611,7 @@
 			kind: "file",
 			file: result,
 		};
-		upsertTab(tab);
-		activeDocTabId = tab.id;
+		placeDocTab(tab, opts);
 		passwordPath = null;
 		passwordLibraryId = null;
 		passwordInput = "";
@@ -1566,8 +1621,8 @@
 		void refreshLibrary();
 	}
 
-	async function adopt(result: OpenResult) {
-		if (deferForUnsaved(() => void adopt(result))) return;
+	async function adopt(result: OpenResult, opts?: { newTab?: boolean }) {
+		if (deferForUnsaved(() => void adopt(result, opts))) return;
 		unhideRecentIds([result.info.id, result.info.id.replace(/^external:/, "")]);
 		if (!result.in_library && result.info.source_path) {
 			recordExternalRecent(
@@ -1598,8 +1653,7 @@
 			position: tabPosition,
 			managed: result.in_library,
 		};
-		upsertTab(tab);
-		activeDocTabId = tab.id;
+		placeDocTab(tab, opts);
 		workerDocId = result.info.id;
 		// A PDF primary cannot coexist with a PDF split (single-doc worker).
 		if (splitTab?.kind === "pdf" && splitTab.id !== tab.id) {
@@ -2498,7 +2552,6 @@
 					onOpenNote={openNoteById}
 					onGoNotes={() => (view = "notes")}
 					onGoLibrary={() => (view = "library")}
-					onGoTrash={() => guardNoteClose(() => (view = "trash"))}
 					noteCount={libraryNoteCount}
 					onNewNote={() => void handleNewNoteFromLibrary()}
 				/>
