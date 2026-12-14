@@ -444,27 +444,38 @@
 	align-items: center;
 	justify-content: center;
 	gap: 5px;
-	min-width: 29px;
-	height: 29px;
-	padding: 0 7px;
+	min-width: 33px;
+	height: 33px;
+	padding: 0 9px;
 	border: 0;
 	border-radius: 6px;
 	background: transparent;
 	color: var(--ink-soft);
-	font-size: 11px;
+	font-size: 12.5px;
 	font-weight: 600;
 	cursor: pointer;
 	transition: background 100ms ease, color 100ms ease;
 }
 
 .notes-toolbar .tool-text-button {
-	padding: 0 8px;
-	font-size: 10.5px;
+	padding: 0 10px;
+	font-size: 12px;
 }
 
-.notes-format-button {
+.notes-toolbar .notes-format-button {
 	font-family: var(--font-serif);
-	font-size: 13px;
+	font-size: 15px;
+}
+
+/* Toolbar glyphs at a uniform, slightly larger optical size
+   (call-site size props range 13–17px; CSS wins over attributes).
+   Scoped to the toolbar buttons themselves so dropdown menus and
+   split-menu chevrons keep their smaller sizes. */
+.notes-toolbar .tool-button svg,
+.notes-toolbar .tool-text-button svg,
+.notes-toolbar .menu-select-main svg {
+	width: 18px;
+	height: 18px;
 }
 
 .notes-toolbar .tool-button:hover:not(:disabled),
@@ -496,7 +507,7 @@
 	border-color: transparent;
 	background: transparent;
 	padding: 0 7px;
-	height: 29px;
+	height: 33px;
 }
 
 .notes-toolbar-menu {
@@ -1263,7 +1274,7 @@
 .notes-letter-glyph {
 	display: inline-block;
 	font-family: var(--font-serif);
-	font-size: 14px;
+	font-size: 15px;
 	font-weight: 600;
 	line-height: 1;
 }
