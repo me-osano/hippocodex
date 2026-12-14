@@ -1580,6 +1580,59 @@
 	padding: 0;
 }
 
+/* Code block syntax highlighting (hljs token classes via decorations;
+   palette chosen to read on both light and dark surfaces). */
+.notes-rich .hljs-keyword,
+.notes-rich .hljs-built_in,
+.notes-rich .hljs-type,
+.notes-rich .hljs-selector-tag {
+	color: #b07fe8;
+}
+
+.notes-rich .hljs-string,
+.notes-rich .hljs-regexp {
+	color: #7fb069;
+}
+
+.notes-rich .hljs-number,
+.notes-rich .hljs-literal {
+	color: #e8a33d;
+}
+
+.notes-rich .hljs-comment {
+	color: var(--ink-faint);
+	font-style: italic;
+}
+
+.notes-rich .hljs-function,
+.notes-rich .hljs-title,
+.notes-rich .hljs-name {
+	color: #5eb2f2;
+}
+
+.notes-rich .hljs-attr,
+.notes-rich .hljs-attribute,
+.notes-rich .hljs-variable,
+.notes-rich .hljs-template-variable {
+	color: #e8c547;
+}
+
+.notes-rich .hljs-meta {
+	color: var(--ink-faint);
+}
+
+.code-lang-label {
+	float: right;
+	font-family: var(--font-ui);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: var(--ink-faint);
+	pointer-events: none;
+	user-select: none;
+}
+
 .notes-rich .ProseMirror hr {
 	border: 0;
 	border-top: 1px solid var(--line-strong);

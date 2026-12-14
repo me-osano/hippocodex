@@ -5,8 +5,10 @@ import {
 	type NodeSpec,
 	type NodeType,
 } from "prosemirror-model";
-import { Plugin } from "prosemirror-state";
+import { Plugin, Selection, TextSelection } from "prosemirror-state";
+import { keymap } from "prosemirror-keymap";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
+import hljs from "highlight.js/lib/common";
 import { schema as basicSchema } from "prosemirror-schema-basic";
 import { addListNodes } from "prosemirror-schema-list";
 import { tableNodes } from "prosemirror-tables";
@@ -562,13 +564,22 @@ export function parseMarkdown(markdown: string): PMNode {
 /// paragraphs): a node decoration carrying the hint text, rendered by
 /// CSS ::before (hidden in reading mode via .is-reading there). Purely
 /// decorative — never enters the document or the serialized Markdown.
+/// Shown ONLY on the empty paragraph that contains the cursor (one at
+/// a time), so consecutive blank lines don't repeat the hint.
 export function emptyLinePlaceholderPlugin(text = "Start writing here..."): Plugin {
 	return new Plugin({
 		props: {
 			decorations(state) {
+				const sel = state.selection;
+				if (!sel.empty) return null;
 				const decos: Decoration[] = [];
 				state.doc.descendants((node, pos) => {
-					if (node.type.name === "paragraph" && node.content.size === 0) {
+					if (
+						node.type.name === "paragraph" &&
+						node.content.size === 0 &&
+						sel.from >= pos &&
+						sel.from < pos + node.nodeSize
+					) {
 						decos.push(
 							Decoration.node(pos, pos + node.nodeSize, {
 								class: "notes-empty-line",
@@ -579,6 +590,140 @@ export function emptyLinePlaceholderPlugin(text = "Start writing here..."): Plug
 				});
 				return decos.length ? DecorationSet.create(state.doc, decos) : null;
 			},
+		},
+	});
+}
+
+// --- Code block syntax highlighting ---------------------------------
+// Decoration-based: hljs tokenizes the block text; span ranges become
+// inline decorations (the editor's own text nodes stay untouched, so
+// typing/undo/save are unaffected). Unknown languages stay plain.
+
+type HlRun = { text: string; cls: string | null };
+const hlCache = new Map<string, HlRun[] | null>();
+
+function unescapeHtml(s: string): string {
+	return s
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&quot;/g, '"')
+		.replace(/&#x27;/g, "'")
+		.replace(/&amp;/g, "&");
+}
+
+function highlightRuns(text: string, lang: string | null): HlRun[] | null {
+	if (!lang) return null;
+	const clean = lang.toLowerCase().split(/[^a-z0-9-]/)[0];
+	if (!clean || !hljs.getLanguage(clean)) return null;
+	const key = `${clean}\0${text}`;
+	const cached = hlCache.get(key);
+	if (cached !== undefined) return cached;
+	let runs: HlRun[] | null = null;
+	try {
+		const html = hljs.highlight(text, { language: clean }).value;
+		const parsed: HlRun[] = [];
+		const stack: string[] = [];
+		const re = /<span class="([^"]*)">|<\/span>|([^<]+)/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(html))) {
+			if (m[1] !== undefined) stack.push(m[1]);
+			else if (m[0] === "</span>") stack.pop();
+			else if (m[2] !== undefined) {
+				parsed.push({
+					text: unescapeHtml(m[2]),
+					cls: stack.length ? stack.join(" ") : null,
+				});
+			}
+		}
+		if (parsed.map((r) => r.text).join("") === text) runs = parsed;
+	} catch {
+		runs = null;
+	}
+	if (hlCache.size > 64) hlCache.clear();
+	hlCache.set(key, runs);
+	return runs;
+}
+
+export function codeHighlightPlugin(): Plugin {
+	return new Plugin({
+		props: {
+			decorations(state) {
+				const decos: Decoration[] = [];
+				state.doc.descendants((node, pos) => {
+					if (node.type.name !== "code_block") return;
+					const text = node.textContent;
+					if (!text) return;
+					const lang = node.attrs.language ? String(node.attrs.language) : null;
+					const runs = highlightRuns(text, lang);
+					if (runs) {
+						let off = pos + 1;
+						for (const run of runs) {
+							const to = off + run.text.length;
+							if (run.cls) {
+								decos.push(Decoration.inline(off, to, { class: run.cls }));
+							}
+							off = to;
+						}
+					}
+					if (lang) {
+						const label = lang.toLowerCase().split(/[^a-z0-9-]/)[0];
+						if (label) {
+							decos.push(
+								Decoration.widget(
+									pos + 1,
+									() => {
+										const s = document.createElement("span");
+										s.className = "code-lang-label";
+										s.textContent = label;
+										return s;
+									},
+									{ side: -1 },
+								),
+							);
+						}
+					}
+				});
+				return decos.length ? DecorationSet.create(state.doc, decos) : null;
+			},
+		},
+	});
+}
+
+/// Code-block caret behaviour: Enter inserts a newline inside the
+/// block (instead of splitting into a second block); ArrowDown on the
+/// block's last line exits into the following line (creating a
+/// paragraph after the block when it is the document's last node).
+export function codeBlockKeymap(): Plugin {
+	return keymap({
+		Enter: (state, dispatch) => {
+			const sel = state.selection;
+			if (!sel.empty || sel.$from.parent.type.name !== "code_block") return false;
+			if (!dispatch) return true;
+			dispatch(state.tr.insertText("\n", sel.from));
+			return true;
+		},
+		ArrowDown: (state, dispatch) => {
+			const sel = state.selection;
+			if (!sel.empty || sel.$from.parent.type.name !== "code_block") return false;
+			const parent = sel.$from.parent;
+			const after = parent.textContent.slice(sel.$from.parentOffset);
+			if (after.includes("\n")) return false; // still lines below: default motion
+			if (!dispatch) return true;
+			const afterPos = sel.$from.after(sel.$from.depth);
+			if (afterPos < state.doc.content.size) {
+				const next = Selection.findFrom(state.doc.resolve(Math.min(afterPos + 1, state.doc.content.size)), 1);
+				if (next) dispatch(state.tr.setSelection(next).scrollIntoView());
+			} else {
+				const para = state.schema.nodes.paragraph.create();
+				const tr = state.tr.insert(afterPos, para);
+				const selPos = Math.min(afterPos + 1, tr.doc.content.size);
+				dispatch(
+					tr
+						.setSelection(TextSelection.create(tr.doc, selPos))
+						.scrollIntoView(),
+				);
+			}
+			return true;
 		},
 	});
 }

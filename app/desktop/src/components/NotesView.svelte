@@ -52,6 +52,8 @@
 	import {
 		NOTE_HIGHLIGHT_VALUES,
 		editorSchema,
+		codeBlockKeymap,
+		codeHighlightPlugin,
 		emptyLinePlaceholderPlugin,
 		parseMarkdown,
 		serializeMarkdown,
@@ -1342,6 +1344,7 @@
 				// handleKeyDown props in plugin order, so the keymaps
 				// below would otherwise consume Enter (newline) first.
 				slashMenuPlugin(),
+				codeBlockKeymap(),
 				keymap({
 					Enter: chainCommands(splitListItem(schema.nodes.list_item), splitBlock),
 					Tab: chainCommands(tabThroughTable, sinkListItem(schema.nodes.list_item)),
@@ -1349,6 +1352,7 @@
 				}),
 				keymap(baseKeymap),
 				taskCheckboxPlugin(),
+				codeHighlightPlugin(),
 				emptyLinePlaceholderPlugin(),
 				gapCursor(),
 				columnResizing({ View: NotesTableView }),
