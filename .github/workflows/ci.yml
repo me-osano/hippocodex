@@ -24,6 +24,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      # The Tauri build script validates bundle.resources at compile
+      # time; libpdfium + tessdata are fetched (gitignored) artifacts.
+      - name: Fetch bundled natives (libpdfium + tessdata)
+        run: |
+          ./scripts/fetch-pdfium.sh
+          ./scripts/fetch-tesseract.sh
       - name: Cargo fmt check
         run: cargo fmt --check
       - name: Cargo test (workspace)

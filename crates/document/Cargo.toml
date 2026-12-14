@@ -2,6 +2,7 @@
 name = "hippo-document"
 version = "0.1.0"
 edition.workspace = true
+rust-version.workspace = true
 
 [features]
 default = []
@@ -27,3 +28,6 @@ tesseract-ocr-static = { version = "0.1.2", optional = true }
 [[example]]
 name = "smoke"
 required-features = ["pdfium"]
+
+[lints]
+workspace = true

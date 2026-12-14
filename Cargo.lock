@@ -1611,7 +1611,6 @@ name = "hippo-tools"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "hippo-core",
  "image",
  "lopdf",
  "quick-xml 0.41.0",
