@@ -335,6 +335,15 @@
 	}
 	let slashMenu = $state<SlashMenuState | null>(null);
 
+	// Slash /math popup: write LaTeX in a small floating editor first;
+	// confirming inserts the block at the captured caret position.
+	let mathPopup = $state<{ pos: number; x: number; y: number } | null>(null);
+	let mathDraft = $state("");
+	let mathInputEl = $state<HTMLTextAreaElement | null>(null);
+	$effect(() => {
+		if (mathPopup) mathInputEl?.focus();
+	});
+
 	// Toolbar menus (replicated from the previous build's notes toolbar):
 	// Insert menu with a Table flyout + grid picker, and a More-formatting
 	// menu. One open at a time; outside pointerdown or Escape closes.
@@ -839,7 +848,7 @@
 		{ id: "bullet", label: "Bullet list", hint: "•", icon: "list", divider: true, apply: () => toggleList("bullet") },
 		{ id: "ordered", label: "Numbered list", hint: "1.", icon: "list-ordered", apply: () => toggleList("ordered") },
 		{ id: "task", label: "Task list", hint: "☑", icon: "list-check", apply: () => toggleTaskList() },
-		{ id: "table", label: "Table", hint: "3×3", icon: "table", divider: true, apply: () => insertTableSized(3, 3) },
+		{ id: "table", label: "Table", hint: "3×2", icon: "table", divider: true, apply: () => insertTableSized(3, 2) },
 		{ id: "table-row-below", label: "Table row below", hint: "", icon: "chevron-down", apply: (v) => runCommand((st, di) => addRowAfter(st, di)) },
 		{ id: "table-col-right", label: "Table column right", hint: "", icon: "arrow-right", apply: (v) => runCommand((st, di) => addColumnAfter(st, di)) },
 		{ id: "table-delete-row", label: "Delete table row", hint: "", icon: "trash", apply: (v) => runCommand((st, di) => deleteRow(st, di)) },
@@ -852,12 +861,12 @@
 			label: "Math block",
 			hint: "∑",
 			icon: "sigma",
-			apply: (v) =>
-				v.dispatch(
-					v.state.tr.replaceSelectionWith(
-						editorSchema.nodes.math_block.create({ latex: "" }),
-					),
-				),
+			apply: (v) => {
+				const pos = v.state.selection.from;
+				const coords = v.coordsAtPos(pos);
+				mathDraft = "";
+				mathPopup = { pos, x: coords.left, y: coords.bottom };
+			},
 		},
 		{
 			id: "divider",
@@ -897,6 +906,45 @@
 		view.dispatch(view.state.tr.delete(menu.from, menu.to));
 		item.apply(view);
 		view.focus();
+	}
+
+	function confirmMathPopup() {
+		const view = editorView;
+		const pop = mathPopup;
+		if (!view || !pop) return;
+		const latex = mathDraft.trim();
+		mathPopup = null;
+		mathDraft = "";
+		if (latex) {
+			const node = editorSchema.nodes.math_block.create({ latex });
+			const at = Math.min(pop.pos, view.state.doc.content.size);
+			const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, at));
+			tr.replaceSelectionWith(node);
+			view.dispatch(tr);
+		}
+		view.focus();
+	}
+
+	function cancelMathPopup() {
+		const view = editorView;
+		const pop = mathPopup;
+		if (!view || !pop) return;
+		mathPopup = null;
+		mathDraft = "";
+		// Restore the typed slash text so cancelling is lossless.
+		const at = Math.min(pop.pos, view.state.doc.content.size);
+		view.dispatch(view.state.tr.insertText("/math", at));
+		view.focus();
+	}
+
+	function onMathPopupKeydown(e: KeyboardEvent) {
+		if (e.key === "Enter" && !e.shiftKey) {
+			e.preventDefault();
+			confirmMathPopup();
+		} else if (e.key === "Escape") {
+			e.preventDefault();
+			cancelMathPopup();
+		}
 	}
 
 	const slashKey = new PluginKey("hippo-slash");
@@ -2019,7 +2067,7 @@
 		}
 	}
 
-	// Slash-command tables insert a fixed 3×3 (no size prompt); the
+	// Slash-command tables insert a fixed 3×2 (no size prompt); the
 	// toolbar Insert menu's grid picker calls insertTableSized directly.
 	function insertTableSized(rows: number, cols: number) {
 		const view = editorView;
@@ -2955,6 +3003,37 @@
 			</div>
 		{/if}
 
+		{#if mathPopup}
+			<div
+				class="math-popup"
+				style="left: {Math.min(Math.max(mathPopup.x, 8), window.innerWidth - 348)}px; top: {mathPopup.y + 8}px"
+				role="dialog"
+				tabindex="-1"
+				aria-label="Insert math"
+				onkeydown={onMathPopupKeydown}
+			>
+				<textarea
+					bind:this={mathInputEl}
+					bind:value={mathDraft}
+					class="math-popup-input"
+					rows={2}
+					spellcheck="false"
+					placeholder={"LaTeX, e.g. \\frac{a}{b} + x^2"}
+					aria-label="LaTeX"
+				></textarea>
+				<div class="math-popup-preview">{@html renderMath(mathDraft)}</div>
+				<div class="math-popup-actions">
+					<button type="button" class="math-popup-btn" onclick={cancelMathPopup}>Cancel</button>
+					<button
+						type="button"
+						class="math-popup-btn is-primary"
+						disabled={!mathDraft.trim()}
+						onclick={confirmMathPopup}>Insert</button
+					>
+				</div>
+			</div>
+		{/if}
+
 		{#if slashMenu}
 			<div
 				class="slash-menu"
@@ -2990,7 +3069,6 @@
 						<span class="slash-item-hint">{item.hint}</span>
 					</button>
 				{/each}
-				<div class="slash-footer">↑↓ to navigate · Enter to select · Esc to dismiss</div>
 			</div>
 		{/if}
 

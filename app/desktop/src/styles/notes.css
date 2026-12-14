@@ -1424,7 +1424,7 @@
 
 .math-block {
 	padding: 10px 14px;
-	text-align: center;
+	text-align: left;
 	border-radius: 8px;
 }
 
@@ -1519,6 +1519,65 @@
 
 .math-text-bold {
 	font-weight: 700;
+}
+
+/* Slash /math popup: small floating LaTeX editor with live preview. */
+.math-popup {
+	position: fixed;
+	z-index: 980;
+	width: 320px;
+	padding: 10px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--bg-elevated);
+	box-shadow: var(--shadow-float);
+}
+
+.math-popup-input {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 7px 9px;
+	border: 1px solid var(--accent);
+	border-radius: 7px;
+	background: var(--bg-elevated);
+	color: var(--ink);
+	font-family: ui-monospace, monospace;
+	font-size: 13px;
+	resize: vertical;
+}
+
+.math-popup-preview {
+	min-height: 28px;
+	padding: 6px 2px;
+	text-align: left;
+}
+
+.math-popup-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 6px;
+	margin-top: 6px;
+}
+
+.math-popup-btn {
+	padding: 5px 12px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ink);
+	font-size: 12.5px;
+	cursor: pointer;
+}
+
+.math-popup-btn.is-primary {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: #fff;
+}
+
+.math-popup-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
 }
 
 .math-edit {
@@ -1831,13 +1890,6 @@
 	height: 1px;
 	margin: 5px 8px;
 	background: var(--line);
-}
-
-.slash-footer {
-	padding: 5px 10px 2px;
-	border-top: 1px solid var(--line);
-	color: var(--ink-faint);
-	font-size: 10.5px;
 }
 
 .notes-welcome {
