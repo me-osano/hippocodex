@@ -209,7 +209,10 @@
 
 	let lastBucket: number | null = null;
 	$effect(() => {
-		const bucket = bucketOf(effectiveZoom * (window.devicePixelRatio || 1));
+		// Mirror of PageView's hi-res scale (×1.25 supersample; the
+		// native scale factor term there is approximated by DPR here —
+		// epoch bumps are cache hygiene, not correctness).
+		const bucket = bucketOf(effectiveZoom * (window.devicePixelRatio || 1) * 1.25);
 		if (lastBucket !== null && bucket !== lastBucket) void bumpEpoch();
 		lastBucket = bucket;
 	});

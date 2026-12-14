@@ -7,6 +7,7 @@
     type TextLine,
   } from "../lib/api";
   import { MARK_PALETTE, markColorWithOpacity } from "../lib/marks";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
 
   import "../styles/viewer.css";
 
@@ -88,6 +89,40 @@
   let error = $state<string | null>(null);
   let retryTick = $state(0);
 
+  // Hi-res render scale: WebKitGTK can under-report
+  // devicePixelRatio (wrong initial monitor scaling), starving the
+  // bitmap below device pixels and making pages look soft next to
+  // native viewers. Take the better of JS DPR and Tauri's native
+  // window scale factor, plus a 1.25× supersample the browser
+  // downscales (downscaling sharpens; upscaling blurs). The pixel
+  // budget in the renderer still caps total size. Kept in sync with
+  // the bucket mirror in PdfReader.svelte.
+  const RENDER_SUPERSAMPLE = 1.25;
+  let cachedScaleFactor: Promise<number> | null = null;
+  let lastScaleFactor = 1;
+  function nativeScaleFactor(): Promise<number> {
+    cachedScaleFactor ??= getCurrentWindow()
+      .scaleFactor()
+      .then((sf) => (typeof sf === "number" && sf > 0 ? sf : 1))
+      .catch(() => 1);
+    return cachedScaleFactor;
+  }
+
+  // Monitor/scale changes (window dragged to another display) should
+  // re-request the hi-res bitmap at the new factor.
+  $effect(() => {
+    const onResize = async () => {
+      cachedScaleFactor = null;
+      const sf = await nativeScaleFactor();
+      if (sf !== lastScaleFactor) {
+        lastScaleFactor = sf;
+        retryTick++;
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  });
+
   // Progressive render: request a low-res bucket first (priority+1) so the
   // page paints fast, then swap in the full-res bucket when it loads.
   // The epoch is an effect dep: after a bump, URLs are regenerated with
@@ -107,7 +142,10 @@
     (async () => {
       try {
         const dpr = window.devicePixelRatio || 1;
-        const hiScale = z * dpr;
+        const sf = await nativeScaleFactor();
+        if (cancelled) return;
+        lastScaleFactor = sf;
+        const hiScale = z * Math.max(dpr, sf) * RENDER_SUPERSAMPLE;
         const loScale = Math.max(0.25, hiScale / 4);
         const [lo, hi] = await Promise.all([
           pageUrl(p, loScale, r, Math.min(3, prio + 1)),
