@@ -1021,11 +1021,6 @@
 .md-table-options-menu {
 	display: flex;
 	flex-direction: column;
-}
-
-.md-table-options-menu[hidden] {
-	display: none;
-}
 	gap: 2px;
 	margin-top: 4px;
 	padding: 6px;
@@ -1033,6 +1028,10 @@
 	border-radius: 8px;
 	background: var(--bg-elevated);
 	box-shadow: var(--shadow-float);
+}
+
+.md-table-options-menu[hidden] {
+	display: none;
 }
 
 .md-table-options-menu button {
