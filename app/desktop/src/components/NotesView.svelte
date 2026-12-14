@@ -1814,10 +1814,7 @@
 {/snippet}
 
 {#snippet highlightGlyph(option: MenuSelectOption<string>)}
-	<span class="notes-highlight-icon" aria-hidden="true">
-		<Icon name="highlight" size={16} />
-		<span class="notes-highlight-swatch" style="background: {option.swatch}"></span>
-	</span>
+	<span class="notes-highlight-glyph" style="background: {option.swatch}" aria-hidden="true">A</span>
 {/snippet}
 
 {#snippet readingWidthIcon()}
@@ -1830,7 +1827,7 @@
 	bind:this={workspaceEl}
 	class="notes-workspace {listVisible && !embeddedNoteId ? '' : 'is-list-hidden'} {editing
 		? ''
-		: 'is-reading'}"
+		: 'is-reading'} {embeddedNoteId ? 'is-embedded' : ''}"
 	style={`--notes-list-width: ${listWidth}px`}
 >
 	{#if !embeddedNoteId}
@@ -2268,7 +2265,7 @@
 							<span class="notes-toolbar-divider" aria-hidden="true"></span>
 
 							<MenuSelect
-								class="notes-toolbar-menu notes-style-menu-select"
+								class="notes-toolbar-menu notes-style-menu-select notes-hide-embedded"
 								value={currentStyle()}
 								options={STYLE_OPTIONS}
 								label="Text style"
@@ -2276,7 +2273,7 @@
 							/>
 
 							<MenuSelect
-								class="notes-toolbar-menu"
+								class="notes-toolbar-menu notes-hide-embedded"
 								value={String(notesSettings.fontSize)}
 								options={FONT_SIZE_OPTIONS}
 								label="Font size"
@@ -2366,7 +2363,7 @@
 
 							<span class="notes-toolbar-divider" aria-hidden="true"></span>
 
-							<div class="toolbar-group" role="group" aria-label="Lists">
+							<div class="toolbar-group notes-hide-embedded" role="group" aria-label="Lists">
 								<TooltipButton
 									class={`tool-button ${listKindActive("bullet") ? "is-active" : ""}`}
 									onclick={() => toggleList("bullet")}

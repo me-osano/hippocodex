@@ -343,6 +343,34 @@
 	overflow: visible;
 }
 
+/* Embedded (split-pane) notes: the pane is narrow, so the toolbar must
+   stay on one line instead of warping to two rows. It scrolls
+   horizontally, and controls the split pane bar already owns (title,
+   focus, reading width) collapse away. */
+.notes-workspace.is-embedded .notes-toolbar {
+	/* Single row, never wraps. Overflow stays visible so dropdown
+	   menus aren't clipped by a scroll container; the workspace
+	   boundary clips anything past the pane edge. */
+	flex-wrap: nowrap;
+	overflow: visible;
+}
+
+.notes-workspace.is-embedded .notes-toolbar-left {
+	flex-wrap: nowrap;
+	flex-shrink: 0;
+}
+
+.notes-workspace.is-embedded .notes-toolbar-right {
+	flex-shrink: 0;
+}
+
+.notes-workspace.is-embedded .notes-editor-title,
+.notes-workspace.is-embedded .notes-hide-embedded,
+.notes-workspace.is-embedded .notes-toolbar-right .menu-select,
+.notes-workspace.is-embedded .notes-toolbar-right [aria-label$="focus mode"] {
+	display: none;
+}
+
 .notes-toolbar-left {
 	display: flex;
 	flex-wrap: wrap;
@@ -1185,29 +1213,45 @@
 	color: var(--note-highlight-gray-ink);
 }
 
+/* Text-colour trigger glyph: the letter takes the chosen colour and
+   carries a matching bar beneath it (reads as "colour for this A"). */
 .notes-letter-glyph {
+	position: relative;
 	display: inline-block;
+	padding-bottom: 4px;
 	font-family: var(--font-serif);
 	font-size: 14px;
 	font-weight: 600;
 	line-height: 1;
 }
 
-.notes-highlight-icon {
-	position: relative;
-	display: inline-grid;
-	place-items: center;
-	width: 18px;
-	height: 18px;
+.notes-letter-glyph::after {
+	content: "";
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	height: 3px;
+	border-radius: 2px;
+	background: currentColor;
 }
 
-.notes-highlight-swatch {
-	position: absolute;
-	right: 1px;
-	bottom: 0;
-	left: 3px;
-	height: 2px;
-	border-radius: 2px;
+/* Highlight trigger glyph: the letter sits on a swatch of the chosen
+   highlight colour — parallels the text-colour glyph and replaces
+   the old pen icon, which read as a generic edit tool. */
+.notes-highlight-glyph {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 19px;
+	height: 18px;
+	padding: 0 4px;
+	border-radius: 3px;
+	color: var(--ink);
+	font-family: var(--font-serif);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1;
 }
 
 .notes-rich .ProseMirror {
