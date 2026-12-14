@@ -1089,6 +1089,43 @@ fn order_segments(segs: Vec<Segment>, pw: f32, median_h: f32) -> Vec<Segment> {
         gs.iter()
             .max_by(|a, b| (a.1 - a.0).partial_cmp(&(b.1 - b.0)).unwrap())
     }
+    // A vertical gutter is a persistent channel, not just a wide gap:
+    // wide enough relative to type size AND with segments distributed
+    // along both sides (each spanning a good share of the pool's
+    // height). Tight textbook gutters can be ~9pt against ~11pt loose
+    // glyph heights — an absolute-width threshold alone misses them
+    // and the leaf falls back to row-major interleaving — while
+    // localized side content (page numbers, captions) fails the
+    // coverage rule instead of forming a false column.
+    let gutter_ok = |pool: &[Segment], gl: f32, gr: f32| -> bool {
+        if gr - gl < (median_h * 0.55).max(4.0) || gl < pw * 0.05 || gr > pw * 0.95 {
+            return false;
+        }
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for s in pool {
+            lo = lo.min(s.bottom);
+            hi = hi.max(s.top);
+        }
+        if hi <= lo {
+            return false;
+        }
+        let total_span = hi - lo;
+        let side = |left_side: bool| -> (usize, f32) {
+            let (mut n, mut slo, mut shi) = (0usize, f32::MAX, f32::MIN);
+            for s in pool {
+                if (left_side && s.right <= gl) || (!left_side && s.left >= gr) {
+                    n += 1;
+                    slo = slo.min(s.bottom);
+                    shi = shi.max(s.top);
+                }
+            }
+            (n, if n > 0 { shi - slo } else { 0.0 })
+        };
+        let min_side = if pool.len() >= 4 { 2 } else { 1 };
+        let (ln, ls) = side(true);
+        let (rn, rs) = side(false);
+        ln >= min_side && rn >= min_side && ls >= total_span * 0.4 && rs >= total_span * 0.4
+    };
     let y_gaps = gaps(segs.iter().map(|s| (s.bottom, s.top)).collect());
 
     // 1. Peel a horizontal slice (title/footer band) at a wide y-gap
@@ -1133,15 +1170,8 @@ fn order_segments(segs: Vec<Segment>, pw: f32, median_h: f32) -> Vec<Segment> {
             None
         } else {
             let rest_gaps = gaps(rest.iter().map(|s| (s.left, s.right)).collect());
-            let min_side_rest = if rest.len() >= 4 { 2 } else { 1 };
             widest(&rest_gaps)
-                .filter(|&&(gl, gr)| {
-                    gr - gl >= (median_h * 1.25).max(10.0)
-                        && gl >= pw * 0.05
-                        && gr <= pw * 0.95
-                        && rest.iter().filter(|s| s.right <= gl).count() >= min_side_rest
-                        && rest.iter().filter(|s| s.left >= gr).count() >= min_side_rest
-                })
+                .filter(|&&(gl, gr)| gutter_ok(&rest, gl, gr))
                 .copied()
                 .filter(|&(gl, gr)| wide.iter().any(|s| s.left < gr && s.right > gl))
         };
@@ -1171,17 +1201,62 @@ fn order_segments(segs: Vec<Segment>, pw: f32, median_h: f32) -> Vec<Segment> {
         }
     }
 
+    // 1c. Centre-crossing bridges (running heads/titles too narrow
+    //     for 1b's wide test but spanning the gutter, e.g. a centred
+    //     "SECTION 2 · Immunology" header): their intervals merge the
+    //     columns in the x-projection so no gutter exists at all.
+    //     Remove the few segments crossing the page centre, detect
+    //     the gutter in the remainder, and re-insert bridges
+    //     band-by-band like 1b. The small-count guard keeps this off
+    //     unbalanced layouts whose centre falls inside a column
+    //     (many genuine segments cross it there).
+    {
+        let centre = pw / 2.0;
+        let (crossers, rest): (Vec<Segment>, Vec<Segment>) = std::mem::take(&mut segs)
+            .into_iter()
+            .partition(|s| s.left < centre && s.right > centre);
+        let small_crossing =
+            !crossers.is_empty() && crossers.len() * 8 <= total.max(8) && rest.len() >= 2;
+        let gutter = if small_crossing {
+            let rest_gaps = gaps(rest.iter().map(|s| (s.left, s.right)).collect());
+            widest(&rest_gaps)
+                .filter(|&&(gl, gr)| gutter_ok(&rest, gl, gr))
+                .copied()
+                .filter(|&(gl, gr)| crossers.iter().any(|s| s.left < gr && s.right > gl))
+        } else {
+            None
+        };
+        match gutter {
+            Some((gl, gr)) => {
+                let (mut bridges, others): (Vec<Segment>, Vec<Segment>) = crossers
+                    .into_iter()
+                    .partition(|s| s.left < gr && s.right > gl);
+                bridges.sort_by(|a, b| b.center_y().partial_cmp(&a.center_y()).unwrap());
+                let mut pool: Vec<Segment> = rest;
+                pool.extend(others);
+                let mut out: Vec<Segment> = Vec::new();
+                for bridge in bridges {
+                    let cy = bridge.center_y();
+                    let (above, remaining): (Vec<Segment>, Vec<Segment>) =
+                        pool.into_iter().partition(|s| s.center_y() > cy);
+                    pool = remaining;
+                    out.extend(order_segments(above, pw, median_h));
+                    out.push(bridge);
+                }
+                out.extend(order_segments(pool, pw, median_h));
+                return out;
+            }
+            None => {
+                segs = rest;
+                segs.extend(crossers);
+            }
+        }
+    }
+
     // 2. Vertical gutter: widest x-gap in the central page area with
     //    substantial segments on both sides.
     let x_gaps = gaps(segs.iter().map(|s| (s.left, s.right)).collect());
-    let min_side = if total >= 4 { 2 } else { 1 };
-    if let Some(&(gl, gr)) = widest(&x_gaps).filter(|&&(gl, gr)| {
-        gr - gl >= (median_h * 1.25).max(10.0)
-            && gl >= pw * 0.05
-            && gr <= pw * 0.95
-            && segs.iter().filter(|s| s.right <= gl).count() >= min_side
-            && segs.iter().filter(|s| s.left >= gr).count() >= min_side
-    }) {
+    if let Some(&(gl, gr)) = widest(&x_gaps).filter(|&&(gl, gr)| gutter_ok(&segs, gl, gr)) {
         let mid = (gl + gr) / 2.0;
         let (mut left, mut right) = (Vec::new(), Vec::new());
         for s in segs {
@@ -1541,6 +1616,52 @@ mod tests {
         }
         let lines = layout_text_lines(chars, 612.0, 792.0);
         assert_eq!(texts(&lines), ["L1", "L2", "L3", "R1", "R2", "R3"]);
+    }
+
+    #[test]
+    fn narrow_gutter_still_splits_columns() {
+        // Tight textbook gutter: the x-projection gap is only 9pt
+        // (one right-column segment starts closer than the rest),
+        // below the old absolute threshold — ordering must still be
+        // column-major, not row-major interleaving.
+        let mut chars = Vec::new();
+        chars.extend(glyphs("CR", 720.0, 81.0));
+        for (i, top) in [700.0, 680.0, 660.0].iter().enumerate() {
+            chars.extend(glyphs(&format!("R{}", i + 1), *top, 84.0));
+            chars.extend(glyphs(&format!("L{}", i + 1), *top, 60.0));
+        }
+        let lines = layout_text_lines(chars, 612.0, 792.0);
+        assert_eq!(texts(&lines), ["L1", "L2", "L3", "CR", "R1", "R2", "R3"]);
+    }
+
+    #[test]
+    fn header_bridging_gutter_orders_column_major() {
+        // A centred running head spans the gutter (and page centre),
+        // merging the x-projection into one interval; columns must
+        // still come out column-major after the head.
+        let head = "RUNNINGHEADXXXXXX"; // 17 chars * 6pt = [10,112]
+        let mut chars = glyphs(head, 720.0, 10.0);
+        for (i, top) in [700.0, 680.0, 660.0].iter().enumerate() {
+            chars.extend(glyphs(&format!("R{}", i + 1), *top, 34.0));
+            chars.extend(glyphs(&format!("L{}", i + 1), *top, 10.0));
+        }
+        let lines = layout_text_lines(chars, 200.0, 792.0);
+        assert_eq!(texts(&lines), [head, "L1", "L2", "L3", "R1", "R2", "R3"]);
+    }
+
+    #[test]
+    fn localized_right_segments_do_not_form_column() {
+        // Two short segments at the top-right (running head/page
+        // number) must not become a "column" that reorders after
+        // the body; coverage along the side is too small.
+        let mut chars = Vec::new();
+        chars.extend(glyphs("PG", 720.0, 500.0));
+        chars.extend(glyphs("RH", 700.0, 480.0));
+        for (i, top) in [680.0, 660.0, 640.0, 620.0].iter().enumerate() {
+            chars.extend(glyphs(&format!("B{}", i + 1), *top, 60.0));
+        }
+        let lines = layout_text_lines(chars, 612.0, 792.0);
+        assert_eq!(texts(&lines), ["PG", "RH", "B1", "B2", "B3", "B4"]);
     }
 
     #[test]
