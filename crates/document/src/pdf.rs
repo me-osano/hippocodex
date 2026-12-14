@@ -418,11 +418,26 @@ impl DocumentRenderer for PdfEngine {
             for ch in text.chars().iter() {
                 let Some(c) = ch.unicode_char() else { continue };
                 let Ok(b) = ch.loose_bounds() else { continue };
+                // Tight glyph x-extent (GetCharBox) kept alongside the
+                // loose advance box: layout/gap logic stays on loose
+                // geometry (tight ink gaps would read as word spaces),
+                // while selection rects use the tight extent for
+                // precise widths in CJK/mixed fonts. Falls back to
+                // the loose range when tight is unavailable,
+                // degenerate, or wider than loose.
+                let tight = ch
+                    .tight_bounds()
+                    .ok()
+                    .map(|t| (t.left().value, t.right().value));
+                let (tight_left, tight_right) =
+                    tightened_x_range(b.left().value, b.right().value, tight);
                 let mut cb = CharBox {
                     top: b.top().value,
                     bottom: b.bottom().value,
                     left: b.left().value,
                     right: b.right().value,
+                    tight_left,
+                    tight_right,
                     ch: c,
                 };
                 let cx = (cb.left + cb.right) / 2.0;
@@ -706,13 +721,29 @@ impl DocumentRenderer for PdfEngine {
 }
 
 /// One glyph with its loose bounds, in PDF points (y-up: top > bottom).
+/// `tight_left/right` carry the glyph-ink x-extent used only for
+/// selection rects; layout always works in the loose advance box.
 #[derive(Clone)]
 struct CharBox {
     top: f32,
     bottom: f32,
     left: f32,
     right: f32,
+    tight_left: f32,
+    tight_right: f32,
     ch: char,
+}
+
+/// X-range for a glyph: the tight (ink) extent when it is finite,
+/// non-degenerate, and no wider than the loose extent; otherwise the
+/// loose extent. Heights always stay loose (uniform line boxes).
+fn tightened_x_range(loose_l: f32, loose_r: f32, tight: Option<(f32, f32)>) -> (f32, f32) {
+    match tight
+        .filter(|&(l, r)| l.is_finite() && r.is_finite() && r > l && r - l <= loose_r - loose_l)
+    {
+        Some((l, r)) => (l, r),
+        None => (loose_l, loose_r),
+    }
 }
 
 impl CharBox {
@@ -834,6 +865,8 @@ fn layout_segments(mut chars: Vec<CharBox>, pw: f32, _ph: f32) -> Vec<Segment> {
                         s.chars.push(CharBox {
                             left: s.right,
                             right: c.left,
+                            tight_left: s.right,
+                            tight_right: c.left,
                             top: c.top,
                             bottom: c.bottom,
                             ch: ' ',
@@ -916,9 +949,11 @@ fn rotate_charbox(cb: &mut CharBox, quarters: u8, w: f32, h: f32) {
 fn charbox_to_textchar(cb: &CharBox, pw: f32, ph: f32) -> TextChar {
     TextChar {
         rect: NormalizedRect {
-            x: (cb.left / pw).clamp(0.0, 1.0),
+            // Tight x-extent for selection precision; loose height
+            // keeps per-line selection boxes uniform.
+            x: (cb.tight_left / pw).clamp(0.0, 1.0),
             y: ((ph - cb.top) / ph).clamp(0.0, 1.0),
-            width: ((cb.right - cb.left) / pw).clamp(0.0, 1.0),
+            width: ((cb.tight_right - cb.tight_left) / pw).clamp(0.0, 1.0),
             height: ((cb.top - cb.bottom) / ph).clamp(0.0, 1.0),
         },
         text: cb.ch.to_string(),
@@ -1424,6 +1459,8 @@ mod tests {
                 bottom: top - 10.0,
                 left: left + i as f32 * 6.0,
                 right: left + (i as f32 + 1.0) * 6.0,
+                tight_left: left + i as f32 * 6.0,
+                tight_right: left + (i as f32 + 1.0) * 6.0,
                 ch: c,
             })
             .collect()
@@ -1431,6 +1468,48 @@ mod tests {
 
     fn texts(lines: &[TextLine]) -> Vec<&str> {
         lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    #[test]
+    fn tightened_x_range_prefers_valid_tight_extent() {
+        // Narrower finite tight range wins.
+        assert_eq!(
+            tightened_x_range(10.0, 20.0, Some((12.0, 18.0))),
+            (12.0, 18.0)
+        );
+        // Equal width tight range wins (same extents).
+        assert_eq!(
+            tightened_x_range(10.0, 20.0, Some((10.0, 20.0))),
+            (10.0, 20.0)
+        );
+    }
+
+    #[test]
+    fn tightened_x_range_falls_back_to_loose() {
+        // Missing, wider-than-loose, degenerate, and non-finite tight
+        // ranges all keep the loose extent (spaces often report
+        // zero-width tight boxes in PDFium).
+        assert_eq!(tightened_x_range(10.0, 20.0, None), (10.0, 20.0));
+        assert_eq!(
+            tightened_x_range(10.0, 20.0, Some((9.0, 21.0))),
+            (10.0, 20.0)
+        );
+        assert_eq!(
+            tightened_x_range(10.0, 20.0, Some((15.0, 15.0))),
+            (10.0, 20.0)
+        );
+        assert_eq!(
+            tightened_x_range(10.0, 20.0, Some((18.0, 12.0))),
+            (10.0, 20.0)
+        );
+        assert_eq!(
+            tightened_x_range(10.0, 20.0, Some((f32::NAN, 18.0))),
+            (10.0, 20.0)
+        );
+        assert_eq!(
+            tightened_x_range(10.0, 20.0, Some((12.0, f32::INFINITY))),
+            (10.0, 20.0)
+        );
     }
 
     #[test]
