@@ -41,6 +41,24 @@ check(
 	["<u>underlined</u>"],
 );
 
+check(
+	"inline math",
+	"Energy is $E = mc^2$ indeed.\n",
+	["Energy is $E = mc^2$ indeed."],
+);
+
+check(
+	"display math block",
+	"$$\n\\frac{a}{b} + x^2\n$$\n",
+	["$$", "\\frac{a}{b} + x^2"],
+);
+
+check(
+	"aligned sized image html",
+	'<img src="hippo-attach://localhost/abc123" alt="pic" style="width:50%;float:left;margin:0 12px 8px 0">\n',
+	['<img src="hippo-attach://localhost/abc123" alt="pic" style="width:50%;float:left;margin:0 12px 8px 0">'],
+);
+
 check("empty", "", []);
 
 check("plain paragraphs", "First para.\n\nSecond para.\n", ["First para.", "Second para."]);

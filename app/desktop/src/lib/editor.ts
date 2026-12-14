@@ -23,10 +23,71 @@ import MarkdownIt, { type Token } from "markdown-it";
 // Canonical storage stays Markdown text in SQLite; this module is the
 // only place that converts between Markdown and the editor document.
 
-const baseNodes = basicSchema.spec.nodes.update("code_block", {
-	...basicSchema.spec.nodes.get("code_block")!,
-	attrs: { language: { default: null } },
-});
+const baseNodes = basicSchema.spec.nodes
+	.update("code_block", {
+		...basicSchema.spec.nodes.get("code_block")!,
+		attrs: { language: { default: null } },
+	})
+	.update("image", {
+		...basicSchema.spec.nodes.get("image")!,
+		attrs: {
+			src: {},
+			alt: { default: null },
+			title: { default: null },
+			// Formatting toggles (overlay in NotesView): alignment and
+			// width percent of the reading column. Defaults keep the
+			// plain Markdown ![alt](src) serialization.
+			align: { default: "center" },
+			widthPct: { default: null },
+		},
+	});
+
+// Math nodes: latex source lives in attrs; rendering is a node view
+// (lib/math.ts). Serialized as $…$ inline and $$…$$ blocks.
+const mathNodes: Record<string, NodeSpec> = {
+	math_block: {
+		content: "",
+		group: "block",
+		defining: true,
+		atom: true,
+		selectable: true,
+		draggable: false,
+		attrs: { latex: { default: "" } },
+		parseDOM: [
+			{
+				tag: "div[data-math-block]",
+				getAttrs: (dom: HTMLElement) => ({
+					latex: dom.getAttribute("data-latex") ?? "",
+				}),
+			},
+		],
+		toDOM: (node: PMNode) => [
+			"div",
+			{ class: "math-block", "data-math-block": "", "data-latex": String(node.attrs.latex ?? "") },
+		],
+	},
+	math_inline: {
+		inline: true,
+		group: "inline",
+		content: "",
+		atom: true,
+		selectable: true,
+		draggable: false,
+		attrs: { latex: { default: "" } },
+		parseDOM: [
+			{
+				tag: "span[data-math-inline]",
+				getAttrs: (dom: HTMLElement) => ({
+					latex: dom.getAttribute("data-latex") ?? "",
+				}),
+			},
+		],
+		toDOM: (node: PMNode) => [
+			"span",
+			{ class: "math-inline", "data-math-inline": "", "data-latex": String(node.attrs.latex ?? "") },
+		],
+	},
+};
 
 const taskNodes: Record<string, NodeSpec> = {
 	task_list: {
@@ -65,6 +126,7 @@ const taskNodes: Record<string, NodeSpec> = {
 const nodes = baseNodes
 	.append(addListNodes(baseNodes, "paragraph block*", "block"))
 	.append(taskNodes)
+	.append(mathNodes)
 	.append(
 		tableNodes({
 			tableGroup: "block",
@@ -190,6 +252,7 @@ type ParseStateLike = {
 	closeNode: () => PMNode | null;
 	openMark: (mark: import("prosemirror-model").Mark) => void;
 	closeMark: (mark: import("prosemirror-model").Mark) => void;
+	addText: (text: string) => void;
 };
 type TokenHandler = (
 	state: ParseStateLike,
@@ -253,7 +316,108 @@ tokenHandlers.html_inline = (state, tok) => {
 		if (stack?.length) stack.pop();
 	}
 };
-tokenHandlers.html_block = () => {};
+// A standalone <img> line tokenizes as an HTML block: keep our aligned
+// images by wrapping them in a paragraph (other HTML blocks dropped).
+tokenHandlers.html_block = (state, tok) => {
+	const m = /^\s*<img\b([^>]*)\/?>\s*$/.exec(tok.content);
+	if (!m) return;
+	const attrs = m[1];
+	const get = (k: string) => {
+		const mm = new RegExp(`${k}\\s*=\\s*"([^"]*)"`).exec(attrs);
+		return mm ? mm[1] : null;
+	};
+	const src = get("src");
+	if (!src) return;
+	const style = get("style") ?? "";
+	const widthM = /width\s*:\s*(\d+(?:\.\d+)?)%/.exec(style);
+	const align = /float\s*:\s*left/.test(style)
+		? "left"
+		: /float\s*:\s*right/.test(style)
+			? "right"
+			: "center";
+	state.openNode(editorSchema.nodes.paragraph, null);
+	(state as unknown as {
+		addNode: (type: NodeType, attrs: Attrs) => void;
+	}).addNode(editorSchema.nodes.image, {
+		src,
+		alt: get("alt") ?? "",
+		title: get("title"),
+		align,
+		widthPct: widthM ? Number(widthM[1]) : null,
+	});
+	state.closeNode();
+};
+
+// Inline images written as HTML (aligned/sized attachments) parse back
+// into image nodes with align/widthPct recovered from the style attr.
+const origHtmlInline = tokenHandlers.html_inline;
+tokenHandlers.html_inline = (state, tok, toks, i) => {
+	const content = tok.content.trim();
+	const imgM = /^<img\b([^>]*)\/?>$/.exec(content);
+	if (imgM) {
+		const attrs = imgM[1];
+		const get = (k: string) => {
+			const mm = new RegExp(`${k}\\s*=\\s*"([^"]*)"`).exec(attrs);
+			return mm ? mm[1] : null;
+		};
+		const src = get("src");
+		if (src) {
+			const style = get("style") ?? "";
+			const widthM = /width\s*:\s*(\d+(?:\.\d+)?)%/.exec(style);
+			const align = /float\s*:\s*left/.test(style)
+				? "left"
+				: /float\s*:\s*right/.test(style)
+					? "right"
+					: "center";
+			(state as unknown as {
+				addNode: (type: NodeType, attrs: Attrs) => void;
+			}).addNode(editorSchema.nodes.image, {
+				src,
+				alt: get("alt") ?? "",
+				title: get("title"),
+				align,
+				widthPct: widthM ? Number(widthM[1]) : null,
+			});
+			return;
+		}
+	}
+	origHtmlInline?.(state, tok, toks, i);
+};
+
+// Inline math: split $…$ spans in plain text into math_inline atoms.
+// $$…$$ display blocks are left as text here and converted to
+// math_block nodes by convertMathBlocks after parsing.
+const origTextHandler = tokenHandlers.text;
+tokenHandlers.text = (state, tok, toks, i) => {
+	const content = tok.content;
+	if (!content.includes("$")) {
+		origTextHandler?.(state, tok, toks, i);
+		return;
+	}
+	const re = /\$([^$\n]+)\$/g;
+	let last = 0;
+	let m: RegExpExecArray | null;
+	let any = false;
+	const addText = (s: string) => {
+		if (s) state.addText(s.replace(/\\\$/g, "$"));
+	};
+	const addNode = (
+		state as unknown as { addNode: (type: NodeType, attrs: Attrs) => void }
+	).addNode.bind(state);
+	while ((m = re.exec(content))) {
+		if (m.index > 0 && content[m.index - 1] === "\\") continue;
+		if (content[m.index + 1] === "$" || content[m.index + m[0].length] === "$") continue;
+		addText(content.slice(last, m.index));
+		addNode(editorSchema.nodes.math_inline, { latex: m[1].trim() });
+		last = m.index + m[0].length;
+		any = true;
+	}
+	if (!any) {
+		origTextHandler?.(state, tok, toks, i);
+		return;
+	}
+	addText(content.slice(last));
+};
 
 for (const kind of ["th", "td"] as const) {
 	const open = tokenHandlers[`${kind}_open`];
@@ -358,9 +522,39 @@ function convertTasks(node: JsonNode): JsonNode[] {
 	return [node];
 }
 
+/// Whole-paragraph $$…$$ becomes a math_block node. Soft line breaks
+/// arrive as hard_break nodes, so reconstruct the source text
+/// (text + breaks + inline-math spans) before matching.
+function convertMathBlocks(node: JsonNode): JsonNode[] {
+	if (node.type === "paragraph" && node.content && node.content.length > 0) {
+		let text = "";
+		let convertible = true;
+		for (const c of node.content) {
+			if (c.type === "text") text += c.text ?? "";
+			else if (c.type === "hard_break") text += "\n";
+			else if (c.type === "math_inline") text += `$${String(c.attrs?.latex ?? "")}$`;
+			else {
+				convertible = false;
+				break;
+			}
+		}
+		if (convertible) {
+			const m = /^\s*\$\$([\s\S]+?)\$\$\s*$/.exec(text);
+			if (m) return [{ type: "math_block", attrs: { latex: m[1].trim() } }];
+		}
+		return [node];
+	}
+	if (node.content) {
+		node.content = node.content.flatMap((c) => convertMathBlocks(c));
+	}
+	return [node];
+}
+
 export function parseMarkdown(markdown: string): PMNode {
 	const doc = parser.parse(markdown);
-	const json = convertTasks(doc.toJSON() as JsonNode)[0] as JsonNode;
+	const json = convertMathBlocks(
+		convertTasks(doc.toJSON() as JsonNode)[0] as JsonNode,
+	)[0] as JsonNode;
 	return editorSchema.nodeFromJSON(json);
 }
 
@@ -529,6 +723,36 @@ const serializer = new MarkdownSerializer(
 		table_row: (state, node) => state.renderContent(node),
 		table_cell: (state, node) => state.renderContent(node),
 		table_header: (state, node) => state.renderContent(node),
+		math_block: (state, node) => {
+			state.ensureNewLine();
+			state.write("$$\n" + String(node.attrs.latex ?? "") + "\n$$\n");
+			state.ensureNewLine();
+		},
+		math_inline: (state, node) => {
+			state.write("$" + String(node.attrs.latex ?? "").replace(/\$/g, "\\$") + "$");
+		},
+		image: (state, node) => {
+			const src = String(node.attrs.src ?? "");
+			const alt = String(node.attrs.alt ?? "");
+			const title = node.attrs.title ? String(node.attrs.title) : null;
+			const align = String(node.attrs.align ?? "center");
+			const widthPct =
+				typeof node.attrs.widthPct === "number" ? (node.attrs.widthPct as number) : null;
+			if ((widthPct === null || widthPct === 100) && align === "center") {
+				state.write(
+					`![${alt.replace(/]/g, "\\]")}](${src}${title ? ` "${escapeAttribute(title)}"` : ""})`,
+				);
+				return;
+			}
+			const styleParts: string[] = [];
+			if (widthPct !== null && widthPct !== 100) styleParts.push(`width:${widthPct}%`);
+			if (align === "left") styleParts.push("float:left;margin:0 12px 8px 0");
+			else if (align === "right") styleParts.push("float:right;margin:0 0 8px 12px");
+			else styleParts.push("display:block;margin:0 auto");
+			state.write(
+				`<img src="${escapeAttribute(src)}" alt="${escapeAttribute(alt)}" style="${escapeAttribute(styleParts.join(";"))}">`,
+			);
+		},
 	},
 	{
 		...defaultMarkdownSerializer.marks,
