@@ -199,6 +199,12 @@ pub struct LibraryDocument {
     pub extraction_quality: Option<f64>,
     pub collections: Vec<String>,
     pub tags: Vec<String>,
+    /// For Markdown documents without an explicit rename: the title
+    /// derived from the document content (linked note title, else the
+    /// first line of the indexed text), mirroring note titles. The
+    /// frontend prefers it over the original filename when present.
+    #[serde(default)]
+    pub content_title: Option<String>,
 }
 
 /// A background job (currently: text indexing) tracked in storage so the

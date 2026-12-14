@@ -472,6 +472,12 @@ export function listNotes(): Promise<NoteSummary[]> {
   return invoke<NoteSummary[]>("list_notes");
 }
 
+/** Resolve (registering on first use) the editable note linked to a
+ *  library Markdown document; null when the document is too large. */
+export function ensureDocumentNoteId(documentId: string): Promise<string | null> {
+  return invoke<string | null>("ensure_document_note_id", { documentId });
+}
+
 export interface NoteVersionEntry {
   revision: number;
   created_at: number;
@@ -617,6 +623,9 @@ export interface LibraryDocument {
   extraction_quality: number | null;
   collections: string[];
   tags: string[];
+  /** Markdown only: title derived from document content (linked note
+   *  or first text line) when there is no explicit rename. */
+  content_title?: string | null;
 }
 
 export interface LibrarySearchHit {

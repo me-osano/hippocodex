@@ -5,7 +5,7 @@
 	import MenuSelect from "./MenuSelect.svelte";
 	import ConfirmDialog from "./ConfirmDialog.svelte";
 	import type { IndexJob, LibraryDocument, LibrarySearchHit } from "../lib/api";
-	import { formatBytes, formatRelativeDate } from "../lib/format";
+	import { formatBytes, formatRelativeDate, libraryDisplayName } from "../lib/format";
 
 	import "../styles/library.css";
 
@@ -51,6 +51,14 @@
 		onToggleDocumentTag: (documentId: string, tagId: string, add: boolean) => void;
 		onSearchText: (query: string) => Promise<LibrarySearchHit[]>;
 		onOpenNote: (noteId: string) => void;
+		/** Toolbar scope group (previous-build parity): jump between
+		 *  Notes / Library / Trash. Optional so embedders can omit. */
+		onGoNotes?: () => void;
+		onGoLibrary?: () => void;
+		onGoTrash?: () => void;
+		noteCount?: number;
+		/** Heading "New note" action (library scope only). */
+		onNewNote?: () => void;
 	}
 
 	let {
@@ -86,6 +94,11 @@
 		onToggleDocumentTag,
 		onSearchText,
 		onOpenNote,
+		onGoNotes,
+		onGoLibrary,
+		onGoTrash,
+		noteCount,
+		onNewNote,
 	}: LibraryViewProps = $props();
 
 	const SORT_OPTIONS = [
@@ -266,7 +279,8 @@
 			if (collectionFilter && !doc.collections.includes(collectionFilter)) return false;
 			if (tagFilter && !doc.tags.includes(tagFilter)) return false;
 			if (!needle) return true;
-			const haystack = `${doc.title ?? ""}\n${doc.author ?? ""}\n${doc.original_name}`.toLowerCase();
+			const haystack =
+				`${doc.title ?? ""}\n${doc.content_title ?? ""}\n${doc.author ?? ""}\n${doc.original_name}`.toLowerCase();
 			return haystack.includes(needle);
 		});
 		result = [...result];
@@ -331,6 +345,25 @@
 		return counts;
 	});
 
+	// Toolbar filter selects (previous-build parity): same filter
+	// state as the overview-pane label lists, by name.
+	const collectionFilterOptions = $derived([
+		{ value: "", label: "All collections" },
+		...collections.map((c) => ({
+			value: c.name,
+			label: c.name,
+			description: `${collectionCounts.get(c.name) ?? 0} documents`,
+		})),
+	]);
+	const tagFilterOptions = $derived([
+		{ value: "", label: "All tags" },
+		...tags.map((t) => ({
+			value: t.name,
+			label: `#${t.name}`,
+			description: `${tagCounts.get(t.name) ?? 0} documents`,
+		})),
+	]);
+
 	// Debounced full-text search over page texts (plus title/author hits).
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
@@ -374,7 +407,7 @@
 	});
 
 	function docTitle(doc: LibraryDocument): string {
-		return doc.title ?? doc.original_name;
+		return libraryDisplayName(doc);
 	}
 
 	const KIND_LABELS: Record<string, string> = {
@@ -519,6 +552,11 @@
 					<Icon name="trash" size={15} /> Empty trash
 				</button>
 			{:else}
+				{#if onNewNote}
+					<button type="button" class="btn-primary" disabled={busy} onclick={onNewNote}>
+						<Icon name="pencil" size={15} /> New note
+					</button>
+				{/if}
 				<button type="button" class="btn-secondary" disabled={busy} onclick={onImportFile}>
 					<Icon name="plus" size={15} /> Import
 				</button>
@@ -793,11 +831,63 @@
 			</label>
 
 			<MenuSelect
+				value={collectionFilter ?? ""}
+				options={collectionFilterOptions}
+				onChange={(value) => (collectionFilter = value || null)}
+				label="Collection filter"
+			/>
+
+			<MenuSelect
+				value={tagFilter ?? ""}
+				options={tagFilterOptions}
+				onChange={(value) => (tagFilter = value || null)}
+				label="Tag filter"
+			/>
+
+			<MenuSelect
 				value={sort}
 				options={SORT_OPTIONS}
 				onChange={(value) => (sort = value as SortId)}
 				label="Sort library documents"
 			/>
+
+			<div class="library-scope-group" role="group" aria-label="Library section">
+				{#if onGoNotes}
+					<button
+						type="button"
+						aria-label="Notes"
+						aria-pressed={false}
+						onclick={onGoNotes}
+					>
+						<Icon name="pencil" size={13} /> Notes{#if noteCount !== undefined}
+							<span class="library-scope-count">{noteCount}</span>{/if}
+					</button>
+				{/if}
+				<button
+					type="button"
+					class={view === "library" ? "is-active" : ""}
+					aria-label="Library"
+					aria-pressed={view === "library"}
+					onclick={onGoLibrary}
+				>
+					<Icon name="book" size={13} /> Library<span class="library-scope-count"
+						>{activeCount}</span
+					>
+				</button>
+				{#if onGoTrash}
+					<button
+						type="button"
+						class={view === "trash" ? "is-active" : ""}
+						aria-label="Trash"
+						aria-pressed={view === "trash"}
+						onclick={onGoTrash}
+					>
+						<Icon name="trash" size={13} /> Trash<span class="library-scope-count"
+							>{trashCount}</span
+						>
+					</button>
+				{/if}
+			</div>
 
 			<div class="library-layout" role="group" aria-label="Layout">
 				<button

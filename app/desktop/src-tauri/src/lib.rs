@@ -3277,6 +3277,23 @@ fn get_note_version(
         .map(|(_, body, _)| body))
 }
 
+/// Resolve (registering on first use) the editable note linked to a
+/// library Markdown document — the "Open in notes" action from the
+/// document toolbar. Returns None for oversized documents that cannot
+/// be held as notes (>2 MiB).
+#[tauri::command]
+fn ensure_document_note_id(
+    document_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<String>, String> {
+    register_document_note_from_blob(state.inner(), &document_id)?;
+    let storage = state.storage.lock().unwrap();
+    let note = storage
+        .get_note_by_document(&document_id)
+        .map_err(err_string)?;
+    Ok(note.map(|n| n.id))
+}
+
 #[tauri::command]
 fn list_notes(state: State<'_, Arc<AppState>>) -> Result<Vec<NoteSummary>, String> {
     state
@@ -4289,6 +4306,7 @@ pub fn run() {
             create_note,
             get_note,
             list_notes,
+            ensure_document_note_id,
             list_note_versions,
             get_note_version,
             save_note,

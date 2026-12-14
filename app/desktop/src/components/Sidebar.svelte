@@ -4,7 +4,7 @@
 	import WorkspaceMenu from "./WorkspaceMenu.svelte";
 	import type { DocumentInfo } from "../lib/api";
 	import type { LocalIdentity, Workspace } from "../lib/identity";
-	import { basename } from "../lib/format";
+	import { basename, stripExtension } from "../lib/format";
 
 	type SidebarView = "home" | "reader" | "library" | "trash" | "document" | "tools" | "notes";
 
@@ -100,7 +100,7 @@
 	};
 
 	function documentName(document: DocumentInfo): string {
-		return document.title ?? basename(document.source_path ?? document.id);
+		return document.title ?? stripExtension(basename(document.source_path ?? document.id));
 	}
 
 	function recentMeta(document: DocumentInfo): string {
@@ -173,6 +173,15 @@
 		>
 			<Icon name="book" size={17} />
 		</TooltipButton>
+		<TooltipButton
+			class={`sidebar-rail-button ${view === "notes" ? "is-active" : ""}`}
+			onclick={onGoNotes}
+			aria-label="Notes"
+			aria-pressed={view === "notes"}
+			label="Notes"
+		>
+			<Icon name="pencil" size={17} />
+		</TooltipButton>
 	</div>
 
 	<div class="sidebar-rail-footer" aria-label="Sidebar footer actions">
@@ -205,6 +214,14 @@
 		>
 			<Icon name="keyboard" size={17} />
 		</TooltipButton>
+		<TooltipButton
+			class="sidebar-rail-button"
+			onclick={onOpenSettings}
+			aria-label="Settings"
+			label="Settings (Ctrl+,)"
+		>
+			<Icon name="gear" size={17} />
+		</TooltipButton>
 		<div class="workspace-switch workspace-switch-bottom">
 			<TooltipButton
 				class={`sidebar-rail-button ${menuOpen ? "is-active" : ""}`}
@@ -232,14 +249,6 @@
 				/>
 			{/if}
 		</div>
-		<TooltipButton
-			class="sidebar-rail-button"
-			onclick={onOpenSettings}
-			aria-label="Settings"
-			label="Settings (Ctrl+,)"
-		>
-			<Icon name="gear" size={17} />
-		</TooltipButton>
 	</div>
 
 	<button type="button" class="sidebar-open-button" onclick={onOpenFile}>

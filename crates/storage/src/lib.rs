@@ -435,6 +435,30 @@ mod tests {
     }
 
     #[test]
+    fn markdown_content_title_from_text_then_linked_note() {
+        let mut db = Storage::in_memory().unwrap();
+        let mut info = sample_info();
+        info.kind = DocumentKind::Markdown;
+        info.title = None;
+        let id = upsert_info(&mut db, &info, &"b".repeat(64), "my-notes.md");
+        db.save_page_texts(&id, &[(0, "# Deep Work\n\nBody text.".into())], &[])
+            .unwrap();
+        let library = db.list_library().unwrap();
+        assert_eq!(library[0].content_title.as_deref(), Some("Deep Work"));
+        // The linked (editable) note wins once registered — its title
+        // tracks edits to the note heading.
+        db.ensure_document_note(&id, "# Edited Heading\n\nOther body.")
+            .unwrap();
+        let library = db.list_library().unwrap();
+        assert_eq!(library[0].content_title.as_deref(), Some("Edited Heading"));
+        // An explicit rename supersedes the derived title entirely.
+        db.rename_document(&id, "Custom Name").unwrap();
+        let library = db.list_library().unwrap();
+        assert_eq!(library[0].title.as_deref(), Some("Custom Name"));
+        assert_eq!(library[0].content_title, None);
+    }
+
+    #[test]
     fn rename_labels_with_duplicate_guard() {
         let mut db = Storage::in_memory().unwrap();
         db.create_collection("c1", "Alpha").unwrap();

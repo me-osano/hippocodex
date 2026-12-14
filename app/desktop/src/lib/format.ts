@@ -51,6 +51,25 @@ export function basename(path: string): string {
   return index === -1 ? normalized : normalized.slice(index + 1);
 }
 
+/** Filename without its extension ("paper.pdf" → "paper"; dotfiles kept). */
+export function stripExtension(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+/**
+ * Library display name: explicit rename first, then (Markdown) the
+ * title derived from the document content, then the original filename
+ * with its extension omitted — matching how notes take their name.
+ */
+export function libraryDisplayName(doc: {
+  title: string | null;
+  content_title?: string | null;
+  original_name: string;
+}): string {
+  return doc.title || doc.content_title || stripExtension(doc.original_name);
+}
+
 export function displayPath(path: string | undefined): string | undefined {
   if (!path) return undefined;
   const normalized = path.replace(/\\/g, "/");

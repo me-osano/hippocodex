@@ -3,7 +3,7 @@
  * it never leaves the device and has no credential or network flow.
  */
 
-export const DEFAULT_ACCOUNT_NAME = "Local user";
+export const DEFAULT_ACCOUNT_NAME = "User";
 export const DEFAULT_WORKSPACE_ID = "default";
 export const DEFAULT_WORKSPACE_NAME = "Personal";
 export const UNTITLED_WORKSPACE_NAME = "Untitled workspace";
@@ -44,7 +44,9 @@ export function normalizeName(value: unknown, fallback: string): string {
 }
 
 export function normalizeUsername(value: unknown): string {
-  return normalizeName(value, DEFAULT_ACCOUNT_NAME);
+  const name = normalizeName(value, DEFAULT_ACCOUNT_NAME);
+  // Stored identities from before the rename carry the old default.
+  return name.toLowerCase() === "local user" ? DEFAULT_ACCOUNT_NAME : name;
 }
 
 export function normalizeWorkspaceName(value: unknown): string {

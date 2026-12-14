@@ -208,6 +208,7 @@ impl Storage {
                     extraction_quality: r.get(10)?,
                     collections: Vec::new(),
                     tags: Vec::new(),
+                    content_title: None,
                 })
             })
             .optional()
@@ -320,6 +321,7 @@ impl Storage {
                         extraction_quality: r.get(10)?,
                         collections: Vec::new(),
                         tags: Vec::new(),
+                        content_title: None,
                     })
                 })
                 .map_err(db_err)?;
@@ -356,6 +358,58 @@ impl Storage {
              JOIN tags t ON t.id = dt.tag_id ORDER BY t.name",
             false,
         )?;
+        // Markdown display names come from the content (like notes):
+        // the linked note's derived title when one exists, else the
+        // title derived from page-0 text. Only when the user has not
+        // explicitly renamed the document.
+        {
+            let mut note_titles: HashMap<String, String> = HashMap::new();
+            {
+                let mut stmt = self
+                    .conn
+                    .prepare(
+                        "SELECT document_id, title FROM notes
+                         WHERE document_id IS NOT NULL",
+                    )
+                    .map_err(db_err)?;
+                let rows = stmt
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                    .map_err(db_err)?;
+                for row in rows {
+                    let (document_id, title) = row.map_err(db_err)?;
+                    note_titles.insert(document_id, title);
+                }
+            }
+            for doc in &mut docs {
+                if doc.kind != DocumentKind::Markdown || doc.title.is_some() {
+                    continue;
+                }
+                let derived = match note_titles.get(&doc.id) {
+                    Some(title) if !title.is_empty() && title != "Untitled" => Some(title.clone()),
+                    _ => {
+                        let text: Option<String> = self
+                            .conn
+                            .query_row(
+                                "SELECT text FROM page_texts
+                                 WHERE document_id=?1 AND page=0",
+                                params![doc.id],
+                                |r| r.get(0),
+                            )
+                            .optional()
+                            .map_err(db_err)?;
+                        text.and_then(|body| {
+                            let title = super::derive_note_title(&body);
+                            if title == "Untitled" {
+                                None
+                            } else {
+                                Some(title)
+                            }
+                        })
+                    }
+                };
+                doc.content_title = derived;
+            }
+        }
         Ok(docs)
     }
     /// Soft-delete: move to trash. Row, labels and blob stay intact.

@@ -28,6 +28,8 @@
 	interface DocumentViewProps {
 		result: OpenFileResult;
 		onAddToLibrary?: () => void;
+		/** Library Markdown: open the linked editable note. */
+		onOpenInNotes?: () => void;
 		onClose: () => void;
 		focusMode?: boolean;
 		onToggleFocusMode?: () => void;
@@ -42,6 +44,7 @@
 	let {
 		result,
 		onAddToLibrary,
+		onOpenInNotes,
 		onClose,
 		focusMode = false,
 		onToggleFocusMode,
@@ -192,6 +195,38 @@
 		imageZoom = Math.min(8, Math.max(0.05, base * factor));
 	}
 
+	// One magnification menu (previous-build parity): the trigger shows
+	// the current zoom and toggles every resize action — zoom steps,
+	// fit modes, and percentage presets.
+	const IMAGE_ZOOM_PRESETS = [25, 50, 67, 75, 100, 125, 150, 200, 300, 400];
+	const imageZoomOptions: MenuSelectOption<string>[] = [
+		{ value: "__zoom-out", label: "Zoom out" },
+		{ value: "__zoom-in", label: "Zoom in" },
+		{ value: "__fit-width", label: "Fit width" },
+		{ value: "__fit-page", label: "Fit page" },
+		...IMAGE_ZOOM_PRESETS.map((p) => ({
+			value: String(p),
+			label: `${p}%`,
+			...(p === 100 ? { description: "Actual size" } : {}),
+		})),
+	];
+	const imageZoomValue = $derived(
+		IMAGE_ZOOM_PRESETS.includes(imageZoomPercent) ? String(imageZoomPercent) : "__current",
+	);
+	function handleImageZoomMenu(value: string) {
+		if (value === "__zoom-out") stepImageZoom(1 / 1.25);
+		else if (value === "__zoom-in") stepImageZoom(1.25);
+		else if (value === "__fit-width") imageFit = "fit-width";
+		else if (value === "__fit-page") imageFit = "fit-page";
+		else {
+			const preset = Number(value);
+			if (!Number.isNaN(preset)) {
+				imageFit = "custom";
+				imageZoom = preset / 100;
+			}
+		}
+	}
+
 	function handleKeys(event: KeyboardEvent) {
 		if (event.key !== "Escape") return;
 		if (focusMode) onToggleFocusMode?.();
@@ -201,6 +236,10 @@
 
 {#snippet readingWidthIcon()}
 	<Icon name="reading-width" size={15} />
+{/snippet}
+
+{#snippet magnificationLabel()}
+	<span>{imageZoomPercent}%</span>
 {/snippet}
 
 <svelte:window onkeydown={handleKeys} />
@@ -236,53 +275,28 @@
 		{/if}
 
 		<div class="doc-toolbar-actions">
+			{#if result.kind === "markdown" && result.in_library && onOpenInNotes}
+				<TooltipButton
+					class="doc-tool-button"
+					onclick={onOpenInNotes}
+					aria-label="Open this Markdown document as an editable note"
+					label="Open in notes"
+				>
+					<Icon name="pencil" size={14} /> Open in notes
+				</TooltipButton>
+			{/if}
 			{#if result.kind === "markdown" || isBlockKind || result.table}
 				<!-- Markdown/block/table reading layout is fixed; nothing to toggle. -->
 			{:else if result.kind === "image"}
-				<button
-					type="button"
-					class={`doc-tool-button ${imageFit === "fit-width" ? "is-active" : ""}`}
-					aria-pressed={imageFit === "fit-width"}
-					onclick={() => (imageFit = "fit-width")}
-				>
-					Fit width
-				</button>
-				<button
-					type="button"
-					class={`doc-tool-button ${imageFit === "fit-page" ? "is-active" : ""}`}
-					aria-pressed={imageFit === "fit-page"}
-					onclick={() => (imageFit = "fit-page")}
-				>
-					Fit page
-				</button>
-				<button
-					type="button"
-					class={`doc-tool-button ${imageFit === "custom" ? "is-active" : ""}`}
-					aria-pressed={imageFit === "custom"}
-					onclick={() => {
-						imageFit = "custom";
-						imageZoom = 1;
-					}}
-				>
-					Actual size
-				</button>
-				<TooltipButton
-					class="doc-tool-button"
-					onclick={() => stepImageZoom(1 / 1.25)}
-					aria-label="Zoom image out"
-					label="Zoom out"
-				>
-					<Icon name="zoom-out" size={15} />
-				</TooltipButton>
-				<span class="doc-zoom-label">{imageZoomPercent}%</span>
-				<TooltipButton
-					class="doc-tool-button"
-					onclick={() => stepImageZoom(1.25)}
-					aria-label="Zoom image in"
-					label="Zoom in"
-				>
-					<Icon name="zoom-in" size={15} />
-				</TooltipButton>
+				<MenuSelect
+					value={imageZoomValue}
+					options={imageZoomOptions}
+					onChange={handleImageZoomMenu}
+					label="Image magnification"
+					buttonClass="doc-tool-button"
+					align="right"
+					renderValue={magnificationLabel}
+				/>
 			{:else}
 				<button
 					type="button"
@@ -301,7 +315,7 @@
 					Wrap
 				</button>
 			{/if}
-			{#if isBlockKind}
+			{#if isBlockKind || result.kind === "markdown"}
 				<MenuSelect
 					value={readingWidth}
 					options={DOC_WIDTH_OPTIONS}
@@ -312,14 +326,16 @@
 					renderValue={readingWidthIcon}
 					onChange={(v) => (readingWidth = v as ReadingWidth)}
 				/>
-				<MenuSelect
-					value={String(docFontSize)}
-					options={DOC_FONT_OPTIONS}
-					label="Font size"
-					buttonClass="doc-tool-button"
-					align="right"
-					onChange={(v) => (docFontSize = Number(v))}
-				/>
+				{#if isBlockKind}
+					<MenuSelect
+						value={String(docFontSize)}
+						options={DOC_FONT_OPTIONS}
+						label="Font size"
+						buttonClass="doc-tool-button"
+						align="right"
+						onChange={(v) => (docFontSize = Number(v))}
+					/>
+				{/if}
 			{/if}
 			{#if !inSplit}
 				<FocusModeButton
@@ -430,7 +446,10 @@
 		</div>
 	{:else if result.kind === "markdown"}
 		<div class="doc-scroll">
-			<article class="doc-markdown">
+			<article
+				class="doc-markdown"
+				style={`--doc-reading-width: ${READING_WIDTHS[readingWidth]}`}
+			>
 				{@html markdownHtml}
 			</article>
 		</div>

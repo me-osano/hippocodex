@@ -45,6 +45,8 @@
 		ocrStatus,
 		setOcrLanguage,
 		listNotes,
+		createNote,
+		ensureDocumentNoteId,
 		loadAvatar,
 		pickAvatarDialog,
 		rebuildSearchIndex,
@@ -107,7 +109,7 @@
 		type Appearance,
 		type NotesSettings,
 	} from "./lib/theme";
-	import { basename, clamp } from "./lib/format";
+	import { basename, clamp, libraryDisplayName, stripExtension } from "./lib/format";
 	import {
 		applyTextScale,
 		nextTextScale,
@@ -398,7 +400,7 @@
 			{};
 		for (const d of libraryDocs) {
 			map[d.id] = {
-				title: d.title ?? d.original_name,
+				title: libraryDisplayName(d),
 				originalName: d.original_name,
 				kind: d.kind,
 				collections: d.collections,
@@ -413,11 +415,7 @@
 			.filter((d) => d.deleted_at_unix == null)
 			.map((d) => ({
 				id: d.id,
-				title: d.title ?? (() => {
-					const base = basename(d.original_name);
-					const dot = base.lastIndexOf(".");
-					return dot > 0 ? base.slice(0, dot) : base;
-				})(),
+				title: libraryDisplayName(d),
 				author: d.author,
 				page_count: d.page_count,
 				page_sizes: [],
@@ -512,6 +510,35 @@
 		activeNoteTabId = tid;
 	}
 
+	/** "Open in notes" from a library Markdown document's toolbar:
+	 *  resolve (registering if needed) its linked editable note. */
+	async function openDocumentNote(documentId: string) {
+		try {
+			const noteId = await ensureDocumentNoteId(documentId);
+			if (!noteId) {
+				showToast("This Markdown file is too large to open as a note.", "error");
+				return;
+			}
+			openNoteById(noteId);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
+	/** Library heading "New note": create an untitled note and open it. */
+	async function handleNewNoteFromLibrary() {
+		try {
+			const id =
+				typeof crypto !== "undefined" && "randomUUID" in crypto
+					? crypto.randomUUID()
+					: `note-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+			const note = await createNote(id, "# Untitled\n\n");
+			openNoteById(note.id);
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
 	function openNoteById(id: string) {
 		pendingNoteFocus = { id, nonce: Date.now() };
 		view = "notes";
@@ -543,6 +570,21 @@
 		libraryDocs.filter((item) => item.deleted_at_unix === null).length,
 	);
 	const trashCount = $derived(libraryDocs.length - libraryCount);
+	// Notes count for the library toolbar scope toggle, refreshed
+	// whenever the library/trash scope is shown.
+	let libraryNoteCount = $state(0);
+	$effect(() => {
+		if (view !== "library" && view !== "trash") return;
+		let cancelled = false;
+		void listNotes()
+			.then((notes) => {
+				if (!cancelled) libraryNoteCount = notes.length;
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	});
 
 	let focusMode = $state(false);
 	let addWorkspaceOpen = $state(false);
@@ -594,10 +636,10 @@
 	function docTabLabel(t: DocTab): string {
 		const libId = t.kind === "pdf" ? t.info.id : t.file.document_id;
 		const lib = libraryDocs.find((d) => d.id === libId);
-		if (lib) return lib.title ?? lib.original_name;
+		if (lib) return libraryDisplayName(lib);
 		return t.kind === "pdf"
 			? (t.info.title ?? t.info.source_path?.split("/").pop() ?? "Document")
-			: (t.file.title ?? t.file.path.split("/").pop() ?? "Document");
+			: (t.file.title ?? stripExtension(t.file.path.split("/").pop() ?? "Document"));
 	}
 
 	const tabs = $derived.by<AppTab[]>(() => {
@@ -1356,7 +1398,7 @@
 			if (!passes) continue;
 			entries.push({
 				id: `doc-${hit.document_id}-${hit.page ?? "title"}`,
-				label: doc.title ?? doc.original_name,
+				label: libraryDisplayName(doc),
 				hint: hit.page != null ? `Page ${hit.page + 1}` : "Title match",
 				group: "Documents",
 				snippet: hit.snippet,
@@ -2265,6 +2307,7 @@
 							<DocumentView
 								result={fileDoc}
 								onAddToLibrary={() => void importCurrentExternal()}
+								onOpenInNotes={() => void openDocumentNote(fileDoc.document_id)}
 								onClose={() => void closeCurrent()}
 								{focusMode}
 								onToggleFocusMode={toggleFocusMode}
@@ -2311,6 +2354,7 @@
 									<DocumentView
 										inSplit
 										result={splitTab.file}
+										onOpenInNotes={() => void openDocumentNote(splitTab.file.document_id)}
 										onClose={() => void closeSplit()}
 										{focusMode}
 										onToggleFocusMode={toggleFocusMode}
@@ -2399,6 +2443,11 @@
 					onToggleDocumentTag={toggleDocumentTag}
 					onSearchText={(query) => searchLibrary(query)}
 					onOpenNote={openNoteById}
+					onGoNotes={() => (view = "notes")}
+					onGoLibrary={() => (view = "library")}
+					onGoTrash={() => guardNoteClose(() => (view = "trash"))}
+					noteCount={libraryNoteCount}
+					onNewNote={() => void handleNewNoteFromLibrary()}
 				/>
 			{:else}
 				<HomeView
