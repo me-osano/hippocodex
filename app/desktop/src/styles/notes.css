@@ -156,6 +156,49 @@
 	background: var(--surface);
 }
 
+/* New-note button in the list header: filled with the ink colour
+   (near-white in dark themes, near-black in light) so the primary
+   create action reads as a solid button, not a ghost outline. */
+.notes-new-note-button {
+	background: var(--ink);
+	border-color: var(--ink);
+	color: var(--bg);
+}
+
+.notes-new-note-button:hover:not(:disabled) {
+	background: var(--ink);
+	color: var(--bg);
+	filter: brightness(1.12);
+}
+
+/* Split colour menus (text colour / highlight): no container border
+   around the pair, chevron pulled tight against its glyph. */
+.notes-toolbar .menu-select-split .menu-select-main,
+.notes-toolbar .menu-select-split .menu-select-dropdown,
+.bubble-menu .menu-select-split .menu-select-main,
+.bubble-menu .menu-select-split .menu-select-dropdown {
+	border: 0;
+	background: transparent;
+}
+
+.notes-toolbar .menu-select-split .menu-select-main,
+.bubble-menu .menu-select-split .menu-select-main {
+	padding-right: 1px;
+}
+
+.notes-toolbar .menu-select-split .menu-select-dropdown,
+.bubble-menu .menu-select-split .menu-select-dropdown {
+	width: 16px;
+	min-width: 16px;
+	margin-left: -3px;
+	padding: 0;
+}
+
+.notes-toolbar .menu-select-split .menu-select-dropdown:hover,
+.bubble-menu .menu-select-split .menu-select-dropdown:hover {
+	background: var(--accent-soft);
+}
+
 /* Icon-only MenuSelect triggers (sort, reading width): MenuSelect's
    scoped padding would crush the glyph inside a 30px button. */
 .notes-header-actions .menu-select-main.notes-icon-button,

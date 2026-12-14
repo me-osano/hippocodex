@@ -377,7 +377,7 @@
 
 	const HIGHLIGHT_OPTIONS: MenuSelectOption<string>[] = NOTE_HIGHLIGHT_VALUES.map((v) => ({
 		value: v,
-		label: `${v[0].toUpperCase()}${v.slice(1)} highlight`,
+		label: `${v[0].toUpperCase()}${v.slice(1)}`,
 		swatch: `var(--note-highlight-${v})`,
 	}));
 
