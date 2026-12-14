@@ -492,16 +492,45 @@
       const boxes: NormalizedRect[] = [];
       const texts: string[] = [];
       for (const [, lineCharsArr] of byLine) {
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         let text = "";
+        for (const f of lineCharsArr) text += f.text;
+        // One box per contiguous run within the line: a large
+        // horizontal gap (column gutter / separate text area that the
+        // layout merged into one segment) splits runs so each section
+        // is boxed independently instead of one box unioning across
+        // the gutter. Boxes are clamped/sanitized so degenerate char
+        // geometry can never paint a page-covering overlay.
+        const size = info.page_sizes[page];
+        const aspect =
+          size && size.width > 0 && size.height > 0 ? size.height / size.width : 1.3;
+        let run: FlatChar[] = [];
+        const flush = () => {
+          if (!run.length) return;
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (const f of run) {
+            x0 = Math.min(x0, f.rect.x);
+            y0 = Math.min(y0, f.rect.y);
+            x1 = Math.max(x1, f.rect.x + f.rect.width);
+            y1 = Math.max(y1, f.rect.y + f.rect.height);
+          }
+          run = [];
+          if (![x0, y0, x1, y1].every(Number.isFinite)) return;
+          const bx = Math.min(1, Math.max(0, x0));
+          const by = Math.min(1, Math.max(0, y0));
+          const bw = Math.min(1 - bx, Math.max(0, x1 - x0));
+          const bh = Math.min(1 - by, Math.max(0, y1 - y0));
+          if (bw > 0 && bh > 0) boxes.push({ x: bx, y: by, width: bw, height: bh });
+        };
         for (const f of lineCharsArr) {
-          x0 = Math.min(x0, f.rect.x);
-          y0 = Math.min(y0, f.rect.y);
-          x1 = Math.max(x1, f.rect.x + f.rect.width);
-          y1 = Math.max(y1, f.rect.y + f.rect.height);
-          text += f.text;
+          const prev = run[run.length - 1];
+          if (prev) {
+            const gap = f.rect.x - (prev.rect.x + prev.rect.width);
+            const h = Math.max(prev.rect.height, f.rect.height);
+            if (gap > Math.max(1.6 * h * aspect, 0.012)) flush();
+          }
+          run.push(f);
         }
-        boxes.push({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+        flush();
         if (text.trim()) texts.push(text);
       }
       if (boxes.length && texts.length) parts.push({ page, boxes, text: texts.join("\n") });
@@ -520,14 +549,24 @@
   function charAtPoint(page: number, nx: number, ny: number): CharRef | null {
     const lines = linesCache[page];
     if (!lines?.length) return null;
+    // Nearest line by true geometric distance to its rect (0 when the
+    // point is inside), centre distance as tie-break. Vertical-only
+    // scoring would make same-row lines in the other column win every
+    // tie-break (they share a y), so a drag starting in the right
+    // column would anchor in the left one.
     let bestLine = -1;
-    let bestScore = Infinity;
+    let bestDist = Infinity;
+    let bestCentre = Infinity;
     lines.forEach((l, li) => {
       const r = rotateRect(l.rect, rotation);
+      const dx = nx < r.x ? r.x - nx : nx > r.x + r.width ? nx - (r.x + r.width) : 0;
       const dy = ny < r.y ? r.y - ny : ny > r.y + r.height ? ny - (r.y + r.height) : 0;
-      const score = dy * 1000 + Math.abs(ny - (r.y + r.height / 2));
-      if (score < bestScore) {
-        bestScore = score;
+      const dist = dx * dx + dy * dy;
+      const centre =
+        Math.abs(nx - (r.x + r.width / 2)) + Math.abs(ny - (r.y + r.height / 2));
+      if (dist < bestDist - 1e-12 || (Math.abs(dist - bestDist) <= 1e-12 && centre < bestCentre)) {
+        bestDist = dist;
+        bestCentre = centre;
         bestLine = li;
       }
     });
@@ -639,6 +678,10 @@
     if (!hit) return;
     const ref = charAtPoint(hit.page, hit.nx, hit.ny);
     if (!ref) return;
+    // Belt-and-suspenders: the text layer is pointer-transparent, but
+    // clear any stray native selection so the browser cannot paint
+    // its own (in WebKitGTK, full-page) wash over the custom one.
+    window.getSelection()?.removeAllRanges();
     selDragging = true;
     container?.setPointerCapture?.(e.pointerId);
     const now = performance.now();

@@ -67,13 +67,18 @@
 	display: none;
 }
 .tline {
-	/* Block-level so copied selections break lines between text lines
-	   (and between columns) instead of gluing words together. */
+	/* Block-level so find highlights break per line/column segment.
+	   Display-only: pointer-events must stay NONE here — `auto` would
+	   re-enable hit-testing despite the layer's `none` (a child can
+	   re-enable what a parent disables), letting the browser start a
+	   native selection that fights the Viewer's custom controller
+	   (in WebKitGTK it paints a full-page wash over multi-line
+	   selections while the real selection works underneath). */
 	display: block;
 	position: absolute;
 	color: transparent;
-	pointer-events: auto;
-	user-select: text;
+	pointer-events: none;
+	user-select: none;
 	white-space: nowrap;
 	overflow: hidden;
 	line-height: 1.05;
