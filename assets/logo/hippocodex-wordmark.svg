@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 320" role="img" aria-label="Hippocodex">
+  <svg x="0" y="0" width="320" height="320" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232c4d"/>
+      <stop offset="1" stop-color="#10131f"/>
+    </linearGradient>
+    <linearGradient id="pages" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f2f5ff"/>
+      <stop offset="1" stop-color="#b9c6ee"/>
+    </linearGradient>
+    <linearGradient id="horse" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fd8ff"/>
+      <stop offset="1" stop-color="#4f7df9"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#tile)"/>
+  <!-- book base -->
+  <path d="M256 356 C214 330 158 318 104 332 L104 410 C158 396 214 408 256 434 Z" fill="url(#pages)"/>
+  <path d="M256 356 C298 330 354 318 408 332 L408 410 C354 396 298 408 256 434 Z" fill="url(#pages)"/>
+  <g stroke="#5b6fa6" stroke-width="10" stroke-linecap="round" opacity="0.5">
+    <path d="M132 358 C166 349 200 354 226 368" fill="none"/>
+    <path d="M286 368 C312 354 346 349 380 358" fill="none"/>
+  </g>
+  <!-- seahorse silhouette: snout right, coronet top, spiked back, curled tail -->
+  <path fill="url(#horse)" d="
+    M 350 182
+    C 338 176 322 170 306 168
+    C 300 156 298 144 302 132
+    C 294 118 288 104 292 90
+    C 278 104 272 118 274 132
+    C 258 140 244 154 236 172
+    L 216 184 L 232 198
+    C 224 224 226 252 238 276
+    L 220 292 L 238 302
+    C 238 328 248 350 264 362
+    C 254 376 254 392 268 400
+    C 284 409 302 400 304 384
+    C 306 370 296 360 284 362
+    C 274 364 270 374 276 382
+    C 266 374 264 360 272 348
+    C 292 330 302 308 302 282
+    C 314 264 320 242 316 220
+    C 328 212 340 206 350 200
+    C 356 194 356 186 350 182
+    Z"/>
+  <circle cx="298" cy="152" r="9" fill="#10131f"/>
+  </svg>
+  <text x="352" y="168" font-family="Georgia, 'Times New Roman', serif" font-size="96" font-weight="600" fill="#e8ecf8">Hippocodex</text>
+  <text x="356" y="222" font-family="ui-sans-serif, system-ui, sans-serif" font-size="31" fill="#8b93ad">Your sources, remembered and quoted.</text>
+</svg>
