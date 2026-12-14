@@ -17,8 +17,17 @@ export const MARK_KIND_DEFAULTS: Record<string, { color: string; opacity: number
 	note: { color: "#FFD966", opacity: 1 },
 };
 
-/** CSS color with the annotation's opacity applied (for inline styles). */
+/** CSS color with the annotation's opacity applied (for inline styles).
+ *  Hex colours use 8-digit hex alpha (universally supported in
+ *  WebKitGTK; color-mix is not relied on for mark visibility). */
 export function markColorWithOpacity(color: string, opacity: number): string {
-	const pct = Math.round(Math.min(1, Math.max(0, opacity)) * 100);
+	const clamped = Math.min(1, Math.max(0, opacity));
+	if (/^#[0-9a-fA-F]{6}$/.test(color)) {
+		const alpha = Math.round(clamped * 255)
+			.toString(16)
+			.padStart(2, "0");
+		return `${color}${alpha}`;
+	}
+	const pct = Math.round(clamped * 100);
 	return `color-mix(in srgb, ${color} ${pct}%, transparent)`;
 }

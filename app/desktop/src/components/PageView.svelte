@@ -343,7 +343,10 @@
   ): string {
     const px = (x: number) => `${(((x - env.x) / env.width) * 100).toFixed(2)}%`;
     const py = (y: number) => `${(((y - env.y) / env.height) * 100).toFixed(2)}%`;
-    return `polygon(${px(q.x1)} ${py(q.y1)}, ${px(q.x2)} ${py(q.y2)}, ${px(q.x3)} ${py(q.y3)}, ${px(q.x4)} ${py(q.y4)})`;
+    // CSS polygon needs boundary order (UL → UR → LR → LL), not the
+    // PDF spec's QuadPoints order (UL, UR, LL, LR) — the spec order
+    // would self-intersect into a bowtie.
+    return `polygon(${px(q.x1)} ${py(q.y1)}, ${px(q.x2)} ${py(q.y2)}, ${px(q.x4)} ${py(q.y4)}, ${px(q.x3)} ${py(q.y3)})`;
   }
 
   // Mark popover: shown on this page when the selected group starts here.
@@ -409,7 +412,7 @@
           class="tline"
           style="left: {pct(line.rect.x)}; top: {pct(line.rect.y)}; width: {pct(
             line.rect.width,
-          )}%; height: {pct(line.rect.height)}%; font-size: {Math.max(
+          )}; height: {pct(line.rect.height)}; font-size: {Math.max(
             6,
             line.rect.height * height,
           )}px;"
@@ -432,7 +435,7 @@
         data-ann-id={ann.id}
         style="left: {pct(box.rect.x)}; top: {pct(box.rect.y)}; width: {pct(
           box.rect.width,
-        )}%; height: {pct(box.rect.height)}%; {ann.kind === 'highlight'
+        )}; height: {pct(box.rect.height)}; {ann.kind === 'highlight'
           ? `background: ${markColorWithOpacity(ann.color, ann.opacity ?? 1)};`
           : ''} border-color: {markColorWithOpacity(ann.color, ann.opacity ?? 1)}; --ann-color: {markColorWithOpacity(ann.color, ann.opacity ?? 1)}; {ann.kind ===
         'highlight' && box.quad
@@ -516,7 +519,7 @@
       class="ann draft"
       style="left: {pct(draft.x)}; top: {pct(draft.y)}; width: {pct(
         draft.width,
-      )}%; height: {pct(draft.height)}%;"
+      )}; height: {pct(draft.height)};"
     ></div>
   {/if}
 
