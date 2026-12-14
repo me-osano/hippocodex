@@ -439,11 +439,14 @@ impl DocumentRenderer for PdfEngine {
             let mut segments = layout_segments(chars, crop_w, crop_h);
             for seg in &mut segments {
                 rotate_segment(seg, quarters, crop_w, crop_h);
+                for cb in &mut seg.chars {
+                    rotate_charbox(cb, quarters, crop_w, crop_h);
+                }
             }
             let (pw, ph) = display_dims(crop_w, crop_h, quarters);
             let lines: Vec<TextLine> = segments
                 .into_iter()
-                .map(|s| line_from(pw, ph, s.top, s.bottom, s.left, s.right, s.text))
+                .map(|s| segment_to_line(pw, ph, s))
                 .collect();
             // Scanned/image pages have no embedded chars: fall back to
             // OCR over a 300 dpi render so selection/search still work.
@@ -455,9 +458,13 @@ impl DocumentRenderer for PdfEngine {
             {
                 return Ok(ocrd
                     .into_iter()
-                    .map(|l| TextLine {
-                        rect: l.rect,
-                        text: l.text,
+                    .map(|l| {
+                        let chars = ocr_line_chars(&l);
+                        TextLine {
+                            rect: l.rect,
+                            text: l.text,
+                            chars,
+                        }
                     })
                     .collect());
             }
@@ -569,6 +576,7 @@ impl DocumentRenderer for PdfEngine {
                         bottom: bounds.bottom().value - crop_b,
                         top: bounds.top().value - crop_b,
                         text: String::new(),
+                        chars: Vec::new(),
                     };
                     rotate_segment(&mut seg, quarters, crop_w, crop_h);
                     let line = line_from(
@@ -698,6 +706,7 @@ impl DocumentRenderer for PdfEngine {
 }
 
 /// One glyph with its loose bounds, in PDF points (y-up: top > bottom).
+#[derive(Clone)]
 struct CharBox {
     top: f32,
     bottom: f32,
@@ -724,6 +733,9 @@ struct Segment {
     left: f32,
     right: f32,
     text: String,
+    /// Glyphs (plus synthesized space boxes) in reading order;
+    /// concatenating their chars yields `text`.
+    chars: Vec<CharBox>,
 }
 
 impl Segment {
@@ -811,14 +823,24 @@ fn layout_segments(mut chars: Vec<CharBox>, pw: f32, _ph: f32) -> Vec<Segment> {
                         left: c.left,
                         right: c.right,
                         text: c.ch.to_string(),
+                        chars: vec![c.clone()],
                     });
                 }
                 Some(s) => {
                     let gap = c.left - s.right;
                     if gap > row_height * 0.28 && !s.text.ends_with(' ') && c.ch != ' ' {
                         s.text.push(' ');
+                        // Synthesized word-space char spanning the gap.
+                        s.chars.push(CharBox {
+                            left: s.right,
+                            right: c.left,
+                            top: c.top,
+                            bottom: c.bottom,
+                            ch: ' ',
+                        });
                     }
                     s.text.push(c.ch);
+                    s.chars.push(c.clone());
                     s.top = s.top.max(c.top);
                     s.bottom = s.bottom.min(c.bottom);
                     s.left = s.left.min(c.left);
@@ -849,7 +871,7 @@ fn layout_segments(mut chars: Vec<CharBox>, pw: f32, _ph: f32) -> Vec<Segment> {
 fn layout_text_lines(chars: Vec<CharBox>, pw: f32, ph: f32) -> Vec<TextLine> {
     layout_segments(chars, pw, ph)
         .into_iter()
-        .map(|s| line_from(pw, ph, s.top, s.bottom, s.left, s.right, s.text))
+        .map(|s| segment_to_line(pw, ph, s))
         .collect()
 }
 
@@ -864,6 +886,112 @@ fn rotate_point(x: f32, y: f32, quarters: u8, w: f32, h: f32) -> (f32, f32) {
         3 => (h - y, x),
         _ => (x, y),
     }
+}
+
+fn rotate_charbox(cb: &mut CharBox, quarters: u8, w: f32, h: f32) {
+    let (l, r, b, t) = (cb.left, cb.right, cb.bottom, cb.top);
+    match quarters {
+        1 => {
+            cb.left = b;
+            cb.right = t;
+            cb.bottom = w - r;
+            cb.top = w - l;
+        }
+        2 => {
+            cb.left = w - r;
+            cb.right = w - l;
+            cb.bottom = h - t;
+            cb.top = h - b;
+        }
+        3 => {
+            cb.left = h - t;
+            cb.right = h - b;
+            cb.bottom = l;
+            cb.top = r;
+        }
+        _ => {}
+    }
+}
+
+fn charbox_to_textchar(cb: &CharBox, pw: f32, ph: f32) -> TextChar {
+    TextChar {
+        rect: NormalizedRect {
+            x: (cb.left / pw).clamp(0.0, 1.0),
+            y: ((ph - cb.top) / ph).clamp(0.0, 1.0),
+            width: ((cb.right - cb.left) / pw).clamp(0.0, 1.0),
+            height: ((cb.top - cb.bottom) / ph).clamp(0.0, 1.0),
+        },
+        text: cb.ch.to_string(),
+    }
+}
+
+fn segment_to_line(pw: f32, ph: f32, s: Segment) -> TextLine {
+    let chars = s
+        .chars
+        .iter()
+        .map(|c| charbox_to_textchar(c, pw, ph))
+        .collect();
+    let mut line = line_from(pw, ph, s.top, s.bottom, s.left, s.right, s.text);
+    line.chars = chars;
+    line
+}
+
+/// Character boxes for an OCR line: words subdivided evenly across
+/// their boxes, with gap rects for inter-word spaces. Falls back to
+/// subdividing the whole line when word boxes are unavailable.
+pub fn ocr_line_chars(line: &OcrLine) -> Vec<TextChar> {
+    let mut out = Vec::new();
+    if line.words.is_empty() {
+        let n = line.text.chars().count();
+        if n == 0 {
+            return out;
+        }
+        let w = line.rect.width / n as f32;
+        for (i, ch) in line.text.chars().enumerate() {
+            out.push(TextChar {
+                rect: NormalizedRect {
+                    x: line.rect.x + w * i as f32,
+                    y: line.rect.y,
+                    width: w,
+                    height: line.rect.height,
+                },
+                text: ch.to_string(),
+            });
+        }
+        return out;
+    }
+    for (i, word) in line.words.iter().enumerate() {
+        if i > 0 {
+            let prev = &line.words[i - 1];
+            let gap_x = prev.rect.x + prev.rect.width;
+            out.push(TextChar {
+                rect: NormalizedRect {
+                    x: gap_x,
+                    y: line.rect.y,
+                    width: (word.rect.x - gap_x).max(0.0),
+                    height: line.rect.height,
+                },
+                text: " ".to_string(),
+            });
+        }
+        let n = word.text.chars().count();
+        if n == 0 {
+            continue;
+        }
+        let w = word.rect.width / n as f32;
+        for (ci, ch) in word.text.chars().enumerate() {
+            out.push(TextChar {
+                rect: NormalizedRect {
+                    x: word.rect.x + w * ci as f32,
+                    y: word.rect.y,
+                    width: w,
+                    height: word.rect.height,
+                },
+                text: ch.to_string(),
+            });
+        }
+    }
+    out
 }
 
 fn rotate_segment(seg: &mut Segment, quarters: u8, w: f32, h: f32) {
@@ -1063,6 +1191,7 @@ fn line_from(
             height: ((top - bottom) / ph).clamp(0.0, 1.0),
         },
         text,
+        chars: Vec::new(),
     }
 }
 
@@ -1251,6 +1380,23 @@ mod tests {
     }
 
     #[test]
+    fn layout_chars_concatenate_to_line_text() {
+        // Char geometry must stay parallel to line text (selection
+        // hit-testing indexes chars directly), incl. synthesized spaces.
+        let mut chars = glyphs("HELLO", 700.0, 60.0);
+        chars.extend(glyphs("WORLD", 700.0, 60.0 + 6.0 * 6.0));
+        let lines = layout_text_lines(chars, 700.0, 800.0);
+        assert_eq!(texts(&lines), ["HELLO WORLD"]);
+        let joined: String = lines[0].chars.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(joined, "HELLO WORLD");
+        assert_eq!(lines[0].chars.len(), 11);
+        // Space char spans the word gap.
+        let space = &lines[0].chars[5];
+        assert_eq!(space.text, " ");
+        assert!(space.rect.width > 0.0);
+    }
+
+    #[test]
     fn two_columns_read_column_by_column() {
         // Rows interleave the columns (same tops); input order is shuffled
         // like a real content stream. Output must be all of the left
@@ -1290,6 +1436,7 @@ mod tests {
             bottom: 700.0,
             top: 714.0,
             text: String::new(),
+            chars: Vec::new(),
         };
         let mut s = Segment { ..base.clone() };
         rotate_segment(&mut s, 1, 612.0, 792.0);

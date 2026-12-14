@@ -446,6 +446,18 @@ pub struct Bookmark {
 pub struct TextLine {
     pub rect: NormalizedRect,
     pub text: String,
+    /// Per-character boxes (normalized, same space as `rect`) whose
+    /// concatenation is `text` — drives precise pointer hit-testing
+    /// for custom selection. Empty for legacy/unknown sources.
+    #[serde(default)]
+    pub chars: Vec<TextChar>,
+}
+
+/// One character of a `TextLine` with its normalized box.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TextChar {
+    pub rect: NormalizedRect,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

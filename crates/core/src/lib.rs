@@ -13,6 +13,6 @@ pub use types::{
     Annotation, AnnotationKind, Bookmark, DocumentId, DocumentInfo, DocumentKind,
     EmbeddedAnnotation, IndexJob, LibraryDocument, LibrarySearchHit, NormalizedQuad,
     NormalizedRect, Note, NoteSummary, OcrLine, OcrWord, OutlineItem, PageIndex, PageSize,
-    ReadingPosition, SearchHit, TILE_SIZE_PX, TableData, TableSheet, TextLine, WordBlock,
+    ReadingPosition, SearchHit, TILE_SIZE_PX, TableData, TableSheet, TextChar, TextLine, WordBlock,
     WordBlockKind, kind_for_path,
 };

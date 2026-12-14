@@ -2982,9 +2982,13 @@ async fn get_page_text_lines(
             {
                 return Ok(lines
                     .into_iter()
-                    .map(|l| TextLine {
-                        rect: l.rect,
-                        text: l.text,
+                    .map(|l| {
+                        let chars = hippo_document::pdf::ocr_line_chars(&l);
+                        TextLine {
+                            rect: l.rect,
+                            text: l.text,
+                            chars,
+                        }
                     })
                     .collect::<Vec<TextLine>>());
             }
