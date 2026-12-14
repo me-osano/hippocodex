@@ -603,9 +603,6 @@
   >
     <div class="pdf-sel-bar-row">
       {#if canMark}
-        <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("highlight")}>
-          <span class="pdf-sel-swatch" style="background: {pendingColor}" aria-hidden="true"></span>Highlight
-        </button>
         <TooltipButton
           class="pdf-sel-bar-btn"
           label="Underline"
@@ -646,9 +643,13 @@
               type="button"
               class={`pdf-sel-swatch-btn ${pendingColor === c ? "is-active" : ""}`}
               style={`background: ${c}`}
-              aria-label={`Mark colour ${c}`}
+              aria-label={`Highlight with colour ${c}`}
               aria-pressed={pendingColor === c}
-              onclick={() => (pendingColor = c)}
+              title={`Highlight ${c}`}
+              onclick={() => {
+                pendingColor = c;
+                markSelection("highlight");
+              }}
             ></button>
           {/each}
           <MenuSelect

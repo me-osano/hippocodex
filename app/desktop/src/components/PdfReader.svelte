@@ -268,8 +268,11 @@
 	async function reloadAnnotations() {
 		try {
 			annotations = await listAnnotations(info.id);
-		} catch {
+		} catch (cause) {
+			// Surface load failures instead of silently showing an empty
+			// marks list (a broken query once hid every mark).
 			annotations = [];
+			onToast(`Could not load marks: ${String(cause)}`, "error");
 		}
 	}
 
@@ -822,39 +825,19 @@
 				</TooltipButton>
 				{#if managed}
 					<TooltipButton
-						class={`tool-text-button ${pane === "annotations" ? "is-active" : ""}`}
+						class={`tool-button ${pane === "annotations" ? "is-active" : ""}`}
 						onclick={() => togglePane("annotations")}
 						aria-label="Show annotations"
 						aria-pressed={pane === "annotations"}
 						label="Marks"
 					>
-						<Icon name="highlight" size={14} /> Marks
+						<Icon name="highlight" size={17} />
 						{#if annotationGroups.length > 0}
 							<span class="pdf-mark-count">{annotationGroups.length}</span>
 						{/if}
 					</TooltipButton>
 				{/if}
 			</div>
-
-			{#if managed}
-				<span class="pdf-toolbar-divider" aria-hidden="true"></span>
-
-				<div class="toolbar-group annotation-tools" role="group" aria-label="PDF annotations">
-					{#each MARK_KINDS as mark (mark.id)}
-						<TooltipButton
-							class={`tool-text-button ${annotateMode && markKind === mark.id ? "is-active" : ""}`}
-							onclick={() => setMarkKind(mark.id)}
-							aria-label={`${mark.label} text`}
-							aria-pressed={annotateMode && markKind === mark.id}
-							label={`${mark.label}: drag on a page`}
-						>
-							<Icon name="highlight" size={14} /> {mark.label}
-						</TooltipButton>
-					{/each}
-				</div>
-
-				<span class="pdf-toolbar-divider" aria-hidden="true"></span>
-			{/if}
 
 			<div class="toolbar-group page-nav">
 				<TooltipButton

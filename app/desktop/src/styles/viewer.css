@@ -106,6 +106,7 @@
 }
 .ann {
 	position: absolute;
+	z-index: 2;
 	border: 1px solid transparent;
 	pointer-events: none;
 }
@@ -230,11 +231,6 @@
 	display: flex;
 	align-items: center;
 	gap: 2px;
-}
-
-.pdf-sel-bar-style {
-	gap: 6px;
-	padding: 2px 6px 0;
 }
 
 /* Colour box: bordered container grouping swatches + opacity dropdown
