@@ -2577,11 +2577,11 @@
 				aria-label="Selection formatting"
 				onmousedown={(e) => e.preventDefault()}
 			>
-				<button type="button" class={`notes-tool-button ${markActive("strong") ? "is-active" : ""}`} title="Bold" aria-pressed={markActive("strong")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strong)(st, di))}><strong>B</strong></button>
-				<button type="button" class={`notes-tool-button ${markActive("em") ? "is-active" : ""}`} title="Italic" aria-pressed={markActive("em")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.em)(st, di))}><em>I</em></button>
-				<button type="button" class={`notes-tool-button ${markActive("strike") ? "is-active" : ""}`} title="Strikethrough" aria-pressed={markActive("strike")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strike)(st, di))}><s>S</s></button>
-				<button type="button" class={`notes-tool-button ${markActive("code") ? "is-active" : ""}`} title="Inline code" aria-pressed={markActive("code")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.code)(st, di))}>&lt;/&gt;</button>
-				<button type="button" class={`notes-tool-button ${markActive("link") ? "is-active" : ""}`} title="Link" aria-pressed={markActive("link")} onclick={toggleLink}>Link</button>
+				<TooltipButton class={`notes-tool-button ${markActive("strong") ? "is-active" : ""}`} label="Bold" aria-label="Bold" aria-pressed={markActive("strong")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strong)(st, di))}><strong>B</strong></TooltipButton>
+				<TooltipButton class={`notes-tool-button ${markActive("em") ? "is-active" : ""}`} label="Italic" aria-label="Italic" aria-pressed={markActive("em")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.em)(st, di))}><em>I</em></TooltipButton>
+				<TooltipButton class={`notes-tool-button ${markActive("strike") ? "is-active" : ""}`} label="Strikethrough" aria-label="Strikethrough" aria-pressed={markActive("strike")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strike)(st, di))}><s>S</s></TooltipButton>
+				<TooltipButton class={`notes-tool-button ${markActive("code") ? "is-active" : ""}`} label="Inline code" aria-label="Inline code" aria-pressed={markActive("code")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.code)(st, di))}>&lt;/&gt;</TooltipButton>
+				<TooltipButton class={`notes-tool-button ${markActive("link") ? "is-active" : ""}`} label="Link" aria-label="Link" aria-pressed={markActive("link")} onclick={toggleLink}>Link</TooltipButton>
 			</div>
 		{/if}
 

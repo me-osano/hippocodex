@@ -71,7 +71,7 @@
   class:active
   data-active={active}
   onclick={() => onSelect(page)}
-  title="Page {page + 1}"
+  aria-label="Page {page + 1}"
 >
   <span class="thumb-img" style="aspect-ratio: {widthPt} / {heightPt}">
     {#if url}

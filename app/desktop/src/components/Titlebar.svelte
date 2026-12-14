@@ -267,9 +267,9 @@
 						</button>
 					</div>
 				{/each}
-				<button class="tab-add-button" aria-label="New tab" onclick={onNewTab}>
+				<TooltipButton class="tab-add-button" aria-label="New tab" label="New tab" onclick={onNewTab}>
 					<Icon name="plus" size={15} />
-				</button>
+				</TooltipButton>
 			</div>
 		{/if}
 
@@ -349,9 +349,13 @@
 								>
 									Clear all
 								</button>
-								<button type="button" onclick={onCloseNotifications} aria-label="Close notifications">
+								<TooltipButton
+									onclick={onCloseNotifications}
+									aria-label="Close notifications"
+									label="Close notifications"
+								>
 									<Icon name="close" size={15} />
-								</button>
+								</TooltipButton>
 							</div>
 						</div>
 						{#if notifications.length === 0}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import Icon from "./Icons.svelte";
+	import Tooltip from "./Tooltip.svelte";
 	import FileTypeIcon from "./FileTypeIcon.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
 	import type { ImportPreviewItem } from "../lib/api";
@@ -118,7 +119,8 @@
 				<span class="import-dialog-eyebrow">{reviewMode ? "Import review" : "Import"}</span>
 				<h2 id="import-dialog-title">{reviewMode ? "Review documents" : "Import documents"}</h2>
 			</div>
-			<button
+			<Tooltip label="Close">
+					<button
 				type="button"
 				class="library-detail-close"
 				aria-label="Close"
@@ -127,6 +129,7 @@
 			>
 				<Icon name="close" size={15} />
 			</button>
+				</Tooltip>
 		</div>
 
 		<p id="import-dialog-description" class="import-review-sub">

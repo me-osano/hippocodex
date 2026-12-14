@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
+	import Tooltip from "./Tooltip.svelte";
 
 	interface UnsavedChangesDialogProps {
 		open: boolean;
@@ -72,7 +73,8 @@
 					<span class="library-eyebrow">Unsaved changes</span>
 					<h2 id={titleId}>Save before closing?</h2>
 				</div>
-				<button
+				<Tooltip label="Close">
+					<button
 					type="button"
 					class="confirm-close"
 					aria-label="Cancel"
@@ -81,6 +83,7 @@
 				>
 					<Icon name="close" size={15} />
 				</button>
+				</Tooltip>
 			</div>
 			<p id={bodyId} class="confirm-copy">
 				These open items have changes that have not been saved yet.

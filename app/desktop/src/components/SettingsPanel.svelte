@@ -7,6 +7,7 @@
 	import PasswordInput from "./PasswordInput.svelte";
 	import EncryptWorkspaceDialog from "./EncryptWorkspaceDialog.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
+	import Tooltip from "./Tooltip.svelte";
 	import { DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
 	import type { Appearance, NotesSettings } from "../lib/theme";
 	import type { LocalIdentity, Workspace } from "../lib/identity";
@@ -380,16 +381,17 @@
 			<div class="settings-body">
 				<header class="settings-header">
 					<h1 id="settings-title">{TABS.find((item) => item.id === tab)?.label}</h1>
-					<button
-						bind:this={closeRef}
-						type="button"
-						class="settings-close"
-						onclick={onClose}
-						title="Close settings (Esc)"
-						aria-label="Close settings"
-					>
-						<Icon name="close" size={16} />
-					</button>
+					<Tooltip label="Close settings" shortcut="Esc">
+						<button
+							bind:this={closeRef}
+							type="button"
+							class="settings-close"
+							onclick={onClose}
+							aria-label="Close settings"
+						>
+							<Icon name="close" size={16} />
+						</button>
+					</Tooltip>
 				</header>
 
 				{#if error}

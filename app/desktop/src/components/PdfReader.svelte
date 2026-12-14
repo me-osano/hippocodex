@@ -773,15 +773,14 @@
 											<span class="annotation-row-text">{bookmark.label ?? "Bookmark"}</span>
 										</span>
 									</button>
-									<button
-										type="button"
+									<TooltipButton
 										class="annotation-delete"
-										title="Remove bookmark"
+										label="Remove bookmark"
 										aria-label={`Remove bookmark on page ${bookmark.page + 1}`}
 										onclick={() => void removeBookmark(bookmark.id)}
 									>
 										<Icon name="trash" size={14} />
-									</button>
+									</TooltipButton>
 								</div>
 							{/each}
 						{/if}
@@ -879,15 +878,14 @@
 											<span class="annotation-row-text">{annotation.text ?? MARK_LABELS[annotation.kind] ?? "Mark"}</span>
 										</span>
 									</button>
-									<button
-										type="button"
+									<TooltipButton
 										class="annotation-delete"
-										title="Delete annotation"
+										label="Delete annotation"
 										aria-label={`Delete annotation on page ${annotation.page + 1}`}
 										onclick={() => void removeAnnotationGroup(group.items.map((a) => a.id))}
 									>
 										<Icon name="trash" size={14} />
-									</button>
+									</TooltipButton>
 								</div>
 							{/each}
 						{/if}

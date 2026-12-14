@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
+	import Tooltip from "./Tooltip.svelte";
 	import PasswordInput from "./PasswordInput.svelte";
 
 	interface AddWorkspaceDialogProps {
@@ -95,7 +96,8 @@
 					<span class="library-eyebrow">Workspace</span>
 					<h2>Add workspace</h2>
 				</div>
-				<button
+				<Tooltip label="Close">
+					<button
 					type="button"
 					class="settings-close"
 					aria-label="Close"
@@ -104,6 +106,7 @@
 				>
 					<Icon name="close" size={15} />
 				</button>
+				</Tooltip>
 			</div>
 			<p class="unsaved-dialog-copy">
 				Create a new local workspace. Its library and notes stay separate on this device.

@@ -308,15 +308,14 @@
 							<span class="recent-name">{documentName(recent)}</span>
 							<span class="recent-meta">{recentMeta(recent)}</span>
 						</button>
-						<button
-							type="button"
+						<TooltipButton
 							class="recent-remove"
 							onclick={() => onRemoveRecent(recent.id)}
 							aria-label={`Remove ${documentName(recent)} from recents`}
-							title="Remove from recents"
+							label="Remove from recents"
 						>
 							<Icon name="close" size={14} />
-						</button>
+						</TooltipButton>
 					</div>
 				{/each}
 			{/if}

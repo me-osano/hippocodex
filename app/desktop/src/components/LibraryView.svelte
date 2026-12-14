@@ -4,6 +4,7 @@
 	import SearchSnippet from "./SearchSnippet.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
 	import ConfirmDialog from "./ConfirmDialog.svelte";
+	import TooltipButton from "./TooltipButton.svelte";
 	import type { IndexJob, LibraryDocument, LibrarySearchHit } from "../lib/api";
 	import { formatBytes, formatRelativeDate, libraryDisplayName } from "../lib/format";
 
@@ -622,7 +623,7 @@
 					<Icon name="folder" size={15} /> Import
 				</button>
 				<button type="button" class="btn-secondary" disabled={busy} onclick={onHippobundle}>
-					<Icon name="vault" size={15} /> Hippobundle
+					<Icon name="database" size={15} /> Hippobundle
 				</button>
 			{/if}
 		</div>
@@ -715,15 +716,14 @@
 								<span class="library-label-name">{label.name}</span>
 								<span class="library-scope-count">{collectionCounts.get(label.name) ?? 0}</span>
 							</button>
-							<button
-								type="button"
+							<TooltipButton
 								class="library-label-icon-button"
 								aria-label={`Rename ${label.name}`}
-								title="Rename"
+								label="Rename"
 								onclick={() => startRename("collection", label)}
 							>
 								<Icon name="pencil" size={13} />
-							</button>
+							</TooltipButton>
 							{#if confirmLabelKey === `collection:${label.id}`}
 								<button
 									type="button"
@@ -738,15 +738,14 @@
 									Sure?
 								</button>
 							{:else}
-								<button
-									type="button"
+								<TooltipButton
 									class="library-label-icon-button"
 									aria-label={`Delete collection ${label.name}`}
-									title="Delete collection"
+									label="Delete collection"
 									onclick={() => (confirmLabelKey = `collection:${label.id}`)}
 								>
 									<Icon name="trash" size={13} />
-								</button>
+								</TooltipButton>
 							{/if}
 						{/if}
 					</li>
@@ -810,15 +809,14 @@
 								<span class="library-label-name">{label.name}</span>
 								<span class="library-scope-count">{tagCounts.get(label.name) ?? 0}</span>
 							</button>
-							<button
-								type="button"
+							<TooltipButton
 								class="library-label-icon-button"
 								aria-label={`Rename ${label.name}`}
-								title="Rename"
+								label="Rename"
 								onclick={() => startRename("tag", label)}
 							>
 								<Icon name="pencil" size={13} />
-							</button>
+							</TooltipButton>
 							{#if confirmLabelKey === `tag:${label.id}`}
 								<button
 									type="button"
@@ -833,15 +831,14 @@
 									Sure?
 								</button>
 							{:else}
-								<button
-									type="button"
+								<TooltipButton
 									class="library-label-icon-button"
 									aria-label={`Delete tag ${label.name}`}
-									title="Delete tag"
+									label="Delete tag"
 									onclick={() => (confirmLabelKey = `tag:${label.id}`)}
 								>
 									<Icon name="trash" size={13} />
-								</button>
+								</TooltipButton>
 							{/if}
 						{/if}
 					</li>
@@ -880,14 +877,14 @@
 					aria-label="Search library"
 				/>
 				{#if query}
-					<button
-						type="button"
+					<TooltipButton
 						class="library-search-clear"
 						aria-label="Clear search"
+						label="Clear search"
 						onclick={() => (query = "")}
 					>
 						<Icon name="close" size={12} />
-					</button>
+					</TooltipButton>
 				{/if}
 			</label>
 
@@ -1141,17 +1138,17 @@
 							</button>
 							{#if view === "library"}
 								<div class="library-row-menu-wrap">
-									<button
-										type="button"
+									<TooltipButton
 										class="library-row-action library-row-menu-button"
 										aria-label={`Actions for ${docTitle(doc)}`}
+										label="Document actions"
 										aria-expanded={rowMenuId === doc.id}
 										aria-haspopup="menu"
 										disabled={busy}
 										onclick={(event) => toggleRowMenu(doc.id, event)}
 									>
 										<Icon name="more-horizontal" size={16} />
-									</button>
+									</TooltipButton>
 									{#if rowMenuId === doc.id && rowMenuPos}
 										<div
 											class="library-row-menu"
@@ -1260,14 +1257,14 @@
 		<aside class="library-detail" aria-label="Document details">
 			<div class="library-detail-head">
 				<h2>{docTitle(doc)}</h2>
-				<button
-					type="button"
+				<TooltipButton
 					class="library-detail-close"
 					aria-label="Close details"
+					label="Close details"
 					onclick={() => selectDoc("")}
 				>
 					<Icon name="close" size={15} />
-				</button>
+				</TooltipButton>
 			</div>
 
 			<form

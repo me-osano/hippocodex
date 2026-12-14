@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
+	import Tooltip from "./Tooltip.svelte";
 
 	interface ConfirmDialogProps {
 		open: boolean;
@@ -89,7 +90,8 @@
 					<span class="library-eyebrow">{eyebrow}</span>
 					<h2 id={titleId}>{title}</h2>
 				</div>
-				<button
+				<Tooltip label="Close">
+					<button
 					type="button"
 					class="confirm-close"
 					aria-label="Cancel"
@@ -98,6 +100,7 @@
 				>
 					<Icon name="close" size={15} />
 				</button>
+				</Tooltip>
 			</div>
 			<p id={bodyId} class="confirm-copy">{body}</p>
 			<div class="confirm-actions">

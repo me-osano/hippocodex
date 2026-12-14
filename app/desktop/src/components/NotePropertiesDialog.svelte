@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
+	import Tooltip from "./Tooltip.svelte";
 	import type { Note } from "../lib/api";
 	import { formatBytes } from "../lib/format";
 
@@ -67,9 +68,11 @@
 					<span class="library-eyebrow">Note</span>
 					<h2>Properties</h2>
 				</div>
-				<button type="button" class="notes-dialog-close" aria-label="Close" onclick={onClose}>
+				<Tooltip label="Close">
+					<button type="button" class="notes-dialog-close" aria-label="Close" onclick={onClose}>
 					<Icon name="close" size={15} />
 				</button>
+				</Tooltip>
 			</div>
 			<dl class="notes-properties-rows">
 				<div class="notes-properties-row">

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
+	import Tooltip from "./Tooltip.svelte";
 	import { listNoteVersions, type NoteVersionEntry } from "../lib/api";
 
 	interface NoteVersionsDialogProps {
@@ -80,9 +81,11 @@
 					<span class="library-eyebrow">Note</span>
 					<h2>Version history</h2>
 				</div>
-				<button type="button" class="notes-dialog-close" aria-label="Close" onclick={onClose}>
+				<Tooltip label="Close">
+					<button type="button" class="notes-dialog-close" aria-label="Close" onclick={onClose}>
 					<Icon name="close" size={15} />
 				</button>
+				</Tooltip>
 			</div>
 			<p class="notes-dialog-copy">
 				{noteTitle} — every save keeps a version. Restoring one loads it as a draft that

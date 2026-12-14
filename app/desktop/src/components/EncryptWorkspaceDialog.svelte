@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
+	import Tooltip from "./Tooltip.svelte";
 	import PasswordInput from "./PasswordInput.svelte";
 
 	interface EncryptWorkspaceDialogProps {
@@ -98,7 +99,8 @@
 					</span>
 					<h2 id={titleId}>Encrypt “{workspaceName}”</h2>
 				</div>
-				<button
+				<Tooltip label="Close">
+					<button
 					type="button"
 					class="encrypt-close"
 					aria-label="Cancel"
@@ -107,6 +109,7 @@
 				>
 					<Icon name="close" size={15} />
 				</button>
+				</Tooltip>
 			</div>
 
 			<p id={bodyId} class="encrypt-copy">

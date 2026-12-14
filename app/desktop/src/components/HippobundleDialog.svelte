@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from "svelte";
 	import Icon from "./Icons.svelte";
+	import Tooltip from "./Tooltip.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
 	import PasswordInput from "./PasswordInput.svelte";
 	import type { ExportReport, ImportReport } from "../lib/api";
@@ -127,7 +128,8 @@
 					texts. Export and import work in one place.
 				</p>
 			</div>
-			<button
+			<Tooltip label="Close">
+					<button
 				bind:this={closeEl}
 				type="button"
 				class="library-detail-close"
@@ -137,6 +139,7 @@
 			>
 				<Icon name="close" size={16} />
 			</button>
+				</Tooltip>
 		</header>
 
 		{#if error}

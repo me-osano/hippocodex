@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
+	import Tooltip from "./Tooltip.svelte";
 
 	import "../styles/shortcuts.css";
 
@@ -115,16 +116,17 @@
 					</span>
 					<h2 id="shortcut-title">Move without the mouse.</h2>
 				</div>
-				<button
-					bind:this={closeRef}
-					type="button"
-					class="shortcut-close"
-					onclick={onClose}
-					aria-label="Close shortcuts"
-					title="Close"
-				>
-					<Icon name="close" size={16} />
-				</button>
+				<Tooltip label="Close">
+					<button
+						bind:this={closeRef}
+						type="button"
+						class="shortcut-close"
+						onclick={onClose}
+						aria-label="Close shortcuts"
+					>
+						<Icon name="close" size={16} />
+					</button>
+				</Tooltip>
 			</div>
 
 			<div class="shortcut-groups">

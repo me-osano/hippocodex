@@ -2,6 +2,7 @@
 	import Icon from "./Icons.svelte";
 	import FileTypeIcon from "./FileTypeIcon.svelte";
 	import Tooltip from "./Tooltip.svelte";
+	import TooltipButton from "./TooltipButton.svelte";
 	import type { DocumentInfo } from "../lib/api";
 	import { basename, displayPath, greetingForTime } from "../lib/format";
 
@@ -119,18 +120,17 @@
 								</button>
 							</Tooltip>
 							{#if onOpenRecentSplit}
-								<button
-									type="button"
+								<TooltipButton
 									class="welcome-recent-split"
 									aria-label={`Open ${documentName(recent)} in split view`}
-									title="Open in split view"
+									label="Open in split view"
 									onclick={(event) => {
 										event.stopPropagation();
 										onOpenRecentSplit?.(recent);
 									}}
 								>
 									<Icon name="grid" size={14} />
-								</button>
+								</TooltipButton>
 							{/if}
 						</div>
 					{/each}
