@@ -5,7 +5,7 @@ import {
 	type NodeSpec,
 	type NodeType,
 } from "prosemirror-model";
-import { Plugin, Selection, TextSelection } from "prosemirror-state";
+import { Plugin, Selection, TextSelection, type EditorState } from "prosemirror-state";
 import { keymap } from "prosemirror-keymap";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import hljs from "highlight.js/lib/common";
@@ -611,13 +611,33 @@ function unescapeHtml(s: string): string {
 		.replace(/&amp;/g, "&");
 }
 
+/** Resolve a fence info string to an hljs language name, honouring
+ *  aliases (`js`, `c++`, `objective-c`, …) before falling back to the
+ *  leading alphanumeric token. */
+function highlightLanguage(lang: string): string | null {
+	const raw = lang.trim().toLowerCase().split(/\s+/)[0] ?? "";
+	if (raw && hljs.getLanguage(raw)) return raw;
+	const clean = raw.split(/[^a-z0-9-]/)[0];
+	if (clean && hljs.getLanguage(clean)) return clean;
+	const alias = raw === "objective-c" || clean === "objective-c" ? "objc" : null;
+	return alias && hljs.getLanguage(alias) ? alias : null;
+}
+
 function highlightRuns(text: string, lang: string | null): HlRun[] | null {
 	if (!lang) return null;
-	const clean = lang.toLowerCase().split(/[^a-z0-9-]/)[0];
-	if (!clean || !hljs.getLanguage(clean)) return null;
+	// Typing smoothness bound: re-highlighting runs on every keystroke,
+	// so very large blocks stay plain instead of lagging the editor.
+	if (text.length > 20_000) return null;
+	const clean = highlightLanguage(lang);
+	if (!clean) return null;
 	const key = `${clean}\0${text}`;
 	const cached = hlCache.get(key);
-	if (cached !== undefined) return cached;
+	if (cached !== undefined) {
+		// Refresh recency so actively edited blocks stay cached.
+		hlCache.delete(key);
+		hlCache.set(key, cached);
+		return cached;
+	}
 	let runs: HlRun[] | null = null;
 	try {
 		const html = hljs.highlight(text, { language: clean }).value;
@@ -639,51 +659,77 @@ function highlightRuns(text: string, lang: string | null): HlRun[] | null {
 	} catch {
 		runs = null;
 	}
-	if (hlCache.size > 64) hlCache.clear();
+	// Evict oldest entries instead of flushing the whole cache.
+	while (hlCache.size > 128) {
+		const oldest = hlCache.keys().next().value;
+		if (oldest === undefined) break;
+		hlCache.delete(oldest);
+	}
 	hlCache.set(key, runs);
 	return runs;
 }
 
 export function codeHighlightPlugin(): Plugin {
-	return new Plugin({
+	// Stable widget factory per language label: ProseMirror compares
+	// widget `toDOM` by identity, so reusing one factory per label lets
+	// it reuse the rendered label DOM across transactions instead of
+	// recreating it on every keystroke (a fresh element per block, so
+	// several blocks in the same language never fight over one node).
+	const labelWidgets = new Map<string, () => HTMLElement>();
+	const labelWidgetFor = (label: string): (() => HTMLElement) => {
+		let make = labelWidgets.get(label);
+		if (!make) {
+			make = () => {
+				const s = document.createElement("span");
+				s.className = "code-lang-label";
+				s.textContent = label;
+				return s;
+			};
+			labelWidgets.set(label, make);
+		}
+		return make;
+	};
+
+	const build = (state: EditorState): DecorationSet | null => {
+		const decos: Decoration[] = [];
+		state.doc.descendants((node, pos) => {
+			if (node.type.name !== "code_block") return;
+			const text = node.textContent;
+			if (!text) return;
+			const lang = node.attrs.language ? String(node.attrs.language) : null;
+			const runs = highlightRuns(text, lang);
+			if (runs) {
+				let off = pos + 1;
+				for (const run of runs) {
+					const to = off + run.text.length;
+					if (run.cls) {
+						decos.push(Decoration.inline(off, to, { class: run.cls }));
+					}
+					off = to;
+				}
+			}
+			if (lang) {
+				const label = lang.trim().toLowerCase().split(/\s+/)[0];
+				if (label) {
+					decos.push(Decoration.widget(pos + 1, labelWidgetFor(label), { side: -1 }));
+				}
+			}
+		});
+		return decos.length ? DecorationSet.create(state.doc, decos) : null;
+	};
+
+	// Decorations live in plugin state: rebuilt only when the document
+	// changes, mapped (not recomputed) for selection-only transactions
+	// like caret moves and drag-selection — the common case while typing.
+	return new Plugin<DecorationSet | null>({
+		state: {
+			init: (_config, state) => build(state),
+			apply: (tr, old, _oldState, newState) =>
+				tr.docChanged ? build(newState) : old ? old.map(tr.mapping, tr.doc) : null,
+		},
 		props: {
 			decorations(state) {
-				const decos: Decoration[] = [];
-				state.doc.descendants((node, pos) => {
-					if (node.type.name !== "code_block") return;
-					const text = node.textContent;
-					if (!text) return;
-					const lang = node.attrs.language ? String(node.attrs.language) : null;
-					const runs = highlightRuns(text, lang);
-					if (runs) {
-						let off = pos + 1;
-						for (const run of runs) {
-							const to = off + run.text.length;
-							if (run.cls) {
-								decos.push(Decoration.inline(off, to, { class: run.cls }));
-							}
-							off = to;
-						}
-					}
-					if (lang) {
-						const label = lang.toLowerCase().split(/[^a-z0-9-]/)[0];
-						if (label) {
-							decos.push(
-								Decoration.widget(
-									pos + 1,
-									() => {
-										const s = document.createElement("span");
-										s.className = "code-lang-label";
-										s.textContent = label;
-										return s;
-									},
-									{ side: -1 },
-								),
-							);
-						}
-					}
-				});
-				return decos.length ? DecorationSet.create(state.doc, decos) : null;
+				return this.getState(state);
 			},
 		},
 	});
