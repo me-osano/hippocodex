@@ -319,6 +319,12 @@
 	let editorView: EditorView | null = null;
 	let editorTick = $state(0);
 	let bubblePos = $state<{ x: number; y: number; below: boolean } | null>(null);
+	// The bubble formatter must not appear mid-drag: it is suppressed
+	// while the pointer is down inside the editor and only shown once
+	// the selection has settled (pointer released + a short quiet
+	// period with no further selection changes).
+	let bubblePointerDown = $state(false);
+	let bubbleSettleTimer: ReturnType<typeof setTimeout> | null = null;
 	interface SlashMenuState {
 		query: string;
 		from: number;
@@ -2039,9 +2045,33 @@
 		});
 	}
 
+	onMount(() => {
+		const inEditor = (event: PointerEvent) => {
+			const t = event.target as Node | null;
+			return !!editorHost && !!t && editorHost.contains(t);
+		};
+		const down = (event: PointerEvent) => {
+			if (inEditor(event)) bubblePointerDown = true;
+		};
+		const up = () => {
+			bubblePointerDown = false;
+		};
+		window.addEventListener("pointerdown", down, true);
+		window.addEventListener("pointerup", up, true);
+		window.addEventListener("pointercancel", up, true);
+		window.addEventListener("blur", up);
+		return () => {
+			window.removeEventListener("pointerdown", down, true);
+			window.removeEventListener("pointerup", up, true);
+			window.removeEventListener("pointercancel", up, true);
+			window.removeEventListener("blur", up);
+			if (bubbleSettleTimer) clearTimeout(bubbleSettleTimer);
+		};
+	});
+
 	$effect(() => {
 		void editorTick;
-		if (!editing || !editorView || !selectedId || slashMenu) {
+		if (!editing || !editorView || !selectedId || slashMenu || bubblePointerDown) {
 			bubblePos = null;
 			return;
 		}
@@ -2051,29 +2081,44 @@
 			bubblePos = null;
 			return;
 		}
-		// Position from the rendered selection rect (correct for
-		// multi-line selections, unlike endpoint coords), clamped to
-		// the viewport horizontally and flipped below the selection
-		// when there is no room above.
-		let rect: { left: number; right: number; top: number; bottom: number } | null = null;
-		const domSel = window.getSelection();
-		if (domSel && domSel.rangeCount > 0) {
-			const r = domSel.getRangeAt(0).getBoundingClientRect();
-			if (r.width > 0 || r.height > 0) rect = r;
-		}
-		if (!rect) {
-			const start = view.coordsAtPos(sel.from);
-			const end = view.coordsAtPos(sel.to);
-			rect = { left: start.left, right: end.right, top: end.top, bottom: end.bottom };
-		}
-		const menuHalfW = 190;
-		const menuH = 44;
-		const x = Math.min(
-			Math.max(rect.left + (rect.right - rect.left) / 2, menuHalfW + 8),
-			window.innerWidth - menuHalfW - 8,
-		);
-		const below = rect.top < menuH + 16;
-		bubblePos = { x, y: below ? rect.bottom : rect.top, below };
+		// Show only once the selection settles: any further editor
+		// transaction (drag extension, typing, scroll-free caret move)
+		// cancels and re-arms this timer via the effect cleanup.
+		const show = () => {
+			const current = view.state.selection;
+			if (current.empty || current.$from.parent.type.name === "code_block") {
+				bubblePos = null;
+				return;
+			}
+			// Position from the rendered selection rect (correct for
+			// multi-line selections, unlike endpoint coords), clamped
+			// to the viewport horizontally and flipped below the
+			// selection when there is no room above.
+			let rect: { left: number; right: number; top: number; bottom: number } | null = null;
+			const domSel = window.getSelection();
+			if (domSel && domSel.rangeCount > 0) {
+				const r = domSel.getRangeAt(0).getBoundingClientRect();
+				if (r.width > 0 || r.height > 0) rect = r;
+			}
+			if (!rect) {
+				const start = view.coordsAtPos(current.from);
+				const end = view.coordsAtPos(current.to);
+				rect = { left: start.left, right: end.right, top: end.top, bottom: end.bottom };
+			}
+			const menuHalfW = 190;
+			const menuH = 44;
+			const x = Math.min(
+				Math.max(rect.left + (rect.right - rect.left) / 2, menuHalfW + 8),
+				window.innerWidth - menuHalfW - 8,
+			);
+			const below = rect.top < menuH + 16;
+			bubblePos = { x, y: below ? rect.bottom : rect.top, below };
+		};
+		bubbleSettleTimer = setTimeout(show, 140);
+		return () => {
+			if (bubbleSettleTimer) clearTimeout(bubbleSettleTimer);
+			bubbleSettleTimer = null;
+		};
 	});
 
 	onMount(() => {
