@@ -53,6 +53,7 @@
 		| "search"
 		| "settings"
 		| "sort"
+		| "sigma"
 		| "squiggly"
 		| "strikethrough"
 		| "subscript"
@@ -137,6 +138,7 @@
 		search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3",
 		settings: "M4 6h16M4 12h16M4 18h16M9 4v4M16 10v4M7 16v4",
 		sort: "M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3",
+		sigma: "M18 4H6l6 8-6 8h12",
 		strikethrough: "M4 12h16M8 8a4 4 0 0 1 8 0M8 16a4 4 0 0 0 8 0",
 		subscript: "m5 19 6-14 6 14M7.2 14h7.6M17 21h4M19 19v4",
 		superscript: "m5 19 6-14 6 14M7.2 14h7.6M17 5h4M19 3v4",
