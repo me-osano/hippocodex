@@ -626,6 +626,8 @@ export interface LibraryDocument {
   /** Markdown only: title derived from document content (linked note
    *  or first text line) when there is no explicit rename. */
   content_title?: string | null;
+  /** An editable note is linked to this document (library Notes filter). */
+  has_linked_note?: boolean;
 }
 
 export interface LibrarySearchHit {

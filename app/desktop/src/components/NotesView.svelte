@@ -52,6 +52,7 @@
 	import {
 		NOTE_HIGHLIGHT_VALUES,
 		editorSchema,
+		emptyLinePlaceholderPlugin,
 		parseMarkdown,
 		serializeMarkdown,
 		taskCheckboxPlugin,
@@ -1307,6 +1308,7 @@
 				}),
 				keymap(baseKeymap),
 				taskCheckboxPlugin(),
+				emptyLinePlaceholderPlugin(),
 				gapCursor(),
 				columnResizing({ View: NotesTableView }),
 				tableEditing(),
@@ -1826,7 +1828,9 @@
 
 <div
 	bind:this={workspaceEl}
-	class="notes-workspace {listVisible && !embeddedNoteId ? '' : 'is-list-hidden'}"
+	class="notes-workspace {listVisible && !embeddedNoteId ? '' : 'is-list-hidden'} {editing
+		? ''
+		: 'is-reading'}"
 	style={`--notes-list-width: ${listWidth}px`}
 >
 	{#if !embeddedNoteId}

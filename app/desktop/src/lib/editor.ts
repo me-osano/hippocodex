@@ -6,7 +6,7 @@ import {
 	type NodeType,
 } from "prosemirror-model";
 import { Plugin } from "prosemirror-state";
-import type { EditorView } from "prosemirror-view";
+import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import { schema as basicSchema } from "prosemirror-schema-basic";
 import { addListNodes } from "prosemirror-schema-list";
 import { tableNodes } from "prosemirror-tables";
@@ -341,6 +341,31 @@ export function parseMarkdown(markdown: string): PMNode {
 	const doc = parser.parse(markdown);
 	const json = convertTasks(doc.toJSON() as JsonNode)[0] as JsonNode;
 	return editorSchema.nodeFromJSON(json);
+}
+
+/// Empty-line placeholder ("Start writing here…" on new empty
+/// paragraphs): a node decoration carrying the hint text, rendered by
+/// CSS ::before (hidden in reading mode via .is-reading there). Purely
+/// decorative — never enters the document or the serialized Markdown.
+export function emptyLinePlaceholderPlugin(text = "Start writing here..."): Plugin {
+	return new Plugin({
+		props: {
+			decorations(state) {
+				const decos: Decoration[] = [];
+				state.doc.descendants((node, pos) => {
+					if (node.type.name === "paragraph" && node.content.size === 0) {
+						decos.push(
+							Decoration.node(pos, pos + node.nodeSize, {
+								class: "notes-empty-line",
+								"data-placeholder": text,
+							}),
+						);
+					}
+				});
+				return decos.length ? DecorationSet.create(state.doc, decos) : null;
+			},
+		},
+	});
 }
 
 /// Clicking a task checkbox toggles its `checked` attr (without

@@ -51,12 +51,11 @@
 		onToggleDocumentTag: (documentId: string, tagId: string, add: boolean) => void;
 		onSearchText: (query: string) => Promise<LibrarySearchHit[]>;
 		onOpenNote: (noteId: string) => void;
-		/** Toolbar scope group (previous-build parity): jump between
-		 *  Notes / Library. Optional so embedders can omit. (Trash is
-		 *  reached from the sidebar, not the search container.) */
-		onGoNotes?: () => void;
+		/** Toolbar scope group: Library shows all documents; Notes is a
+		 *  filter over this list (documents with a linked note), not a
+		 *  section jump. onGoLibrary only leaves the Trash scope.
+		 *  (Trash itself is reached from the sidebar.) */
 		onGoLibrary?: () => void;
-		noteCount?: number;
 		/** Heading "New note" action (library scope only). */
 		onNewNote?: () => void;
 	}
@@ -94,9 +93,7 @@
 		onToggleDocumentTag,
 		onSearchText,
 		onOpenNote,
-		onGoNotes,
 		onGoLibrary,
-		noteCount,
 		onNewNote,
 	}: LibraryViewProps = $props();
 
@@ -112,6 +109,9 @@
 	let layout = $state<"list" | "grid">("list");
 	let collectionFilter = $state<string | null>(null);
 	let tagFilter = $state<string | null>(null);
+	// Toolbar Notes scope: filter this list to documents that carry a
+	// linked editable note (Markdown documents), in place.
+	let notesOnly = $state(false);
 	let selectedId = $state<string | null>(null);
 	let checkedIds = $state<Set<string>>(new Set());
 	let textHits = $state<LibrarySearchHit[]>([]);
@@ -271,10 +271,14 @@
 		documents.filter((doc) => doc.deleted_at_unix === null).length,
 	);
 	const trashCount = $derived(documents.length - activeCount);
+	const notesDocCount = $derived(
+		scoped.filter((doc) => doc.has_linked_note === true).length,
+	);
 
 	const filtered = $derived.by(() => {
 		const needle = query.trim().toLowerCase();
 		let result = scoped.filter((doc) => {
+			if (notesOnly && doc.has_linked_note !== true) return false;
 			if (collectionFilter && !doc.collections.includes(collectionFilter)) return false;
 			if (tagFilter && !doc.tags.includes(tagFilter)) return false;
 			if (!needle) return true;
@@ -909,23 +913,26 @@
 			/>
 
 			<div class="library-scope-group" role="group" aria-label="Library section">
-				{#if onGoNotes}
-					<button
-						type="button"
-						aria-label="Notes"
-						aria-pressed={false}
-						onclick={onGoNotes}
-					>
-						<Icon name="pencil" size={13} /> Notes{#if noteCount !== undefined}
-							<span class="library-scope-count">{noteCount}</span>{/if}
-					</button>
-				{/if}
 				<button
 					type="button"
-					class={view === "library" ? "is-active" : ""}
-					aria-label="Library"
-					aria-pressed={view === "library"}
-					onclick={onGoLibrary}
+					class={notesOnly ? "is-active" : ""}
+					aria-label="Notes documents only"
+					aria-pressed={notesOnly}
+					onclick={() => (notesOnly = !notesOnly)}
+				>
+					<Icon name="pencil" size={13} /> Notes<span class="library-scope-count"
+						>{notesDocCount}</span
+					>
+				</button>
+				<button
+					type="button"
+					class={view === "library" && !notesOnly ? "is-active" : ""}
+					aria-label="All library documents"
+					aria-pressed={view === "library" && !notesOnly}
+					onclick={() => {
+						notesOnly = false;
+						onGoLibrary?.();
+					}}
 				>
 					<Icon name="book" size={13} /> Library<span class="library-scope-count"
 						>{activeCount}</span

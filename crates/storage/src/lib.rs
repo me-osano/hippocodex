@@ -445,11 +445,13 @@ mod tests {
             .unwrap();
         let library = db.list_library().unwrap();
         assert_eq!(library[0].content_title.as_deref(), Some("Deep Work"));
+        assert!(!library[0].has_linked_note);
         // The linked (editable) note wins once registered — its title
         // tracks edits to the note heading.
         db.ensure_document_note(&id, "# Edited Heading\n\nOther body.")
             .unwrap();
         let library = db.list_library().unwrap();
+        assert!(library[0].has_linked_note);
         assert_eq!(library[0].content_title.as_deref(), Some("Edited Heading"));
         // An explicit rename supersedes the derived title entirely.
         db.rename_document(&id, "Custom Name").unwrap();

@@ -1103,6 +1103,21 @@
 	color: var(--ink);
 }
 
+/* Empty-line placeholder ("Start writing here…" on new empty
+   paragraphs; decorative node class from emptyLinePlaceholderPlugin,
+   hidden in reading mode). */
+.notes-rich .ProseMirror .notes-empty-line::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--ink-faint);
+  pointer-events: none;
+}
+
+.notes-workspace.is-reading .notes-rich .ProseMirror .notes-empty-line::before {
+  content: none;
+}
+
 /* Text color / highlight marks (previous-build palettes). */
 .notes-rich .hc-color-ink {
 	color: var(--ink);

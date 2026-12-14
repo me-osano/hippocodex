@@ -209,6 +209,7 @@ impl Storage {
                     collections: Vec::new(),
                     tags: Vec::new(),
                     content_title: None,
+                    has_linked_note: false,
                 })
             })
             .optional()
@@ -322,6 +323,7 @@ impl Storage {
                         collections: Vec::new(),
                         tags: Vec::new(),
                         content_title: None,
+                        has_linked_note: false,
                     })
                 })
                 .map_err(db_err)?;
@@ -381,6 +383,7 @@ impl Storage {
                 }
             }
             for doc in &mut docs {
+                doc.has_linked_note = note_titles.contains_key(&doc.id);
                 if doc.kind != DocumentKind::Markdown || doc.title.is_some() {
                     continue;
                 }

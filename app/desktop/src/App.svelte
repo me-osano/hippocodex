@@ -110,6 +110,7 @@
 		type NotesSettings,
 	} from "./lib/theme";
 	import { basename, clamp, libraryDisplayName, stripExtension } from "./lib/format";
+	import { WELCOME_MARKDOWN, WELCOME_NOTE_ID } from "./lib/welcome";
 	import {
 		applyTextScale,
 		nextTextScale,
@@ -584,20 +585,41 @@
 		libraryDocs.filter((item) => item.deleted_at_unix === null).length,
 	);
 	const trashCount = $derived(libraryDocs.length - libraryCount);
-	// Notes count for the library toolbar scope toggle, refreshed
-	// whenever the library/trash scope is shown.
-	let libraryNoteCount = $state(0);
+
+	// Seed the shipped Welcome.md as the first note of each workspace,
+	// once it is unlocked and opened. A per-workspace localStorage flag
+	// makes it one-time: afterwards the note is an ordinary note, so
+	// editing or deleting it sticks across restarts.
+	let welcomeSeededFor: string | null = null;
 	$effect(() => {
-		if (view !== "library" && view !== "trash") return;
-		let cancelled = false;
-		void listNotes()
-			.then((notes) => {
-				if (!cancelled) libraryNoteCount = notes.length;
-			})
-			.catch(() => {});
-		return () => {
-			cancelled = true;
-		};
+		const workspaceId = activeWorkspace.id;
+		if (vaultLocked || welcomeSeededFor === workspaceId) return;
+		const flagKey = `hippocodex.welcomeSeeded.v1.${workspaceId}`;
+		try {
+			if (window.localStorage.getItem(flagKey)) {
+				welcomeSeededFor = workspaceId;
+				return;
+			}
+		} catch {
+			/* storage unavailable: fall through to the note-list check */
+		}
+		welcomeSeededFor = workspaceId;
+		void (async () => {
+			try {
+				const notes = await listNotes();
+				if (!notes.some((n) => n.id === WELCOME_NOTE_ID)) {
+					await createNote(WELCOME_NOTE_ID, WELCOME_MARKDOWN);
+				}
+				try {
+					window.localStorage.setItem(flagKey, "1");
+				} catch {
+					/* flag is best-effort alongside the in-memory guard */
+				}
+			} catch {
+				// Best-effort seed; a failed run retries next activation.
+				if (welcomeSeededFor === workspaceId) welcomeSeededFor = null;
+			}
+		})();
 	});
 
 	let focusMode = $state(false);
@@ -2594,9 +2616,7 @@
 					onToggleDocumentTag={toggleDocumentTag}
 					onSearchText={(query) => searchLibrary(query)}
 					onOpenNote={openNoteById}
-					onGoNotes={() => (view = "notes")}
 					onGoLibrary={() => (view = "library")}
-					noteCount={libraryNoteCount}
 					onNewNote={() => void handleNewNoteFromLibrary()}
 				/>
 			{:else}

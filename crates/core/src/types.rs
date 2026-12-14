@@ -205,6 +205,11 @@ pub struct LibraryDocument {
     /// frontend prefers it over the original filename when present.
     #[serde(default)]
     pub content_title: Option<String>,
+    /// True when an editable note is linked to this document
+    /// (`notes.document_id` — registered for Markdown documents). The
+    /// library's Notes scope filter shows only these documents.
+    #[serde(default)]
+    pub has_linked_note: bool,
 }
 
 /// A background job (currently: text indexing) tracked in storage so the
