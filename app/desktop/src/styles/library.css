@@ -778,6 +778,41 @@
   color: var(--accent);
 }
 
+/* Document thumbnails (DocThumbnail): PDF first page / image first
+   frame when generated, file-type badge otherwise. */
+.doc-thumb {
+  display: block;
+  overflow: hidden;
+}
+
+.doc-thumb-tile {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.doc-thumb-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.doc-thumb-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* Grid cover: bleeds to the card edges (counteracts the card-main
+   padding) and is clipped by the card's own overflow/radius. */
+.doc-thumb-cover {
+  height: 108px;
+  margin: -16px -14px 6px -34px;
+  background: var(--accent-soft);
+}
+
 .library-doc-copy {
   display: flex;
   flex-direction: column;

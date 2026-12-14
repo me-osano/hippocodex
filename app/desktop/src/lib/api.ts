@@ -699,6 +699,13 @@ export function listLibrary(): Promise<LibraryDocument[]> {
   return invoke<LibraryDocument[]>("list_library");
 }
 
+/** First-page (PDF) / first-frame (image) thumbnail as a data URL,
+ *  generated lazily and cached server-side; null for other kinds or
+ *  when generation isn't possible (callers fall back to the badge). */
+export function documentThumbnail(documentId: string): Promise<string | null> {
+  return invoke<string | null>("document_thumbnail", { documentId });
+}
+
 /** Copy a local file into the library (managed blob + row) and open it. */
 export function importDocument(path: string): Promise<LibraryOpenResult> {
   return invoke<LibraryOpenResult>("import_document", { path });

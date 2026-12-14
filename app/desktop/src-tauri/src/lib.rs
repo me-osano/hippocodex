@@ -3670,7 +3670,7 @@ fn delete_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), St
             .delete_document(&id)
             .map_err(err_string)?;
     }
-    remove_blob_files(&blobs_dir_of(&state), &[id]);
+    remove_blob_files(&blobs_dir_of(&state), &blob_keys_with_thumbs(&[id]));
     Ok(())
 }
 
@@ -3682,6 +3682,100 @@ fn list_library(state: State<'_, Arc<AppState>>) -> Result<Vec<LibraryDocument>,
         .unwrap()
         .list_library()
         .map_err(err_string)
+}
+
+/// Blob key under which a document's cached thumbnail lives
+/// (`thumb-<document id>`; the blob store encrypts it inside vaults
+/// exactly like document bytes, since a thumbnail previews content).
+fn thumb_blob_key(document_id: &str) -> String {
+    format!("thumb-{document_id}")
+}
+
+/// Blob ids to remove alongside documents: the documents plus their
+/// cached thumbnails.
+fn blob_keys_with_thumbs(ids: &[String]) -> Vec<String> {
+    let mut keys: Vec<String> = ids.to_vec();
+    keys.extend(ids.iter().map(|id| thumb_blob_key(id)));
+    keys
+}
+
+/// Bound on source bytes read for thumbnail generation (larger PDFs
+/// simply keep the type-badge icon).
+const MAX_THUMB_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Thumbnail data URL for a library document: first page for PDFs,
+/// downscaled first frame for images. Generated lazily on first
+/// request and cached as a vault-aware blob; other kinds return None
+/// (the frontend falls back to the file-type badge). Generation
+/// failures (corrupt, password-protected, unsupported format) also
+/// return None rather than surfacing an error — a missing thumbnail
+/// is cosmetic, never a user-facing failure.
+#[tauri::command]
+async fn document_thumbnail(
+    document_id: String,
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<String>, String> {
+    use base64::Engine as _;
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let thumb_key = thumb_blob_key(&document_id);
+        if let Ok(bytes) = read_blob_bytes(&state, &thumb_key) {
+            let mime = if bytes.starts_with(b"\x89PNG") {
+                "image/png"
+            } else {
+                "image/jpeg"
+            };
+            return Some(format!(
+                "data:{mime};base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            ));
+        }
+        let kind = {
+            let storage = state.storage.lock().unwrap();
+            match storage.get_document_by_hash(&document_id) {
+                Ok(Some(doc)) => doc.kind,
+                _ => return None,
+            }
+        };
+        let generated: Option<(Vec<u8>, &'static str)> = match kind {
+            DocumentKind::Pdf => {
+                let lib = resolve_pdfium_path_in(app.path().resource_dir().ok().as_deref());
+                read_blob_bytes_capped(&state, &document_id, MAX_THUMB_SOURCE_BYTES)
+                    .ok()
+                    .and_then(|raw| {
+                        hippo_document::pdf::first_page_thumbnail_png(&raw, 320, lib)
+                            .map(|png| (png, "image/png"))
+                            .map_err(|e| {
+                                eprintln!("[thumbnail] pdf {document_id}: {e}");
+                                e
+                            })
+                            .ok()
+                    })
+            }
+            DocumentKind::Image => read_blob_bytes_capped(&state, &document_id, MAX_IMAGE_BYTES)
+                .ok()
+                .and_then(|raw| {
+                    hippo_document::thumbnail::image_thumbnail(&raw, 320)
+                        .map(|jpg| (jpg, "image/jpeg"))
+                        .map_err(|e| {
+                            eprintln!("[thumbnail] image {document_id}: {e}");
+                            e
+                        })
+                        .ok()
+                }),
+            _ => None,
+        };
+        let (bytes, mime) = generated?;
+        // Best-effort cache write; the data URL is returned either way.
+        let _ = write_blob_bytes(&state, &thumb_key, &bytes);
+        Some(format!(
+            "data:{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -3715,7 +3809,7 @@ fn empty_trash(state: State<'_, Arc<AppState>>) -> Result<u64, String> {
             .map_err(err_string)?
     };
     let count = ids.len() as u64;
-    remove_blob_files(&blobs_dir_of(&state), &ids);
+    remove_blob_files(&blobs_dir_of(&state), &blob_keys_with_thumbs(&ids));
     Ok(count)
 }
 
@@ -4053,7 +4147,7 @@ pub fn run() {
                         if !ids.is_empty() {
                             eprintln!("[startup] purged {} expired trashed documents", ids.len());
                         }
-                        remove_blob_files(&blobs_dir, &ids);
+                        remove_blob_files(&blobs_dir, &blob_keys_with_thumbs(&ids));
                     }
                     Err(e) => eprintln!("[startup] trash purge failed: {e}"),
                 }
@@ -4318,6 +4412,7 @@ pub fn run() {
             list_all_documents,
             delete_document,
             list_library,
+            document_thumbnail,
             trash_document,
             restore_document,
             empty_trash,

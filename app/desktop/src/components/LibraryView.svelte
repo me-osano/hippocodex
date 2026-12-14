@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
-	import FileTypeIcon from "./FileTypeIcon.svelte";
+	import DocThumbnail from "./DocThumbnail.svelte";
 	import SearchSnippet from "./SearchSnippet.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
 	import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -1116,7 +1116,7 @@
 								aria-label={`Select ${docTitle(doc)}`}
 							>
 								<span class="library-doc-icon">
-									<FileTypeIcon kind={doc.kind} size={19} />
+									<DocThumbnail documentId={doc.id} kind={doc.kind} variant="tile" />
 								</span>
 								<span class="library-doc-copy">
 									<span class="library-doc-title">{docTitle(doc)}</span>
@@ -1233,6 +1233,7 @@
 								onkeydown={handleListKeydown}
 								aria-label={`Select ${docTitle(doc)}`}
 							>
+								<DocThumbnail documentId={doc.id} kind={doc.kind} variant="cover" />
 								<span class="library-card-title">{docTitle(doc)}</span>
 								<span class="library-card-meta">
 									{docMeta(doc)}<br />opened {relTime(doc.last_opened_at)}
