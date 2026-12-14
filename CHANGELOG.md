@@ -9,6 +9,108 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [0.1.3] - 2026-12-15
+
+A marks-and-selection round: PDF text selection is now driven by
+PDFium per-character geometry instead of fragile DOM ranges, and
+selections become rich marks (colour, opacity, notes, quad geometry,
+exportable to PDF). Notes gained code highlighting, math, and image
+formatting; the icon set migrated to Lucide.
+
+### Added
+
+- **Custom PDF text selection.** `TextLine` carries per-character
+  boxes (`TextChar`) produced through the layout pipeline (including
+  synthesized word-space glyphs, rotation, and OCR subdivision). The
+  viewer hit-tests pointer position against that geometry — nearest
+  line, then nearest character — so small pointer veers no longer
+  jump lines or columns, and multi-column pages select each column
+  independently. Double-click selects a word, triple-click a line,
+  keyboard arrows/Home/End extend the selection through the same
+  range model, and copy serializes from character ranges.
+- **Selection-driven marks.** A floating bar on any live selection
+  creates highlights (colour box first, with opacity dropdown),
+  underlines, strikethrough, and squiggly marks. Marks carry colour,
+  opacity, and an attached note; multi-line/multi-page captures are
+  grouped (one group id, per-line quad boxes — schema v8–v11);
+  clicking a mark opens a popover to recolour, adjust opacity, edit
+  its note, or delete the group; creation/deletion/updates are
+  undoable, and the Marks pane gained kind filters, search,
+  copy-quote, and inline note editing. Embedded PDF annotations are
+  listed in the Marks pane and can be adopted as editable marks.
+- **Annotated PDF export.** Marks export into a copy of the file —
+  as live PDF markup annotations with QuadPoints, or flattened into
+  page content with per-page alpha — leaving the original blob
+  untouched. Round-trip behaviour (group ids, notes, opacity) is
+  covered by tests.
+- **Notes: code-block syntax highlighting** via decoration-based
+  hljs tokens with a language label, plus caret behaviour (Enter
+  stays in the block; ArrowDown on the last line exits it).
+- **Notes: math.** A small built-in LaTeX-subset renderer (no
+  KaTeX/fonts/network): `$…$` inline, `$$…$$` blocks (including
+  whole-paragraph conversion), and a `/math` slash insert.
+  Unknown commands render visibly instead of failing.
+- **Notes: image formatting.** Images cap at reading width and gain
+  align (left/centre/right) and width controls through an overlay;
+  non-default formatting round-trips as HTML `<img style=…>` in
+  Markdown while defaults stay plain Markdown images.
+- **Notes: underline mark**, and settled-only selection bubble —
+  the formatter now appears after the pointer is released and the
+  selection stops changing, instead of chasing mid-drag endpoints.
+
+### Changed
+
+- **Default highlight colour is now light blue** (`#7FD3FF`) and the
+  PDF selection wash softened to 28%; new captures default to 40%.
+- **Icons migrated to Lucide** behind the existing façade
+  (`@lucide/svelte`, 1.7 stroke), keeping bespoke glyphs for the
+  PDF framing set and a few custom marks. File-type badges are
+  unchanged.
+- **Notes toolbar controls are larger** — 33px buttons/selects,
+  12.5px labels, 15px B/I/U glyphs, uniform 18px icons — scoped so
+  dropdown menus and chevrons keep their smaller sizes.
+- **Code highlighting performance:** decorations now live in plugin
+  state (rebuilt only on document changes, mapped for
+  selection-only transactions) with stable per-language label
+  widgets, alias-aware language resolution (`c++`, `objective-c`),
+  and an evict-oldest token cache.
+- **Notes polish:** filled new-note button, borderless split colour
+  menus with bare colour names, single-row embedded-split toolbar,
+  fainter cursor-only empty-line placeholder, bubble order
+  Bold/Italic/Strikethrough/Underline/Highlight/Link/Code, and
+  archive-accurate colour glyphs.
+- **Home:** format chips trimmed (CSV/Excel merged), recents no
+  longer show author lines.
+- **Updater errors explained:** a missing/invalid release feed
+  (e.g. no published release yet) now reports that in plain
+  language instead of the plugin's raw “valid release JSON” error.
+
+### Fixed
+
+- **Marks invisible** — a `width:{pct}%` double-percent typo made
+  browsers drop the declarations, collapsing mark/text/selection
+  boxes to ~2px.
+- **Full-page selection wash** — text spans kept
+  `pointer-events: auto` under a `pointer-events: none` layer, so
+  the browser ran a native selection alongside the custom one and
+  WebKitGTK painted it over the whole page on multi-line drags.
+  Spans are display-only now, stray DOM ranges are cleared on drag
+  start, boxes split per char run at gutter gaps, and degenerate
+  geometry can never paint a page-covering box.
+- **Columns interleaving** — a full-width title sitting close above
+  two columns bridged the XY-cut gutter and forced row-major
+  reading order. The gutter is now also detected among non-wide
+  segments, with bridging segments emitted band-by-band.
+- **Pre-v10 databases** missing the annotation `opacity`/`note`
+  columns are repaired in place on open (`ensure_annotation_columns`)
+  instead of failing every mark insert.
+
+### Removed
+
+- **PDF toolbar mark-kind buttons** — mark creation lives in the
+  selection bar and Marks pane now; the drag-to-draft placement
+  buttons were retired with them.
+
 ## [0.1.2] - 2026-12-14
 
 A polish-and-usability round: tab behaviour reworked throughout,
