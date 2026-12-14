@@ -139,10 +139,18 @@
 }
 
 .topbar-brand-name {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
   font-family: var(--font-serif);
   font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.015em;
+  line-height: 1;
+  /* Optical leveling with the 30px logo mark: the serif line box
+     centers ~1.5px below the mark's visual center (descender space),
+     so nudge the wordmark up to sit level with the icon. */
+  transform: translateY(-1.5px);
 }
 
 .app-shell:not(.is-sidebar-open) .topbar-brand-name {
