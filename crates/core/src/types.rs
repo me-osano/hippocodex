@@ -300,6 +300,10 @@ pub struct NormalizedRect {
     pub height: f32,
 }
 
+fn default_annotation_opacity() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Annotation {
     pub id: String,
@@ -309,7 +313,14 @@ pub struct Annotation {
     pub rect: NormalizedRect,
     /// CSS hex colour, e.g. "#7FD3FF".
     pub color: String,
+    /// Annotation opacity 0..1 (highlight washes default below 1).
+    #[serde(default = "default_annotation_opacity")]
+    pub opacity: f64,
     pub text: Option<String>,
+    /// User note attached to the mark (popup contents), distinct from
+    /// `text` (the captured quote for selection marks).
+    #[serde(default)]
+    pub note: Option<String>,
     /// Marks created together from one selection share a group id
     /// (one row per line box); `None` for single-rectangle marks.
     #[serde(default)]

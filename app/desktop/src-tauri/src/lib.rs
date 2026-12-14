@@ -3133,6 +3133,19 @@ fn create_annotation(
 }
 
 #[tauri::command]
+fn update_annotation(
+    annotation: Annotation,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .update_annotation(&annotation)
+        .map_err(err_string)
+}
+
+#[tauri::command]
 fn delete_annotation(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     state
         .storage
@@ -4389,6 +4402,7 @@ pub fn run() {
             list_recent,
             list_annotations,
             create_annotation,
+            update_annotation,
             delete_annotation,
             get_outline,
             list_embedded_annotations,

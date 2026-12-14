@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS annotations (
     kind        TEXT NOT NULL,
     x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
     color TEXT NOT NULL,
+    opacity REAL NOT NULL DEFAULT 1,
     text    TEXT,
+    note    TEXT,
     group_id TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -143,8 +145,9 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// never been distributed, so databases are always created fresh at
 /// the current schema — there is intentionally no migration path
 /// between versions (bump freely before 1.0; wipe dev DBs instead).
-/// v9 (current) adds `ocr_lines` for persisted OCR selection boxes.
-pub(crate) const SCHEMA_VERSION: i64 = 9;
+/// v9 adds `ocr_lines` for persisted OCR selection boxes; v10 (current)
+/// adds annotation `opacity` + `note` (mark popup contents).
+pub(crate) const SCHEMA_VERSION: i64 = 10;
 /// Parser/extractor version recorded with every indexed page text
 /// (provenance only; reindexing is count-based, not version-gated).
 pub const PARSER_VERSION: &str = "pdfium-layout-v2";

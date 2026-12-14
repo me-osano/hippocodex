@@ -267,7 +267,9 @@ mod tests {
                 height: 0.025,
             },
             color: "#F5D76E".into(),
+            opacity: 0.4,
             text: Some("important".into()),
+            note: Some("check this".into()),
             group_id: Some("g1".into()),
             created_at: 1,
             updated_at: 1,
@@ -276,7 +278,24 @@ mod tests {
         let listed = db.list_annotations(&id, Some(2)).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].group_id.as_deref(), Some("g1"));
+        assert_eq!(listed[0].opacity, 0.4);
+        assert_eq!(listed[0].note.as_deref(), Some("check this"));
         assert!(db.list_annotations(&id, Some(3)).unwrap().is_empty());
+        // Restyle: colour/opacity/note update, geometry untouched.
+        db.update_annotation(&Annotation {
+            color: "#FF8A80".into(),
+            opacity: 0.75,
+            note: Some("revised".into()),
+            updated_at: 2,
+            ..ann.clone()
+        })
+        .unwrap();
+        let listed = db.list_annotations(&id, Some(2)).unwrap();
+        assert_eq!(listed[0].color, "#FF8A80");
+        assert_eq!(listed[0].opacity, 0.75);
+        assert_eq!(listed[0].note.as_deref(), Some("revised"));
+        assert_eq!(listed[0].updated_at, 2);
+        assert_eq!(listed[0].rect.x, ann.rect.x);
         db.delete_annotation("a1").unwrap();
         assert!(db.list_annotations(&id, None).unwrap().is_empty());
     }

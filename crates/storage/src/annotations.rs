@@ -8,15 +8,43 @@ impl Storage {
     pub fn create_annotation(&mut self, ann: &Annotation) -> CoreResult<()> {
         self.conn
             .execute(
-                "INSERT INTO annotations (id, document_id, page, kind, x, y, width, height, color, text, group_id, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                "INSERT INTO annotations (id, document_id, page, kind, x, y, width, height, color, opacity, text, note, group_id, created_at, updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
                 params![
                     ann.id, ann.document_id, ann.page as i64, kind_str(ann.kind),
                     ann.rect.x, ann.rect.y, ann.rect.width, ann.rect.height,
-                    ann.color, ann.text, ann.group_id, ann.created_at, ann.updated_at
+                    ann.color, ann.opacity.clamp(0.0, 1.0), ann.text, ann.note,
+                    ann.group_id, ann.created_at, ann.updated_at
                 ],
             )
             .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Restyle/re-note an existing annotation (colour, opacity, popup
+    /// note, quote text). Geometry and kind never change here — text
+    /// marks are anchored to their text.
+    pub fn update_annotation(&mut self, ann: &Annotation) -> CoreResult<()> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE annotations SET color=?1, opacity=?2, text=?3, note=?4, updated_at=?5 WHERE id=?6",
+                params![
+                    ann.color,
+                    ann.opacity.clamp(0.0, 1.0),
+                    ann.text,
+                    ann.note,
+                    ann.updated_at,
+                    ann.id
+                ],
+            )
+            .map_err(db_err)?;
+        if changed == 0 {
+            return Err(CoreError::NotFound(format!(
+                "annotation {} not found",
+                ann.id
+            )));
+        }
         Ok(())
     }
     pub fn list_annotations(
@@ -27,7 +55,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, document_id, page, kind, x, y, width, height, color, text, group_id, created_at, updated_at
+                "SELECT id, document_id, page, kind, x, y, width, height, color, opacity, text, note, group_id, created_at, updated_at
                  FROM annotations WHERE document_id=?1 AND (?2 IS NULL OR page=?2) ORDER BY page, created_at",
             )
             .map_err(db_err)?;
@@ -45,10 +73,12 @@ impl Storage {
                         height: r.get(7)?,
                     },
                     color: r.get(8)?,
-                    text: r.get(9)?,
-                    group_id: r.get(10)?,
-                    created_at: r.get(11)?,
-                    updated_at: r.get(12)?,
+                    opacity: r.get(9)?,
+                    text: r.get(10)?,
+                    note: r.get(11)?,
+                    group_id: r.get(12)?,
+                    created_at: r.get(13)?,
+                    updated_at: r.get(14)?,
                 })
             })
             .map_err(db_err)?;
