@@ -11,15 +11,12 @@
 	const FORMATS = [
 		{ kind: "pdf" as const, label: "PDF" },
 		{ kind: "markdown" as const, label: "Markdown" },
-		{ kind: "text" as const, label: "Text" },
 		{ kind: "code" as const, label: "Code" },
 		{ kind: "image" as const, label: "Image" },
 		{ kind: "word" as const, label: "Word" },
-		{ kind: "csv" as const, label: "CSV" },
-		{ kind: "xlsx" as const, label: "Excel" },
+		{ kind: "csv" as const, label: "CSV/Excel" },
 		{ kind: "pptx" as const, label: "PowerPoint" },
 		{ kind: "epub" as const, label: "EPUB" },
-		{ kind: "html" as const, label: "HTML" },
 	];
 
 	const KIND_LABELS: Record<string, string> = {
@@ -56,7 +53,6 @@
 		if (document.kind === "pdf") {
 			parts.push(`${document.page_count} ${document.page_count === 1 ? "page" : "pages"}`);
 		}
-		if (document.author) parts.push(document.author);
 		return parts.join(" · ");
 	}
 </script>
