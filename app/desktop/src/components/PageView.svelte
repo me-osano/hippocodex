@@ -3,6 +3,7 @@
     pageUrl,
     type Annotation,
     type NormalizedRect,
+    type TextChar,
     type TextLine,
   } from "../lib/api";
   import { MARK_PALETTE, markColorWithOpacity } from "../lib/marks";
@@ -148,33 +149,80 @@
     }
   }
 
-  interface Seg {
-    text: string;
-    match: boolean;
-  }
-
-  function segments(text: string, query: string): Seg[] {
-    const q = query.trim().toLowerCase();
-    if (!q) return [{ text, match: false }];
-    const lower = text.toLowerCase();
-    const out: Seg[] = [];
-    let i = 0;
-    while (i < text.length) {
-      const hit = lower.indexOf(q, i);
-      if (hit < 0) {
-        out.push({ text: text.slice(i), match: false });
-        break;
-      }
-      if (hit > i) out.push({ text: text.slice(i, hit), match: false });
-      out.push({ text: text.slice(hit, hit + q.length), match: true });
-      i = hit + q.length;
-    }
-    return out.length > 0 ? out : [{ text, match: false }];
-  }
-
   const rotatedLines = $derived(
-    textLines.map((l) => ({ rect: rotateRect(l.rect, rotation), text: l.text })),
+    textLines.map((l) => ({
+      rect: rotateRect(l.rect, rotation),
+      text: l.text,
+      chars: (l.chars ?? []).map((c) => ({
+        rect: rotateRect(c.rect, rotation),
+        text: c.text,
+      })),
+    })),
   );
+
+  // Find matches are boxed from per-character geometry — the same
+  // source custom selection uses — instead of <mark> inside
+  // scaleX-stretched spans, whose glyph drift in proportional fonts
+  // could offset the highlight from the rendered page text.
+  const findBoxes = $derived.by((): NormalizedRect[] => {
+    const needle = [...highlightQuery.trim().toLowerCase()];
+    if (!needle.length) return [];
+    const out: NormalizedRect[] = [];
+    for (const line of rotatedLines) {
+      const chars: TextChar[] = line.chars.length
+        ? line.chars
+        : [...line.text].map((text, i, arr) => {
+            const w = line.rect.width / Math.max(1, arr.length);
+            return {
+              rect: { x: line.rect.x + i * w, y: line.rect.y, width: w, height: line.rect.height },
+              text,
+            };
+          });
+      // Code-point search with per-char index mapping (char texts are
+      // normally single code points, but astral chars span two
+      // UTF-16 units and the flattened mapping keeps them aligned).
+      const cps: string[] = [];
+      const cpToChar: number[] = [];
+      chars.forEach((c, ci) => {
+        for (const cp of c.text) {
+          cps.push(cp.toLowerCase());
+          cpToChar.push(ci);
+        }
+      });
+      for (let i = 0; i + needle.length <= cps.length; ) {
+        let hit = true;
+        for (let k = 0; k < needle.length; k++) {
+          if (cps[i + k] !== needle[k]) {
+            hit = false;
+            break;
+          }
+        }
+        if (!hit) {
+          i++;
+          continue;
+        }
+        const from = cpToChar[i];
+        const to = cpToChar[i + needle.length - 1];
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let ci = from; ci <= to; ci++) {
+          const r = chars[ci].rect;
+          x0 = Math.min(x0, r.x);
+          y0 = Math.min(y0, r.y);
+          x1 = Math.max(x1, r.x + r.width);
+          y1 = Math.max(y1, r.y + r.height);
+        }
+        if ([x0, y0, x1, y1].every(Number.isFinite)) {
+          const bx = Math.min(1, Math.max(0, x0));
+          const by = Math.min(1, Math.max(0, y0));
+          const bw = Math.min(1 - bx, Math.max(0, x1 - x0));
+          const bh = Math.min(1 - by, Math.max(0, y1 - y0));
+          if (bw > 0 && bh > 0) out.push({ x: bx, y: by, width: bw, height: bh });
+        }
+        i += needle.length;
+      }
+    }
+    return out;
+  });
 
   // PDF.js-style glyph alignment: stretch each line's browser text to
   // the PDF line width via scaleX, measured from the laid-out span.
@@ -419,9 +467,15 @@
             6,
             line.rect.height * height,
           )}px;"
-        >{#each segments(line.text, highlightQuery) as seg}{#if seg.match}<mark
-              >{seg.text}</mark
-            >{:else}{seg.text}{/if}{/each}</span>
+        >{line.text}</span>
+      {/each}
+      {#each findBoxes as fb, fi (fi)}
+        <div
+          class="find-box"
+          style="left: {pct(fb.x)}; top: {pct(fb.y)}; width: {pct(fb.width)}; height: {pct(
+            fb.height,
+          )};"
+        ></div>
       {/each}
     </div>
   {/if}

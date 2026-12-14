@@ -95,11 +95,15 @@
 .tline::selection {
 	background: rgb(125 211 255 / 28%);
 }
-.tline mark {
-	color: transparent;
+/* Find matches: boxes from char geometry (see PageView.findBoxes),
+   styled like the old <mark> highlight. */
+.find-box {
+	position: absolute;
+	z-index: 1;
 	background: color-mix(in srgb, var(--highlight) 58%, transparent);
 	border-radius: 2px;
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--highlight-strong) 35%, transparent);
+	pointer-events: none;
 }
 .page-placeholder {
 	height: 100%;
