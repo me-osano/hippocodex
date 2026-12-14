@@ -130,6 +130,14 @@
   background: var(--accent-soft);
 }
 
+.topbar-brand-logo {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
 .topbar-brand-name {
   font-family: var(--font-serif);
   font-size: 18px;
