@@ -430,10 +430,13 @@
 		if (layout !== "grid") return 1;
 		const cards = [...document.querySelectorAll<HTMLElement>(".library-card-main")];
 		if (cards.length < 2) return 1;
-		const top0 = cards[0].offsetTop;
+		// Viewport rects, not offsetTop: offsetParent is each card's own
+		// article, so offsetTop reads ~0 for every card and the count
+		// degenerates to "all cards" (ArrowDown jumped to the last doc).
+		const top0 = cards[0].getBoundingClientRect().top;
 		let n = 0;
 		for (const card of cards) {
-			if (card.offsetTop !== top0) break;
+			if (Math.abs(card.getBoundingClientRect().top - top0) > 2) break;
 			n += 1;
 		}
 		return Math.max(1, n);
@@ -1128,12 +1131,6 @@
 									{#if doc.needs_password}
 										<span class="library-doc-badge"><Icon name="lock" size={11} /> Locked</span>
 									{/if}
-									{#each doc.collections.slice(0, 2) as name (name)}
-										<span class="library-label-chip">{name}</span>
-									{/each}
-									{#each doc.tags.slice(0, 2) as name (name)}
-										<span class="library-label-chip">{name}</span>
-									{/each}
 								</span>
 							</button>
 							{#if view === "library"}
@@ -1238,13 +1235,6 @@
 								<span class="library-card-meta">
 									{docMeta(doc)}<br />opened {relTime(doc.last_opened_at)}
 								</span>
-								{#if doc.collections.length > 0 || doc.tags.length > 0}
-									<span class="library-doc-chips" style="justify-content:flex-start">
-										{#each [...doc.collections, ...doc.tags].slice(0, 3) as name (name)}
-											<span class="library-label-chip">{name}</span>
-										{/each}
-									</span>
-								{/if}
 							</button>
 						</article>
 					{/each}
@@ -1258,14 +1248,6 @@
 		<aside class="library-detail" aria-label="Document details">
 			<div class="library-detail-head">
 				<h2>{docTitle(doc)}</h2>
-				<TooltipButton
-					class="library-detail-close"
-					aria-label="Close details"
-					label="Close details"
-					onclick={() => selectDoc("")}
-				>
-					<Icon name="close" size={15} />
-				</TooltipButton>
 			</div>
 
 			<form
@@ -1347,18 +1329,17 @@
 			</dl>
 
 			<h3>Collections</h3>
-			{#if collections.length === 0}
-				<p class="library-label-empty" style="margin-left:0">No collections yet.</p>
+			{#if doc.collections.length === 0}
+				<p class="library-label-empty" style="margin-left:0">None for this document.</p>
 			{:else}
 				<div class="library-label-toggles">
-					{#each collections as label (label.id)}
-						{@const on = doc.collections.includes(label.name)}
+					{#each collections.filter((label) => doc.collections.includes(label.name)) as label (label.id)}
 						<button
 							type="button"
-							class={`library-label-toggle ${on ? "is-on" : ""}`}
-							aria-pressed={on}
+							class="library-label-toggle is-on"
+							aria-pressed={true}
 							disabled={busy}
-							onclick={() => onToggleDocumentCollection(doc.id, label.id, !on)}
+							onclick={() => onToggleDocumentCollection(doc.id, label.id, false)}
 						>
 							{label.name}
 						</button>
@@ -1367,18 +1348,17 @@
 			{/if}
 
 			<h3>Tags</h3>
-			{#if tags.length === 0}
-				<p class="library-label-empty" style="margin-left:0">No tags yet.</p>
+			{#if doc.tags.length === 0}
+				<p class="library-label-empty" style="margin-left:0">None for this document.</p>
 			{:else}
 				<div class="library-label-toggles">
-					{#each tags as label (label.id)}
-						{@const on = doc.tags.includes(label.name)}
+					{#each tags.filter((label) => doc.tags.includes(label.name)) as label (label.id)}
 						<button
 							type="button"
-							class={`library-label-toggle ${on ? "is-on" : ""}`}
-							aria-pressed={on}
+							class="library-label-toggle is-on"
+							aria-pressed={true}
 							disabled={busy}
-							onclick={() => onToggleDocumentTag(doc.id, label.id, !on)}
+							onclick={() => onToggleDocumentTag(doc.id, label.id, false)}
 						>
 							{label.name}
 						</button>
