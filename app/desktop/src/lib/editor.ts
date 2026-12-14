@@ -137,6 +137,10 @@ const marks = basicSchema.spec.marks
 		parseDOM: [{ tag: "s" }, { tag: "del" }, { style: "text-decoration=line-through" }],
 		toDOM: () => ["s"],
 	})
+	.addToEnd("underline", {
+		parseDOM: [{ tag: "u" }],
+		toDOM: () => ["u", 0],
+	})
 	.addToEnd("textColor", classMark("hc-color-", "color", NOTE_COLOR_VALUES))
 	.addToEnd("highlight", classMark("hc-highlight-", "color", NOTE_HIGHLIGHT_VALUES));
 
@@ -230,6 +234,23 @@ tokenHandlers.html_inline = (state, tok) => {
 	if (/^<\/span\s*>$/i.test(content)) {
 		const mark = (state as SpanState).spanMarks?.pop();
 		if (mark) state.closeMark(mark);
+		return;
+	}
+	// <u>…</u> round-trips as the underline mark (Markdown has no
+	// underline syntax; serializer emits raw HTML like archive2).
+	if (/^<u\s*>$/i.test(content)) {
+		const mark = editorSchema.marks.underline.create();
+		(state as SpanState).spanMarks = [
+			...((state as SpanState).spanMarks ?? []),
+			mark,
+		];
+		state.openMark(mark);
+		return;
+	}
+	if (/^<\/u\s*>$/i.test(content)) {
+		state.closeMark(editorSchema.marks.underline.create());
+		const stack = (state as SpanState).spanMarks;
+		if (stack?.length) stack.pop();
 	}
 };
 tokenHandlers.html_block = () => {};
@@ -512,6 +533,7 @@ const serializer = new MarkdownSerializer(
 	{
 		...defaultMarkdownSerializer.marks,
 		strike: { open: "~~", close: "~~", expelEnclosingWhitespace: true },
+		underline: { open: "<u>", close: "</u>", mixable: true, expelEnclosingWhitespace: true },
 		textColor: spanMark("hc-color-", "color"),
 		highlight: spanMark("hc-highlight-", "color"),
 	},

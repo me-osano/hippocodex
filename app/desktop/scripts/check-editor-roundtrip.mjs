@@ -35,6 +35,12 @@ check(
 	['<span class="hc-color-red">red</span>', '<span class="hc-highlight-yellow">highlighted</span>'],
 );
 
+check(
+	"underline html",
+	"A <u>underlined</u> word.\n",
+	["<u>underlined</u>"],
+);
+
 check("empty", "", []);
 
 check("plain paragraphs", "First para.\n\nSecond para.\n", ["First para.", "Second para."]);

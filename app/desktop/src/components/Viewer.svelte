@@ -7,7 +7,10 @@
     type TextLine,
   } from "../lib/api";
   import PageView from "./PageView.svelte";
-  import { MARK_KIND_DEFAULTS, MARK_PALETTE } from "../lib/marks";
+  import Icon from "./Icons.svelte";
+  import TooltipButton from "./TooltipButton.svelte";
+  import MenuSelect from "./MenuSelect.svelte";
+  import { MARK_PALETTE } from "../lib/marks";
 
   import "../styles/viewer.css";
 
@@ -472,7 +475,7 @@
         return;
       }
       const rect = range.getBoundingClientRect();
-      const halfW = 175;
+      const halfW = 215;
       const x = Math.min(
         Math.max(rect.left + rect.width / 2, halfW + 8),
         window.innerWidth - halfW - 8,
@@ -484,20 +487,25 @@
     return () => document.removeEventListener("selectionchange", onSelectionChange);
   });
 
-  // Pending style for the next selection mark: palette/opacity picks
-  // in the selection bar override the per-kind defaults.
+  // Pending style for the next selection mark: the colour box in the
+  // selection bar is the single source of truth (clicked colour is
+  // the colour used, per-kind defaults only seed the initial picks).
   let pendingColor = $state<string>("#7FD3FF");
   let pendingOpacity = $state(0.4);
-  let colorTouched = $state(false);
-  let opacityTouched = $state(false);
+  const OPACITY_OPTIONS = [
+    { value: "100", label: "100%" },
+    { value: "80", label: "80%" },
+    { value: "60", label: "60%" },
+    { value: "40", label: "40%" },
+    { value: "25", label: "25%" },
+  ];
 
   function markSelection(kind: string) {
     const bar = selBar;
     if (!bar) return;
     const groupId = crypto.randomUUID();
-    const defaults = MARK_KIND_DEFAULTS[kind] ?? MARK_KIND_DEFAULTS.highlight;
-    const color = colorTouched ? pendingColor : defaults.color;
-    const opacity = opacityTouched ? pendingOpacity : defaults.opacity;
+    const color = pendingColor;
+    const opacity = pendingOpacity;
     for (const part of bar.parts) {
       for (const box of part.boxes) {
         onCreateAnnotation(part.page, box, part.text, kind, groupId, color, opacity, [
@@ -596,48 +604,63 @@
     <div class="pdf-sel-bar-row">
       {#if canMark}
         <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("highlight")}>
-          <span class="pdf-sel-swatch" style="background: #7FD3FF" aria-hidden="true"></span>Highlight
+          <span class="pdf-sel-swatch" style="background: {pendingColor}" aria-hidden="true"></span>Highlight
         </button>
-        <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("underline")}>
-          <span class="pdf-sel-swatch" style="background: #6BA8E8" aria-hidden="true"></span>Underline
-        </button>
-        <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("strikethrough")}>
-          <span class="pdf-sel-swatch" style="background: #E56B6F" aria-hidden="true"></span>Strikeout
-        </button>
-        <button type="button" class="pdf-sel-bar-btn" onclick={() => markSelection("squiggly")}>
-          <span class="pdf-sel-swatch" style="background: #F2994A" aria-hidden="true"></span>Squiggly
-        </button>
+        <TooltipButton
+          class="pdf-sel-bar-btn"
+          label="Underline"
+          aria-label="Underline"
+          onclick={() => markSelection("underline")}
+        >
+          <Icon name="underline" size={15} />
+        </TooltipButton>
+        <TooltipButton
+          class="pdf-sel-bar-btn"
+          label="Strikethrough"
+          aria-label="Strikethrough"
+          onclick={() => markSelection("strikethrough")}
+        >
+          <Icon name="strikethrough" size={15} />
+        </TooltipButton>
+        <TooltipButton
+          class="pdf-sel-bar-btn"
+          label="Squiggly"
+          aria-label="Squiggly"
+          onclick={() => markSelection("squiggly")}
+        >
+          <Icon name="squiggly" size={15} />
+        </TooltipButton>
       {/if}
-      <button type="button" class="pdf-sel-bar-btn" onclick={() => void copySelection()}>Copy</button>
+      <TooltipButton
+        class="pdf-sel-bar-btn"
+        label="Copy"
+        aria-label="Copy"
+        onclick={() => void copySelection()}
+      >
+        <Icon name="copy" size={15} />
+      </TooltipButton>
+      {#if canMark}
+        <span class="pdf-sel-colorbox" role="group" aria-label="Mark colour and opacity">
+          {#each MARK_PALETTE as c (c)}
+            <button
+              type="button"
+              class={`pdf-sel-swatch-btn ${pendingColor === c ? "is-active" : ""}`}
+              style={`background: ${c}`}
+              aria-label={`Mark colour ${c}`}
+              aria-pressed={pendingColor === c}
+              onclick={() => (pendingColor = c)}
+            ></button>
+          {/each}
+          <MenuSelect
+            value={String(Math.round(pendingOpacity * 100))}
+            options={OPACITY_OPTIONS}
+            label="Mark opacity"
+            buttonClass="pdf-sel-opacity-btn"
+            align="right"
+            onChange={(v) => (pendingOpacity = Number(v) / 100)}
+          />
+        </span>
+      {/if}
     </div>
-    {#if canMark}
-      <div class="pdf-sel-bar-row pdf-sel-bar-style">
-        {#each MARK_PALETTE as c (c)}
-          <button
-            type="button"
-            class={`pdf-sel-swatch-btn ${colorTouched && pendingColor === c ? "is-active" : ""}`}
-            style={`background: ${c}`}
-            aria-label={`Mark colour ${c}`}
-            aria-pressed={colorTouched && pendingColor === c}
-            onclick={() => {
-              pendingColor = c;
-              colorTouched = true;
-            }}
-          ></button>
-        {/each}
-        <input
-          class="pdf-sel-opacity"
-          type="range"
-          min="10"
-          max="100"
-          value={Math.round(pendingOpacity * 100)}
-          aria-label="Mark opacity"
-          oninput={(e) => {
-            pendingOpacity = Number((e.currentTarget as HTMLInputElement).value) / 100;
-            opacityTouched = true;
-          }}
-        />
-      </div>
-    {/if}
   </div>
 {/if}
