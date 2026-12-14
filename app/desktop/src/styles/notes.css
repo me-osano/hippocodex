@@ -1139,6 +1139,7 @@
   float: left;
   height: 0;
   color: var(--ink-faint);
+  opacity: 0.55;
   pointer-events: none;
 }
 

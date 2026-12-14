@@ -75,10 +75,12 @@
 	   the PDF line width so selection endpoints track the real glyphs. */
 	transform-origin: 0 0;
 }
-.tline ::selection {
-	/* Light blue at higher opacity: PDF pages are white, so the
-	   previous accent-tinted wash disappeared into the background. */
-	background: rgb(125 211 255 / 55%);
+/* NOTE: no descendant combinator — the selection pseudo-element
+   belongs to the .tline element itself (its text is direct content),
+   so ".tline ::selection" would never match it and the global 45%
+   wash governed PDF selections all along. */
+.tline::selection {
+	background: rgb(125 211 255 / 28%);
 }
 .tline mark {
 	color: transparent;
