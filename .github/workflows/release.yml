@@ -68,13 +68,31 @@ jobs:
           ./scripts/fetch-pdfium.sh
           ./scripts/fetch-tesseract.sh
 
-      - name: Check signing key presence
+      - name: Normalize signing key
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           if [ -z "$KEY" ]; then
             echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: this release carries no signed update artifacts."
+            exit 0
           fi
+          # The bundler strictly base64-decodes the env value; secrets
+          # pasted with stray characters (trailing %, surrounding
+          # prose) fail with "Invalid symbol ... offset N". Keep only
+          # the base64 alphabet, truncate at the closing padding
+          # (junk letters after == would corrupt the tail), then
+          # verify it decodes to a minisign secret key.
+          CLEAN="$(printf '%s' "$KEY" | tr -cd 'A-Za-z0-9+/=' | awk '{ if (match($0, /==/)) print substr($0,1,RSTART+1); else print }')"
+          if ! printf '%s' "$CLEAN" | base64 -d 2>/dev/null | head -c 19 | grep -q "untrusted comment"; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY secret is not a valid base64 minisign key after cleanup."
+            echo "Re-set it from the key file directly, e.g.: gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.config/hippocodex/tauri-updater.key"
+            exit 1
+          fi
+          printf '%s' "$CLEAN" > "$RUNNER_TEMP/tauri-updater.key"
+          chmod 600 "$RUNNER_TEMP/tauri-updater.key"
+          echo "TAURI_SIGNING_PRIVATE_KEY=$CLEAN" >> "$GITHUB_ENV"
+          echo "TAURI_SIGNING_PRIVATE_KEY_PATH=$RUNNER_TEMP/tauri-updater.key" >> "$GITHUB_ENV"
+          echo "Signing key normalized ($(printf '%s' "$CLEAN" | wc -c | tr -d ' ') base64 characters)."
 
       # tauri-action builds the AppImage (+ updater bundles/signatures)
       # and maintains latest.json on the release. The draft input only
@@ -83,7 +101,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # TAURI_SIGNING_PRIVATE_KEY(_PATH) come from the normalize
+          # step via GITHUB_ENV (sanitized); password stays a secret.
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}

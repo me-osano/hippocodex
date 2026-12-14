@@ -1,6 +1,6 @@
 # Releasing Hippocodex
 
-> Current version: **0.1.0** (Cargo workspace crates, `tauri.conf.json`,
+> Current version: **0.1.1** (Cargo workspace crates, `tauri.conf.json`,
 > and `app/desktop/package.json` all carry it; keep them in sync when
 > bumping). The project is pre-release and was never distributed
 > before v0.1.0, so databases are always created fresh at the current
@@ -27,6 +27,12 @@ Desktop builds can update themselves via signed GitHub Releases
   `npx tauri signer generate`. The **private key must never be
   committed**: the working copy lives at
   `~/.config/hippocodex/tauri-updater.key` (mode 600, no password).
+  Set the CI secret by redirecting the file — never copy-paste:
+  `gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.config/hippocodex/tauri-updater.key`.
+  (The release workflow also sanitizes the secret — base64-alphabet
+  only, truncated at the closing padding, decoded-prefix validated —
+  because a stray trailing character otherwise fails signing with
+  `Invalid symbol 37, offset <len>`.)
 - **Back it up** (password manager / offline storage) and add it as
   the GitHub Actions secrets `TAURI_SIGNING_PRIVATE_KEY` (and
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if you ever rotate to a
