@@ -1071,6 +1071,7 @@ mod tests {
             text: Some("note".into()),
             note: None,
             group_id: None,
+            quads: Vec::new(),
             created_at: 1,
             updated_at: 1,
         })

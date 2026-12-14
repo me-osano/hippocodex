@@ -271,6 +271,12 @@ mod tests {
             text: Some("important".into()),
             note: Some("check this".into()),
             group_id: Some("g1".into()),
+            quads: vec![NormalizedQuad::from_rect(&NormalizedRect {
+                x: 0.15,
+                y: 0.32,
+                width: 0.45,
+                height: 0.025,
+            })],
             created_at: 1,
             updated_at: 1,
         };
@@ -280,6 +286,8 @@ mod tests {
         assert_eq!(listed[0].group_id.as_deref(), Some("g1"));
         assert_eq!(listed[0].opacity, 0.4);
         assert_eq!(listed[0].note.as_deref(), Some("check this"));
+        assert_eq!(listed[0].quads.len(), 1);
+        assert_eq!(listed[0].quads[0].x2, 0.6);
         assert!(db.list_annotations(&id, Some(3)).unwrap().is_empty());
         // Restyle: colour/opacity/note update, geometry untouched.
         db.update_annotation(&Annotation {

@@ -485,7 +485,7 @@ impl DocumentRenderer for PdfEngine {
             for (page_idx, pdf_page) in inner.document.pages().iter().enumerate() {
                 let (crop_l, crop_b, crop_w, crop_h, quarters) = page_frame(&pdf_page);
                 let (pw, ph) = display_dims(crop_w, crop_h, quarters);
-                for annot in pdf_page.annotations().iter() {
+                for mut annot in pdf_page.annotations().iter() {
                     // Only markup/note/shape kinds are listed; links,
                     // widgets, popups and media stay functional-only.
                     let kind = match annot.annotation_type() {
@@ -503,6 +503,64 @@ impl DocumentRenderer for PdfEngine {
                         PdfPageAnnotationType::Stamp => "stamp",
                         PdfPageAnnotationType::Caret => "caret",
                         _ => continue,
+                    };
+                    // True QuadPoints for markup kinds when the file
+                    // carries them (attachment points in pdfium terms);
+                    // empty otherwise (callers derive a quad from bounds).
+                    let quads: Vec<NormalizedQuad> = {
+                        let mut out = Vec::new();
+                        let mut collect = |points: Vec<PdfQuadPoints>| {
+                            for q in points {
+                                let conv = |x: f32, y: f32| {
+                                    let (rx, ry) = rotate_point(
+                                        x - crop_l,
+                                        y - crop_b,
+                                        quarters,
+                                        crop_w,
+                                        crop_h,
+                                    );
+                                    (rx / pw, 1.0 - ry / ph)
+                                };
+                                let (x1, y1) = conv(q.x1.value, q.y1.value);
+                                let (x2, y2) = conv(q.x2.value, q.y2.value);
+                                let (x3, y3) = conv(q.x3.value, q.y3.value);
+                                let (x4, y4) = conv(q.x4.value, q.y4.value);
+                                out.push(NormalizedQuad {
+                                    x1,
+                                    y1,
+                                    x2,
+                                    y2,
+                                    x3,
+                                    y3,
+                                    x4,
+                                    y4,
+                                });
+                            }
+                        };
+                        match annot.annotation_type() {
+                            PdfPageAnnotationType::Highlight => {
+                                if let Some(a) = annot.as_highlight_annotation_mut() {
+                                    collect(a.attachment_points_mut().iter().collect());
+                                }
+                            }
+                            PdfPageAnnotationType::Underline => {
+                                if let Some(a) = annot.as_underline_annotation_mut() {
+                                    collect(a.attachment_points_mut().iter().collect());
+                                }
+                            }
+                            PdfPageAnnotationType::Strikeout => {
+                                if let Some(a) = annot.as_strikeout_annotation_mut() {
+                                    collect(a.attachment_points_mut().iter().collect());
+                                }
+                            }
+                            PdfPageAnnotationType::Squiggly => {
+                                if let Some(a) = annot.as_squiggly_annotation_mut() {
+                                    collect(a.attachment_points_mut().iter().collect());
+                                }
+                            }
+                            _ => {}
+                        }
+                        out
                     };
                     let Ok(bounds) = annot.bounds() else { continue };
                     let mut seg = Segment {
@@ -526,6 +584,7 @@ impl DocumentRenderer for PdfEngine {
                         page: page_idx as u32,
                         kind: kind.to_string(),
                         rect: line.rect,
+                        quads,
                         text: annot.contents().filter(|t| !t.trim().is_empty()),
                     });
                 }
@@ -796,6 +855,17 @@ fn layout_text_lines(chars: Vec<CharBox>, pw: f32, ph: f32) -> Vec<TextLine> {
 
 /// Rotate a segment box by clockwise quarter-turns into display space
 /// (`w`/`h` are the unrotated crop dimensions, y-up coordinates).
+/// Rotate one crop-space point (x from left, y from bottom) by the
+/// page's quarter-turns, mirroring `rotate_segment`'s mapping.
+fn rotate_point(x: f32, y: f32, quarters: u8, w: f32, h: f32) -> (f32, f32) {
+    match quarters {
+        1 => (y, w - x),
+        2 => (w - x, h - y),
+        3 => (h - y, x),
+        _ => (x, y),
+    }
+}
+
 fn rotate_segment(seg: &mut Segment, quarters: u8, w: f32, h: f32) {
     let (l, r, b, t) = (seg.left, seg.right, seg.bottom, seg.top);
     match quarters {

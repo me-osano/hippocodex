@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS annotations (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS annotation_quads (
+    annotation_id TEXT NOT NULL REFERENCES annotations(id) ON DELETE CASCADE,
+    seq           INTEGER NOT NULL,
+    x1 REAL NOT NULL, y1 REAL NOT NULL, x2 REAL NOT NULL, y2 REAL NOT NULL,
+    x3 REAL NOT NULL, y3 REAL NOT NULL, x4 REAL NOT NULL, y4 REAL NOT NULL,
+    PRIMARY KEY (annotation_id, seq)
+);
 CREATE TABLE IF NOT EXISTS collections (
     id   TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE
@@ -145,9 +152,10 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// never been distributed, so databases are always created fresh at
 /// the current schema — there is intentionally no migration path
 /// between versions (bump freely before 1.0; wipe dev DBs instead).
-/// v9 adds `ocr_lines` for persisted OCR selection boxes; v10 (current)
-/// adds annotation `opacity` + `note` (mark popup contents).
-pub(crate) const SCHEMA_VERSION: i64 = 10;
+/// v9 adds `ocr_lines` for persisted OCR selection boxes; v10 adds
+/// annotation `opacity` + `note` (mark popup contents); v11 (current)
+/// adds `annotation_quads` (per-line quad geometry for marks).
+pub(crate) const SCHEMA_VERSION: i64 = 11;
 /// Parser/extractor version recorded with every indexed page text
 /// (provenance only; reindexing is count-based, not version-gated).
 pub const PARSER_VERSION: &str = "pdfium-layout-v2";

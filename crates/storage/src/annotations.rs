@@ -6,18 +6,29 @@ use rusqlite::params;
 
 impl Storage {
     pub fn create_annotation(&mut self, ann: &Annotation) -> CoreResult<()> {
-        self.conn
-            .execute(
-                "INSERT INTO annotations (id, document_id, page, kind, x, y, width, height, color, opacity, text, note, group_id, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+        let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute(
+            "INSERT INTO annotations (id, document_id, page, kind, x, y, width, height, color, opacity, text, note, group_id, created_at, updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+            params![
+                ann.id, ann.document_id, ann.page as i64, kind_str(ann.kind),
+                ann.rect.x, ann.rect.y, ann.rect.width, ann.rect.height,
+                ann.color, ann.opacity.clamp(0.0, 1.0), ann.text, ann.note,
+                ann.group_id, ann.created_at, ann.updated_at
+            ],
+        )
+        .map_err(db_err)?;
+        for (seq, q) in ann.quads.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO annotation_quads (annotation_id, seq, x1, y1, x2, y2, x3, y3, x4, y4)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![
-                    ann.id, ann.document_id, ann.page as i64, kind_str(ann.kind),
-                    ann.rect.x, ann.rect.y, ann.rect.width, ann.rect.height,
-                    ann.color, ann.opacity.clamp(0.0, 1.0), ann.text, ann.note,
-                    ann.group_id, ann.created_at, ann.updated_at
+                    ann.id, seq as i64, q.x1, q.y1, q.x2, q.y2, q.x3, q.y3, q.x4, q.y4
                 ],
             )
             .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
 
@@ -77,6 +88,7 @@ impl Storage {
                     text: r.get(10)?,
                     note: r.get(11)?,
                     group_id: r.get(12)?,
+                    quads: Vec::new(),
                     created_at: r.get(13)?,
                     updated_at: r.get(14)?,
                 })
@@ -85,6 +97,47 @@ impl Storage {
         let mut out = Vec::new();
         for row in rows {
             out.push(row.map_err(db_err)?);
+        }
+        // Attach quad geometry (one query for the whole listing).
+        if !out.is_empty() {
+            let mut qstmt = self
+                .conn
+                .prepare(
+                    "SELECT q.annotation_id, q.x1, q.y1, q.x2, q.y2, q.x3, q.y3, q.x4, q.y4
+                     FROM annotation_quads q
+                     JOIN annotations a ON a.id = q.annotation_id
+                     WHERE a.document_id=?1 AND (?2 IS NULL OR a.page=?2)
+                     ORDER BY q.annotation_id, q.seq",
+                )
+                .map_err(db_err)?;
+            let qrows = qstmt
+                .query_map(params![document_id, page.map(|p| p as i64)], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        NormalizedQuad {
+                            x1: r.get(1)?,
+                            y1: r.get(2)?,
+                            x2: r.get(3)?,
+                            y2: r.get(4)?,
+                            x3: r.get(5)?,
+                            y3: r.get(6)?,
+                            x4: r.get(7)?,
+                            y4: r.get(8)?,
+                        },
+                    ))
+                })
+                .map_err(db_err)?;
+            let mut by_id: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            for (i, a) in out.iter().enumerate() {
+                by_id.insert(a.id.clone(), i);
+            }
+            for row in qrows {
+                let (ann_id, quad) = row.map_err(db_err)?;
+                if let Some(&i) = by_id.get(&ann_id) {
+                    out[i].quads.push(quad);
+                }
+            }
         }
         Ok(out)
     }
@@ -101,6 +154,7 @@ fn kind_str(k: AnnotationKind) -> &'static str {
         AnnotationKind::Highlight => "highlight",
         AnnotationKind::Underline => "underline",
         AnnotationKind::Strikethrough => "strikethrough",
+        AnnotationKind::Squiggly => "squiggly",
         AnnotationKind::Note => "note",
         AnnotationKind::StickyNote => "sticky_note",
         AnnotationKind::Drawing => "drawing",
@@ -111,6 +165,7 @@ fn kind_from_str(s: &str) -> AnnotationKind {
     match s {
         "underline" => AnnotationKind::Underline,
         "strikethrough" => AnnotationKind::Strikethrough,
+        "squiggly" => AnnotationKind::Squiggly,
         "note" => AnnotationKind::Note,
         "sticky_note" => AnnotationKind::StickyNote,
         "drawing" => AnnotationKind::Drawing,

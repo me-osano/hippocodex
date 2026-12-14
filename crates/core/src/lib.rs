@@ -11,7 +11,8 @@ pub use engine::{DocumentRenderer, DocumentSearch, DocumentStorage, OcrEngine};
 pub use error::{CoreError, CoreResult};
 pub use types::{
     Annotation, AnnotationKind, Bookmark, DocumentId, DocumentInfo, DocumentKind,
-    EmbeddedAnnotation, IndexJob, LibraryDocument, LibrarySearchHit, NormalizedRect, Note,
-    NoteSummary, OcrLine, OcrWord, OutlineItem, PageIndex, PageSize, ReadingPosition, SearchHit,
-    TILE_SIZE_PX, TableData, TableSheet, TextLine, WordBlock, WordBlockKind, kind_for_path,
+    EmbeddedAnnotation, IndexJob, LibraryDocument, LibrarySearchHit, NormalizedQuad,
+    NormalizedRect, Note, NoteSummary, OcrLine, OcrWord, OutlineItem, PageIndex, PageSize,
+    ReadingPosition, SearchHit, TILE_SIZE_PX, TableData, TableSheet, TextLine, WordBlock,
+    WordBlockKind, kind_for_path,
 };

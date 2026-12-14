@@ -325,6 +325,10 @@ pub struct Annotation {
     /// (one row per line box); `None` for single-rectangle marks.
     #[serde(default)]
     pub group_id: Option<String>,
+    /// Per-line quad geometry (spec corner order). Empty for legacy
+    /// rows; renderers/exporters fall back to a quad from the rect.
+    #[serde(default)]
+    pub quads: Vec<NormalizedQuad>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -335,9 +339,41 @@ pub enum AnnotationKind {
     Highlight,
     Underline,
     Strikethrough,
+    Squiggly,
     Note,
     StickyNote,
     Drawing,
+}
+
+/// One quad of a markup annotation, normalized display-space corners
+/// in PDF spec order: upper-left, upper-right, lower-left, lower-right
+/// (y measured from the top, like `NormalizedRect`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NormalizedQuad {
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+    pub x3: f32,
+    pub y3: f32,
+    pub x4: f32,
+    pub y4: f32,
+}
+
+impl NormalizedQuad {
+    /// Axis-aligned quad from a rect (capture path when only rects exist).
+    pub fn from_rect(r: &NormalizedRect) -> Self {
+        Self {
+            x1: r.x,
+            y1: r.y,
+            x2: r.x + r.width,
+            y2: r.y,
+            x3: r.x,
+            y3: r.y + r.height,
+            x4: r.x + r.width,
+            y4: r.y + r.height,
+        }
+    }
 }
 
 /// An annotation embedded in the PDF file itself (created by another
@@ -350,6 +386,10 @@ pub struct EmbeddedAnnotation {
     pub kind: String,
     /// Normalized display-space rect (crop- and rotation-aware).
     pub rect: NormalizedRect,
+    /// QuadPoints when the file carries them (markup kinds), in the
+    /// same normalized display space; empty when absent.
+    #[serde(default)]
+    pub quads: Vec<NormalizedQuad>,
     pub text: Option<String>,
 }
 
