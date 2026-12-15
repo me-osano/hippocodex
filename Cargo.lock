@@ -1812,33 +1812,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "hippo-operations"
-version = "0.1.5"
-dependencies = [
- "flate2",
- "hex",
- "hippo-core",
- "hippo-storage",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "zeroize",
- "zip",
-]
-
-[[package]]
-name = "hippo-search"
-version = "0.1.5"
-dependencies = [
- "hippo-core",
-]
-
-[[package]]
 name = "hippo-storage"
 version = "0.1.5"
 dependencies = [
  "argon2",
  "chacha20poly1305",
+ "flate2",
  "getrandom 0.2.17",
  "hex",
  "hippo-core",
@@ -1849,6 +1828,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -1856,10 +1836,11 @@ name = "hippo-tools"
 version = "0.1.5"
 dependencies = [
  "flate2",
+ "hippo-core",
+ "hippo-document",
  "image",
  "lopdf",
  "quick-xml 0.41.0",
- "zip",
 ]
 
 [[package]]
@@ -1869,8 +1850,6 @@ dependencies = [
  "base64 0.23.1",
  "hippo-core",
  "hippo-document",
- "hippo-operations",
- "hippo-search",
  "hippo-storage",
  "hippo-tools",
  "kamadak-exif",
