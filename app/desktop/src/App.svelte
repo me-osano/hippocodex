@@ -1805,7 +1805,11 @@
 					await closeDocument().catch(() => undefined);
 					workerDocId = null;
 				}
-				view = "home";
+				// Back to where the document came from: library documents
+				// return to the Library; external previews to Home.
+				const closedInLibrary =
+					closed.kind === "pdf" ? closed.managed : closed.file.in_library;
+				view = closedInLibrary ? "library" : "home";
 			}
 		} else if (closed.kind === "pdf" && workerDocId === closed.info.id) {
 			await closeDocument().catch(() => undefined);
@@ -1892,7 +1896,7 @@
 
 	const SUPPORTED_EXTENSIONS = new Set([
 		"pdf", "md", "markdown", "mkd", "txt", "text", "log", "csv", "tsv",
-		"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "docx", "xlsx", "pptx", "epub", "htm",
+		"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "docx", "xlsx", "epub", "htm",
 		"rs", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "java", "c", "h", "cpp",
 		"cc", "cxx", "hpp", "cs", "go", "php", "sh", "bash", "zsh", "pl", "lua", "r", "sql",
 		"swift", "kt", "scala", "hs", "css", "scss", "less", "html", "xml", "json", "yaml",
