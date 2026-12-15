@@ -16,8 +16,11 @@
 
 pub mod docx;
 pub mod formats;
+#[cfg(feature = "lopdf")]
+pub mod lopdf_text;
 pub mod ocr;
 pub mod pdf;
+pub mod presentation;
 pub mod scheduling;
 pub mod thumbnail;
 pub mod zipguard;
@@ -27,7 +30,5 @@ pub use formats::{
     parse_csv, parse_csv_auto, parse_epub, parse_html_blocks, parse_xlsx, table_to_text,
 };
 pub use pdf::PdfEngine;
-pub use scheduling::{
-    LruCache, RenderJob, RenderScheduler, TILE_SIZE, TileKey, bucket_scale, capped_render_scale,
-    visible_page_range, visible_tiles,
-};
+pub use presentation::{model_word_blocks, parse_pptx_model};
+pub use scheduling::{LruCache, bucket_scale, capped_render_scale};

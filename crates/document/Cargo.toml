@@ -10,7 +10,9 @@ default = []
 # scripts/fetch-pdfium.sh). Without this feature the `pdf` module's engine
 # reports EngineUnavailable, so scheduling/storage/UI still build and test
 # on machines without the native library.
-pdfium = ["dep:pdfium-render", "dep:lopdf"]
+pdfium = ["dep:pdfium-render", "lopdf"]
+# lopdf text extraction (`lopdf_text` module) without PDFium rendering.
+lopdf = ["dep:lopdf"]
 # Native Tesseract OCR (statically linked prebuilt leptonica+tesseract,
 # hash-pinned download in its build script; needs libclang for bindgen
 # and a tessdata directory at runtime). See docs/OCR.md.

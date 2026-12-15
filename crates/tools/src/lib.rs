@@ -6,9 +6,12 @@
 //! file selection, destination guards, and dialogues. Encrypted PDFs are
 //! rejected by every PDF tool.
 
+pub mod annotated;
 pub mod convert;
 pub mod layout;
 pub mod pdf;
+
+pub use annotated::export_annotated_pdf;
 
 /// Hard limits enforced across tools (mirrored by the desktop shell).
 pub const MAX_INPUT_BYTES: u64 = 128 * 1024 * 1024;

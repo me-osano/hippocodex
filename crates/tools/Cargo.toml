@@ -6,9 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# Guarded ZIP/XML extraction + lopdf text extraction shared with the
+# viewer; no PDFium/native deps pulled in (hence the explicit lopdf
+# feature instead of document's `pdfium`).
+hippo-core = { path = "../core" }
+hippo-document = { path = "../document", features = ["lopdf"] }
 lopdf = "0.42"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 quick-xml = "0.41"
 

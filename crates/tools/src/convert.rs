@@ -2,7 +2,7 @@
 
 use crate::layout::{BuiltPage, Para, build_pdf, paras_to_pdf};
 use lopdf::{Dictionary, Object};
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 
 // ---------------------------------------------------------------------------
 // Markdown (deliberate subset: headings, paragraphs, lists, quotes, code
@@ -170,18 +170,13 @@ pub fn markdown_to_pdf(bytes: &[u8]) -> Result<Vec<u8>, String> {
 // ---------------------------------------------------------------------------
 
 pub fn docx_to_pdf(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let cursor = Cursor::new(bytes);
-    let mut archive =
-        zip::ZipArchive::new(cursor).map_err(|e| format!("not a Word document: {e}"))?;
-    let mut xml = String::new();
-    {
-        let mut entry = archive
-            .by_name("word/document.xml")
-            .map_err(|_| "not a Word document (word/document.xml missing)".to_string())?;
-        entry
-            .read_to_string(&mut xml)
-            .map_err(|e| format!("could not read document.xml: {e}"))?;
-    }
+    // Guarded extraction (central-directory caps, bounded inflation)
+    // shared with the viewer via hippo-document; the style-faithful
+    // XML walk below stays local because layout needs heading levels
+    // and bullet indents that the viewer's WordBlock model drops.
+    let xml_bytes = hippo_document::docx::validated_document_xml(bytes)
+        .map_err(|e| format!("not a readable Word document: {e}"))?;
+    let xml = String::from_utf8_lossy(&xml_bytes).into_owned();
     let paras = parse_docx_xml(&xml)?;
     paras_to_pdf(&paras)
 }

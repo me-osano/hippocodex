@@ -284,13 +284,15 @@ pub fn compress_pdf(bytes: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn pdf_to_text(bytes: &[u8]) -> Result<String, String> {
-    let doc = load_pdf(bytes)?;
-    let total = doc.get_pages().len() as u32;
-    let mut pages = Vec::new();
-    for page in 1..=total {
-        let text = doc.extract_text(&[page]).unwrap_or_default();
-        pages.push(text.trim().to_string());
-    }
+    // Shared lopdf extraction loop (hippo-document); encrypted PDFs
+    // are rejected there with the tools' wording preserved by mapping.
+    let pages = hippo_document::lopdf_text::page_texts(bytes).map_err(|e| {
+        e.replace(
+            "encrypted PDFs are not supported",
+            "encrypted PDFs are not supported by document tools",
+        )
+    })?;
+    let pages: Vec<String> = pages.iter().map(|t| t.trim().to_string()).collect();
     Ok(pages.join("\n\n"))
 }
 
@@ -375,12 +377,12 @@ pub fn text_to_markdown(pages: &[String]) -> String {
 }
 
 pub fn pdf_to_markdown(bytes: &[u8]) -> Result<String, String> {
-    let doc = load_pdf(bytes)?;
-    let total = doc.get_pages().len() as u32;
-    let mut pages = Vec::new();
-    for page in 1..=total {
-        pages.push(doc.extract_text(&[page]).unwrap_or_default());
-    }
+    let pages = hippo_document::lopdf_text::page_texts(bytes).map_err(|e| {
+        e.replace(
+            "encrypted PDFs are not supported",
+            "encrypted PDFs are not supported by document tools",
+        )
+    })?;
     Ok(text_to_markdown(&pages))
 }
 

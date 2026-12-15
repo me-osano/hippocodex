@@ -22,7 +22,10 @@ pub const MAX_BLOCK_CHARS: usize = 32_000;
 pub const DOCUMENT_PART: &str = "word/document.xml";
 
 /// Validate the package directory, then inflate only `word/document.xml`.
-fn validated_document_xml(bytes: &[u8]) -> Result<Vec<u8>, String> {
+/// Shared with `hippo-tools` (Word→PDF conversion), which needs the
+/// raw XML for style-faithful layout but must not reimplement the
+/// guarded ZIP boundary.
+pub fn validated_document_xml(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let parts = crate::zipguard::extract_parts(
         bytes,
         "Word document",
