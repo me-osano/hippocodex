@@ -43,6 +43,8 @@ pub(crate) use reader::{
     OpenAnyOutcome, doc_hash, open_any_path_blocking, open_document_blocking,
     resolve_pdfium_path_in,
 };
+#[cfg(feature = "ocr")]
+pub(crate) use reader::resolve_tessdata_dir_in;
 pub(crate) use workspaces::workspace_paths;
 
 use engine::{SharedL1, WorkerHandle};
