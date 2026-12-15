@@ -70,6 +70,33 @@ export function libraryDisplayName(doc: {
   return doc.title || doc.content_title || stripExtension(doc.original_name);
 }
 
+/**
+ * Default Hippobundle export filename:
+ * `<collection>.ymmddhhmm.hippobundle` — e.g.
+ * `library.2612152240.hippobundle` for 2026-12-15 22:40.
+ * Whole-library exports (no collection) use the `library` base.
+ * Collection names are filename-sanitized (lowercased, runs of
+ * unsafe characters collapsed to `-`).
+ */
+export function bundleExportFileName(
+	collection: string | null | undefined,
+	now = new Date(),
+): string {
+	const base =
+		(collection ?? "")
+			.trim()
+			.toLowerCase()
+			.replace(/[^a-z0-9._-]+/g, "-")
+			.replace(/^[.\-]+/, "")
+			.replace(/[.\-]+$/, "")
+			.slice(0, 64) || "library";
+	const p2 = (n: number) => String(n).padStart(2, "0");
+	const stamp =
+		`${p2(now.getFullYear() % 100)}${p2(now.getMonth() + 1)}${p2(now.getDate())}` +
+		`${p2(now.getHours())}${p2(now.getMinutes())}`;
+	return `${base}.${stamp}.hippobundle`;
+}
+
 export function displayPath(path: string | undefined): string | undefined {
   if (!path) return undefined;
   const normalized = path.replace(/\\/g, "/");

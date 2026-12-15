@@ -1,5 +1,6 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
+import { bundleExportFileName } from "./format";
 
 // Mirrors of the Rust DTOs in crates/core (serde rename = field names).
 
@@ -857,9 +858,11 @@ export function importBundle(path: string, passphrase?: string): Promise<ImportR
   return invoke<ImportReport>("import_bundle", { path, passphrase: passphrase ?? null });
 }
 
-export async function exportBundleDialog(): Promise<string | null> {
+export async function exportBundleDialog(
+  collection?: string | null,
+): Promise<string | null> {
   const selected = await save({
-    defaultPath: "hippocodex-library.hippobundle",
+    defaultPath: bundleExportFileName(collection),
     filters: [{ name: "Hippocodex bundle", extensions: ["hippobundle", "zip"] }],
   });
   return typeof selected === "string" ? selected : null;

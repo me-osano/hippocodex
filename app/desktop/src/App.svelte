@@ -1206,7 +1206,7 @@
 		collection: string | null,
 		passphrase: string | null,
 	): Promise<HippobundleExportResult | null> {
-		const dest = await exportBundleDialog();
+		const dest = await exportBundleDialog(collection);
 		if (!dest) return null;
 		libraryBusy = true;
 		try {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	bundleExportFileName,
 	displayPath,
 	formatBytes,
 	formatRelativeDate,
@@ -57,6 +58,26 @@ describe("greetingForTime", () => {
 		expect(greetingForTime(new Date(2026, 0, 1, 9))).toBe("GOOD MORNING USER!");
 		expect(greetingForTime(new Date(2026, 0, 1, 15))).toBe("GOOD AFTERNOON USER!");
 		expect(greetingForTime(new Date(2026, 0, 1, 21))).toBe("GOOD EVENING USER!");
+	});
+});
+
+describe("bundleExportFileName", () => {
+	const stamp = new Date(2026, 11, 15, 22, 40);
+	it("uses library base with yymmddhhmm stamp for whole-library exports", () => {
+		expect(bundleExportFileName(null, stamp)).toBe("library.2612152240.hippobundle");
+		expect(bundleExportFileName(undefined, stamp)).toBe("library.2612152240.hippobundle");
+		expect(bundleExportFileName("", stamp)).toBe("library.2612152240.hippobundle");
+	});
+	it("uses the sanitized collection name when scoped", () => {
+		expect(bundleExportFileName("Study Papers", stamp)).toBe(
+			"study-papers.2612152240.hippobundle",
+		);
+		expect(bundleExportFileName("a/b\\c:d*e?", stamp)).toBe("a-b-c-d-e.2612152240.hippobundle");
+	});
+	it("zero-pads every stamp field", () => {
+		expect(bundleExportFileName("x", new Date(2026, 0, 5, 3, 7))).toBe(
+			"x.2601050307.hippobundle",
+		);
 	});
 });
 
