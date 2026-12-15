@@ -1,12 +1,12 @@
-//! Thin desktop wrappers over `hippo-operations` bundle export/import.
-//! All format and cryptography logic lives in the operations crate;
+//! Thin desktop wrappers over `hippo-storage` bundle export/import.
+//! All format and cryptography logic lives in the storage crate;
 //! blob bytes go through vault-aware hooks so bundles always carry
 //! plaintext (the bundle has its own optional passphrase encryption).
 
 use std::path::Path;
 use std::sync::Arc;
 
-pub use hippo_operations::{BlobHooks, ExportReport, ImportReport};
+pub use hippo_storage::{BlobHooks, ExportReport, ImportReport};
 
 #[allow(clippy::type_complexity)]
 fn vault_hooks(
@@ -44,7 +44,7 @@ pub fn export_bundle(
     let mut storage = state.storage.lock().unwrap();
     let blobs = crate::blobs_dir_of(state);
     let (read_document, write_document, read_attachment, write_attachment) = vault_hooks(state);
-    hippo_operations::export_bundle_with_hooks(
+    hippo_storage::export_bundle_with_hooks(
         &mut storage,
         &blobs,
         dest,
@@ -67,7 +67,7 @@ pub fn import_bundle(
     let mut storage = state.storage.lock().unwrap();
     let blobs = crate::blobs_dir_of(state);
     let (read_document, write_document, read_attachment, write_attachment) = vault_hooks(state);
-    hippo_operations::import_bundle_with_hooks(
+    hippo_storage::import_bundle_with_hooks(
         &mut storage,
         &blobs,
         src,

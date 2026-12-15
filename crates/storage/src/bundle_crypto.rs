@@ -1,5 +1,5 @@
 //! Hippobundle passphrase cryptography: wire-format adapter over the
-//! canonical primitives in `hippo_storage::vault` (Argon2id wrapping,
+//! canonical primitives in [`crate::vault`] (Argon2id wrapping,
 //! HKDF subkeys, HCBL XChaCha20-Poly1305 framing, opaque blob ids).
 //!
 //! Two bundle-specific formats are preserved byte-for-byte so existing
@@ -10,13 +10,13 @@
 //!   `BLOB_AAD || version || u16be(context.len) || context || digest`
 //!   (no context-length suffix), unlike the vault layout.
 //!
-//! Everything else delegates to `hippo_storage::vault`.
+//! Everything else delegates to `crate::vault`.
 
-use hippo_storage::vault;
+use crate::vault;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-pub use hippo_storage::vault::{KEY_BYTES, opaque_blob_id, validate_context};
+pub use crate::vault::{KEY_BYTES, opaque_blob_id, validate_context};
 
 /// Public metadata required to unlock a random bundle data key. Safe to
 /// store beside ciphertext; contains neither passphrase nor plaintext key.
@@ -125,7 +125,7 @@ fn legacy_blob_aad(context: &str, digest: &[u8; 32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hippo_storage::vault::{self, BLOB_MAGIC};
+    use crate::vault::{self, BLOB_MAGIC};
 
     const TEST_PASSPHRASE: &str = "correct horse battery staple";
 

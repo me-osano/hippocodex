@@ -21,6 +21,9 @@ sha2 = "0.10"
 hex = "0.4"
 zeroize = "1"
 getrandom = "0.2"
+# Hippobundle ZIP container (formerly hippo-operations).
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [lints]
 workspace = true

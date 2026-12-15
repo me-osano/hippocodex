@@ -8,9 +8,9 @@
 //! HCBL-framed ciphertext. Import validates the whole entry set and every
 //! blob's hash *before* writing any rows, so a bad archive restores nothing.
 
-use crate::crypto::{self, KEY_BYTES, VaultKeyEnvelope};
+use crate::Storage;
+use crate::bundle_crypto::{self as crypto, KEY_BYTES, VaultKeyEnvelope};
 use hippo_core::*;
-use hippo_storage::Storage;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -1096,7 +1096,7 @@ mod tests {
 
     fn temp_root(tag: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "hippo-operations-{tag}-{}-{}",
+            "hippo-bundle-{tag}-{}-{}",
             std::process::id(),
             now_secs()
         ));

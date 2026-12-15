@@ -4,7 +4,6 @@ exclude = ["fuzz"]
 members = [
     "crates/core",
     "crates/document",
-    "crates/operations",
     "crates/tools",
     "crates/storage",
     "crates/search",

@@ -12,7 +12,6 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 hippo-document = { path = "../crates/document" }
-hippo-operations = { path = "../crates/operations" }
 hippo-storage = { path = "../crates/storage" }
 serde_json = "1"
 

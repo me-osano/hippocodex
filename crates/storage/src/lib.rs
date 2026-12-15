@@ -4,10 +4,14 @@
 //!
 //! Module map: `schema` (DDL + migrations), `documents` (rows, listing,
 //! trash, blob ownership), `reading` (positions), `annotations`,
-//! `bookmarks`, `labels` (collections/tags), `texts` (page texts + search).
+//! `bookmarks`, `labels` (collections/tags), `texts` (page texts + search),
+//! `vault` (canonical encryption primitives), `bundle` + `bundle_crypto`
+//! (Hippobundle v1 export/import, formerly the `hippo-operations` crate).
 
 mod annotations;
 mod bookmarks;
+pub mod bundle;
+pub mod bundle_crypto;
 pub mod chunks;
 mod documents;
 mod jobs;
@@ -24,10 +28,14 @@ use hippo_core::*;
 use rusqlite::Connection;
 use std::path::Path;
 
+pub use bundle::{
+    BlobHooks, BlobReadFn, BlobWriteFn, ExportReport, ImportReport, export_bundle,
+    export_bundle_with_hooks, import_bundle, import_bundle_with_hooks,
+};
 pub use notes::{MAX_NOTE_BODY_BYTES, derive_note_title};
 pub use schema::{
     CSV_PARSER_VERSION, EPUB_PARSER_VERSION, HTML_PARSER_VERSION, OCR_PARSER_VERSION,
-    PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION,
+    PARSER_VERSION, PPTX_PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION,
     XLSX_PARSER_VERSION,
 };
 pub use texts::{extraction_quality, extraction_quality_of};

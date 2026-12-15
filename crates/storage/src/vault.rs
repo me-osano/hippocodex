@@ -18,9 +18,10 @@
 //! apart from plaintext during conversion (and vice versa).
 //!
 //! This module is also the canonical home of the shared passphrase /
-//! blob-encryption primitives used by `hippo-operations` for encrypted
-//! Hippobundles (`wrap_data_key`, `encrypt_blob_framed`,
-//! `opaque_blob_id`): one implementation, two wire-format adapters
+//! blob-encryption primitives used by the Hippobundle adapter
+//! (`crate::bundle_crypto`) for encrypted bundles (`wrap_data_key`,
+//! `encrypt_blob_framed`, `opaque_blob_id`): one implementation, two
+//! wire-format adapters
 //! (vault `vault.json` hex envelope + workspace-bound blob AAD here;
 //! bundle camelCase envelope + legacy context AAD there).
 

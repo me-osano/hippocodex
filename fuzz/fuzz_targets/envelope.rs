@@ -9,7 +9,7 @@ use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(envelope) =
-        serde_json::from_slice::<hippo_operations::crypto::VaultKeyEnvelope>(data)
+        serde_json::from_slice::<hippo_storage::bundle_crypto::VaultKeyEnvelope>(data)
     {
         let _ = envelope.validate_format();
         let _ = envelope.unlock("fuzz passphrase value");

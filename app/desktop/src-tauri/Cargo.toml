@@ -15,7 +15,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 hippo-core = { path = "../../../crates/core" }
 hippo-document = { path = "../../../crates/document" }
-hippo-operations = { path = "../../../crates/operations" }
 hippo-tools = { path = "../../../crates/tools" }
 hippo-storage = { path = "../../../crates/storage" }
 hippo-search = { path = "../../../crates/search" }
