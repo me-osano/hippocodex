@@ -151,42 +151,133 @@ CREATE INDEX IF NOT EXISTS idx_documents_last_opened ON documents(last_opened_at
 CREATE INDEX IF NOT EXISTS idx_annotations_doc_page ON annotations(document_id, page);
 CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DESC);
 ";
-/// Current `PRAGMA user_version`. The project is pre-release and has
-/// never been distributed, so databases are always created fresh at
-/// the current schema — there is intentionally no migration path
-/// between versions (bump freely before 1.0; wipe dev DBs instead).
+/// Current `PRAGMA user_version`. Older databases are migrated in
+/// place by [`migrate`] (see its docs for the chain); a database
+/// stamped newer than this is refused at open (downgrade protection)
+/// rather than silently re-stamped.
 /// v9 adds `ocr_lines` for persisted OCR selection boxes; v10 adds
 /// annotation `opacity` + `note` (mark popup contents); v11 (current)
 /// adds `annotation_quads` (per-line quad geometry for marks).
 pub(crate) const SCHEMA_VERSION: i64 = 11;
 
-/// Additive repair for databases created before v10/v11: the fresh-DDL
-/// policy means `CREATE TABLE IF NOT EXISTS` never adds columns to an
-/// existing `annotations` table, so a pre-v10 database would fail every
-/// annotation insert (`table annotations has no column named opacity`).
-/// Add any missing columns in place (data-preserving, idempotent).
-/// New tables (e.g. `annotation_quads`) need no repair — the schema
-/// batch already creates them when absent.
+pub(crate) fn has_column(
+    conn: &rusqlite::Connection,
+    table: &str,
+    column: &str,
+) -> CoreResult<bool> {
+    // `table` is always an internal literal, never user input.
+    let sql = format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1");
+    conn.query_row(&sql, rusqlite::params![column], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)
+        .map_err(db_err)
+}
+
+/// Additive repair for databases created before v10/v11: `CREATE TABLE
+/// IF NOT EXISTS` never adds columns to an existing `annotations`
+/// table, so a pre-v10 database would fail every annotation insert
+/// (`table annotations has no column named opacity`). Add any missing
+/// columns in place (data-preserving, idempotent). Also run on every
+/// open as a belt-and-braces repair for databases stamped current by
+/// older builds. New tables (e.g. `annotation_quads`) need no repair —
+/// the schema batch already creates them when absent.
 pub(crate) fn ensure_annotation_columns(conn: &rusqlite::Connection) -> CoreResult<()> {
-    let mut stmt = conn
-        .prepare("PRAGMA table_info(annotations)")
-        .map_err(db_err)?;
-    let mut cols: Vec<String> = Vec::new();
-    let rows = stmt.query_map([], |r| r.get::<_, String>(1));
-    for row in rows.map_err(db_err)? {
-        cols.push(row.map_err(db_err)?);
-    }
-    drop(stmt);
-    if !cols.iter().any(|c| c == "opacity") {
+    if !has_column(conn, "annotations", "opacity")? {
         conn.execute(
             "ALTER TABLE annotations ADD COLUMN opacity REAL NOT NULL DEFAULT 1",
             [],
         )
         .map_err(db_err)?;
     }
-    if !cols.iter().any(|c| c == "note") {
+    if !has_column(conn, "annotations", "note")? {
         conn.execute("ALTER TABLE annotations ADD COLUMN note TEXT", [])
             .map_err(db_err)?;
+    }
+    Ok(())
+}
+
+fn add_column_if_missing(
+    conn: &rusqlite::Connection,
+    table: &str,
+    column: &str,
+    ddl: &str,
+) -> CoreResult<()> {
+    if !has_column(conn, table, column)? {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {ddl}"), [])
+            .map_err(db_err)?;
+    }
+    Ok(())
+}
+
+/// In-place migration chain from any older stamped version to
+/// [`SCHEMA_VERSION`]. Steps are version-gated (`from < N` applies
+/// step N) and idempotent — the caller stamps the new version only
+/// after every step succeeds, so a failed migration is retried on
+/// next open. New *tables* (chunks v5, ocr_lines v9, annotation_quads
+/// v11) come from the `SCHEMA` batch the caller runs after this
+/// chain; this
+/// chain owns ALTERs to pre-existing tables and the v<5 FTS recreate
+/// (the caller rebuilds FTS rows afterward for <5 databases, since
+/// the recreated virtual tables start empty). The caller runs this
+/// chain *before* the `SCHEMA` batch: batch indexes may reference
+/// columns only a migration adds (e.g. `idx_notes_document_id`).
+///
+/// - →v3: `documents.kind` + confident-case backfill (extension/page
+///   count/page-text heuristics; leftovers derive at read time).
+/// - →v5: recreate `search_fts`/`search_tri` at the current shape
+///   (origin + chunk_id columns, trigram companion).
+/// - →v6: `notes.document_id` + partial unique index.
+/// - →v7: `notes.tags`.
+/// - →v8: `annotations.group_id`.
+/// - →v10: annotation `opacity` + `note` (via
+///   [`ensure_annotation_columns`]).
+pub(crate) fn migrate(conn: &rusqlite::Connection, from_version: i64) -> CoreResult<()> {
+    if from_version < 3 {
+        add_column_if_missing(conn, "documents", "kind", "kind TEXT NOT NULL DEFAULT ''")?;
+        conn.execute_batch(
+            "UPDATE documents SET kind='pdf' WHERE kind='' AND (
+                lower(original_name) LIKE '%.pdf' OR page_count > 1
+                OR EXISTS (SELECT 1 FROM page_texts pt WHERE pt.document_id = documents.id));
+             UPDATE documents SET kind='markdown' WHERE kind='' AND (
+                lower(original_name) LIKE '%.md' OR lower(original_name) LIKE '%.markdown'
+                OR lower(original_name) LIKE '%.mkd');
+             UPDATE documents SET kind='image' WHERE kind='' AND (
+                lower(original_name) LIKE '%.png' OR lower(original_name) LIKE '%.jpg'
+                OR lower(original_name) LIKE '%.jpeg' OR lower(original_name) LIKE '%.gif'
+                OR lower(original_name) LIKE '%.webp' OR lower(original_name) LIKE '%.bmp'
+                OR lower(original_name) LIKE '%.svg');",
+        )
+        .map_err(db_err)?;
+    }
+    if from_version < 5 {
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS search_fts;
+             DROP TABLE IF EXISTS search_tri;
+             CREATE VIRTUAL TABLE search_fts USING fts5(
+                document_id UNINDEXED, page UNINDEXED, origin UNINDEXED,
+                chunk_id UNINDEXED, title, author, body,
+                tokenize='porter unicode61');
+             CREATE VIRTUAL TABLE search_tri USING fts5(
+                document_id UNINDEXED, page UNINDEXED, origin UNINDEXED,
+                chunk_id UNINDEXED, body, tokenize='trigram');",
+        )
+        .map_err(db_err)?;
+    }
+    if from_version < 6 {
+        add_column_if_missing(conn, "notes", "document_id", "document_id TEXT")?;
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_document_id
+             ON notes(document_id) WHERE document_id IS NOT NULL;",
+        )
+        .map_err(db_err)?;
+    }
+    if from_version < 7 {
+        add_column_if_missing(conn, "notes", "tags", "tags TEXT NOT NULL DEFAULT '[]'")?;
+    }
+    if from_version < 8 {
+        add_column_if_missing(conn, "annotations", "group_id", "group_id TEXT")?;
+    }
+    if from_version < 10 {
+        ensure_annotation_columns(conn)?;
     }
     Ok(())
 }
@@ -204,7 +295,6 @@ pub const WORD_PARSER_VERSION: &str = "docx-v1";
 /// single page-0 text for FTS; these kinds have no pages).
 pub const CSV_PARSER_VERSION: &str = "csv-v1";
 pub const XLSX_PARSER_VERSION: &str = "xlsx-v1";
-pub const PPTX_PARSER_VERSION: &str = "pptx-v1";
 pub const EPUB_PARSER_VERSION: &str = "epub-v1";
 pub const HTML_PARSER_VERSION: &str = "html-v1";
 /// Default trash retention: soft-deleted documents older than this are

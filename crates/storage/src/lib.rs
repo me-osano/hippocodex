@@ -8,7 +8,7 @@
 
 mod annotations;
 mod bookmarks;
-mod chunks;
+pub mod chunks;
 mod documents;
 mod jobs;
 mod labels;
@@ -16,7 +16,7 @@ mod notes;
 mod reading;
 mod schema;
 mod search_index;
-mod search_query;
+pub mod search_query;
 mod texts;
 pub mod vault;
 
@@ -27,7 +27,7 @@ use std::path::Path;
 pub use notes::{MAX_NOTE_BODY_BYTES, derive_note_title};
 pub use schema::{
     CSV_PARSER_VERSION, EPUB_PARSER_VERSION, HTML_PARSER_VERSION, OCR_PARSER_VERSION,
-    PARSER_VERSION, PPTX_PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION,
+    PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION,
     XLSX_PARSER_VERSION,
 };
 pub use texts::{extraction_quality, extraction_quality_of};
@@ -203,6 +203,15 @@ impl Storage {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap_or(0);
+        if version > schema::SCHEMA_VERSION {
+            // Downgrade protection: never silently re-stamp a newer
+            // database (created by a newer build) as current.
+            return Err(CoreError::Io(format!(
+                "This database uses schema v{version}, newer than the v{} supported \
+                 by this build. Upgrade Hippocodex instead of opening it here.",
+                schema::SCHEMA_VERSION
+            )));
+        }
         let has_documents: bool = conn
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'documents'",
@@ -211,7 +220,16 @@ impl Storage {
             )
             .map(|n| n > 0)
             .unwrap_or(false);
+        if has_documents && version < schema::SCHEMA_VERSION {
+            // ALTERs for pre-existing tables first (CREATE IF NOT
+            // EXISTS cannot add columns, and its indexes may reference
+            // not-yet-added columns); steps are idempotent and the new
+            // version is stamped only after they all succeed.
+            schema::migrate(&conn, version)?;
+        }
         if version != schema::SCHEMA_VERSION || !has_documents {
+            // Creates any missing tables at the current shape (fresh
+            // databases, and new tables added by later versions).
             conn.execute_batch(schema::SCHEMA).map_err(db_err)?;
         }
         // Additive repair for pre-v10 databases (missing columns on
@@ -222,7 +240,13 @@ impl Storage {
             schema::SCHEMA_VERSION
         ))
         .map_err(db_err)?;
-        Ok(Self { conn })
+        let mut storage = Self { conn };
+        if has_documents && version < 5 {
+            // The v<5 FTS recreate starts from empty virtual tables;
+            // refill the disposable index from canonical rows.
+            storage.rebuild_search_index(None)?;
+        }
+        Ok(storage)
     }
 }
 
@@ -387,6 +411,155 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].opacity, 0.4);
         drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn write_fixture_db(dir_name: &str, ddl: &str, version: i64) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(dir_name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(ddl).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {version};"))
+                .unwrap();
+        }
+        path
+    }
+
+    fn stamped_version(path: &std::path::Path) -> i64 {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn v9_database_migrates_to_current_preserving_rows() {
+        // Released v0.1.0-0.1.2 shape: annotations without opacity/note,
+        // no annotation_quads table.
+        let hash = "a".repeat(64);
+        let ddl = format!(
+            "CREATE TABLE documents (
+                id TEXT PRIMARY KEY, content_hash TEXT NOT NULL UNIQUE,
+                title TEXT, author TEXT, original_name TEXT NOT NULL DEFAULT '',
+                page_count INTEGER NOT NULL, file_size INTEGER,
+                needs_password INTEGER NOT NULL DEFAULT 0,
+                kind TEXT NOT NULL DEFAULT '', deleted_at_unix INTEGER,
+                created_at INTEGER NOT NULL, last_opened_at INTEGER NOT NULL);
+             CREATE TABLE annotations (
+                id TEXT PRIMARY KEY, document_id TEXT NOT NULL, page INTEGER NOT NULL,
+                kind TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL,
+                width REAL NOT NULL, height REAL NOT NULL, color TEXT NOT NULL,
+                text TEXT, group_id TEXT,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+             INSERT INTO documents VALUES ('{hash}', '{hash}', 'Paper', NULL, 'paper.pdf', 3, 10, 0, 'pdf', NULL, 1, 1);
+             INSERT INTO annotations VALUES ('ann1', '{hash}', 0, 'highlight', 0.1, 0.2, 0.3, 0.02, '#7FD3FF', 'quote', NULL, 1, 1);"
+        );
+        let path = write_fixture_db("hippo-migrate-v9-test", &ddl, 9);
+        let db = Storage::open(&path).unwrap();
+        assert_eq!(stamped_version(&path), schema::SCHEMA_VERSION);
+        let (opacity, note): (f64, Option<String>) = db
+            .conn
+            .query_row(
+                "SELECT opacity, note FROM annotations WHERE id = 'ann1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(opacity, 1.0);
+        assert_eq!(note, None);
+        let quads: i64 = db
+            .conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'annotation_quads'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(quads, 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn v2_database_migrates_full_chain_and_rebuilds_fts() {
+        // Pre-kind/pre-notes-tags shape with the old 4-column FTS table.
+        let hash = "b".repeat(64);
+        let ddl = format!(
+            "CREATE TABLE documents (
+                id TEXT PRIMARY KEY, content_hash TEXT NOT NULL UNIQUE,
+                title TEXT, author TEXT, original_name TEXT NOT NULL DEFAULT '',
+                page_count INTEGER NOT NULL, file_size INTEGER,
+                needs_password INTEGER NOT NULL DEFAULT 0,
+                deleted_at_unix INTEGER,
+                created_at INTEGER NOT NULL, last_opened_at INTEGER NOT NULL);
+             CREATE TABLE page_texts (
+                document_id TEXT NOT NULL, page INTEGER NOT NULL, text TEXT NOT NULL,
+                char_count INTEGER NOT NULL DEFAULT 0, quality REAL NOT NULL DEFAULT 0,
+                parser_version TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (document_id, page));
+             CREATE TABLE notes (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+             CREATE TABLE annotations (
+                id TEXT PRIMARY KEY, document_id TEXT NOT NULL, page INTEGER NOT NULL,
+                kind TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL,
+                width REAL NOT NULL, height REAL NOT NULL, color TEXT NOT NULL,
+                text TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+             CREATE VIRTUAL TABLE search_fts USING fts5(
+                document_id UNINDEXED, title, author, body,
+                tokenize='porter unicode61');
+             INSERT INTO documents VALUES ('{hash}', '{hash}', 'Paper', NULL, 'paper.pdf', 1, 10, 0, NULL, 1, 1);
+             INSERT INTO page_texts VALUES ('{hash}', 0, 'a quixotic passage', 18, 1.0, 'test-v1');
+             INSERT INTO notes VALUES ('note1', 'N', 'body', 1, 1, 1);
+             INSERT INTO search_fts VALUES ('{hash}', 'Paper', NULL, 'a quixotic passage');"
+        );
+        let path = write_fixture_db("hippo-migrate-v2-test", &ddl, 2);
+        let db = Storage::open(&path).unwrap();
+        assert_eq!(stamped_version(&path), schema::SCHEMA_VERSION);
+        let kind: String = db
+            .conn
+            .query_row(
+                "SELECT kind FROM documents WHERE id = ?1",
+                params![hash],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kind, "pdf");
+        assert!(schema::has_column(&db.conn, "notes", "document_id").unwrap());
+        assert!(schema::has_column(&db.conn, "notes", "tags").unwrap());
+        assert!(schema::has_column(&db.conn, "annotations", "group_id").unwrap());
+        assert!(schema::has_column(&db.conn, "annotations", "opacity").unwrap());
+        let hits = db.search_library("quixotic").unwrap();
+        assert!(
+            hits.iter().any(|h| h.document_id == hash),
+            "expected rebuilt FTS hit for migrated doc, got {hits:?}"
+        );
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn newer_schema_version_is_refused() {
+        let dir = std::env::temp_dir().join("hippo-migrate-newer-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        drop(Storage::open(&path).unwrap());
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch("PRAGMA user_version = 99;").unwrap();
+        }
+        let err = match Storage::open(&path) {
+            Ok(_) => panic!("opening a newer-schema database must fail"),
+            Err(e) => e,
+        };
+        assert!(
+            err.to_string().contains("newer"),
+            "expected downgrade refusal, got: {err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
