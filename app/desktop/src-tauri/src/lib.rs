@@ -50,6 +50,9 @@ pub struct AppState {
     open_document_id: Mutex<Option<DocumentId>>,
     info: Mutex<Option<DocumentInfo>>,
     epoch: AtomicU64,
+    /// Launched via the autostart entry (`--autostart` arg): start
+    /// hidden in the tray instead of showing the window.
+    started_silent: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -3547,6 +3550,109 @@ fn startup_log(label: &str) {
     }
 }
 
+fn show_main_window(handle: &tauri::AppHandle) {
+    if let Some(window) = handle.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Open paths handed to us at launch (OS file associations, second
+/// launches forwarded by single-instance, HIPPO_OPEN_ON_START) and
+/// push results to the already-running frontend. Repeats tolerate
+/// the listener not being registered yet on a cold start.
+fn emit_open_paths(
+    handle: &tauri::AppHandle,
+    state: &Arc<AppState>,
+    paths: Vec<String>,
+    repeats: usize,
+    delay_ms: u64,
+) {
+    use tauri::Emitter;
+    for path in paths {
+        match open_any_path_blocking(state, &path) {
+            Ok(OpenAnyOutcome::Pdf(result)) => {
+                for _ in 0..repeats {
+                    let _ = handle.emit_to("main", "hippo:document-opened", &result);
+                    if delay_ms > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    }
+                }
+            }
+            Ok(OpenAnyOutcome::File(result)) => {
+                for _ in 0..repeats {
+                    let _ = handle.emit_to("main", "hippo:file-opened", &result);
+                    if delay_ms > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    }
+                }
+            }
+            Err(e) => eprintln!("[startup] open failed for {path}: {e}"),
+        }
+    }
+}
+
+const MAIN_TRAY_ID: &str = "main-tray";
+
+fn ensure_tray(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::TrayIconBuilder;
+    if app.tray_by_id(MAIN_TRAY_ID).is_some() {
+        return Ok(());
+    }
+    let show = MenuItem::with_id(app, "show", "Show Hippocodex", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Hippocodex", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let menu = Menu::with_items(app, &[&show, &quit]).map_err(|e| e.to_string())?;
+    let mut builder = TrayIconBuilder::with_id(MAIN_TRAY_ID)
+        .menu(&menu)
+        .tooltip("Hippocodex")
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => show_main_window(app),
+            "quit" => {
+                use tauri::Emitter;
+                let _ = app.emit_to("main", "hippo:quit-requested", ());
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let tauri::tray::TrayIconEvent::Click {
+                button: tauri::tray::MouseButton::Left,
+                button_state: tauri::tray::MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_started_silent(state: State<'_, Arc<AppState>>) -> bool {
+    state.started_silent
+}
+
+#[tauri::command]
+fn set_tray_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        ensure_tray(&app)
+    } else {
+        let _ = app.remove_tray_by_id(MAIN_TRAY_ID);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 /// Delete attachment files no note references (startup sweep).
 /// Never runs while locked: the placeholder storage has no notes, so
 /// the sweep would mistake every attachment for garbage.
@@ -4658,6 +4764,39 @@ fn parse_page_path(uri_path: &str) -> Option<CacheKey> {
 
 pub fn run() {
     tauri::Builder::default()
+        // Must be first: a second launch (dock icon, file association)
+        // forwards its argv here and exits, instead of spawning a
+        // competing process against the same database.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            show_main_window(app);
+            let state: Arc<AppState> = (*app.state::<Arc<AppState>>()).clone();
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                let paths: Vec<String> = argv
+                    .iter()
+                    .skip(1)
+                    .filter(|a| !a.starts_with('-'))
+                    .map(|a| {
+                        let p = std::path::PathBuf::from(a);
+                        if p.is_absolute() {
+                            a.clone()
+                        } else {
+                            std::path::PathBuf::from(&cwd)
+                                .join(p)
+                                .to_string_lossy()
+                                .into_owned()
+                        }
+                    })
+                    .collect();
+                if !paths.is_empty() {
+                    emit_open_paths(&handle, &state, paths, 3, 150);
+                }
+            });
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart"]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -4680,6 +4819,7 @@ pub fn run() {
             } else {
                 Storage::open(&db_path).map_err(|e| e.to_string())?
             };
+            let started_silent = std::env::args().any(|a| a == "--autostart");
             startup_log("storage open");
             // Trash purge runs on a spawned thread after manage() below
             // (see the purge block there) so first paint never waits on it.
@@ -4724,8 +4864,26 @@ pub fn run() {
                 open_document_id: Mutex::new(None),
                 info: Mutex::new(None),
                 epoch: AtomicU64::new(0),
+                started_silent,
             }));
             startup_log("state managed; pdf worker spawned");
+            if started_silent {
+                if let Err(e) = ensure_tray(handle) {
+                    eprintln!("[startup] tray setup failed: {e}");
+                }
+            }
+            // Files passed at launch by the OS (file associations):
+            let launch_paths: Vec<String> = std::env::args()
+                .skip(1)
+                .filter(|a| !a.starts_with('-'))
+                .collect();
+            if !launch_paths.is_empty() {
+                let open_state: Arc<AppState> = (*handle.state::<Arc<AppState>>()).clone();
+                let open_handle = handle.clone();
+                std::thread::spawn(move || {
+                    emit_open_paths(&open_handle, &open_state, launch_paths, 12, 400);
+                });
+            }
             // Background library indexer: drains index_queue, starting
             // with a scan for PDFs imported but never opened/indexed.
             {
@@ -4816,6 +4974,9 @@ pub fn run() {
             let fallback_handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(4));
+                if fallback_handle.state::<Arc<AppState>>().started_silent {
+                    return;
+                }
                 if let Some(window) = fallback_handle.get_webview_window("main")
                     && !window.is_visible().unwrap_or(false)
                 {
@@ -4916,6 +5077,9 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            get_started_silent,
+            set_tray_enabled,
+            quit_app,
             engine_status,
             open_document,
             open_any_document,
@@ -5460,6 +5624,7 @@ mod file_tests {
             open_document_id: Mutex::new(None),
             info: Mutex::new(None),
             epoch: AtomicU64::new(0),
+            started_silent: false,
         })
     }
 

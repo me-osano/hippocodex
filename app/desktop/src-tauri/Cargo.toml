@@ -19,10 +19,12 @@ hippo-operations = { path = "../../../crates/operations" }
 hippo-tools = { path = "../../../crates/tools" }
 hippo-storage = { path = "../../../crates/storage" }
 hippo-search = { path = "../../../crates/search" }
-tauri = { version = "2", features = ["custom-protocol"] }
+tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
 base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

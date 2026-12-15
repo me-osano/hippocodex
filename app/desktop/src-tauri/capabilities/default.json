@@ -19,6 +19,7 @@
     "core:event:allow-listen",
     "core:webview:allow-set-webview-zoom",
     "updater:default",
-    "process:default"
+    "process:default",
+    "autostart:default"
   ]
 }

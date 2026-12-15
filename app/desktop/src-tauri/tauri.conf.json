@@ -32,6 +32,23 @@
     "active": true,
     "targets": "all",
     "createUpdaterArtifacts": true,
+    "fileAssociations": [
+      { "ext": ["pdf"], "mimeType": "application/pdf", "name": "PDF document", "description": "PDF document", "rank": "Alternate" },
+      { "ext": ["md", "markdown"], "mimeType": "text/markdown", "name": "Markdown document", "description": "Markdown document", "rank": "Alternate" },
+      { "ext": ["txt"], "mimeType": "text/plain", "name": "Text document", "description": "Text document", "rank": "Alternate" },
+      { "ext": ["csv"], "mimeType": "text/csv", "name": "CSV spreadsheet", "description": "CSV spreadsheet", "rank": "Alternate" },
+      { "ext": ["tsv"], "mimeType": "text/tab-separated-values", "name": "TSV spreadsheet", "description": "TSV spreadsheet", "rank": "Alternate" },
+      { "ext": ["docx"], "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "name": "Word document", "description": "Word document", "rank": "Alternate" },
+      { "ext": ["xlsx"], "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "name": "Excel spreadsheet", "description": "Excel spreadsheet", "rank": "Alternate" },
+      { "ext": ["pptx"], "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation", "name": "PowerPoint presentation", "description": "PowerPoint presentation", "rank": "Alternate" },
+      { "ext": ["epub"], "mimeType": "application/epub+zip", "name": "EPUB e-book", "description": "EPUB e-book", "rank": "Alternate" },
+      { "ext": ["html", "htm"], "mimeType": "text/html", "name": "HTML document", "description": "HTML document", "rank": "Alternate" },
+      { "ext": ["png"], "mimeType": "image/png", "name": "PNG image", "description": "PNG image", "rank": "Alternate" },
+      { "ext": ["jpg", "jpeg"], "mimeType": "image/jpeg", "name": "JPEG image", "description": "JPEG image", "rank": "Alternate" },
+      { "ext": ["gif"], "mimeType": "image/gif", "name": "GIF image", "description": "GIF image", "rank": "Alternate" },
+      { "ext": ["webp"], "mimeType": "image/webp", "name": "WebP image", "description": "WebP image", "rank": "Alternate" },
+      { "ext": ["svg"], "mimeType": "image/svg+xml", "name": "SVG image", "description": "SVG image", "rank": "Alternate" }
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
