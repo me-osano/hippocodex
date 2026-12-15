@@ -295,6 +295,7 @@ pub const WORD_PARSER_VERSION: &str = "docx-v1";
 /// single page-0 text for FTS; these kinds have no pages).
 pub const CSV_PARSER_VERSION: &str = "csv-v1";
 pub const XLSX_PARSER_VERSION: &str = "xlsx-v1";
+pub const PPTX_PARSER_VERSION: &str = "pptx-v1";
 pub const EPUB_PARSER_VERSION: &str = "epub-v1";
 pub const HTML_PARSER_VERSION: &str = "html-v1";
 /// Default trash retention: soft-deleted documents older than this are

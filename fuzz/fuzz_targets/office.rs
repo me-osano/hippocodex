@@ -17,7 +17,7 @@ fuzz_target!(|data: &[u8]| {
             let _ = hippo_document::parse_xlsx(body);
         }
         2 => {
-            let _ = hippo_document::parse_pptx(body);
+            let _ = hippo_document::parse_pptx_model(body);
         }
         _ => {
             let _ = hippo_document::parse_epub(body);

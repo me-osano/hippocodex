@@ -30,6 +30,7 @@ pub enum DocumentKind {
     Word,
     Csv,
     Xlsx,
+    Pptx,
     Epub,
     Html,
 }
@@ -62,6 +63,225 @@ pub struct TableData {
     pub sheets: Vec<TableSheet>,
 }
 
+/// A parsed PowerPoint presentation (native viewer model; coordinates
+/// are PDF points, colours `#rrggbb`, images are data URLs).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresentationModel {
+    pub width: f32,
+    pub height: f32,
+    pub slides: Vec<PresentationSlide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresentationSlide {
+    pub number: u32,
+    pub title: String,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Fill>,
+    pub elements: Vec<SlideElement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SlideElement {
+    TextShape {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rot: f32,
+        flip_h: bool,
+        flip_v: bool,
+        geom: String,
+        #[serde(default)]
+        adj: Vec<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cust_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<Fill>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<LineStyle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadow: Option<Shadow>,
+        text: TextBody,
+    },
+    Picture {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rot: f32,
+        flip_h: bool,
+        flip_v: bool,
+        geom: String,
+        image: String,
+        /// Source crop fractions [left, top, right, bottom].
+        #[serde(default)]
+        crop: [f32; 4],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<LineStyle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadow: Option<Shadow>,
+    },
+    Table {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rot: f32,
+        cols: Vec<f32>,
+        rows: Vec<TableRow>,
+    },
+    Chart {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rot: f32,
+        chart: ChartModel,
+    },
+    Placeholder {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rot: f32,
+        label: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Fill {
+    Solid {
+        color: String,
+        alpha: f32,
+    },
+    Gradient {
+        gradient_kind: String,
+        /// Degrees clockwise (linear only).
+        angle: f32,
+        stops: Vec<GradientStop>,
+    },
+    Blip {
+        image: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GradientStop {
+    pub pos: f32,
+    pub color: String,
+    pub alpha: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LineStyle {
+    pub color: String,
+    pub alpha: f32,
+    pub width: f32,
+    pub dash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shadow {
+    pub dx: f32,
+    pub dy: f32,
+    pub blur: f32,
+    pub color: String,
+    pub alpha: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextBody {
+    pub paras: Vec<TextPara>,
+    /// "top" | "middle" | "bottom"
+    pub anchor: String,
+    /// [left, top, right, bottom] in points.
+    pub insets: [f32; 4],
+    /// normAutofit font scale (1.0 = 100%); PowerPoint shrinks text by
+    /// this factor when it would overflow its box.
+    #[serde(default = "default_one")]
+    pub font_scale: f32,
+    /// normAutofit line-spacing reduction fraction (0 = none).
+    #[serde(default)]
+    pub line_reduction: f32,
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextPara {
+    pub runs: Vec<TextRun>,
+    pub level: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bullet: Option<String>,
+    pub align: String,
+    #[serde(default)]
+    pub rtl: bool,
+    pub space_before: f32,
+    pub space_after: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_spacing: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextRun {
+    pub text: String,
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    pub alpha: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    /// Baseline shift in percent (superscript > 0).
+    pub baseline: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableRow {
+    pub height: f32,
+    pub cells: Vec<TableCell>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableCell {
+    pub text: TextBody,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Fill>,
+    pub col_span: u32,
+    pub row_span: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChartModel {
+    /// "bar" | "line" | "pie" | "area" | "doughnut" | "other"
+    pub kind: String,
+    pub title: String,
+    pub categories: Vec<String>,
+    pub series: Vec<ChartSeries>,
+    pub hole_size: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChartSeries {
+    pub name: String,
+    pub values: Vec<f64>,
+    pub color: String,
+}
+
 impl DocumentKind {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -73,6 +293,7 @@ impl DocumentKind {
             DocumentKind::Word => "word",
             DocumentKind::Csv => "csv",
             DocumentKind::Xlsx => "xlsx",
+            DocumentKind::Pptx => "pptx",
             DocumentKind::Epub => "epub",
             DocumentKind::Html => "html",
         }
@@ -88,6 +309,7 @@ impl DocumentKind {
             DocumentKind::Word => "Word",
             DocumentKind::Csv => "CSV",
             DocumentKind::Xlsx => "Excel",
+            DocumentKind::Pptx => "PowerPoint",
             DocumentKind::Epub => "EPUB",
             DocumentKind::Html => "HTML",
         }
@@ -118,6 +340,7 @@ pub fn kind_for_path(path: &std::path::Path) -> DocumentKind {
         Some("docx") => DocumentKind::Word,
         Some("csv") | Some("tsv") => DocumentKind::Csv,
         Some("xlsx") => DocumentKind::Xlsx,
+        Some("pptx") => DocumentKind::Pptx,
         Some("epub") => DocumentKind::Epub,
         Some("html") | Some("htm") => DocumentKind::Html,
         Some("md") | Some("markdown") | Some("mkd") => DocumentKind::Markdown,

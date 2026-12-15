@@ -1,14 +1,22 @@
 # PowerPoint Support: Design Notes for Reimplementation
 
-> **Status: unsupported.** Hippocodex currently has no PowerPoint
-> support. Opening or importing a `.pptx` is rejected as an unsupported
-> ZIP package, and no presentation viewer, PPTX parser, or PPTX/PDF
-> converter ships in the tree. This document records — in enough detail
-> to rebuild from — the two viable ways to add support back:
+> **Status: implemented (native viewer, §4), with limits.** Hippocodex
+> ships a guarded native presentation viewer: opening/importing a
+> `.pptx` parses it in `hippo-document` (`presentation.rs`) into a
+> slide model rendered by `PresentationView.svelte` (drawn/text
+> modes, rail, find, zoom/fit, notes, slide show), and indexes its
+> text as a page-0 corpus. Fidelity limits: preset geometries beyond
+> the common set fall back to rectangles, charts render bar/line/
+> pie/area/doughnut from caches (others as data listings), SmartArt
+> uses the saved drawing cache, EMF/WMF/TIFF media and >8 MiB
+> single images degrade to placeholders/errors, and there is no
+> legacy binary `.ppt` support. This document remains the design
+> record for extending fidelity (including the LibreOffice
+> converter alternative in §3).
 >
 > 1. **LibreOffice converter** (§3): convert the deck to PDF with a
 >    headless LibreOffice process at open/import time, then use the
->    existing PDF pipeline unchanged. Recommended near-term route.
+>    existing PDF pipeline unchanged.
 > 2. **Native presentation viewer** (§4): a purpose-built slide
 >    renderer (the archive1/Paperwren approach), for when decks are a
 >    core use case and external converters are unacceptable.

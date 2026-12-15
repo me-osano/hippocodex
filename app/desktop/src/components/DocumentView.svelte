@@ -3,6 +3,7 @@
 	import DOMPurify from "dompurify";
 	import hljs from "highlight.js/lib/common";
 	import FocusModeButton from "./FocusModeButton.svelte";
+	import PresentationView from "./PresentationView.svelte";
 	import Icon from "./Icons.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
@@ -63,6 +64,7 @@
 		word: "Word",
 		csv: "CSV",
 		xlsx: "Excel",
+		pptx: "PowerPoint",
 		epub: "EPUB",
 		html: "HTML",
 	};
@@ -241,6 +243,24 @@
 <svelte:window onkeydown={handleKeys} />
 
 <div class="doc-viewer">
+	{#if result.kind === "pptx"}
+		{#if result.presentation}
+			<PresentationView
+				model={result.presentation}
+				{title}
+				{inSplit}
+				{focusMode}
+				{onToggleFocusMode}
+				{onClose}
+			/>
+		{:else}
+			<div class="doc-scroll">
+				<article class="doc-markdown">
+					<p>Presentation data is unavailable for this document. Please close and reopen it.</p>
+				</article>
+			</div>
+		{/if}
+	{:else}
 	<header class="doc-toolbar">
 		{#if !inSplit}
 		<div class="doc-toolbar-title">
@@ -495,5 +515,6 @@
 				<pre class={`doc-code ${wrap ? "is-wrap" : ""}`}><code>{#if highlightedHtml}{@html highlightedHtml}{:else}{result.text}{/if}</code></pre>
 			</div>
 		</div>
+	{/if}
 	{/if}
 </div>

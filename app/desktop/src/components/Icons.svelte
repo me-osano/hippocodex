@@ -39,6 +39,7 @@
 		NotebookText,
 		Pencil,
 		Plus,
+	Presentation,
 		Redo,
 		RefreshCw,
 		RotateCcw,
@@ -110,6 +111,7 @@
 		| "open"
 		| "pencil"
 		| "plus"
+		| "presentation"
 		| "reading-width"
 		| "redo"
 		| "refresh"
@@ -191,6 +193,7 @@
 		open: ExternalLink,
 		pencil: Pencil,
 		plus: Plus,
+		presentation: Presentation,
 		redo: Redo,
 		refresh: RefreshCw,
 		restore: RotateCcw,

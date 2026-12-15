@@ -18,6 +18,7 @@ export type DocumentKind =
   | "word"
   | "csv"
   | "xlsx"
+  | "pptx"
   | "epub"
   | "html";
 
@@ -63,7 +64,116 @@ export interface OpenFileResult {
   word_blocks: WordBlock[];
   /** Spreadsheet/CSV cells; null for other kinds. */
   table: TableData | null;
+  /** Presentation viewer model; present only for kind "pptx". */
+  presentation?: PresentationModel | null;
 }
+
+export interface PresentationModel {
+  width: number;
+  height: number;
+  slides: PresentationSlide[];
+  notice?: string | null;
+}
+
+export interface PresentationSlide {
+  number: number;
+  title: string;
+  hidden: boolean;
+  notes: string;
+  background?: Fill | null;
+  elements: SlideElement[];
+}
+
+export type SlideElement =
+  | {
+      kind: "text_shape";
+      x: number; y: number; w: number; h: number; rot: number;
+      flip_h: boolean; flip_v: boolean; geom: string;
+      adj: number[]; cust_path?: string | null;
+      fill?: Fill | null; line?: LineStyle | null;
+      shadow?: Shadow | null; text: TextBody;
+    }
+  | {
+      kind: "picture";
+      x: number; y: number; w: number; h: number; rot: number;
+      flip_h: boolean; flip_v: boolean; geom: string;
+      image: string; crop: number[];
+      line?: LineStyle | null; shadow?: Shadow | null;
+    }
+  | {
+      kind: "table";
+      x: number; y: number; w: number; h: number; rot: number;
+      cols: number[]; rows: TableRow[];
+    }
+  | {
+      kind: "chart";
+      x: number; y: number; w: number; h: number; rot: number;
+      chart: ChartModel;
+    }
+  | {
+      kind: "placeholder";
+      x: number; y: number; w: number; h: number; rot: number;
+      label: string;
+    };
+
+export type Fill =
+  | { kind: "solid"; color: string; alpha: number }
+  | { kind: "gradient"; gradient_kind: string; angle: number; stops: GradientStop[] }
+  | { kind: "blip"; image: string };
+
+export interface GradientStop { pos: number; color: string; alpha: number; }
+export interface LineStyle { color: string; alpha: number; width: number; dash: string; }
+export interface Shadow { dx: number; dy: number; blur: number; color: string; alpha: number; }
+
+export interface TextBody {
+  paras: TextPara[];
+  anchor: string;
+  insets: number[];
+  font_scale?: number;
+  line_reduction?: number;
+}
+
+export interface TextPara {
+  runs: TextRun[];
+  level: number;
+  bullet?: string | null;
+  align: string;
+  rtl: boolean;
+  space_before: number;
+  space_after: number;
+  line_spacing?: number | null;
+}
+
+export interface TextRun {
+  text: string;
+  size: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  color?: string | null;
+  alpha: number;
+  font?: string | null;
+  baseline: number;
+}
+
+export interface TableRow { height: number; cells: TableCell[]; }
+export interface TableCell {
+  text: TextBody;
+  fill?: Fill | null;
+  col_span: number;
+  row_span: number;
+}
+
+export interface ChartModel {
+  kind: string;
+  title: string;
+  categories: string[];
+  series: ChartSeries[];
+  hole_size: number;
+}
+
+export interface ChartSeries { name: string; values: number[]; color: string; }
 
 export interface TableSheet {
   name: string;
@@ -216,13 +326,13 @@ const DOCUMENT_PICKER_FILTERS = [
       "md", "markdown", "mkd", "txt", "text", "log", "csv", "tsv",
       ...CODE_EXTENSIONS,
       "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg",
-      "docx", "xlsx", "epub", "html", "htm",
+      "docx", "xlsx", "pptx", "epub", "html", "htm",
     ],
   },
   { name: "PDF documents", extensions: ["pdf"] },
   { name: "Markdown & text", extensions: ["md", "markdown", "mkd", "txt", "text", "log"] },
   { name: "Data tables", extensions: ["csv", "tsv", "xlsx"] },
-  { name: "Office & EPUB", extensions: ["docx", "xlsx", "epub"] },
+  { name: "Office & EPUB", extensions: ["docx", "xlsx", "pptx", "epub"] },
   { name: "Web pages", extensions: ["html", "htm"] },
   { name: "Code", extensions: CODE_EXTENSIONS },
   { name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"] },

@@ -9,6 +9,18 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [Unreleased]
+
+### Added
+
+- **Native PowerPoint viewer**: `.pptx` files now open as drawn
+  slides (masters/layouts/theme inheritance, shapes, text with
+  styles and bullets, pictures, tables, basic charts, speaker
+  notes, hidden slides) with a text mode, slide rail, find-in-slides,
+  zoom/fit, and a slide-show mode. Parsing is guarded (central-
+  directory preflight, part allowlist, size/node caps) in
+  `hippo-document`; see `docs/PRESENTATION.md` for design and limits.
+
 ## [0.1.5] - 2026-12-15
 
 A startup-and-settings round: Hippocodex can now launch at login

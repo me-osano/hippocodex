@@ -52,6 +52,9 @@ pub struct OpenFileResult {
     /// Spreadsheet/CSV table cells; `None` for every other kind.
     #[serde(default)]
     pub table: Option<TableData>,
+    /// Presentation viewer model; `Some` only for kind `pptx`.
+    #[serde(default)]
+    pub presentation: Option<PresentationModel>,
 }
 
 pub(crate) enum Sniffed {
@@ -129,6 +132,26 @@ pub(crate) fn sniff_kind(head: &[u8]) -> Sniffed {
     Sniffed::Text
 }
 
+/// True when ZIP `bytes` are a PowerPoint package (content-based:
+/// the `ppt/presentation.xml` entry is present). Central-directory
+/// scan only — nothing is inflated.
+pub(crate) fn is_pptx_package(bytes: &[u8]) -> bool {
+    let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
+        return false;
+    };
+    (0..archive.len()).any(|i| {
+        archive
+            .by_index(i)
+            .ok()
+            .and_then(|f| f.name().ok().map(|n| n.to_string()))
+            .is_some_and(|name| {
+                name.replace('\\', "/")
+                    .trim_start_matches('/')
+                    .eq_ignore_ascii_case("ppt/presentation.xml")
+            })
+    })
+}
+
 /// A parsed ZIP/text document package: viewer payload plus the plain
 /// corpus text stored for library search as one page-0 row.
 pub(crate) struct ParsedDocument {
@@ -143,6 +166,7 @@ pub(crate) fn corpus_parser_version(kind: DocumentKind) -> Option<&'static str> 
         DocumentKind::Word => Some(hippo_storage::WORD_PARSER_VERSION),
         DocumentKind::Csv => Some(hippo_storage::CSV_PARSER_VERSION),
         DocumentKind::Xlsx => Some(hippo_storage::XLSX_PARSER_VERSION),
+        DocumentKind::Pptx => Some(hippo_storage::PPTX_PARSER_VERSION),
         DocumentKind::Epub => Some(hippo_storage::EPUB_PARSER_VERSION),
         DocumentKind::Html => Some(hippo_storage::HTML_PARSER_VERSION),
         _ => None,
@@ -222,6 +246,19 @@ pub(crate) fn try_parse_package_kind(
                 table: Some(table),
             })
         }
+        DocumentKind::Pptx => {
+            let model = hippo_document::parse_pptx_model(bytes)?;
+            let blocks = hippo_document::model_word_blocks(&model);
+            if blocks.is_empty() {
+                return Err("this PowerPoint document contains no readable text".to_string());
+            }
+            Ok(ParsedDocument {
+                kind,
+                corpus: hippo_document::blocks_to_text(&blocks),
+                blocks,
+                table: None,
+            })
+        }
         DocumentKind::Epub => {
             let blocks = hippo_document::parse_epub(bytes)?;
             if blocks.is_empty() {
@@ -250,6 +287,7 @@ pub(crate) fn parse_zip_package(bytes: &[u8], hint: &Path) -> Result<ParsedDocum
         .unwrap_or_default();
     let primary = match extension.as_str() {
         "xlsx" => DocumentKind::Xlsx,
+        "pptx" => DocumentKind::Pptx,
         "epub" => DocumentKind::Epub,
         _ => DocumentKind::Word,
     };
@@ -257,6 +295,7 @@ pub(crate) fn parse_zip_package(bytes: &[u8], hint: &Path) -> Result<ParsedDocum
     for kind in [
         DocumentKind::Word,
         DocumentKind::Xlsx,
+        DocumentKind::Pptx,
         DocumentKind::Epub,
     ] {
         if !attempts.contains(&kind) {
@@ -275,7 +314,7 @@ pub(crate) fn parse_zip_package(bytes: &[u8], hint: &Path) -> Result<ParsedDocum
         }
     }
     Err(first_error.unwrap_or_else(|| {
-        "this file is not a readable Word, Excel, or EPUB document".to_string()
+        "this file is not a readable Word, Excel, PowerPoint, or EPUB document".to_string()
     }))
 }
 
@@ -755,6 +794,7 @@ pub(crate) fn open_any_blocking(
         exif: None,
         word_blocks: Vec::new(),
         table: None,
+        presentation: None,
     };
 
     match sniff_kind(&head) {
@@ -792,6 +832,14 @@ pub(crate) fn open_any_blocking(
         }
         Sniffed::Zip => {
             let bytes = read_bounded(&working, MAX_PACKAGE_BYTES, "document package")?;
+            // Presentations open in the native slide viewer, fed by the
+            // guarded model parser (not the text-block payload).
+            if is_pptx_package(&bytes) {
+                let model = hippo_document::parse_pptx_model(&bytes)?;
+                let mut result = base(DocumentKind::Pptx);
+                result.presentation = Some(model);
+                return Ok(result);
+            }
             let parsed = parse_zip_package(&bytes, &kind_path)?;
             let mut result = base(parsed.kind);
             result.text = Some(parsed.corpus);

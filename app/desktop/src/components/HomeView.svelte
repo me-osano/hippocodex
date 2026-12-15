@@ -15,6 +15,7 @@
 		{ kind: "image" as const, label: "Image" },
 		{ kind: "word" as const, label: "Word" },
 		{ kind: "csv" as const, label: "CSV/Excel" },
+		{ kind: "pptx" as const, label: "PowerPoint" },
 		{ kind: "epub" as const, label: "EPUB" },
 	];
 
@@ -27,6 +28,7 @@
 		word: "Word",
 		csv: "CSV",
 		xlsx: "Excel",
+		pptx: "PowerPoint",
 		epub: "EPUB",
 		html: "HTML",
 	};
