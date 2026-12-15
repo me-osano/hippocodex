@@ -1,10 +1,12 @@
 //! In-document full-text search over extracted page text.
 //!
-//! Library-wide search (Tantivy) will sit behind the same
-//! [`DocumentSearch`] trait in a later phase; this implementation serves
-//! the open document and needs no index.
+//! The reference [`DocumentSearch`] implementation: linear scan over
+//! the open document's pages (no index). Library-wide search lives in
+//! `hippo-storage` (FTS5) behind its own API. Merged here from the
+//! former `hippo-search` crate — the impl is std-only and belongs
+//! beside the trait it implements.
 
-use hippo_core::*;
+use crate::{DocumentSearch, OcrLine, PageIndex, SearchHit};
 
 #[derive(Debug, Clone)]
 pub struct PageText {
@@ -12,7 +14,7 @@ pub struct PageText {
     pub text: String,
     /// OCR line boxes when this page's text came from OCR (empty for
     /// embedded-text pages). Carried to storage by the indexer.
-    pub ocr_lines: Vec<hippo_core::OcrLine>,
+    pub ocr_lines: Vec<OcrLine>,
 }
 
 #[derive(Debug, Default, Clone)]

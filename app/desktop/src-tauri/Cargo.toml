@@ -17,7 +17,6 @@ hippo-core = { path = "../../../crates/core" }
 hippo-document = { path = "../../../crates/document" }
 hippo-tools = { path = "../../../crates/tools" }
 hippo-storage = { path = "../../../crates/storage" }
-hippo-search = { path = "../../../crates/search" }
 tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"

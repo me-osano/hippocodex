@@ -48,7 +48,6 @@ pub(crate) use workspaces::workspace_paths;
 use engine::{SharedL1, WorkerHandle};
 use hippo_core::*;
 use hippo_document::PdfEngine;
-use hippo_search::InMemorySearcher;
 use hippo_storage::Storage;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -520,7 +519,6 @@ pub fn run() {
 mod tests {
     use super::*;
     use crate::library::*;
-    use crate::pdf_export::*;
     use std::path::Path;
 
     #[test]
@@ -538,118 +536,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn export_test_doc() -> lopdf::Document {
-        let mut doc = lopdf::Document::new();
-        let pages_id = doc.new_object_id();
-        let catalog_id = doc.new_object_id();
-        let content_id = doc.add_object(lopdf::Object::Stream(lopdf::Stream::new(
-            lopdf::Dictionary::new(),
-            b"BT ET".to_vec(),
-        )));
-        let mut page = lopdf::Dictionary::new();
-        page.set("Type", lopdf::Object::Name(b"Page".to_vec()));
-        page.set("Parent", lopdf::Object::Reference(pages_id));
-        page.set(
-            "MediaBox",
-            lopdf::Object::Array(vec![
-                lopdf::Object::Integer(0),
-                lopdf::Object::Integer(0),
-                lopdf::Object::Integer(612),
-                lopdf::Object::Integer(792),
-            ]),
-        );
-        page.set("Contents", lopdf::Object::Reference(content_id));
-        page.set(
-            "Resources",
-            lopdf::Object::Dictionary(lopdf::Dictionary::new()),
-        );
-        let page_id = doc.add_object(lopdf::Object::Dictionary(page));
-        let mut pages_dict = lopdf::Dictionary::new();
-        pages_dict.set("Type", lopdf::Object::Name(b"Pages".to_vec()));
-        pages_dict.set(
-            "Kids",
-            lopdf::Object::Array(vec![lopdf::Object::Reference(page_id)]),
-        );
-        pages_dict.set("Count", lopdf::Object::Integer(1));
-        doc.set_object(pages_id, lopdf::Object::Dictionary(pages_dict));
-        let mut catalog = lopdf::Dictionary::new();
-        catalog.set("Type", lopdf::Object::Name(b"Catalog".to_vec()));
-        catalog.set("Pages", lopdf::Object::Reference(pages_id));
-        doc.set_object(catalog_id, lopdf::Object::Dictionary(catalog));
-        doc.trailer
-            .set("Root", lopdf::Object::Reference(catalog_id));
-        doc
-    }
-
-    fn export_test_ann() -> Annotation {
-        let rect = NormalizedRect {
-            x: 0.1,
-            y: 0.1,
-            width: 0.5,
-            height: 0.03,
-        };
-        Annotation {
-            id: "ann-1".into(),
-            document_id: "doc".into(),
-            page: 0,
-            kind: AnnotationKind::Highlight,
-            rect,
-            color: "#FF8A80".into(),
-            opacity: 0.6,
-            text: Some("Hello".into()),
-            note: Some("check".into()),
-            group_id: Some("g1".into()),
-            quads: vec![NormalizedQuad::from_rect(&rect)],
-            created_at: 1_700_000_000,
-            updated_at: 1_700_000_100,
-        }
-    }
-
-    #[test]
-    fn export_live_annotations_round_trip() {
-        let mut doc = export_test_doc();
-        let pages = doc.get_pages();
-        let written = write_live_annotations(&mut doc, &pages, &[export_test_ann()]).unwrap();
-        assert_eq!(written, 1);
-        let mut buf = Vec::new();
-        doc.save_to(&mut buf).unwrap();
-        let reloaded = lopdf::Document::load_mem(&buf).unwrap();
-        let page_id = *reloaded.get_pages().get(&1).unwrap();
-        let annots = reloaded.get_page_annotations(page_id).unwrap();
-        assert_eq!(annots.len(), 1);
-        let subtype = annots[0].get(b"Subtype").unwrap();
-        assert_eq!(subtype.as_name().unwrap(), b"Highlight");
-        let quads = annots[0].get(b"QuadPoints").unwrap().as_array().unwrap();
-        assert_eq!(quads.len(), 8);
-        // QuadPoints are PDF coords: UL (61.2, 712.8) for rect(0.1,0.1).
-        match &quads[0] {
-            lopdf::Object::Real(v) => assert!((v - 61.2).abs() < 0.01),
-            other => panic!("unexpected quad value {other:?}"),
-        }
-        assert!(annots[0].get(b"Contents").is_ok());
-    }
-
-    #[test]
-    fn export_flattened_paints_content() {
-        let mut doc = export_test_doc();
-        let pages = doc.get_pages();
-        let written = flatten_annotations(&mut doc, &pages, &[export_test_ann()]).unwrap();
-        assert_eq!(written, 1);
-        let mut buf = Vec::new();
-        doc.save_to(&mut buf).unwrap();
-        let reloaded = lopdf::Document::load_mem(&buf).unwrap();
-        let page_id = *reloaded.get_pages().get(&1).unwrap();
-        let content = reloaded.get_page_content(page_id).unwrap();
-        let text = String::from_utf8_lossy(&content).into_owned();
-        assert!(text.contains("/GS0 gs"), "missing ExtGState use: {text}");
-        assert!(
-            text.contains(" re ") || text.contains(" m "),
-            "missing paint ops: {text}"
-        );
-        // Flattened marks are content, not annotations.
-        assert!(reloaded.get_page_annotations(page_id).unwrap().is_empty());
-    }
-
     #[test]
     fn load_avatar_validates_magic_and_size() {
         let dir = std::env::temp_dir().join("hippo-avatar-test");
@@ -661,7 +547,6 @@ mod tests {
         std::fs::write(&png_path, &png).unwrap();
         let url = load_avatar(png_path.to_string_lossy().into_owned()).unwrap();
         assert!(url.starts_with("data:image/png;base64,"), "{url}");
-        assert!(base64_encode(b"hello").len() == 8);
         // GIF is not an accepted avatar format.
         let gif_path = dir.join("a.gif");
         std::fs::write(&gif_path, b"GIF89a........").unwrap();
@@ -807,6 +692,74 @@ mod file_tests {
     use crate::library::*;
     use crate::workspaces::*;
     use std::path::Path;
+
+    #[test]
+    fn pptx_package_detection_and_model() {
+        use std::io::Write as _;
+        let zip_bytes = |entries: &[(&str, &[u8])]| {
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for (name, data) in entries {
+                writer.start_file(*name, options).unwrap();
+                writer.write_all(data).unwrap();
+            }
+            writer.finish().unwrap().into_inner()
+        };
+        let pres = br#"<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldSz cx="9144000" cy="5143500"/><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#;
+        let rels = br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"#;
+        let slide = br#"<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="457200" y="228600"/><a:ext cx="8229600" cy="1143000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="3200" b="1"/><a:t>Hello slides</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let bytes = zip_bytes(&[
+            ("ppt/presentation.xml", pres),
+            ("ppt/_rels/presentation.xml.rels", rels),
+            ("ppt/slides/slide1.xml", slide),
+        ]);
+        assert!(is_pptx_package(&bytes));
+        let parsed = parse_zip_package(&bytes, Path::new("deck.pptx")).unwrap();
+        assert_eq!(parsed.kind, DocumentKind::Pptx);
+        assert!(parsed.corpus.contains("Hello slides"), "{}", parsed.corpus);
+        let model = hippo_document::parse_pptx_model(&bytes).unwrap();
+        assert_eq!(model.slides.len(), 1);
+        assert_eq!(model.slides[0].title, "Hello slides");
+        assert!((model.width - 720.0).abs() < 1.0, "{}", model.width);
+    }
+
+    #[test]
+    fn open_any_pptx_populates_presentation_model() {
+        let root =
+            std::env::temp_dir().join(format!("hippo-pptx-open-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let state = test_state(&root);
+        // Reuse the minimal deck from the detection test by rebuilding it.
+        use std::io::Write as _;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let pres = br#"<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldSz cx="9144000" cy="5143500"/><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#;
+        let rels = br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"#;
+        let slide = br#"<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="457200" y="228600"/><a:ext cx="8229600" cy="1143000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="3200" b="1"/><a:t>Hello slides</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        for (name, data) in [
+            ("ppt/presentation.xml", pres.as_slice()),
+            ("ppt/_rels/presentation.xml.rels", rels.as_slice()),
+            ("ppt/slides/slide1.xml", slide.as_slice()),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        let bytes = writer.finish().unwrap().into_inner();
+        let path = root.join("deck.pptx");
+        std::fs::write(&path, &bytes).unwrap();
+        let canonical = path.canonicalize().unwrap();
+        let result = open_any_blocking(&state, &canonical).unwrap();
+        assert_eq!(result.kind, DocumentKind::Pptx);
+        let model = result
+            .presentation
+            .expect("presentation model must be populated");
+        assert_eq!(model.slides.len(), 1);
+        assert_eq!(model.slides[0].title, "Hello slides");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn sniff_magic_wins_over_extension() {

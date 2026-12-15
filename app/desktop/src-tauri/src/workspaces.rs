@@ -7,7 +7,7 @@ use crate::blobs::*;
 use crate::formats::*;
 use crate::indexer::*;
 use crate::vault::*;
-use hippo_search::InMemorySearcher;
+use hippo_core::InMemorySearcher;
 use hippo_storage::Storage;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

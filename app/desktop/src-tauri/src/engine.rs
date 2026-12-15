@@ -22,7 +22,6 @@
 use hippo_core::*;
 use hippo_document::LruCache;
 use hippo_document::PdfEngine;
-use hippo_search::PageText;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};

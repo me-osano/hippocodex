@@ -6,7 +6,6 @@ members = [
     "crates/document",
     "crates/tools",
     "crates/storage",
-    "crates/search",
     "app/desktop/src-tauri",
 ]
 

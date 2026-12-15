@@ -58,8 +58,3 @@ pub trait OcrEngine: Send {
 pub trait DocumentSearch: Send + Sync {
     fn search(&self, query: &str) -> Vec<SearchHit>;
 }
-
-/// Storage boundary so the engine never touches the filesystem layout.
-pub trait DocumentStorage: Send + Sync {
-    fn read_document(&self, id: &str) -> CoreResult<Vec<u8>>;
-}

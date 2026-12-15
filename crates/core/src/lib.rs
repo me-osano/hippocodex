@@ -5,14 +5,18 @@
 
 mod engine;
 mod error;
+pub mod search;
 mod types;
 
-pub use engine::{DocumentRenderer, DocumentSearch, DocumentStorage, OcrEngine};
+pub use engine::{DocumentRenderer, DocumentSearch, OcrEngine};
 pub use error::{CoreError, CoreResult};
+pub use search::{InMemorySearcher, PageText};
 pub use types::{
-    Annotation, AnnotationKind, Bookmark, DocumentId, DocumentInfo, DocumentKind,
-    EmbeddedAnnotation, IndexJob, LibraryDocument, LibrarySearchHit, NormalizedQuad,
-    NormalizedRect, Note, NoteSummary, OcrLine, OcrWord, OutlineItem, PageIndex, PageSize,
-    ReadingPosition, SearchHit, TILE_SIZE_PX, TableData, TableSheet, TextChar, TextLine, WordBlock,
-    WordBlockKind, kind_for_path,
+    Annotation, AnnotationKind, Bookmark, ChartModel, ChartSeries, DocumentId, DocumentInfo,
+    DocumentKind, EmbeddedAnnotation, Fill, GradientStop, IndexJob, LibraryDocument,
+    LibrarySearchHit, LineStyle, NormalizedQuad, NormalizedRect, Note, NoteSummary, OcrLine,
+    OcrWord, OutlineItem, PageIndex, PageSize, PresentationModel, PresentationSlide,
+    ReadingPosition, SearchHit, Shadow, SlideElement, TILE_SIZE_PX, TableCell, TableData, TableRow,
+    TableSheet, TextBody, TextChar, TextLine, TextPara, TextRun, WordBlock, WordBlockKind,
+    kind_for_path,
 };

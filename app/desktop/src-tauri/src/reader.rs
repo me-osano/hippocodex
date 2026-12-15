@@ -7,7 +7,6 @@ use crate::engine;
 use crate::formats::*;
 use crate::protocols::*;
 use hippo_core::*;
-use hippo_search::{InMemorySearcher, PageText};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,7 +22,9 @@ pub struct EngineStatus {
 }
 pub(crate) enum OpenAnyOutcome {
     Pdf(OpenResult),
-    File(OpenFileResult),
+    // Boxed: OpenFileResult grew past clippy's large-variant threshold
+    // with the presentation model fields.
+    File(Box<OpenFileResult>),
 }
 
 /// Startup-hook open path: PDFs keep the engine flow (and its
@@ -46,7 +47,9 @@ pub(crate) fn open_any_path_blocking(
             state, &canonical, None, false,
         )?))
     } else {
-        Ok(OpenAnyOutcome::File(open_any_blocking(state, &canonical)?))
+        Ok(OpenAnyOutcome::File(Box::new(open_any_blocking(
+            state, &canonical,
+        )?)))
     }
 }
 
