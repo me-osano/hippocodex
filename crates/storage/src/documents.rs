@@ -17,7 +17,6 @@ fn kind_of(stored: &str, original_name: &str) -> DocumentKind {
         "word" => DocumentKind::Word,
         "csv" => DocumentKind::Csv,
         "xlsx" => DocumentKind::Xlsx,
-        "pptx" => DocumentKind::Pptx,
         "epub" => DocumentKind::Epub,
         "html" => DocumentKind::Html,
         _ => kind_for_path(std::path::Path::new(original_name)),

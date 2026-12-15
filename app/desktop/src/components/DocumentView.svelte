@@ -63,7 +63,6 @@
 		word: "Word",
 		csv: "CSV",
 		xlsx: "Excel",
-		pptx: "PowerPoint",
 		epub: "EPUB",
 		html: "HTML",
 	};
@@ -71,10 +70,7 @@
 	const title = $derived(result.title ?? result.path.split("/").pop() ?? "Document");
 	const lineCount = $derived(result.text ? result.text.split("\n").length : 0);
 	const isBlockKind = $derived(
-		result.kind === "word" ||
-			result.kind === "pptx" ||
-			result.kind === "epub" ||
-			result.kind === "html",
+		result.kind === "word" || result.kind === "epub" || result.kind === "html",
 	);
 
 	// Reading width + font size for block documents (previous-build

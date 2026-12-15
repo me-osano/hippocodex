@@ -8,7 +8,6 @@
 	import docxBadge from "../../../../assets/icons/docx.svg";
 	import mdBadge from "../../../../assets/icons/md.svg";
 	import pdfBadge from "../../../../assets/icons/pdf.svg";
-	import pptxBadge from "../../../../assets/icons/pptx.svg";
 	import txtBadge from "../../../../assets/icons/txt.svg";
 	import unknownBadge from "../../../../assets/icons/unknown.svg";
 	import xlsxBadge from "../../../../assets/icons/xlsx.svg";
@@ -23,7 +22,6 @@
 		| "xlsx"
 		| "docx"
 		| "word"
-		| "pptx"
 		| "epub"
 		| "html";
 
@@ -45,7 +43,6 @@
 		xlsx: xlsxBadge,
 		docx: docxBadge,
 		word: docBadge,
-		pptx: pptxBadge,
 		epub: unknownBadge,
 		html: unknownBadge,
 	};

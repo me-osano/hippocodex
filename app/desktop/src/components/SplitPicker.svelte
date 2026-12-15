@@ -16,7 +16,6 @@
 		pdf: "PDF",
 		word: "Word",
 		excel: "Excel",
-		powerpoint: "PowerPoint",
 		text: "Text",
 		code: "Code",
 		image: "Image",

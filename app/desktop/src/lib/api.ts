@@ -17,7 +17,6 @@ export type DocumentKind =
   | "word"
   | "csv"
   | "xlsx"
-  | "pptx"
   | "epub"
   | "html";
 
@@ -59,7 +58,7 @@ export interface OpenFileResult {
   height: number | null;
   file_size: number;
   exif: ExifInfo | null;
-  /** Word/PowerPoint/EPUB/HTML text blocks; empty for other kinds. */
+  /** Word/EPUB/HTML text blocks; empty for other kinds. */
   word_blocks: WordBlock[];
   /** Spreadsheet/CSV cells; null for other kinds. */
   table: TableData | null;
@@ -216,13 +215,13 @@ const DOCUMENT_PICKER_FILTERS = [
       "md", "markdown", "mkd", "txt", "text", "log", "csv", "tsv",
       ...CODE_EXTENSIONS,
       "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg",
-      "docx", "xlsx", "pptx", "epub", "html", "htm",
+      "docx", "xlsx", "epub", "html", "htm",
     ],
   },
   { name: "PDF documents", extensions: ["pdf"] },
   { name: "Markdown & text", extensions: ["md", "markdown", "mkd", "txt", "text", "log"] },
   { name: "Data tables", extensions: ["csv", "tsv", "xlsx"] },
-  { name: "Office & EPUB", extensions: ["docx", "xlsx", "pptx", "epub"] },
+  { name: "Office & EPUB", extensions: ["docx", "xlsx", "epub"] },
   { name: "Web pages", extensions: ["html", "htm"] },
   { name: "Code", extensions: CODE_EXTENSIONS },
   { name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"] },
@@ -369,6 +368,7 @@ export function toolMarkdownToPdf(source: ToolSource, dest: string): Promise<Too
 export function toolWordToPdf(source: ToolSource, dest: string): Promise<ToolReport> {
   return invoke<ToolReport>("tool_word_to_pdf", { source, dest });
 }
+
 
 export function toolImagesToPdf(sources: ToolSource[], dest: string): Promise<ToolReport> {
   return invoke<ToolReport>("tool_images_to_pdf", { sources, dest });

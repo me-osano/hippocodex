@@ -484,7 +484,6 @@
 		word: "Word",
 		csv: "CSV",
 		xlsx: "Excel",
-		pptx: "PowerPoint",
 		epub: "EPUB",
 		html: "HTML",
 	};

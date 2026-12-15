@@ -38,7 +38,7 @@ refresh when a document is (re)indexed in the background.
 ## Corpus
 
 Everything with extractable text is indexed: all PDF page text
-(geometry-ordered), Word/CSV/XLSX/PPTX/EPUB/HTML extracts, and note
+(geometry-ordered), Word/CSV/XLSX/EPUB/HTML extracts, and note
 bodies. Password-protected PDFs are skipped until opened once with
 the password.
 

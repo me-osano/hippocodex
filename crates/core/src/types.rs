@@ -30,7 +30,6 @@ pub enum DocumentKind {
     Word,
     Csv,
     Xlsx,
-    Pptx,
     Epub,
     Html,
 }
@@ -74,7 +73,6 @@ impl DocumentKind {
             DocumentKind::Word => "word",
             DocumentKind::Csv => "csv",
             DocumentKind::Xlsx => "xlsx",
-            DocumentKind::Pptx => "pptx",
             DocumentKind::Epub => "epub",
             DocumentKind::Html => "html",
         }
@@ -90,7 +88,6 @@ impl DocumentKind {
             DocumentKind::Word => "Word",
             DocumentKind::Csv => "CSV",
             DocumentKind::Xlsx => "Excel",
-            DocumentKind::Pptx => "PowerPoint",
             DocumentKind::Epub => "EPUB",
             DocumentKind::Html => "HTML",
         }
@@ -121,7 +118,6 @@ pub fn kind_for_path(path: &std::path::Path) -> DocumentKind {
         Some("docx") => DocumentKind::Word,
         Some("csv") | Some("tsv") => DocumentKind::Csv,
         Some("xlsx") => DocumentKind::Xlsx,
-        Some("pptx") => DocumentKind::Pptx,
         Some("epub") => DocumentKind::Epub,
         Some("html") | Some("htm") => DocumentKind::Html,
         Some("md") | Some("markdown") | Some("mkd") => DocumentKind::Markdown,

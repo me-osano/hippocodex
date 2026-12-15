@@ -15,7 +15,7 @@ yours now.
   Files you open join the library with a content-addressed copy, so
   search and notes keep working even if the original moves.
 - **Library** — everything imported, organised with collections and
-  tags. Use **Import** to add PDFs, Word/Excel/PowerPoint files, EPUB,
+  tags. Use **Import** to add PDFs, Word/Excel files, EPUB,
   HTML, CSV, text, code, images, and Markdown. The **Notes** toggle in
   the library toolbar filters the list to documents that carry an
   editable note (Markdown files).
@@ -43,9 +43,9 @@ side by side in split view.
 - Scanned PDFs with no text layer are recognised automatically (OCR)
   when that build option is enabled; the language is chosen in
   Settings → Reading.
-- Word, spreadsheet, presentation, EPUB, and HTML files render as
-  readable pages right in the viewer; Markdown gets the same
-  reading-width control as other documents.
+- Word, spreadsheet, EPUB, and HTML files render as readable pages
+  right in the viewer; Markdown gets the same reading-width control
+  as other documents.
 - Press **Ctrl+Shift+F** for focus mode when only the page should
   exist.
 
