@@ -9,6 +9,98 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [0.1.4] - 2026-12-15
+
+A performance-and-polish round on top of 0.1.3: startup is rebuilt
+around lazy screens, idle warming, and background sweeps (entry JS
+1.1 MB → 343 KB), fonts are bundled subset webfonts with System as
+default, notes gain typewriter mode and a math popup, and the
+multi-column selection ordering bug from the field is fixed.
+
+### Added
+
+- **Bundled interface fonts.** System (default), Inter, Google
+  Sans, and Roboto ship as ~630 KB of subset woff2 in
+  `public/fonts/` with OFL texts; choice lives in
+  Settings → Appearance → Typography ("Interface font") and is
+  applied pre-paint. Inter and Google Sans are also selectable as
+  **editor fonts** for notes.
+- **Handwriting notes font** (Edu VIC WA NT Hand, registered as
+  "Handwriting") as a new Editor font-family option, plus
+  **Autography** registered as `--font-signature` for the future
+  PDF/document signature feature.
+- **Typewriter mode** for notes (default off): half a viewport of
+  trailing space so the last line can rest mid-screen, and the
+  caret line stays centred while typing. Toggle via Ctrl+T, the
+  toolbar ⋯ menu, or Settings → Editor.
+- **Math popup editor** for slash `/math`: write LaTeX in a small
+  floating popup with live preview; Enter inserts, Escape cancels
+  (restoring the typed text). Math blocks are now left-aligned.
+- **`docs/PERFORMANCE.md`** — startup anatomy, bundle budgets,
+  measured chunk sizes, and an optimization log (modelled on
+  Paperwren's performance practice).
+- **Frontend unit tests** (vitest): 21 committed tests covering
+  text-scale, UI-font choice, display-name/formatting helpers, and
+  theme/notes-settings parsing (`npm run test:unit`).
+
+### Changed
+
+- **Startup.** Heavy screens (Notes, Document, Tools, Settings)
+  are lazy chunks loaded on first use and warmed at idle ~1.5 s
+  after launch; attachment GC and trash purge no longer block
+  `setup()` (spawned threads); the indexer scan counts rows with
+  `COUNT(*)` instead of loading page texts; SQLite runs WAL +
+  `synchronous=NORMAL` with a schema-version fast-path on warm
+  opens; window size+position restore invokes run in parallel.
+- **Extraction quality.** U+FFFD replacement chars now count 3× in
+  the unusable discount, and the score is scaled by a readable
+  (alphanumeric/whitespace) ratio — symbol soup at full density
+  scores ~0.65 instead of ~1.0, CJK prose unaffected.
+- **Selection geometry.** Per-page char cache is bounded (40
+  pages, farthest-first eviction, selection pages pinned); find
+  matches render from char boxes; selection rects use tight glyph
+  x-extents (layout stays on loose advance boxes — tight widths
+  everywhere corrupted word-gap detection in tests); settled
+  selections are announced to screen readers via a live region.
+- **Library.** Detail pane shows only the selected document's own
+  collections/tags; per-document label chips removed from list
+  rows and grid cards; detail-pane close (×) button removed.
+- **Slash Table** inserts 3×2 by default; slash menu footer
+  instructions removed.
+- **Appearance settings** reorganised: Typography group holds
+  Interface font and Interface text size as standard settings
+  rows; the settings close button no longer shows a tooltip.
+
+### Fixed
+
+- **Multi-column selection spanning the page.** On tight textbook
+  layouts the ~9pt column gutter fell below the XY-cut acceptance
+  threshold and centred running heads bridged it entirely, so
+  reading order interleaved row-major and any drag selected both
+  columns. Gutter acceptance is now a persistent-channel rule
+  (relative width + per-side height coverage) with a
+  centre-crossing bridge step; verified on a real textbook page.
+- **Blurry pages.** Hi-res bitmaps now request
+  `max(devicePixelRatio, native scale factor) × 1.25` supersample
+  (WebKitGTK can under-report DPR), with re-request on
+  scale-factor change.
+- **Grid keyboard navigation.** ArrowUp/Down jumped to the
+  first/last document because column counting by `offsetTop`
+  degenerated to “all cards in row 1”; now measured by viewport
+  rect tops and steps exactly one row.
+- **Code highlighting for unlabeled blocks.** Blocks created via
+  slash/Insert had no fence language and never highlighted while
+  typing; they now auto-detect (curated hljs subset, relevance
+  floor, cached).
+- **Placeholder in tables.** "Start writing here…" no longer
+  decorates empty table cells.
+
+### Removed
+
+- **`assets/fonts/` source trees** (75 MB of full font packages).
+  The bundled subsets in `app/desktop/public/fonts/` are canonical,
+  with per-file provenance and regeneration notes in its README.
+
 ## [0.1.3] - 2026-12-15
 
 A marks-and-selection round: PDF text selection is now driven by
