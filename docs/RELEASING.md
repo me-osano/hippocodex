@@ -2,9 +2,8 @@
 
 > Current version: **0.1.5** (Cargo workspace crates, `tauri.conf.json`,
 > and `app/desktop/package.json` all carry it; keep them in sync when
-> bumping). The project is pre-release and was never distributed
-> before v0.1.0, so databases are always created fresh at the current
-> schema (see `LIBRARY.md` §3).
+> bumping). Databases are created fresh at the current schema and
+> older ones migrate in place on open (see `LIBRARY.md` §3).
 
 ## Updates
 
@@ -111,6 +110,8 @@ previous build finds it.
 
 - Version = `MAJOR.MINOR.PATCH` in the three places above; tags are
   `vX.Y.Z`. Minor = feature round, patch = fixes.
-- No migration support between releases yet: schema/DB changes ship
-  as fresh schemas (wipe dev data), per the pre-release policy in
-  `LIBRARY.md` §3.
+- Schema bumps ship with a migration step appended to
+  `schema::migrate` (`crates/storage/src/schema.rs`): older databases
+  upgrade in place on open, and a database stamped newer than the
+  build is refused. Bump `SCHEMA_VERSION` only together with its
+  migration (and a test). See `LIBRARY.md` §3.

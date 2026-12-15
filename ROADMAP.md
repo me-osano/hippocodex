@@ -8,7 +8,7 @@
 
 **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
 
-> **Status snapshot (2026-12-13):** Phases 0–2 complete; library (Phase 3), tools (Phase 4) and local spaces/settings (Phase 6) shipped; offline search (Phase 7) has shipped Stages 1–3 (chunking, typo tolerance, eval-gated FTS5 retention); editing (Phase 5) has shipped versioned notes with a rich-text (vanilla ProseMirror) editor — task lists, tables, slash/bubble menus, image attachments — with callout/math/Mermaid and imported-record editing still pending. Format breadth (CSV/XLSX/PPTX/EPUB/HTML bounded viewers), focus mode, and encrypted vaults (Phase 12 vault subset) shipped 2026-12-13. §4 below is the original plan text — phase headings and appended status notes carry what actually shipped, and `TODO.md` is the checklist authority for done/not-done.
+> **Status snapshot (2026-12-13):** Phases 0–2 complete; library (Phase 3), tools (Phase 4) and local spaces/settings (Phase 6) shipped; offline search (Phase 7) has shipped Stages 1–3 (chunking, typo tolerance, eval-gated FTS5 retention); editing (Phase 5) has shipped versioned notes with a rich-text (vanilla ProseMirror) editor — task lists, tables, slash/bubble menus, image attachments — with callout/math/Mermaid and imported-record editing still pending. Format breadth (CSV/XLSX/EPUB/HTML bounded viewers), focus mode, and encrypted vaults (Phase 12 vault subset) shipped 2026-12-13. §4 below is the original plan text — phase headings and appended status notes carry what actually shipped, and `TODO.md` is the checklist authority for done/not-done.
 >
 > **Phase-number mapping:** `TODO.md` numbers differ from this file from Phase 3 on — ROADMAP 3 Library = TODO 2, ROADMAP 4 Tools = TODO 3, ROADMAP 5 Editing = TODO 4, ROADMAP 6 Spaces = TODO 5, ROADMAP 7 Search = TODO 6. Later phases align again (evidence/study/Android/packs/trust).
 
@@ -31,7 +31,7 @@ The archive proves the idea is buildable. This rebuild deliberately reuses its g
 3. **No model through v1.** No LLM, embeddings, vector index, learned reranker or online AI in the core. AI is a post-1.0, feature-gated experiment behind a measured decision gate.
 4. **Evidence first, eventually.** A result is a quote with provenance. The "answer" is a layout of quotes. This is why the viewer must preserve page and character provenance from the start.
 5. **Port, do not rewrite.** The archive contains tested code for the viewer. Copy the small pieces; rebuild the shell surface rather than porting a 4,700-line command file.
-6. **Small surface.** Every format is a parser attack surface. Core viewer formats ship first; Office/CSV/PPTX are gated additions, not implied by "document viewer".
+6. **Small surface.** Every format is a parser attack surface. Core viewer formats ship first; Office/CSV are gated additions, not implied by "document viewer".
 7. **Boring underneath, calm on top.** A thin Rust shell, one platform boundary, pure TypeScript/Svelte domain logic with unit tests, restrained theming, honest empty and error states.
 
 ---
@@ -80,7 +80,7 @@ Later phases add Rust workspace crates only when a phase needs them: `ingest` (e
 
 **Goal:** a viewer that is genuinely pleasant and dependable for everyday reading.
 
-Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later in this phase: CSV/TSV, Excel, DOCX, PPTX.
+Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later in this phase: CSV/TSV, Excel, DOCX.
 
 **1.1 Shell and boundary**
 - Native file picker and OS drag-and-drop on desktop
@@ -102,8 +102,8 @@ Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later 
 
 **1.4 Optional formats gate**
 - CSV/TSV as a bounded text-table preview ✅ shipped (table viewer, auto-delimiter, FTS-indexed)
-- DOCX as a read-only text preview behind a guarded native ZIP boundary ✅ shipped (text blocks). XLSX (worksheets), PPTX (slide text in presentation order), EPUB (spine-ordered chapters) and HTML (text blocks) also shipped bounded/text-only behind the same guarded ZIP extractor, all FTS-indexed; legacy OLE `.doc` remains rejected
-- Defer the archive's visual PPTX stack, slide show, charts and legacy PPT recovery until there is a concrete reason to carry that weight
+- DOCX as a read-only text preview behind a guarded native ZIP boundary ✅ shipped (text blocks). XLSX (worksheets), EPUB (spine-ordered chapters) and HTML (text blocks) also shipped bounded/text-only behind the same guarded ZIP extractor, all FTS-indexed; legacy OLE `.doc` remains rejected
+- Presentation support was removed entirely; `docs/PRESENTATION.md` records how to re-add it (LibreOffice convert-to-PDF or a native viewer) before carrying that weight again
 
 **Exit criteria for Phase 1**
 - Open any core-format file from picker or drag-and-drop
@@ -188,7 +188,7 @@ Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later 
 - Snippets with "open at page"; retrieval eval harness (recall@k, MRR, latency)
 - FTS5 shipped behind the library-search signature (former SQL `LIKE` kept as in-code fallback): Stage 1 page rows → Stage 2 query syntax + notes (`origin` column) → Stage 3 per-chunk rows with char provenance + trigram typo fallback. Eval harness: recall@10/MRR 1.000 (synthetic); Tantivy gate evaluated — FTS5 retained (release 10k worst-case 198 ms < 300 ms goal).
 
-**Exit criteria:** a hit opens the exact page; search stays responsive on a 10k-document vault; index rebuild is deterministic and tested. **Status:** hit→page ✅, deterministic rebuild tested ✅, 10k-doc latency unmeasured (1k-doc worst case measured at 42 ms).
+**Exit criteria:** a hit opens the exact page; search stays responsive on a 10k-document vault; index rebuild is deterministic and tested. **Status:** hit→page ✅, deterministic rebuild tested ✅, 10k-doc latency measured (198 ms worst-case in release; 1k-doc worst case 42 ms).
 
 ### Phase 8 — Extractive answers and evidence *(v0.6)*
 
@@ -278,7 +278,7 @@ Living vault/RSS, opt-in allowlisted online search, sync, WASM plugin API, knowl
 | 11 | Distribution | Bundle libpdfium via per-platform Tauri resource overlays; Linux `.deb` verified, macOS/Windows unverified | 2026-12-12 |
 | 12 | Word support | `.docx` viewer via guarded native ZIP/XML text-block parsing (as in the archive build); legacy OLE `.doc` rejected | 2026-12-12 |
 | 13 | Stored kind | Explicit `documents.kind` (schema v3); blob-path opens must never overwrite stored filename/kind | 2026-12-12 |
-| 14 | Format breadth | CSV/XLSX/PPTX/EPUB/HTML bounded text viewers behind one guarded ZIP extractor; FTS corpus indexing; packages routed by content | 2026-12-13 |
+| 14 | Format breadth | CSV/XLSX/EPUB/HTML bounded text viewers behind one guarded ZIP extractor; FTS corpus indexing; packages routed by content | 2026-12-13 |
 | 15 | Focus mode | Ctrl+Shift+F fills the window with the open document (reader/document/notes); Esc exits context-aware | 2026-12-13 |
 | 16 | Encrypted vault | SQLCipher DB + HCBL blobs/attachments, Argon2id-wrapped data key (`vault.json`), resumable in-place conversion, unlock screen/lock/change-passphrase | 2026-12-13 |
 

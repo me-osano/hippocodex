@@ -59,10 +59,13 @@ Under the Tauri app-data directory (identifier `app.hippocodex.desktop`):
 ## 3. Schema (SQLite, one database per workspace)
 
 Created idempotently at open (`IF NOT EXISTS`; `PRAGMA foreign_keys = ON`).
-The project is pre-release and has never been distributed, so databases
-are always created fresh at the current schema (`user_version` 9,
-stamped at open) — there is intentionally **no migration path**
-between schema versions (§11.8); wipe dev databases instead.
+Databases are created fresh at the current schema (`user_version`,
+stamped at open); older databases are migrated in place by the
+version-gated, idempotent chain in `schema::migrate` (v3 kind backfill
+→ v5 FTS recreate → v6/v7 notes columns → v8 `group_id` → v10
+annotation columns; new tables come from the DDL batch). A database
+stamped newer than the build is refused at open. See
+`docs/ARCHITECTURE.md` §Schema.
 
 | Table | Purpose | Key columns / notes |
 |---|---|---|
@@ -147,10 +150,11 @@ with no NUL in the first 8 KiB — binary data is rejected with an actionable
 message. Text/code/Markdown distinction and the syntax-highlighting
 language *are* derived from the filename extension at open time, but a
 library row's displayed kind comes from its stored `kind` column (§5).
-ZIP packages (Word/Excel/PowerPoint/EPUB) are sniffed as an archive and
+ZIP packages (Word/Excel/EPUB) are sniffed as an archive and
 then validated by guarded parse, routed by *content* (the extension
-only chooses the first parser tried); other ZIP containers and legacy
-OLE `.doc` are rejected with an explanation. CSV/TSV and HTML are text
+only chooses the first parser tried); other ZIP containers (including
+PowerPoint packages) and legacy OLE `.doc` are rejected with an
+explanation. CSV/TSV and HTML are text
 files parsed into a table / text blocks at open. Open-time
 bounds: text files ≤ 8 MiB, images ≤ 32 MiB, ZIP packages ≤ 64 MiB (the
 guarded parser additionally caps declared/inflated ZIP sizes). Image
@@ -349,9 +353,9 @@ not part of bundles yet (thin-slice records stay in the workspace DB).
   `MATCH` + BM25 + built-in `snippet()` over `search_fts`, populated in
   the same transaction as `page_texts`, 100-hit cap, trashed documents
   excluded at query time. Corpus-format documents (Word, CSV, Excel,
-  PowerPoint, EPUB, HTML) store their extracted text as a single
+  EPUB, HTML) store their extracted text as a single
   page-0 row at import (`parser_version` = `docx-v1`/`csv-v1`/`xlsx-v1`/
-  `pptx-v1`/`epub-v1`/`html-v1`), so they are full-text searchable too;
+  `epub-v1`/`html-v1`), so they are full-text searchable too;
   the background indexer backfills any corpus row missing one. Created notes join the same index
   (`origin='note'`, one row per note maintained transactionally with
   note create/save/delete) and surface as `kind="note"` hits that open
@@ -468,7 +472,7 @@ menu; `list_note_versions`/`get_note_version` commands; restoring a
 version loads it as a draft that saves as a new version). The footer
 carries the tag editor (schema v7 `notes.tags`, JSON array; linked
 notes seed tags from their document at registration) instead of version
-text. The Word/PPTX/EPUB/HTML viewer has the same reading-width
+text. The Word/EPUB/HTML viewer has the same reading-width
 and font-size selects (locally persisted), plus previous-build reading
 backgrounds: Settings → Reading chooses a Light/Dark page for Word
 documents and a Light/Dark sheet for Excel tables
@@ -576,12 +580,12 @@ Appearance/Editor/Reading/Workspaces/Account/About) with controls pruned
 to behaviours that exist.
 
 ### 11.8 Robustness of the store itself
-- Schema is fresh-created at the current version (`user_version` 9):
-  the project is pre-release/undistributed, so there is intentionally
-  no migration path between versions. Rebuild/export guarantees are
-  tested: bundle round-trip and FTS rebuild determinism tests exist
-  and run in the workspace suite (a hosted CI run is still pending
-  first push).
+- Schema is fresh-created at the current version and older databases
+  are migrated in place on open (`schema::migrate`, idempotent
+  version-gated steps; newer-stamped databases are refused).
+  Rebuild/export guarantees are tested: bundle round-trip, migration,
+  and FTS rebuild determinism tests exist and run in the workspace
+  suite.
 - Scale benchmarks: 1k-doc FTS query measured (42 ms worst-case,
   `search_perf_1k_docs`); 10k-document vaults, WAL mode evaluation, and
   blob-store compaction guidance remain open.

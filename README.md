@@ -46,8 +46,7 @@ original plan.
   query syntax, typo fallback, notes included) plus in-document find.
   Search results quote your own documents — nothing is generated.
 - **Formats** — PDFium-first PDF extraction with a guarded, bounded parser
-  boundary shared by Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and
-  EPUB; CSV/TSV table viewer and HTML text blocks round out the set. Every
+  boundary shared by Word (.docx), Excel (.xlsx), and EPUB; CSV/TSV table viewer and HTML text blocks round out the set. Every
   format is full-text indexed.
 - **Tools** — local document utilities (merge/split/rotate/compress/convert)
   implemented in pure Rust; no files leave the machine.
@@ -72,7 +71,8 @@ OCR, vault, tools); design notes in `docs/ARCHITECTURE.md`, `docs/LIBRARY.md`,
 
 ## Prerequisites
 
-- Rust (stable), Node 20+, Tauri 2 system deps
+- Rust (stable, ≥ 1.94 — see `rust-version` in `Cargo.toml`; the locked
+  dependencies already require it), Node 20+, Tauri 2 system deps
   (Linux: `webkit2gtk-4.1`, `gtk-3`, `libsoup-3`, … — see Tauri docs)
 - A PDFium shared library:
 
@@ -119,7 +119,7 @@ Manual binary: `cargo build -p hippocodex-desktop && ./target/debug/hippocodex-d
 
 ```
 crates/core        types, traits (DocumentRenderer/Search/Storage), errors — no UI/native deps
-crates/document    PDFium renderer + geometry-first text extraction (XY-cut layout, per-char boxes); lopdf fallback/export; guarded ZIP text parsers (docx/xlsx/pptx/epub); CSV/HTML; OCR; thumbnails
+crates/document    PDFium renderer + geometry-first text extraction (XY-cut layout, per-char boxes); lopdf fallback/export; guarded ZIP text parsers (docx/xlsx/epub); CSV/HTML; OCR; thumbnails
 crates/storage     SQLite: documents, blobs metadata, reading progress, bookmarks, annotations (+quads), OCR lines, labels, page texts, FTS5 index, notes + versions
 crates/search      in-document search over extracted text
 crates/operations  Hippobundle v1 export/import (+ encryption), garbage collection

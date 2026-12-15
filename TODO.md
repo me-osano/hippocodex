@@ -5,7 +5,7 @@
 >
 > **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
 >
-> **Status snapshot (2026-12-13):** Phases 0–3 complete; FTS5 Stages 1–3 shipped (chunking, typo tolerance, eval harness, Tantivy gate evaluated); rich-text notes editor shipped (vanilla ProseMirror, tasks/tables/slash+bubble menus/image attachments); format breadth shipped (CSV/XLSX/PPTX/EPUB/HTML bounded viewers + FTS indexing); focus mode shipped; encrypted vaults shipped (SQLCipher + HCBL files, resumable conversion); document kind stored explicitly (schema v5 with chunks). 96 Rust tests pass (+3 ignored: perf spikes + eval), clippy/fmt clean, `svelte-check` 0/0. Remaining headline work: hosted CI first run (push), live GUI pass (incl. vault unlock + format viewers), editor follow-ups (callout/math/Mermaid, frontmatter), Phase 7 evidence. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
+> **Status snapshot (2026-12-15, v0.1.5):** Phases 0–3 complete; FTS5 Stages 1–3 shipped (chunking, typo tolerance, eval harness, Tantivy gate evaluated); rich-text notes editor shipped (vanilla ProseMirror, tasks/tables/slash+bubble menus/image attachments); format breadth shipped (CSV/XLSX/EPUB/HTML bounded viewers + FTS indexing); focus mode shipped; encrypted vaults shipped (SQLCipher + HCBL files, resumable conversion); document kind stored explicitly (schema v11 current). 118 Rust tests pass (+3 ignored: perf spikes + eval), clippy/fmt clean, `svelte-check` 0/0, 21 frontend unit tests. Remaining headline work: hosted CI verification recorded in-repo, live GUI pass (incl. vault unlock + format viewers), editor follow-ups (callout/math/Mermaid, frontmatter), Phase 7 evidence. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
 
 **Tagline:** Your sources, remembered and quoted.
 
@@ -16,7 +16,7 @@
 3. **No model through v1.** No LLM, embeddings, vector index, learned reranker or online AI in the core.
 4. **Evidence first, eventually.** A result is a quote with provenance. The "answer" is a layout of quotes.
 5. **Port, do not rewrite.** The archive contains tested code for the viewer. Copy the small pieces; rebuild the shell surface rather than porting a 4,700-line command file.
-6. **Small surface.** Every format is a parser attack surface. Core viewer formats ship first; Office/CSV/PPTX are gated additions.
+6. **Small surface.** Every format is a parser attack surface. Core viewer formats ship first; Office/CSV are gated additions.
 7. **Boring underneath, calm on top.** A thin Rust shell, one platform boundary, pure TypeScript/Svelte domain logic with unit tests, restrained theming, honest empty and error states.
 
 ---
@@ -30,7 +30,7 @@
 - [x] Rust PDFium integration (`pdfium-render`, feature-gated, fetch script)
 - [x] Strict CSP; no network capability; native picker/dialogs only
 - [x] Workspace is `cargo fmt`-clean and clippy-clean (`cargo fmt --check` in CI); `rustfmt.toml`/`clippy.toml` config files still optional
-- [ ] CI workflow added (`.github/workflows/ci.yml`: fmt check + cargo test + clippy, frontend type-check + build); first hosted green run pending first push (no git remote configured yet)
+- [ ] CI workflow added (`.github/workflows/ci.yml`: fmt check + cargo test + clippy, frontend type-check + build + editor/unit tests); first hosted green run not yet recorded in-repo
 - [ ] Pre-commit hooks, dependabot, release automation skeleton
 
 **Exit criteria:** `cargo build && npm run build && npm run tauri build` succeeds on Linux/macOS/Windows CI; type checks pass; no CSP violations.
@@ -65,7 +65,7 @@
 - [x] Image viewer with zoom/fit, EXIF display, format info (dimensions hand-parsed per format; EXIF via kamadak-exif; served over the `hippodoc://` protocol, current approved file only)
 - [x] Content-based format detection (magic bytes win over extensions — hand-rolled sniffers for PDF/PNG/JPEG/GIF/WebP/BMP/SVG/ZIP; no `filetype` crate needed)
 - [x] Word (.docx) viewer: guarded native ZIP/XML parse to text blocks (heading/list/paragraph), library import + FTS indexing (`docx-v1` page-0 text); legacy OLE `.doc` unsupported with a clear message
-- [x] Format breadth (bounded, text-only, guarded ZIP/XML behind one extractor): CSV/TSV table viewer (auto-delimiter), XLSX worksheets (shared strings + cached values), PPTX slide text in presentation order, EPUB spine-ordered chapters, HTML text blocks (script/style stripped); all library-imported and FTS-indexed as page-0 corpus (`csv-v1`/`xlsx-v1`/`pptx-v1`/`epub-v1`/`html-v1`); packages routed by content, extension is only a hint
+- [x] Format breadth (bounded, text-only, guarded ZIP/XML behind one extractor): CSV/TSV table viewer (auto-delimiter), XLSX worksheets (shared strings + cached values), EPUB spine-ordered chapters, HTML text blocks (script/style stripped); all library-imported and FTS-indexed as page-0 corpus (`csv-v1`/`xlsx-v1`/`epub-v1`/`html-v1`); packages routed by content, extension is only a hint
 - [x] Focus mode: Ctrl+Shift+F / toolbar buttons (PDF reader, document viewer, notes) fill the window with the document (topbar/sidebar/notes-list hidden, ported shell CSS); Esc exits (context-aware: pane/annotate/slash dismissal first), auto-exits on navigation away
 - [x] Split view: second pane beside the primary (50/50, pane bar with title/focus/close), opened from Library row / Home recents split buttons and from the Library/Notes row ⋯ menus ("Open in split view" auto-enables the tab strip); PDF+PDF refused (single-document PDFium worker) — shipped
 - [x] Split tab as one merged titlebar tab ("A | B"): opening split with no primary opens the chosen item plus an empty half with a document/note picker (SplitPicker); the other half can be a note (embedded NotesView); dragging a tab onto another (dwell ~650 ms or drop) prompts to join them into the split pair (dropping on the merged tab replaces its other half) — shipped
@@ -96,7 +96,7 @@
 - [x] Recents persist; themes and keyboard shortcuts work; core flows usable keyboard-only
 - [ ] Malformed, empty, textless and wrong-extension files produce useful messages, not crashes (error toasts + password retry implemented; malformed-file live pass still pending)
 - [ ] Annotations persist across reopens; bookmarks navigate; outline works; search highlights visible on pages (code-complete incl. SQLite persistence; final live click-through pending)
-- [ ] Automated tests cover detection, page jump, error states and no-network behaviour; CI green (61 Rust tests + 1 ignored perf spike, clippy/fmt clean, `svelte-check` 0/0 locally; CI workflow committed, first hosted run pending first push)
+- [ ] Automated tests cover detection, page jump, error states and no-network behaviour; CI green (118 Rust tests + 3 ignored, clippy/fmt clean, `svelte-check` 0/0 locally; CI workflow committed, hosted run not recorded in-repo)
 
 > **Slice verification note (2026-12-11):** shell/Home/Recents/PDF-reader slice audited end-to-end — `npm run check` 0 errors/0 warnings, `cargo test --workspace` 21 passed, clippy clean, production build clean, all shipped controls wired to real commands/state, no undefined CSS variables in shipped code. Live GUI click-through of search-outline-highlight panes is still pending: the compositor requires interactive consent for synthetic input, so those flows are code-verified but not yet click-verified in-session.
 
@@ -514,14 +514,14 @@ Phase 2 list this section used to carry is preserved in §2.1–2.5 above.
 
 **Next steps (in order):**
 
-1. **Push + hosted CI first green run** — no git remote is configured yet; the committed workflow (fmt/clippy/test/check/build) has only run locally.
+1. **Hosted CI first green run** — the committed workflow (fmt/clippy/test/check/build + editor/unit tests) has only been verified locally; record its first hosted green run here.
 2. **Live GUI pass** — malformed/textless/wrong-extension files, annotation persistence click-through, and the new Notes/Settings/palette flows (TODO 1.5 items still open; everything so far is unit/type/build-verified).
 3. ~~**SEARCH Stage 2**~~ — ✅ shipped: parser/AST (phrase/Boolean/field syntax), reranking boosts, 150 ms debounce + frontend cancellation, notes in FTS (`origin`, schema v4).
 4. ~~**Library-scale indexing**~~ — ✅ shipped v1: background lopdf indexer for unopened PDFs (import/bundle/startup scan).
 5. ~~**SEARCH Stage 3**~~ — ✅ shipped: chunking with char provenance (schema v5), trigram typo tolerance (only-on-miss), eval harness (recall@10/MRR = 1.000), Tantivy gate evaluated (FTS5 retained; release 10k worst-case 198 ms < 300 ms goal).
 6. ~~**Rich-text editor decision + slice**~~ — ✅ shipped: vanilla ProseMirror chosen (TODO §4.1), rich-only notes surface with tasks/tables/slash+bubble menus/image attachments; callout/math/Mermaid/frontmatter remain follow-ups.
 7. ~~**Smaller queued items**~~ — ✅ avatar picture chooser shipped (native picker + bounded magic-sniffed data URL, ≤512 KiB PNG/JPEG/WebP); ✅ `rebuild_search_index` diagnostics command wired to Settings → About; ✅ notes in Hippobundles (manifest `notes`, whole-library exports, encrypted too); ✅ 10k-doc latency measured (491 ms worst-case debug — over the 300 ms goal). Per-workspace settings persistence remains deliberately deferred (settings are global by design today).
-8. ~~**Format breadth + focus mode + encrypted vault**~~ — ✅ shipped: CSV/XLSX/PPTX/EPUB/HTML bounded viewers (guarded ZIP, FTS-indexed), focus mode (Ctrl+Shift+F), encrypted vault workspaces (SQLCipher + HCBL, unlock/lock/change-passphrase, resumable conversion). GUI pass still owed for all three.
+8. ~~**Format breadth + focus mode + encrypted vault**~~ — ✅ shipped: CSV/XLSX/EPUB/HTML bounded viewers (guarded ZIP, FTS-indexed), focus mode (Ctrl+Shift+F), encrypted vault workspaces (SQLCipher + HCBL, unlock/lock/change-passphrase, resumable conversion). GUI pass still owed for all three.
 
 ---
 

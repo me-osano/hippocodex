@@ -57,12 +57,17 @@
   Files opened from disk but not yet in the library are external
   previews served read-only; "Add to library" copies them in.
   Annotation rects are normalized (0..1) coordinates.
-- **Schema (fresh-only)**: idempotent `IF NOT EXISTS` DDL at the current
-  `user_version` (9), stamped at open. The project is pre-release and
-  undistributed, so there is deliberately **no migration path** between
-  schema versions and no legacy-data repair — bump the DDL freely and
-  wipe dev databases. `search_fts` is disposable and maintained
-  transactionally with `page_texts` on every save.
+- **Schema (migrated in place)**: idempotent `IF NOT EXISTS` DDL at the
+  current `user_version` (11, `annotation_quads`), stamped at open.
+  Older databases are upgraded by `schema::migrate` — a version-gated,
+  idempotent ALTER chain (v3 kind backfill → v5 FTS recreate → v6
+  `notes.document_id` → v7 `notes.tags` → v8 `annotations.group_id` →
+  v10 `opacity`/`note`; new tables come from the DDL batch) — and the
+  new version is stamped only after every step succeeds, so a failed
+  migration retries on next open. A database stamped *newer* than the
+  build is refused (downgrade protection), never re-stamped.
+  `search_fts` is disposable and maintained transactionally with
+  `page_texts` on every save (and rebuilt after <v5 migrations).
 - **Bundle libpdfium per platform**: `tauri.<platform>.conf.json`
   overlays map the fetched library into `bundle.resources`; the
   resolver order is `$PDFIUM_LIB_PATH` → Tauri resource dir → repo
@@ -127,7 +132,7 @@
 
 | Plan | Built | Why |
 | --- | --- | --- |
-| SQLx | rusqlite (bundled SQLite) | Sync API fits the mutex-held storage; zero native build deps; repository modules are the swap point if async SQLx is ever needed. WAL mode is not enabled (never benchmarked as needed). |
+| SQLx | rusqlite (bundled SQLite) | Sync API fits the mutex-held storage; zero native build deps; repository modules are the swap point if async SQLx is ever needed. WAL mode + `synchronous=NORMAL` enabled (0.1.4) so the background indexer and UI reads no longer serialize on a rollback journal. |
 | Tailwind CSS | Hand-written CSS with theme tokens | Fewer moving parts; utility classes can be adopted incrementally. |
 | Text extraction via PDFium | lopdf (+ PDFium char geometry for the text layer) | pdfium-render 0.8's text API is awkward for full-document extraction; lopdf is pure Rust and adequate for search. Both sit behind the document engine. The selection layer reconstructs layout from char geometry (row grouping by overlap, gutter splitting, recursive XY-cut reading order in `layout_text_lines`) so multi-column pages select/copy column-by-column; the frontend stretches each line to its PDF width (`scaleX`, as in PDF.js) and serializes copies line-by-line. |
 | Selection highlights (Paperwren study) | DOM-range-derived line boxes, grouped marks | Paperwren (Tauri/pdf.js) derives highlight boxes from the live selection's own client rects: per text node → normalized per page → merged per visual line, splitting at gaps > 3× line height (columns), stored by content-hash key with the file untouched, rendered as an SVG overlay. We adopted the capture half: selecting PDF text shows a floating Highlight/Underline/Strikeout/Copy bar; boxes are captured the same way (per-page parts, line-merged, column-split) and stored as one annotation row per box under a shared `group_id` (schema v8), listed/deleted as one mark. Drag-rectangle annotation (toolbar tools) remains for non-text areas. OCR for scanned PDFs (native Tesseract, feature `ocr`) is implemented per [OCR.md](OCR.md). |
@@ -183,7 +188,7 @@
   and backend query cancellation. The command palette applies
   its `tag:`/`collection:`/`has:pdf` tokens as client-side metadata
   filters on top of the same backend search.
-- **Office/EPUB/HTML viewers are text-only**: DOCX/PPTX/EPUB render
+- **Office/EPUB/HTML viewers are text-only**: DOCX/EPUB render
   extracted text blocks, XLSX/CSV render bounded tables; no images,
   charts, slide layouts, footnotes, or run styling. HTML is reduced to
   text blocks (scripts/styles stripped) — markup is never injected
@@ -215,19 +220,22 @@
 - **Live GUI verification is incomplete**: flows are unit/type/build
   verified; malformed-file handling and full click-through of the
   reader/library/settings panes still need a manual pass (TODO 1.5).
-  No remote is configured yet, so the committed CI workflow
-  (fmt + clippy + test + svelte-check + build) has not had a hosted run.
+  The committed CI workflow (fmt + clippy + test + svelte-check +
+  build + editor/unit tests) has not yet had its hosted results
+  recorded in-repo.
 
 ## Verification status
 
-- `cargo test --workspace`: 86 passed + 1 ignored (the 1k-doc FTS perf
-  spike, 42 ms worst-case query). Clippy clean, `cargo fmt --check` clean.
+- `cargo test --workspace`: 118 passed + 3 ignored (FTS perf spikes at
+  1k/10k docs and the search eval harness). Clippy clean,
+  `cargo fmt --check` clean.
 - `npm run check` (svelte-check): 0 errors / 0 warnings, SettingsPanel
-  included. `npm run build`: clean.
+  included. `npm run test:unit`: 21 passed. `npm run build`: clean.
 - `npm run tauri build --bundles deb`: built; `.deb` contains the
   bundled `libpdfium.so`.
-- Corpus/perf TODO remains: large/scanned/complex-font/form-heavy PDFs,
-  10k-document search latency, memory with a 500-page document. The
+- Corpus/perf TODO remains: large/scanned/complex-font/form-heavy PDFs
+  and memory with a 500-page document (10k-document search latency is
+  measured: 198 ms worst-case in release, see `docs/SEARCH.md`). The
   smoke example
   (`cargo run -p hippo-document --features pdfium --example smoke -- file.pdf`)
   is the render-correctness harness.
