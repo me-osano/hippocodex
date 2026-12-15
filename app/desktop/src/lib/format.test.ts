@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import {
+	displayPath,
+	formatBytes,
+	formatRelativeDate,
+	greetingForTime,
+	libraryDisplayName,
+	stripExtension,
+} from "./format";
+
+describe("libraryDisplayName", () => {
+	it("prefers an explicit rename, then content title, then filename", () => {
+		expect(
+			libraryDisplayName({ title: "Renamed", content_title: "Content", original_name: "file.pdf" }),
+		).toBe("Renamed");
+		expect(
+			libraryDisplayName({ title: null, content_title: "Content", original_name: "file.pdf" }),
+		).toBe("Content");
+		expect(
+			libraryDisplayName({ title: null, content_title: null, original_name: "paper.pdf" }),
+		).toBe("paper");
+	});
+});
+
+describe("stripExtension", () => {
+	it("strips only the last extension and keeps dotfiles", () => {
+		expect(stripExtension("paper.pdf")).toBe("paper");
+		expect(stripExtension("archive.tar.gz")).toBe("archive.tar");
+		expect(stripExtension("noext")).toBe("noext");
+		expect(stripExtension(".gitignore")).toBe(".gitignore");
+	});
+});
+
+describe("formatBytes", () => {
+	it("formats common sizes and rejects invalid input", () => {
+		expect(formatBytes(0)).toBe("0 B");
+		expect(formatBytes(512)).toBe("512 B");
+		expect(formatBytes(2048)).toBe("2.0 KB");
+		expect(formatBytes(1536)).toBe("1.5 KB");
+		expect(formatBytes(-1)).toBe("—");
+		expect(formatBytes(Number.NaN)).toBe("—");
+	});
+});
+
+describe("formatRelativeDate", () => {
+	const now = Date.UTC(2026, 0, 15, 12, 0, 0);
+	it("buckets recent timestamps", () => {
+		expect(formatRelativeDate(now - 10_000, now)).toBe("just now");
+		expect(formatRelativeDate(now - 5 * 60_000, now)).toBe("5 min ago");
+		expect(formatRelativeDate(now - 2 * 3_600_000, now)).toBe("2 hours ago");
+		expect(formatRelativeDate(now - 3 * 86_400_000, now)).toBe("3 days ago");
+	});
+});
+
+describe("greetingForTime", () => {
+	it("greets by time of day with the normalized name", () => {
+		expect(greetingForTime(new Date(2026, 0, 1, 9))).toBe("GOOD MORNING USER!");
+		expect(greetingForTime(new Date(2026, 0, 1, 15))).toBe("GOOD AFTERNOON USER!");
+		expect(greetingForTime(new Date(2026, 0, 1, 21))).toBe("GOOD EVENING USER!");
+	});
+});
+
+describe("displayPath", () => {
+	it("shortens long paths from the tail", () => {
+		expect(displayPath("/a/b")).toBe("/a/b");
+		expect(displayPath("/a/b/c/d/e.txt")).toBe("…/d/e.txt");
+		expect(displayPath(undefined)).toBeUndefined();
+	});
+});

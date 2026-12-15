@@ -9,7 +9,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:editor": "node scripts/check-editor-roundtrip.mjs"
+    "test:editor": "node scripts/check-editor-roundtrip.mjs",
+    "test:unit": "vitest run"
   },
   "dependencies": {
     "@lucide/svelte": "^1.91.0",
@@ -41,7 +42,8 @@
     "svelte": "^5",
     "svelte-check": "^4.7.9",
     "typescript": "^5",
-    "vite": "^6"
+    "vite": "^6",
+    "vitest": "^5.1.2"
   },
   "allowScripts": {
     "esbuild@0.25.12": true
