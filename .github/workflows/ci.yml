@@ -80,3 +80,29 @@ jobs:
         run: npm run build
       - name: Editor Markdown round-trip check
         run: npm run test:editor
+      - name: Frontend unit tests (vitest)
+        run: npm run test:unit
+
+  audit:
+    name: Dependency audit (cargo-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+      - name: Audit Cargo.lock against the RustSec database
+        run: cargo audit
+
+  fuzz-build:
+    name: Fuzz targets (compile, nightly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nightly Rust
+        uses: dtolnay/rust-toolchain@nightly
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@cargo-fuzz
+      # Compile-only gate: every fuzz target must build. Actual
+      # fuzzing campaigns are run manually (see fuzz/README.md).
+      - name: Build all fuzz targets
+        run: cargo fuzz build

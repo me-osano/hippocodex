@@ -1,0 +1,52 @@
+[package]
+name = "hippocodex-fuzz"
+version = "0.1.5"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+hippo-document = { path = "../crates/document" }
+hippo-operations = { path = "../crates/operations" }
+hippo-storage = { path = "../crates/storage" }
+serde_json = "1"
+
+[[bin]]
+name = "zipguard"
+path = "fuzz_targets/zipguard.rs"
+test = false
+doc = false
+harness = false
+
+[[bin]]
+name = "office"
+path = "fuzz_targets/office.rs"
+test = false
+doc = false
+harness = false
+
+[[bin]]
+name = "text_formats"
+path = "fuzz_targets/text_formats.rs"
+test = false
+doc = false
+harness = false
+
+[[bin]]
+name = "search_query"
+path = "fuzz_targets/search_query.rs"
+test = false
+doc = false
+harness = false
+
+[[bin]]
+name = "envelope"
+path = "fuzz_targets/envelope.rs"
+test = false
+doc = false
+harness = false

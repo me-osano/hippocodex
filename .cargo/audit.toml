@@ -1,0 +1,17 @@
+# cargo-audit configuration (CI: `cargo audit`).
+#
+# Ignored advisories are documented, time-bounded decisions — not a
+# blanket suppression. Unmaintained-crate *warnings* are allowed by
+# default and do not fail the audit.
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0194 (quick-xml quadratic duplicate-attribute
+    # check) and RUSTSEC-2026-0195 (quick-xml NsReader allocation):
+    # quick-xml 0.38.4 is transitive only — citationberg (via
+    # hayagriva -> typst -> office2pdf in hippo-tools) pins
+    # quick-xml ^0.38.1, blocking the 0.41.0 fix. Hippocodex's own
+    # XML parsing uses quick-xml >= 0.41 directly. Revisit when
+    # citationberg/typst relaxes the pin.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]
