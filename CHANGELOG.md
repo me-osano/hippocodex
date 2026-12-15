@@ -40,11 +40,15 @@ math/blockquote polish pass in notes.
   PATH + known install locations, serialized conversions with
   isolated profiles and timeouts, output validation); Word → PDF
   prefers LibreOffice and falls back to the simple layout writer.
-- **Settings → Library tab**: new tab whose first option converts
-  imported presentations to PDF on import (default on, only when
-  LibreOffice is detected; stored under the presentation's own
-  content hash, native import otherwise, including in-place
-  conversion of existing native rows on re-import).
+- **Settings → Tools tab**: shows detected LibreOffice presence and
+  version (probed executable path + `soffice --version`) in a status
+  card, and converts imported presentations to PDF on import
+  (default on, only when LibreOffice is detected; stored under the
+  presentation's own content hash, native import otherwise,
+  including in-place conversion of existing native rows on
+  re-import). The Tools view mirrors the detection summary with
+  availability toggles for the PowerPoint/Excel tools and the Word
+  LibreOffice preference (enforced in the backend commands).
 - **Magnification pill**: one shared `- | % | +` pill across the PDF,
   image, and presentation viewers; the centre opens a menu with
   Fit Page, Fit Width, Automatic, and 50–200% presets (with the

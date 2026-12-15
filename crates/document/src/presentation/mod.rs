@@ -355,7 +355,9 @@ mod fixture_corpus_tests {
     }
 
     fn text_shape(name: &str, x: i64, y: i64, text: &str, ph: Option<&str>) -> String {
-        let ph_xml = ph.map(|t| format!(r#"<p:nvPr><p:ph type="{t}"/></p:nvPr>"#)).unwrap_or_default();
+        let ph_xml = ph
+            .map(|t| format!(r#"<p:nvPr><p:ph type="{t}"/></p:nvPr>"#))
+            .unwrap_or_default();
         format!(
             r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="{name}"/><p:cNvSpPr/>{ph_xml}</p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="3657600" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2400"/><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>"#
         )
@@ -364,7 +366,9 @@ mod fixture_corpus_tests {
     fn rels_xml(rels: &[(&str, &str, &str)]) -> Vec<u8> {
         let items: String = rels
             .iter()
-            .map(|(id, ty, target)| format!(r#"<Relationship Id="{id}" Type="{ty}" Target="{target}"/>"#))
+            .map(|(id, ty, target)| {
+                format!(r#"<Relationship Id="{id}" Type="{ty}" Target="{target}"/>"#)
+            })
             .collect::<Vec<_>>()
             .join("");
         format!(
@@ -373,7 +377,8 @@ mod fixture_corpus_tests {
         .into_bytes()
     }
 
-    const SLIDE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
+    const SLIDE_REL: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
 
     fn deck(slides: &[Vec<u8>], extra: &[(&str, Vec<u8>)]) -> Vec<u8> {
         let ids: String = slides
@@ -388,7 +393,13 @@ mod fixture_corpus_tests {
         let pres_rels: Vec<(String, String, String)> = slides
             .iter()
             .enumerate()
-            .map(|(i, _)| (format!("rId{}", i + 1), SLIDE_REL.to_string(), format!("slides/slide{}.xml", i + 1)))
+            .map(|(i, _)| {
+                (
+                    format!("rId{}", i + 1),
+                    SLIDE_REL.to_string(),
+                    format!("slides/slide{}.xml", i + 1),
+                )
+            })
             .collect();
         let pres_rels_refs: Vec<(&str, &str, &str)> = pres_rels
             .iter()
@@ -413,7 +424,8 @@ mod fixture_corpus_tests {
         for (n, d) in extra {
             owned.push((n.to_string(), d.clone()));
         }
-        let refs: Vec<(&str, Vec<u8>)> = owned.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
+        let refs: Vec<(&str, Vec<u8>)> =
+            owned.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
         zip_deck(&refs)
     }
 
@@ -437,15 +449,32 @@ mod fixture_corpus_tests {
             slide_with(&s4_body, r#" show="0""#),
         ];
         let extra: Vec<(&str, Vec<u8>)> = vec![
-            ("ppt/slides/_rels/slide3.xml.rels", rels_xml(&[("rId2", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart", "../charts/chart1.xml")])),
+            (
+                "ppt/slides/_rels/slide3.xml.rels",
+                rels_xml(&[(
+                    "rId2",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
+                    "../charts/chart1.xml",
+                )]),
+            ),
             ("ppt/charts/chart1.xml", chart_xml.to_vec()),
-            ("ppt/slides/_rels/slide4.xml.rels", rels_xml(&[("rId2", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide", "../notesSlides/notesSlide1.xml")])),
+            (
+                "ppt/slides/_rels/slide4.xml.rels",
+                rels_xml(&[(
+                    "rId2",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide",
+                    "../notesSlides/notesSlide1.xml",
+                )]),
+            ),
             ("ppt/notesSlides/notesSlide1.xml", notes_xml.to_vec()),
         ];
         let model = parse_pptx_model(&deck(&slides, &extra)).unwrap();
         assert_eq!(model.slides.len(), 4);
         assert_eq!(model.slides[0].title, "Fixture Title");
-        assert!(matches!(model.slides[1].elements.first(), Some(SlideElement::Table { .. })));
+        assert!(matches!(
+            model.slides[1].elements.first(),
+            Some(SlideElement::Table { .. })
+        ));
         if let Some(SlideElement::Table { rows, .. }) = model.slides[1].elements.first() {
             let cell_text = &rows[0].cells[1].text.paras[0].runs[0].text;
             assert_eq!(cell_text, "CellB");
@@ -475,13 +504,24 @@ mod fixture_corpus_tests {
         let rtl_body = text_shape("T", 457200, 228600, "اردو عنوان", Some("title"));
         let slides = vec![slide_with(pic_body, ""), slide_with(&rtl_body, "")];
         let extra: Vec<(&str, Vec<u8>)> = vec![
-            ("ppt/slides/_rels/slide1.xml.rels", rels_xml(&[("rId2", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "../media/image1.png")])),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                rels_xml(&[(
+                    "rId2",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                    "../media/image1.png",
+                )]),
+            ),
             ("ppt/media/image1.png", PNG_1X1.to_vec()),
         ];
         let model = parse_pptx_model(&deck(&slides, &extra)).unwrap();
         match &model.slides[0].elements.first() {
             Some(SlideElement::Picture { image, .. }) => {
-                assert!(image.starts_with("data:image/png;base64,"), "{}", &image[..40]);
+                assert!(
+                    image.starts_with("data:image/png;base64,"),
+                    "{}",
+                    &image[..40]
+                );
             }
             other => panic!("expected picture element, got {other:?}"),
         }
@@ -502,7 +542,14 @@ mod fixture_corpus_tests {
         let pic_body = r#"<p:pic><p:nvPicPr><p:cNvPr id="2" name="Pic"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr></p:pic>"#;
         let slides = vec![slide_with(pic_body, "")];
         let extra: Vec<(&str, Vec<u8>)> = vec![
-            ("ppt/slides/_rels/slide1.xml.rels", rels_xml(&[("rId2", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "../media/big.png")])),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                rels_xml(&[(
+                    "rId2",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                    "../media/big.png",
+                )]),
+            ),
             ("ppt/media/big.png", media),
             // A never-inflated embedded video entry must not fail the deck.
             ("ppt/media/movie.mp4", vec![7u8; 1024]),

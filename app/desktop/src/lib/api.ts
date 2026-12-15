@@ -494,6 +494,16 @@ export function libreofficeAvailable(): Promise<boolean> {
   return invoke<boolean>("libreoffice_available");
 }
 
+export interface LibreOfficeInfo {
+  path: string;
+  version: string;
+}
+
+/** Detected LibreOffice executable + version, or null when absent. */
+export function libreofficeInfo(): Promise<LibreOfficeInfo | null> {
+  return invoke<LibreOfficeInfo | null>("libreoffice_info");
+}
+
 
 export function toolImagesToPdf(sources: ToolSource[], dest: string): Promise<ToolReport> {
   return invoke<ToolReport>("tool_images_to_pdf", { sources, dest });

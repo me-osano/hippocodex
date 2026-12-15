@@ -41,15 +41,6 @@ pub struct LibraryOpenResult {
 /// blob store, register it under its content hash, and open the managed
 /// copy. Returns the opened document (PDF engine or file viewer payload).
 
-/// Library setting mirror (Settings → Library), synced from the
-/// frontend at startup and on every change.
-#[tauri::command]
-pub fn set_convert_pptx_on_import(state: State<'_, Arc<AppState>>, enabled: bool) {
-    state
-        .convert_pptx_on_import
-        .store(enabled, Ordering::Relaxed);
-}
-
 /// Convert-on-import is active only when the setting is on AND a
 /// system LibreOffice is detected (feature-detected, never bundled).
 fn convert_pptx_on_import_enabled(state: &Arc<AppState>) -> bool {
@@ -84,7 +75,12 @@ fn store_converted_pptx_pdf(
     };
     let mut storage = state.storage.lock().unwrap();
     let id = storage
-        .upsert_document(&info, pptx_hash, &format!("{stem}.pdf"), Some(pdf.len() as i64))
+        .upsert_document(
+            &info,
+            pptx_hash,
+            &format!("{stem}.pdf"),
+            Some(pdf.len() as i64),
+        )
         .map_err(err_string)?;
     storage.save_page_texts(&id, &[], &[]).map_err(err_string)?;
     Ok(id)
@@ -121,11 +117,7 @@ pub async fn import_document(
             && let Ok(bytes) = read_bounded(&canonical, MAX_PACKAGE_BYTES, "document package")
             && is_pptx_package(&bytes)
         {
-            match crate::tools::libreoffice_convert(
-                &bytes,
-                "pptx",
-                "PowerPoint presentation",
-            ) {
+            match crate::tools::libreoffice_convert(&bytes, "pptx", "PowerPoint presentation") {
                 Ok(pdf) => {
                     let hash =
                         hash_of_file(&canonical).ok_or_else(|| "cannot access file".to_string())?;
@@ -140,7 +132,9 @@ pub async fn import_document(
                     });
                 }
                 Err(e) => {
-                    eprintln!("[import] LibreOffice presentation conversion failed, storing original: {e}");
+                    eprintln!(
+                        "[import] LibreOffice presentation conversion failed, storing original: {e}"
+                    );
                 }
             }
         }
@@ -348,11 +342,7 @@ pub(crate) fn import_to_library(
         // setting is on and LibreOffice is available.
         if existing.kind == DocumentKind::Pptx && convert_pptx_on_import_enabled(state) {
             if let Ok(bytes) = read_blob_bytes(state, &existing.id) {
-                match crate::tools::libreoffice_convert(
-                    &bytes,
-                    "pptx",
-                    "PowerPoint presentation",
-                ) {
+                match crate::tools::libreoffice_convert(&bytes, "pptx", "PowerPoint presentation") {
                     Ok(pdf) => {
                         let stem = Path::new(&existing.original_name)
                             .file_stem()
@@ -361,7 +351,9 @@ pub(crate) fn import_to_library(
                         let _ = store_converted_pptx_pdf(state, &existing.id, stem, &pdf);
                     }
                     Err(e) => {
-                        eprintln!("[import] LibreOffice presentation conversion failed, keeping original: {e}");
+                        eprintln!(
+                            "[import] LibreOffice presentation conversion failed, keeping original: {e}"
+                        );
                     }
                 }
             }
@@ -375,18 +367,16 @@ pub(crate) fn import_to_library(
     if matches!(sniffed, Sniffed::Zip) && convert_pptx_on_import_enabled(state) {
         let bytes = read_bounded(canonical, MAX_PACKAGE_BYTES, "document package")?;
         if is_pptx_package(&bytes) {
-            match crate::tools::libreoffice_convert(
-                &bytes,
-                "pptx",
-                "PowerPoint presentation",
-            ) {
+            match crate::tools::libreoffice_convert(&bytes, "pptx", "PowerPoint presentation") {
                 Ok(pdf) => {
                     let stem = file_title(canonical).unwrap_or_else(|| "document".to_string());
                     let id = store_converted_pptx_pdf(state, &hash, &stem, &pdf)?;
                     return Ok((id, true));
                 }
                 Err(e) => {
-                    eprintln!("[import] LibreOffice presentation conversion failed, storing original: {e}");
+                    eprintln!(
+                        "[import] LibreOffice presentation conversion failed, storing original: {e}"
+                    );
                 }
             }
         }
@@ -514,17 +504,10 @@ pub(crate) fn import_to_library(
     if let Some((pages, w, h)) = &pptx_pages {
         let qualities: Vec<(u32, f64)> = pages
             .iter()
-            .map(|(page, text)| {
-                (*page, hippo_storage::extraction_quality_of(text, *w, *h))
-            })
+            .map(|(page, text)| (*page, hippo_storage::extraction_quality_of(text, *w, *h)))
             .collect();
         storage
-            .save_page_texts_versioned(
-                &id,
-                pages,
-                &qualities,
-                hippo_storage::PPTX_PARSER_VERSION,
-            )
+            .save_page_texts_versioned(&id, pages, &qualities, hippo_storage::PPTX_PARSER_VERSION)
             .map_err(err_string)?;
     } else if let Some((corpus_kind, text)) = &corpus
         && let Some(version) = corpus_parser_version(*corpus_kind)

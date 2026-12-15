@@ -137,10 +137,7 @@ impl Storage {
     /// document share one version per save), or `None` when unindexed.
     /// Used to detect rows saved by an older parser (e.g. pptx-v1
     /// page-0 corpora) that need reindexing under the current scheme.
-    pub fn page_texts_parser_version(
-        &self,
-        document_id: &str,
-    ) -> CoreResult<Option<String>> {
+    pub fn page_texts_parser_version(&self, document_id: &str) -> CoreResult<Option<String>> {
         let v: Option<String> = self
             .conn
             .query_row(

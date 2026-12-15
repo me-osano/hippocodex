@@ -8,7 +8,7 @@
 > fullscreen slide show + presenter view, print stylesheet), and
 > indexes one FTS row per slide (`pptx-v2`) so search hits jump to
 > the responsible slide. Imports can alternatively be stored as
-> LibreOffice-converted PDFs (Settings → Library, default on, only
+> LibreOffice-converted PDFs (Settings → Tools, default on, only
 > when a system LibreOffice is detected). Fidelity limits: preset
 > geometries beyond the common set fall back to rectangles, charts
 > render bar/line/pie/area/doughnut from caches (others as data

@@ -96,6 +96,11 @@ pub struct AppState {
     /// Library setting (Settings → Library): store imported
     /// presentations as LibreOffice-converted PDFs when available.
     convert_pptx_on_import: AtomicBool,
+    /// Tools-view availability toggles (Settings → Tools mirrors):
+    /// whether the LibreOffice-backed tools are offered at all.
+    pptx_tool_enabled: AtomicBool,
+    xlsx_tool_enabled: AtomicBool,
+    word_libreoffice_preferred: AtomicBool,
 }
 
 #[derive(Clone, Serialize)]
@@ -216,6 +221,9 @@ pub fn run() {
                 started_silent,
                 close_to_tray_enabled: AtomicBool::new(false),
                 convert_pptx_on_import: AtomicBool::new(true),
+                pptx_tool_enabled: AtomicBool::new(true),
+                xlsx_tool_enabled: AtomicBool::new(true),
+                word_libreoffice_preferred: AtomicBool::new(true),
             }));
             startup_log("state managed; pdf worker spawned");
             if started_silent && let Err(e) = ensure_tray(handle) {
@@ -446,7 +454,8 @@ pub fn run() {
             startup::quit_app,
             reader::engine_status,
             reader::open_document,
-            library::set_convert_pptx_on_import,
+            tools::set_tool_availability,
+            tools::libreoffice_info,
             library::open_any_document,
             library::import_document,
             library::open_library_document,
@@ -956,6 +965,9 @@ mod file_tests {
             started_silent: false,
             close_to_tray_enabled: AtomicBool::new(false),
             convert_pptx_on_import: AtomicBool::new(true),
+            pptx_tool_enabled: AtomicBool::new(true),
+            xlsx_tool_enabled: AtomicBool::new(true),
+            word_libreoffice_preferred: AtomicBool::new(true),
         })
     }
 

@@ -200,8 +200,8 @@ pub(crate) fn index_document_blocking(state: &Arc<AppState>, id: &str) {
     if kind == DocumentKind::Pptx {
         // Per-slide texts (page = slide index) so search hits jump to
         // the responsible slide, exactly like PDF pages.
-        let result = read_blob_bytes(state, id)
-            .and_then(|bytes| hippo_document::parse_pptx_model(&bytes));
+        let result =
+            read_blob_bytes(state, id).and_then(|bytes| hippo_document::parse_pptx_model(&bytes));
         match result {
             Ok(model) => {
                 let pages = hippo_document::model_slide_texts(&model);

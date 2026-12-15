@@ -154,7 +154,7 @@ ZIP packages (Word/Excel/PowerPoint/EPUB) are sniffed as an archive and
 then validated by guarded parse, routed by *content* (the extension
 only chooses the first parser tried); other ZIP containers and legacy
 OLE `.doc` are rejected with an explanation. Presentations imported
-with Settings → Library → “Convert presentations to PDF on import”
+with Settings → Tools → “Convert presentations to PDF on import”
 on (the default) are stored as LibreOffice-converted PDFs under the
 presentation's own content hash — kind `pdf`, per-page indexed —
 whenever a system LibreOffice is detected; otherwise (or on

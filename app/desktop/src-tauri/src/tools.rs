@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use std::sync::atomic::Ordering as AtomicOrdering;
 use tauri::State;
 
 #[derive(Clone, Deserialize)]
@@ -426,7 +426,6 @@ pub async fn tool_markdown_to_pdf(
     .map_err(|e| e.to_string())?
 }
 
-
 // ---------------------------------------------------------------------------
 // LibreOffice feature-detected conversion (host layer only: process
 // spawning, temp files and profile isolation live here, never in the
@@ -456,16 +455,13 @@ pub(crate) fn libreoffice_path() -> Option<PathBuf> {
         candidates.push(PathBuf::from(known));
     }
     if let Ok(home) = std::env::var("HOME") {
-        candidates.push(
-            Path::new(&home).join("Applications/LibreOffice.app/Contents/MacOS/soffice"),
-        );
+        candidates
+            .push(Path::new(&home).join("Applications/LibreOffice.app/Contents/MacOS/soffice"));
     }
     #[cfg(windows)]
     for var in ["ProgramFiles", "ProgramFiles(x86)"] {
         if let Ok(base) = std::env::var(var) {
-            candidates.push(
-                Path::new(&base).join("LibreOffice/program/soffice.exe"),
-            );
+            candidates.push(Path::new(&base).join("LibreOffice/program/soffice.exe"));
         }
     }
     candidates.into_iter().find(|c| c.is_file())
@@ -474,6 +470,69 @@ pub(crate) fn libreoffice_path() -> Option<PathBuf> {
 #[tauri::command]
 pub fn libreoffice_available() -> bool {
     libreoffice_path().is_some()
+}
+
+#[derive(Serialize)]
+pub struct LibreOfficeInfo {
+    pub path: String,
+    pub version: String,
+}
+
+/// Detect LibreOffice and ask it for its version (`soffice --version`
+/// prints e.g. "LibreOffice 26.8.3.1 <hash>" and exits immediately).
+#[tauri::command]
+pub fn libreoffice_info() -> Option<LibreOfficeInfo> {
+    let path = libreoffice_path()?;
+    let version = Command::new(&path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .and_then(|out| {
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let first = text.lines().next().unwrap_or("").trim();
+            let version_token = first.split_whitespace().find(|tok| {
+                let mut parts = tok.split('.');
+                parts
+                    .next()
+                    .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                    && parts.next().is_some()
+            });
+            match version_token {
+                Some(v) => Some(format!("LibreOffice {v}")),
+                None if !first.is_empty() => Some(first.chars().take(80).collect()),
+                None => None,
+            }
+        })
+        .unwrap_or_default();
+    Some(LibreOfficeInfo {
+        path: path.display().to_string(),
+        version,
+    })
+}
+
+/// Tool-availability toggles (Settings → Tools / Tools view), mirrored
+/// from the frontend settings so the commands enforce them too.
+#[tauri::command]
+pub fn set_tool_availability(
+    state: State<'_, Arc<AppState>>,
+    convert_pptx_on_import: bool,
+    pptx_tool: bool,
+    xlsx_tool: bool,
+    word_libreoffice: bool,
+) {
+    state
+        .convert_pptx_on_import
+        .store(convert_pptx_on_import, AtomicOrdering::Relaxed);
+    state
+        .pptx_tool_enabled
+        .store(pptx_tool, AtomicOrdering::Relaxed);
+    state
+        .xlsx_tool_enabled
+        .store(xlsx_tool, AtomicOrdering::Relaxed);
+    state
+        .word_libreoffice_preferred
+        .store(word_libreoffice, AtomicOrdering::Relaxed);
 }
 
 fn guard_lo_input(bytes: &[u8], label: &str) -> Result<(), String> {
@@ -578,7 +637,10 @@ fn libreoffice_convert_inner(
         .arg("pdf")
         .arg("--outdir")
         .arg(&out_dir)
-        .arg(format!("-env:UserInstallation=file://{}", profile.display()))
+        .arg(format!(
+            "-env:UserInstallation=file://{}",
+            profile.display()
+        ))
         .arg(&input)
         .env("HOME", &home)
         .stdin(Stdio::null())
@@ -609,9 +671,7 @@ fn libreoffice_convert_inner(
         v
     });
 
-    let timeout = Duration::from_secs(
-        60 + ((bytes.len() / (5 * 1024 * 1024)) as u64).min(120),
-    );
+    let timeout = Duration::from_secs(60 + ((bytes.len() / (5 * 1024 * 1024)) as u64).min(120));
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -683,19 +743,28 @@ pub async fn tool_word_to_pdf(
             Path::new(&dest),
             std::slice::from_ref(&resolved.guard_path),
         )?;
-        let (pdf, message) =
-            match libreoffice_convert(&resolved.bytes, "docx", "Word document") {
-                Ok(pdf) => (
-                    pdf,
-                    "Created PDF from Word document (via LibreOffice)".to_string(),
-                ),
-                Err(_) => (
-                    hippo_tools::docx_to_pdf(&resolved.bytes)?,
-                    "Created PDF from Word document (simple layout)".to_string(),
-                ),
-            };
+        let (pdf, message) = match if state
+            .word_libreoffice_preferred
+            .load(AtomicOrdering::Relaxed)
+        {
+            libreoffice_convert(&resolved.bytes, "docx", "Word document")
+        } else {
+            Err("LibreOffice preference is off".to_string())
+        } {
+            Ok(pdf) => (
+                pdf,
+                "Created PDF from Word document (via LibreOffice)".to_string(),
+            ),
+            Err(_) => (
+                hippo_tools::docx_to_pdf(&resolved.bytes)?,
+                "Created PDF from Word document (simple layout)".to_string(),
+            ),
+        };
         write_output(&dest, &pdf)?;
-        Ok(ToolReport { outputs: 1, message })
+        Ok(ToolReport {
+            outputs: 1,
+            message,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -709,17 +778,19 @@ pub async fn tool_pptx_to_pdf(
 ) -> Result<ToolReport, String> {
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
+        if !state.pptx_tool_enabled.load(AtomicOrdering::Relaxed) {
+            return Err(
+                "PowerPoint → PDF is disabled — enable it in the Tools view or Settings → Tools."
+                    .to_string(),
+            );
+        }
         let resolved = single_input!(&state, &source);
         let dest = guard_dest(
             &state,
             Path::new(&dest),
             std::slice::from_ref(&resolved.guard_path),
         )?;
-        let pdf = libreoffice_convert(
-            &resolved.bytes,
-            "pptx",
-            "PowerPoint presentation",
-        )?;
+        let pdf = libreoffice_convert(&resolved.bytes, "pptx", "PowerPoint presentation")?;
         write_output(&dest, &pdf)?;
         Ok(ToolReport {
             outputs: 1,
@@ -738,6 +809,12 @@ pub async fn tool_xlsx_to_pdf(
 ) -> Result<ToolReport, String> {
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
+        if !state.xlsx_tool_enabled.load(AtomicOrdering::Relaxed) {
+            return Err(
+                "Excel → PDF is disabled — enable it in the Tools view or Settings → Tools."
+                    .to_string(),
+            );
+        }
         let resolved = single_input!(&state, &source);
         let dest = guard_dest(
             &state,
@@ -934,7 +1011,7 @@ mod tests {
     use super::*;
     use std::io::Write as _;
 
-fn minimal_pptx() -> Vec<u8> {
+    fn minimal_pptx() -> Vec<u8> {
         // Structurally complete minimal deck (content types, layout,
         // master, theme) — LibreOffice rejects bare-minimum packages
         // that Hippocodex's own parser tolerates.

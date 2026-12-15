@@ -16,7 +16,8 @@
 		toolPdfToText,
 		toolRotate,
 		toolSplit,
-		libreofficeAvailable,
+		libreofficeInfo,
+		type LibreOfficeInfo,
 		toolPptxToPdf,
 		toolWordToPdf,
 		toolXlsxToPdf,
@@ -24,6 +25,10 @@
 		type ToolSource,
 	} from "../lib/api";
 	import { formatBytes } from "../lib/format";
+	import {
+		DEFAULT_LIBRARY_SETTINGS,
+		type LibrarySettings,
+	} from "../lib/librarySettings";
 
 	import "../styles/tools.css";
 
@@ -218,21 +223,36 @@
 	interface ToolsViewProps {
 		documents: LibraryDocument[];
 		onToast: (message: string, tone?: "info" | "error") => void;
+		toolSettings?: LibrarySettings;
+		onToolSettingsChange?: (next: LibrarySettings) => void;
 	}
 
-	let { documents, onToast }: ToolsViewProps = $props();
+	let {
+		documents,
+		onToast,
+		toolSettings = DEFAULT_LIBRARY_SETTINGS,
+		onToolSettingsChange,
+	}: ToolsViewProps = $props();
 
 	let toolId = $state<ToolId>("merge");
 	let catalogQuery = $state("");
 	let selectedLibIds = $state<string[]>([]);
 	let externalPaths = $state<string[]>([]);
 	let busy = $state(false);
-	let loAvailable = $state<boolean | null>(null);
+	let loInfo = $state<LibreOfficeInfo | null>(null);
+	let loProbed = $state(false);
 	$effect(() => {
-		void libreofficeAvailable()
-			.then((v) => (loAvailable = v))
-			.catch(() => (loAvailable = false));
+		void libreofficeInfo()
+			.then((v) => {
+				loInfo = v;
+				loProbed = true;
+			})
+			.catch(() => {
+				loProbed = true;
+			});
 	});
+	const setToolSetting = (patch: Partial<LibrarySettings>) =>
+		onToolSettingsChange?.({ ...toolSettings, ...patch });
 
 	let splitSpec = $state("1-3, 5");
 	let rotateQuarter = $state(1);
@@ -242,8 +262,13 @@
 	let orgRotations = $state<Record<number, number>>({});
 
 	const tool = $derived(TOOL_DEFS.find((d) => d.id === toolId) ?? TOOL_DEFS[0]);
+	const toolAvailable = (id: ToolId) =>
+		id !== "pptx-pdf" || toolSettings.pptxToolEnabled
+			? id !== "xlsx-pdf" || toolSettings.xlsxToolEnabled
+			: false;
 	const visibleTools = $derived(
 		TOOL_DEFS.filter((def) => {
+			if (!toolAvailable(def.id)) return false;
 			const q = catalogQuery.trim().toLowerCase();
 			return (
 				!q ||
@@ -251,6 +276,9 @@
 			);
 		}),
 	);
+	$effect(() => {
+		if (!toolAvailable(toolId)) toolId = "merge";
+	});
 	const eligibleDocs = $derived(documents.filter((doc) => tool.accepts(doc)));
 	const sources = $derived<ToolSource[]>([
 		...selectedLibIds.map((id) => ({ kind: "library" as const, id })),
@@ -426,6 +454,66 @@
 				aria-label="Search tools"
 			/>
 		</label>
+
+		<div class="tools-lo-card">
+			<div class="tools-lo-head">
+				<Icon name="presentation" size={15} />
+				<span>LibreOffice tools</span>
+				<span class="tools-lo-dot" class:is-on={loInfo != null} aria-hidden="true"></span>
+			</div>
+			<p class="tools-lo-sub">
+				{#if loInfo}
+					{loInfo.version || "Detected"} · {loInfo.path}
+				{:else if !loProbed}
+					Checking this system…
+				{:else}
+					Not detected — PowerPoint/Excel tools unavailable; Word uses simple layout.
+				{/if}
+			</p>
+			<div class="tools-switch-row">
+				<span>PowerPoint → PDF</span>
+				<button
+					type="button"
+					role="switch"
+					aria-checked={toolSettings.pptxToolEnabled}
+					aria-label="PowerPoint to PDF tool"
+					class={`tools-switch ${toolSettings.pptxToolEnabled ? "is-on" : ""}`}
+					onclick={() => setToolSetting({ pptxToolEnabled: !toolSettings.pptxToolEnabled })}
+				>
+					<span class="tools-switch-thumb"></span>
+				</button>
+			</div>
+			<div class="tools-switch-row">
+				<span>Excel → PDF</span>
+				<button
+					type="button"
+					role="switch"
+					aria-checked={toolSettings.xlsxToolEnabled}
+					aria-label="Excel to PDF tool"
+					class={`tools-switch ${toolSettings.xlsxToolEnabled ? "is-on" : ""}`}
+					onclick={() => setToolSetting({ xlsxToolEnabled: !toolSettings.xlsxToolEnabled })}
+				>
+					<span class="tools-switch-thumb"></span>
+				</button>
+			</div>
+			<div class="tools-switch-row">
+				<span>Word via LibreOffice</span>
+				<button
+					type="button"
+					role="switch"
+					aria-checked={toolSettings.wordLibreOfficePreferred}
+					aria-label="Prefer LibreOffice for Word to PDF"
+					class={`tools-switch ${toolSettings.wordLibreOfficePreferred ? "is-on" : ""}`}
+					onclick={() =>
+						setToolSetting({
+							wordLibreOfficePreferred: !toolSettings.wordLibreOfficePreferred,
+						})}
+				>
+					<span class="tools-switch-thumb"></span>
+				</button>
+			</div>
+			<p class="tools-lo-note">Import conversion: Settings → Tools.</p>
+		</div>
 
 		{#each CATEGORIES as category (category)}
 			{#if visibleTools.some((d) => d.category === category)}
@@ -612,17 +700,17 @@
 			</div>
 		{/if}
 
-		{#if loAvailable === false && (toolId === "pptx-pdf" || toolId === "xlsx-pdf")}
+		{#if loProbed && !loInfo && (toolId === "pptx-pdf" || toolId === "xlsx-pdf")}
 			<p class="tools-field-hint">
 				LibreOffice wasn't detected on this system — install it to use this conversion, or
 				export to PDF from PowerPoint/Excel directly.
 			</p>
-		{:else if loAvailable === true && toolId === "pptx-pdf"}
+		{:else if loInfo && toolId === "pptx-pdf"}
 			<p class="tools-field-hint">
-				Tip: with Settings → Library → “Convert presentations to PDF on import” on,
+				Tip: with Settings → Tools → “Convert presentations to PDF on import” on,
 				imported decks are already stored as PDFs — this tool is for one-off files.
 			</p>
-		{:else if loAvailable === false && toolId === "word-pdf"}
+		{:else if loProbed && !loInfo && toolId === "word-pdf"}
 			<p class="tools-field-hint">
 				LibreOffice wasn't detected — Word documents will use the simple layout converter.
 			</p>

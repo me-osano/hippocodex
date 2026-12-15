@@ -421,8 +421,11 @@
 	// Mirror the Library convert-on-import setting to the backend
 	// (initial sync + every change) so import paths can act on it.
 	$effect(() => {
-		void invoke("set_convert_pptx_on_import", {
-			enabled: librarySettings.convertPptxToPdfOnImport,
+		void invoke("set_tool_availability", {
+			convertPptxOnImport: librarySettings.convertPptxToPdfOnImport,
+			pptxTool: librarySettings.pptxToolEnabled,
+			xlsxTool: librarySettings.xlsxToolEnabled,
+			wordLibreOffice: librarySettings.wordLibreOfficePreferred,
 		}).catch(() => undefined);
 	});
 
@@ -2816,7 +2819,7 @@
 					{/if}
 				</div>
 			{:else if view === "tools"}
-				{#if ToolsViewComp}<ToolsViewComp documents={libraryDocs} onToast={showToast} />{:else}<div class="view-loading">Loading…</div>{/if}
+				{#if ToolsViewComp}<ToolsViewComp documents={libraryDocs} onToast={showToast} toolSettings={librarySettings} onToolSettingsChange={changeLibrarySettings} />{:else}<div class="view-loading">Loading…</div>{/if}
 			{:else if view === "notes"}
 				{#if NotesViewComp}<NotesViewComp
 					onToast={showToast}

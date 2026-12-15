@@ -89,7 +89,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install cargo-audit
-        uses: taiki-e/install-action@cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
       - name: Audit Cargo.lock against the RustSec database
         run: cargo audit
 
@@ -101,7 +103,18 @@ jobs:
       - name: Install nightly Rust
         uses: dtolnay/rust-toolchain@nightly
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@cargo-fuzz
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      # The prebuilt binary must actually land on PATH for later steps;
+      # fall back to a source install if the action's binary is missing.
+      - name: Verify cargo-fuzz (fallback to source install)
+        run: |
+          if ! cargo fuzz --version >/dev/null 2>&1; then
+            echo "cargo-fuzz not usable after install-action; building from source"
+            cargo install cargo-fuzz --locked
+          fi
+          cargo fuzz --version
       # Compile-only gate: every fuzz target must build. Actual
       # fuzzing campaigns are run manually (see fuzz/README.md).
       - name: Build all fuzz targets

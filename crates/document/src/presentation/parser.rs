@@ -234,9 +234,9 @@ impl Parser {
                 && let Some(entry) = self.theme.fills.get(idx - 1)
             {
                 // Style-matrix entries are fill property bags (a:solidFill…).
-                fill = self.parse_fill(Some(entry), source_part).or_else(|| {
-                    ref_color(fr).map(|(color, alpha)| Fill::Solid { color, alpha })
-                });
+                fill = self
+                    .parse_fill(Some(entry), source_part)
+                    .or_else(|| ref_color(fr).map(|(color, alpha)| Fill::Solid { color, alpha }));
             }
         }
         let mut line = None;
@@ -928,19 +928,19 @@ pub(super) fn parse_theme(parts: &BTreeMap<String, Vec<u8>>, theme_path: Option<
     {
         for c in &scheme.children {
             // Entries wrap the actual colour: <a:accent1><a:srgbClr …/></a:accent1>.
-            let Some(inner) = c.children.first() else { continue };
+            let Some(inner) = c.children.first() else {
+                continue;
+            };
             let hex = match inner.name.as_str() {
                 "srgbClr" => inner.attr("val").map(|v| format!("#{v}")),
                 "sysClr" => inner
                     .attr("lastClr")
                     .or_else(|| {
-                        Some(
-                            if inner.attr("val").as_deref() == Some("window") {
-                                "ffffff".to_string()
-                            } else {
-                                "000000".to_string()
-                            },
-                        )
+                        Some(if inner.attr("val").as_deref() == Some("window") {
+                            "ffffff".to_string()
+                        } else {
+                            "000000".to_string()
+                        })
                     })
                     .map(|v| format!("#{}", v.to_ascii_lowercase())),
                 "prstClr" => inner
@@ -1501,7 +1501,9 @@ mod tests {
         let props = props_with_ln(
             "<a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"C9502F\"/></a:solidFill></a:ln>",
         );
-        let line = parser.parse_line(Some(&props)).expect("painted ln must draw");
+        let line = parser
+            .parse_line(Some(&props))
+            .expect("painted ln must draw");
         assert!(line.color.eq_ignore_ascii_case("#c9502f"), "{}", line.color);
         assert!((line.width - 1.0).abs() < 0.01);
         let props = props_with_ln("<a:ln><a:noFill/></a:ln>");
@@ -1523,7 +1525,10 @@ mod theme_tests {
         let mut parts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         parts.insert("ppt/theme/theme1.xml".to_string(), theme_xml.to_vec());
         let theme = parse_theme(&parts, Some("ppt/theme/theme1.xml"));
-        assert_eq!(theme.colors.get("accent1").map(|s| s.as_str()), Some("#C9500F"));
+        assert_eq!(
+            theme.colors.get("accent1").map(|s| s.as_str()),
+            Some("#C9500F")
+        );
         assert_eq!(theme.colors.get("dk1").map(|s| s.as_str()), Some("#000000"));
         assert_eq!(theme.colors.get("lt1").map(|s| s.as_str()), Some("#FFFFFF"));
         assert_eq!(theme.major_font, "Calibri");

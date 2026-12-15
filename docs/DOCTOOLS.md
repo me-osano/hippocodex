@@ -228,8 +228,15 @@ ZIP preflight (entry/size/encryption) first. DOCX falls back to the
 §5.8 text writer when LibreOffice is absent or fails; PPTX/XLSX have
 no fallback — the error says to install LibreOffice or export from
 the original app. See `docs/PRESENTATION.md` §3 for the full design
-history. The same engine backs the optional **convert presentations
-to PDF on import** library setting (Settings → Library, default on):
+history. Detection also reports the installed version
+(`libreoffice_info` → path + `soffice --version`), shown in
+Settings → Tools. Tool availability toggles
+(`set_tool_availability`, mirrored from the Tools view card and
+enforced in the commands themselves) can disable the
+PowerPoint/Excel tools entirely and turn off the LibreOffice
+preference for Word. The same engine backs the optional
+**convert presentations to PDF on import** setting
+(Settings → Tools, default on):
 imported `.pptx` files are stored as converted PDFs under the
 presentation's own content hash when LibreOffice is detected, and
 natively otherwise — conversion failure always falls back to storing

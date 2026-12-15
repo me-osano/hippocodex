@@ -11,7 +11,7 @@
 	import { UI_FONT_OPTIONS, type UiFontId } from "../lib/fonts";
 	import type { StartupSettings } from "../lib/startup";
 	import type { LibrarySettings } from "../lib/librarySettings";
-	import { libreofficeAvailable } from "../lib/api";
+	import { libreofficeInfo, type LibreOfficeInfo } from "../lib/api";
 	import { shortcutGroups } from "../lib/shortcuts";
 
 	import "../styles/shortcuts.css";
@@ -24,12 +24,12 @@
 			? "⌘"
 			: "Ctrl";
 
-	type SettingsTab = "appearance" | "editor" | "reading" | "workspaces" | "account" | "app" | "library" | "shortcuts" | "about";
+	type SettingsTab = "appearance" | "editor" | "reading" | "workspaces" | "account" | "app" | "tools" | "shortcuts" | "about";
 
 	const TABS: Array<{
 		id: SettingsTab;
 		label: string;
-		icon: "gear" | "settings" | "pencil" | "book" | "vault" | "user" | "keyboard" | "library";
+		icon: "gear" | "settings" | "pencil" | "book" | "vault" | "user" | "keyboard" | "library" | "tools";
 		keywords: string;
 	}> = [
 		{
@@ -63,9 +63,9 @@
 			keywords: "create rename delete activate vault"
 		},
 		{
-			id: "library",
-			label: "Library",
-			icon: "library",
+			id: "tools",
+			label: "Tools",
+			icon: "tools",
 			keywords: "import store presentations powerpoint pptx pdf convert libreoffice documents files"
 		},
 		{
@@ -218,11 +218,17 @@
 	}: SettingsPanelProps = $props();
 
 	let tab = $state<SettingsTab>("appearance");
-	let loAvailable = $state<boolean | null>(null);
+	let loInfo = $state<LibreOfficeInfo | null>(null);
+	let loProbed = $state(false);
 	onMount(() => {
-		void libreofficeAvailable()
-			.then((v) => (loAvailable = v))
-			.catch(() => (loAvailable = false));
+		void libreofficeInfo()
+			.then((v) => {
+				loInfo = v;
+				loProbed = true;
+			})
+			.catch(() => {
+				loProbed = true;
+			});
 	});
 	let settingsSearch = $state("");
 	let error = $state<string | null>(null);
@@ -1249,10 +1255,35 @@
 							</div>
 								</div>
 							</section>
-{:else if tab === "library"}
+{:else if tab === "tools"}
 							<section class="settings-section" aria-labelledby="settings-library-heading">
-								<h2 id="settings-library-heading">Library</h2>
-								<p class="settings-lede">How imported documents are stored in this workspace's library.</p>
+								<h2 id="settings-tools-heading">Tools</h2>
+								<p class="settings-lede">Conversion tools and how imported documents are stored in this workspace's library.</p>
+
+								<div class="lo-status-card">
+									<span class="lo-status-icon"><Icon name="presentation" size={20} /></span>
+									<div class="lo-status-copy">
+										{#if loInfo}
+											<p class="lo-status-title">
+												LibreOffice <span class="lo-version-badge">{loInfo.version || "detected"}</span>
+											</p>
+											<p class="lo-status-sub">
+												Detected at <span class="lo-status-path">{loInfo.path}</span> — PowerPoint,
+												Excel, and Word PDF conversions will use it.
+											</p>
+										{:else if !loProbed}
+											<p class="lo-status-title">LibreOffice</p>
+											<p class="lo-status-sub">Checking this system…</p>
+										{:else}
+											<p class="lo-status-title">LibreOffice not detected</p>
+											<p class="lo-status-sub">
+												Install LibreOffice to enable faithful PowerPoint/Excel → PDF conversion.
+												Tools that need it say so in the Tools view.
+											</p>
+										{/if}
+									</div>
+									<span class="lo-status-dot" class:is-on={loInfo != null} aria-hidden="true"></span>
+								</div>
 
 								<div class="settings-group">
 									<h3 class="settings-group-title">Presentations</h3>
@@ -1266,9 +1297,9 @@
 												page. When this is off (or LibreOffice is unavailable/fails), presentations
 												are stored as-is and open in the presentation viewer.
 											</p>
-											{#if loAvailable === true}
+											{#if loInfo}
 												<p class="settings-help">LibreOffice detected — imports will convert with it.</p>
-											{:else if loAvailable === false}
+											{:else if loProbed}
 												<p class="settings-help">LibreOffice not detected — install it to enable conversion (Tools → PowerPoint → PDF uses it too).</p>
 											{/if}
 										</div>
@@ -1670,6 +1701,76 @@
 	.settings-section > .settings-toggle-row:last-child,
 	.settings-group > .settings-toggle-row:last-child {
 		border-bottom: 0;
+	}
+
+	.lo-status-card {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		padding: 14px;
+		margin-bottom: 18px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--surface-elevated);
+	}
+	.lo-status-icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 40px;
+		height: 40px;
+		flex: none;
+		border-radius: 10px;
+		background: var(--accent-soft);
+		color: var(--ink);
+	}
+	.lo-status-copy {
+		flex: 1;
+		min-width: 0;
+	}
+	.lo-status-title {
+		margin: 0 0 3px;
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--ink);
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	.lo-version-badge {
+		padding: 1px 8px;
+		border-radius: 999px;
+		background: var(--accent-soft);
+		color: var(--ink);
+		font-size: 11px;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+	}
+	.lo-status-sub {
+		margin: 0;
+		font-size: 12.5px;
+		line-height: 1.45;
+		color: var(--ink-soft);
+	}
+	.lo-status-path {
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		word-break: break-all;
+	}
+	.lo-status-dot {
+		width: 9px;
+		height: 9px;
+		margin-top: 5px;
+		flex: none;
+		border-radius: 50%;
+		background: var(--ink-faint);
+		opacity: 0.5;
+	}
+	.lo-status-dot.is-on {
+		background: #3fae5a;
+		opacity: 1;
+		box-shadow: 0 0 0 3px color-mix(in srgb, #3fae5a 22%, transparent);
 	}
 
 	.settings-switch {
