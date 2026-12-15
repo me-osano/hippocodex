@@ -46,7 +46,7 @@ original plan.
   query syntax, typo fallback, notes included) plus in-document find.
   Search results quote your own documents — nothing is generated.
 - **Formats** — PDFium-first PDF extraction with a guarded, bounded parser
-  boundary shared by Word (.docx), Excel (.xlsx), and EPUB; CSV/TSV table viewer and HTML text blocks round out the set. Every
+  boundary shared by Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and EPUB; CSV/TSV table viewer and HTML text blocks round out the set. Every
   format is full-text indexed.
 - **Tools** — local document utilities (merge/split/rotate/compress/convert)
   implemented in pure Rust; no files leave the machine.
@@ -118,11 +118,9 @@ Manual binary: `cargo build -p hippocodex-desktop && ./target/debug/hippocodex-d
 ## Layout
 
 ```
-crates/core        types, traits (DocumentRenderer/Search/Storage), errors — no UI/native deps
+crates/core        types, traits (DocumentRenderer/Search + in-memory search), errors — no UI/native deps
 crates/document    PDFium renderer + geometry-first text extraction (XY-cut layout, per-char boxes); lopdf fallback/export; guarded ZIP text parsers (docx/xlsx/epub); CSV/HTML; OCR; thumbnails
-crates/storage     SQLite: documents, blobs metadata, reading progress, bookmarks, annotations (+quads), OCR lines, labels, page texts, FTS5 index, notes + versions
-crates/search      in-document search over extracted text
-crates/operations  Hippobundle v1 export/import (+ encryption), garbage collection
+crates/storage     SQLite: documents, blobs metadata, reading progress, bookmarks, annotations (+quads), OCR lines, labels, page texts, FTS5 index, notes + versions, Hippobundle v1 export/import (+ encryption)
 crates/tools       pure-Rust document converters (byte-in/byte-out)
 app/desktop        Tauri 2 shell + Svelte 5 frontend (virtualized viewer, notes editor)
 scripts/           fetch-pdfium.sh, fetch-tesseract.sh

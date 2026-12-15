@@ -8,7 +8,7 @@
 
 **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
 
-> **Status snapshot (2026-12-13):** Phases 0–2 complete; library (Phase 3), tools (Phase 4) and local spaces/settings (Phase 6) shipped; offline search (Phase 7) has shipped Stages 1–3 (chunking, typo tolerance, eval-gated FTS5 retention); editing (Phase 5) has shipped versioned notes with a rich-text (vanilla ProseMirror) editor — task lists, tables, slash/bubble menus, image attachments — with callout/math/Mermaid and imported-record editing still pending. Format breadth (CSV/XLSX/EPUB/HTML bounded viewers), focus mode, and encrypted vaults (Phase 12 vault subset) shipped 2026-12-13. §4 below is the original plan text — phase headings and appended status notes carry what actually shipped, and `TODO.md` is the checklist authority for done/not-done.
+> **Status snapshot (2026-12-13):** Phases 0–2 complete; library (Phase 3), tools (Phase 4) and local spaces/settings (Phase 6) shipped; offline search (Phase 7) has shipped Stages 1–3 (chunking, typo tolerance, eval-gated FTS5 retention); editing (Phase 5) has shipped versioned notes with a rich-text (vanilla ProseMirror) editor — task lists, tables, slash/bubble menus, image attachments — with callout/math/Mermaid and imported-record editing still pending. Format breadth (CSV/XLSX/PPTX/EPUB/HTML bounded viewers), focus mode, and encrypted vaults (Phase 12 vault subset) shipped 2026-12-13. §4 below is the original plan text — phase headings and appended status notes carry what actually shipped, and `TODO.md` is the checklist authority for done/not-done.
 >
 > **Phase-number mapping:** `TODO.md` numbers differ from this file from Phase 3 on — ROADMAP 3 Library = TODO 2, ROADMAP 4 Tools = TODO 3, ROADMAP 5 Editing = TODO 4, ROADMAP 6 Spaces = TODO 5, ROADMAP 7 Search = TODO 6. Later phases align again (evidence/study/Android/packs/trust).
 
@@ -102,8 +102,8 @@ Core formats: **PDF, Markdown, plain text/code, images**. Optional, gated later 
 
 **1.4 Optional formats gate**
 - CSV/TSV as a bounded text-table preview ✅ shipped (table viewer, auto-delimiter, FTS-indexed)
-- DOCX as a read-only text preview behind a guarded native ZIP boundary ✅ shipped (text blocks). XLSX (worksheets), EPUB (spine-ordered chapters) and HTML (text blocks) also shipped bounded/text-only behind the same guarded ZIP extractor, all FTS-indexed; legacy OLE `.doc` remains rejected
-- Presentation support was removed entirely; `docs/PRESENTATION.md` records how to re-add it (LibreOffice convert-to-PDF or a native viewer) before carrying that weight again
+- DOCX as a read-only text preview behind a guarded native ZIP boundary ✅ shipped (text blocks). XLSX (worksheets), PPTX (native drawn-slide viewer, `docs/PRESENTATION.md`), EPUB (spine-ordered chapters) and HTML (text blocks) also shipped bounded/text-only behind the same guarded ZIP extractor, all FTS-indexed; legacy OLE `.doc` remains rejected
+- Presentation viewer shipped natively (drawn slides, text mode, notes, find, slide show); fidelity limits and the LibreOffice-converter alternative are recorded in `docs/PRESENTATION.md`
 
 **Exit criteria for Phase 1**
 - Open any core-format file from picker or drag-and-drop
@@ -278,7 +278,7 @@ Living vault/RSS, opt-in allowlisted online search, sync, WASM plugin API, knowl
 | 11 | Distribution | Bundle libpdfium via per-platform Tauri resource overlays; Linux `.deb` verified, macOS/Windows unverified | 2026-12-12 |
 | 12 | Word support | `.docx` viewer via guarded native ZIP/XML text-block parsing (as in the archive build); legacy OLE `.doc` rejected | 2026-12-12 |
 | 13 | Stored kind | Explicit `documents.kind` (schema v3); blob-path opens must never overwrite stored filename/kind | 2026-12-12 |
-| 14 | Format breadth | CSV/XLSX/EPUB/HTML bounded text viewers behind one guarded ZIP extractor; FTS corpus indexing; packages routed by content | 2026-12-13 |
+| 14 | Format breadth | CSV/XLSX/PPTX/EPUB/HTML bounded viewers behind guarded extractors; FTS corpus indexing; packages routed by content | 2026-12-13 |
 | 15 | Focus mode | Ctrl+Shift+F fills the window with the open document (reader/document/notes); Esc exits context-aware | 2026-12-13 |
 | 16 | Encrypted vault | SQLCipher DB + HCBL blobs/attachments, Argon2id-wrapped data key (`vault.json`), resumable in-place conversion, unlock screen/lock/change-passphrase | 2026-12-13 |
 

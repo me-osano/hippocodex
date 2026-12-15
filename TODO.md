@@ -5,7 +5,7 @@
 >
 > **Rebuild principle:** slowly, one phase at a time. **Phase 1 is a fully functional document viewer.** No phase starts until the previous phase's exit criteria are met.
 >
-> **Status snapshot (2026-12-15, v0.1.5):** Phases 0–3 complete; FTS5 Stages 1–3 shipped (chunking, typo tolerance, eval harness, Tantivy gate evaluated); rich-text notes editor shipped (vanilla ProseMirror, tasks/tables/slash+bubble menus/image attachments); format breadth shipped (CSV/XLSX/EPUB/HTML bounded viewers + FTS indexing); focus mode shipped; encrypted vaults shipped (SQLCipher + HCBL files, resumable conversion); document kind stored explicitly (schema v11 current). 118 Rust tests pass (+3 ignored: perf spikes + eval), clippy/fmt clean, `svelte-check` 0/0, 21 frontend unit tests. Remaining headline work: hosted CI verification recorded in-repo, live GUI pass (incl. vault unlock + format viewers), editor follow-ups (callout/math/Mermaid, frontmatter), Phase 7 evidence. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
+> **Status snapshot (2026-12-15, v0.1.5):** Phases 0–3 complete; FTS5 Stages 1–3 shipped (chunking, typo tolerance, eval harness, Tantivy gate evaluated); rich-text notes editor shipped (vanilla ProseMirror, tasks/tables/slash+bubble menus/image attachments); format breadth shipped (CSV/XLSX/PPTX/EPUB/HTML bounded viewers + FTS indexing); focus mode shipped; encrypted vaults shipped (SQLCipher + HCBL files, resumable conversion); document kind stored explicitly (schema v11 current). 118 Rust tests pass (+3 ignored: perf spikes + eval), clippy/fmt clean, `svelte-check` 0/0, 21 frontend unit tests. Remaining headline work: hosted CI verification recorded in-repo, live GUI pass (incl. vault unlock + format viewers), editor follow-ups (callout/math/Mermaid, frontmatter), Phase 7 evidence. See "Current focus" at the end. (Numbering note: `ROADMAP.md` phases differ from Phase 4 on — mapping in ROADMAP §4.)
 
 **Tagline:** Your sources, remembered and quoted.
 
@@ -112,7 +112,7 @@
 - [x] Content-addressed immutable copies of original bytes (SHA-256); content-hash deduplication (library-owned working copies in `blobs/{hh}/{hash}.bin`, size-verified on copy; every open imports the file, hash-checks the original, then reads the owned copy; linked fallback only if the copy fails)
 - [x] Soft delete with trash and undo (30-day auto-expiry configurable — purge runs at startup)
 - [x] Per-page extraction quality, character counts and parser version stored as bounded native records (density heuristic per page; mean quality shown in library)
-- [x] Versioned portable hippobundle export/import with native pickers and round-trip restore (v1 ZIP format in `crates/operations`; optional passphrase encryption mirroring the reference build — Argon2id-wrapped key envelope, HCBL blobs, keyed opaque ids; round-trip + wrong-passphrase tests)
+- [x] Versioned portable hippobundle export/import with native pickers and round-trip restore (v1 ZIP format in `crates/storage/src/bundle.rs`; optional passphrase encryption mirroring the reference build — Argon2id-wrapped key envelope, HCBL blobs, keyed opaque ids; round-trip + wrong-passphrase tests)
 
 ### 2.2 Library view and organization
 
@@ -521,7 +521,7 @@ Phase 2 list this section used to carry is preserved in §2.1–2.5 above.
 5. ~~**SEARCH Stage 3**~~ — ✅ shipped: chunking with char provenance (schema v5), trigram typo tolerance (only-on-miss), eval harness (recall@10/MRR = 1.000), Tantivy gate evaluated (FTS5 retained; release 10k worst-case 198 ms < 300 ms goal).
 6. ~~**Rich-text editor decision + slice**~~ — ✅ shipped: vanilla ProseMirror chosen (TODO §4.1), rich-only notes surface with tasks/tables/slash+bubble menus/image attachments; callout/math/Mermaid/frontmatter remain follow-ups.
 7. ~~**Smaller queued items**~~ — ✅ avatar picture chooser shipped (native picker + bounded magic-sniffed data URL, ≤512 KiB PNG/JPEG/WebP); ✅ `rebuild_search_index` diagnostics command wired to Settings → About; ✅ notes in Hippobundles (manifest `notes`, whole-library exports, encrypted too); ✅ 10k-doc latency measured (491 ms worst-case debug — over the 300 ms goal). Per-workspace settings persistence remains deliberately deferred (settings are global by design today).
-8. ~~**Format breadth + focus mode + encrypted vault**~~ — ✅ shipped: CSV/XLSX/EPUB/HTML bounded viewers (guarded ZIP, FTS-indexed), focus mode (Ctrl+Shift+F), encrypted vault workspaces (SQLCipher + HCBL, unlock/lock/change-passphrase, resumable conversion). GUI pass still owed for all three.
+8. ~~**Format breadth + focus mode + encrypted vault**~~ — ✅ shipped: CSV/XLSX/PPTX/EPUB/HTML bounded viewers (guarded ZIP, FTS-indexed), focus mode (Ctrl+Shift+F), encrypted vault workspaces (SQLCipher + HCBL, unlock/lock/change-passphrase, resumable conversion). GUI pass still owed for all three.
 
 ---
 
@@ -545,7 +545,7 @@ See `docs/ARCHITECTURE.md` for the as-built architecture. Summary:
 │  Rust backend (crates/*)                                    │
 │  hippo-document (PDFium worker queue) · hippo-storage       │
 │  (SQLite/workspace, FTS5, notes) · hippo-tools (pure)       │
-│  hippo-operations (bundles) · hippo-search (in-document)    │
+│  hippo-storage (SQLite/FTS/bundles)    │
 ├─────────────────────────────────────────────────────────────┤
 │  App-private storage (per-workspace DB + blobs) · SQLite    │
 └─────────────────────────────────────────────────────────────┘

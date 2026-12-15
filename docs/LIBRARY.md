@@ -150,11 +150,10 @@ with no NUL in the first 8 KiB — binary data is rejected with an actionable
 message. Text/code/Markdown distinction and the syntax-highlighting
 language *are* derived from the filename extension at open time, but a
 library row's displayed kind comes from its stored `kind` column (§5).
-ZIP packages (Word/Excel/EPUB) are sniffed as an archive and
+ZIP packages (Word/Excel/PowerPoint/EPUB) are sniffed as an archive and
 then validated by guarded parse, routed by *content* (the extension
-only chooses the first parser tried); other ZIP containers (including
-PowerPoint packages) and legacy OLE `.doc` are rejected with an
-explanation. CSV/TSV and HTML are text
+only chooses the first parser tried); other ZIP containers and legacy
+OLE `.doc` are rejected with an explanation. CSV/TSV and HTML are text
 files parsed into a table / text blocks at open. Open-time
 bounds: text files ≤ 8 MiB, images ≤ 32 MiB, ZIP packages ≤ 64 MiB (the
 guarded parser additionally caps declared/inflated ZIP sizes). Image
@@ -260,8 +259,8 @@ keeps the blob.) Workspace deletion removes the whole tree.
 
 ## 7. Portable bundles (Hippobundle v1) and encryption
 
-Whole-library backup/restore lives in `crates/operations`
-(`bundle.rs` + `crypto.rs`); the desktop exposes thin commands
+Whole-library backup/restore lives in `crates/storage`
+(`bundle.rs` + `bundle_crypto.rs`); the desktop exposes thin commands
 (`export_bundle`, `import_bundle`). The Library toolbar's single
 **Hippobundle** button opens one dialog (`HippobundleDialog.svelte`,
 ported from the previous build) with Export and Import sections:
@@ -313,7 +312,7 @@ labels found-or-created case-insensitively by name). Caps: 512 documents,
 1024 entries, 8 MiB manifest, 200 MiB per blob, 1 GiB total. Documents
 whose blob file was missing at export are recorded without one and counted
 as *skipped* on import. Round-trip and wrong-passphrase tests are in
-`crates/operations/src/bundle.rs`.
+`crates/storage/src/bundle.rs`.
 
 **Deferred:** importing bundles written by the *old* Hippocodex build needs
 a manifest-translation layer and is not yet implemented (§11.5). Notes are
@@ -353,9 +352,9 @@ not part of bundles yet (thin-slice records stay in the workspace DB).
   `MATCH` + BM25 + built-in `snippet()` over `search_fts`, populated in
   the same transaction as `page_texts`, 100-hit cap, trashed documents
   excluded at query time. Corpus-format documents (Word, CSV, Excel,
-  EPUB, HTML) store their extracted text as a single
+  PowerPoint, EPUB, HTML) store their extracted text as a single
   page-0 row at import (`parser_version` = `docx-v1`/`csv-v1`/`xlsx-v1`/
-  `epub-v1`/`html-v1`), so they are full-text searchable too;
+  `pptx-v1`/`epub-v1`/`html-v1`), so they are full-text searchable too;
   the background indexer backfills any corpus row missing one. Created notes join the same index
   (`origin='note'`, one row per note maintained transactionally with
   note create/save/delete) and surface as `kind="note"` hits that open
@@ -527,8 +526,8 @@ note. Documents over the 2 MiB note bound are skipped. Bundles carry
 
 ### 11.5 Old-app bundle compatibility
 A manifest-translation layer so Hippobundles exported by the previous
-Hippocodex build restore into this one (`crates/operations/src/lib.rs`
-flags this as the missing piece; the container/crypto already mirror it).
+Hippocodex build restore into this one (the container/crypto in
+`crates/storage/src/bundle.rs` already mirror the old build).
 
 ### 11.6 Organization depth
 - Saved searches / virtual folders beyond single collection+tag toggles
@@ -605,6 +604,6 @@ model: bundle import + read/search-only library via the same id boundary.
 *Implementation anchors:* storage — `crates/storage/src/` (incl.
 `search_index.rs`, `notes.rs`); ingestion, blob store, workspaces, notes
 commands, import dialog backend — `app/desktop/src-tauri/src/lib.rs`;
-bundles/crypto — `crates/operations/src/`; UI — `LibraryView.svelte`,
+bundles/crypto — `crates/storage/src/bundle.rs` + `bundle_crypto.rs`; UI — `LibraryView.svelte`,
 `ImportDialog.svelte`, `NotesView.svelte`, `SettingsPanel.svelte`,
 `CommandPalette.svelte`, `lib/api.ts`, `lib/identity.ts`, `lib/theme.ts`.

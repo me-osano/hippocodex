@@ -11,11 +11,9 @@
 
 | Crate | Role |
 |---|---|
-| `crates/core` | Shared types (`DocumentInfo`, `Note`, `LibrarySearchHit`, …) and traits (`DocumentRenderer`/`DocumentSearch`/`DocumentStorage`). No UI/native deps. |
-| `crates/document` | PDFium renderer + lopdf text extraction (feature `pdfium`), outline/password handling; guarded Word (.docx) text-block parser (`docx.rs`); pure scheduling logic (scale quantization + pixel budget, visible range, LRU, render epochs). |
-| `crates/storage` | SQLite (rusqlite, bundled) behind one mutex-held `Storage`: documents/blobs metadata, reading progress, bookmarks, annotations, labels, `page_texts`, the FTS5 `search_fts` index, background `jobs`, and versioned `notes`/`note_versions`. |
-| `crates/search` | In-document `InMemorySearcher` behind the `DocumentSearch` trait (live indexing path). Library search runs in `hippo-storage` (FTS5 Stage 1; unified query API is SEARCH.md Stage 2). |
-| `crates/operations` | Hippobundle v1 export/import incl. optional passphrase encryption. Pure byte-in/byte-out. |
+| `crates/core` | Shared types (`DocumentInfo`, `Note`, `LibrarySearchHit`, …), traits (`DocumentRenderer`/`DocumentSearch`), and the std-only in-memory `InMemorySearcher` (merged from the former `hippo-search` crate). No UI/native deps. |
+| `crates/document` | PDFium renderer + lopdf text extraction (feature `pdfium`), outline/password handling; guarded Word (.docx) text-block parser (`docx.rs`); pure scheduling helpers (scale quantization + pixel budget, byte LRU). |
+| `crates/storage` | SQLite (rusqlite, bundled) behind one mutex-held `Storage`: documents/blobs metadata, reading progress, bookmarks, annotations, labels, `page_texts`, the FTS5 `search_fts` index, background `jobs`, versioned `notes`/`note_versions`, and Hippobundle v1 export/import (`bundle`/`bundle_crypto` modules, merged from the former `hippo-operations` crate). |
 | `crates/tools` | Eleven pure-Rust converters (lopdf surgery/conversion, own layout writer). No paths, no IO, no shell-outs. |
 | `app/desktop` | Tauri 2 shell + Svelte 5 frontend. `src-tauri` owns the PDFium worker, protocol handlers, commands, import/bundle/tool glue, and workspace roots. |
 
@@ -189,7 +187,9 @@
   its `tag:`/`collection:`/`has:pdf` tokens as client-side metadata
   filters on top of the same backend search.
 - **Office/EPUB/HTML viewers are text-only**: DOCX/EPUB render
-  extracted text blocks, XLSX/CSV render bounded tables; no images,
+  extracted text blocks, presentations render as drawn slides from a
+  guarded native model parser (`hippo-document::presentation`, with a
+  text mode), XLSX/CSV render bounded tables; no images,
   charts, slide layouts, footnotes, or run styling. HTML is reduced to
   text blocks (scripts/styles stripped) — markup is never injected
   into the webview. ZIP parts over 8 MiB inflated are rejected.
