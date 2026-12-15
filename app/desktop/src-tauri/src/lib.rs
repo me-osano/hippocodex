@@ -39,12 +39,12 @@ pub(crate) use vault::*;
 // Targeted re-exports for `run()` and sibling modules
 // (`bundle`/`tools`/`engine` historically used `crate::` paths).
 pub(crate) use library::blob_keys_with_thumbs;
+#[cfg(feature = "ocr")]
+pub(crate) use reader::resolve_tessdata_dir_in;
 pub(crate) use reader::{
     OpenAnyOutcome, doc_hash, open_any_path_blocking, open_document_blocking,
     resolve_pdfium_path_in,
 };
-#[cfg(feature = "ocr")]
-pub(crate) use reader::resolve_tessdata_dir_in;
 pub(crate) use workspaces::workspace_paths;
 
 use engine::{SharedL1, WorkerHandle};

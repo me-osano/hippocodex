@@ -9,6 +9,27 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [0.2.1] - 2026-12-16
+
+Patch release fixing the v0.2.0 CI/release pipeline. No user-facing
+feature changes.
+
+### Fixed
+
+- **Release (AppImage) build with `--features ocr`** failed with
+  `cannot find function resolve_tessdata_dir_in`: the modular split
+  had dropped its re-export from `lib.rs` (invisible in
+  default-feature builds where the call site is cfg'd out). Added
+  the cfg-gated re-export.
+- **Fuzz CI job**: `cargo fuzz build` failed with “no such command:
+  `fuzz`” — the prebuilt cargo-fuzz install didn't land on PATH.
+  The job now uses install-action v2 with an explicit tool input
+  plus a verify-or-source-install fallback (audit job hardened the
+  same way).
+- **Formatting**: `cargo fmt` over the workspace so
+  `cargo fmt --check` passes (presentation/Tools code from the
+  v0.2.0 round).
+
 ## [0.2.0] - 2026-12-16
 
 The presentation round: a native drawn-slide viewer with per-slide
