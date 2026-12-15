@@ -4,6 +4,7 @@
 use super::AppState;
 use crate::reader::*;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tauri::{Manager, State};
 
 /// Startup phase marks (debug builds / HIPPO_DEBUG_LOG only, mirroring
@@ -104,7 +105,14 @@ pub fn get_started_silent(state: State<'_, Arc<AppState>>) -> bool {
 }
 
 #[tauri::command]
-pub fn set_tray_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+pub fn set_tray_enabled(
+    app: tauri::AppHandle,
+    enabled: bool,
+    close_to_tray: bool,
+) -> Result<(), String> {
+    app.state::<Arc<AppState>>()
+        .close_to_tray_enabled
+        .store(close_to_tray, Ordering::Relaxed);
     if enabled {
         ensure_tray(&app)
     } else {

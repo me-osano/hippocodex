@@ -124,6 +124,7 @@
 		code: "Code",
 		image: "Image",
 		word: "Word",
+		pptx: "PowerPoint",
 	};
 
 	function documentName(document: DocumentInfo): string {
@@ -132,6 +133,11 @@
 
 	function recentMeta(document: DocumentInfo): string {
 		const label = KIND_LABELS[document.kind] ?? "Document";
+		if (document.kind === "pptx") {
+			return document.page_count > 0
+				? `${label} · ${document.page_count} ${document.page_count === 1 ? "slide" : "slides"}`
+				: label;
+		}
 		if (document.kind !== "pdf") return label;
 		return `${label} · ${document.page_count} ${document.page_count === 1 ? "page" : "pages"}`;
 	}

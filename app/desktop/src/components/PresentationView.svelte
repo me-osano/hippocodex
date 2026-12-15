@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
 	import FocusModeButton from "./FocusModeButton.svelte";
+	import MagnificationPill from "./MagnificationPill.svelte";
 	import Tooltip from "./Tooltip.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import type {
@@ -35,7 +36,9 @@
 	let current = $state(0);
 	let query = $state("");
 	let showNotes = $state(false);
-	let mode = $state<"drawn" | "text">("drawn");
+	let showRail = $state(true);
+	let scrollRaf = 0;
+	let scrollGuardUntil = 0;
 	let presenting = $state(false);
 	let showIndex = $state(0);
 	let presenterView = $state(false);
@@ -48,6 +51,7 @@
 	let winW = $state(0);
 	let winH = $state(0);
 	let stageEl = $state<HTMLDivElement | null>(null);
+	let railEl = $state<HTMLElement | null>(null);
 
 	// Reset navigation whenever a different deck is shown.
 	$effect(() => {
@@ -55,21 +59,49 @@
 		current = 0;
 		query = "";
 		showNotes = false;
-		mode = "drawn";
 		presenting = false;
+		stageEl?.scrollTo(0, 0);
 		fit = true;
 		zoom = 1;
 	});
 
 	const slides = $derived(model.slides);
-	const slide = $derived(
-		slides[Math.min(current, Math.max(slides.length - 1, 0))] ?? null,
-	);
 	const fitZoom = $derived.by(() => {
-		if (!stageW || !stageH || !model.width || !model.height) return 1;
-		return Math.min((stageW - 48) / model.width, (stageH - 48) / model.height, 1.5);
+		if (!stageW || !model.width) return 1;
+		return Math.min((stageW - 48) / model.width, 1.5);
 	});
+	const thumbW = 152;
 	const effZoom = $derived(fit ? fitZoom : zoom);
+
+	// Magnification pill presets (shared menu across viewers).
+	const ZOOM_PRESETS = [50, 75, 100, 125, 150, 175, 200];
+	const zoomCurrent = $derived(
+		fit
+			? "fit-width"
+			: ZOOM_PRESETS.includes(Math.round(effZoom * 100))
+				? String(Math.round(effZoom * 100))
+				: "",
+	);
+	function stepZoom(factor: number) {
+		const base = effZoom;
+		fit = false;
+		zoom = Math.min(2.5, Math.max(0.25, base * factor));
+	}
+	function applyZoom(key: string) {
+		if (key === "fit-width" || key === "automatic") {
+			fit = true;
+		} else if (key === "fit-page") {
+			fit = false;
+			const z = stageH > 0 ? (stageH - 48) / model.height : 0;
+			zoom = z > 0 ? Math.min(2.5, Math.max(0.25, z)) : 1;
+		} else {
+			const pct = Number(key);
+			if (Number.isFinite(pct) && pct > 0) {
+				fit = false;
+				zoom = pct / 100;
+			}
+		}
+	}
 	const showScale = $derived.by(() => {
 		if (!winW || !winH || !model.width) return 1;
 		return Math.min(winW / model.width, winH / model.height) * 0.96;
@@ -87,8 +119,39 @@
 		return vis.length ? vis : slides.map((_, i) => i);
 	});
 
+	function pageNode(i: number): HTMLElement | undefined {
+		return stageEl?.querySelectorAll<HTMLElement>(".ppt-page")[i];
+	}
+
 	function goTo(i: number) {
 		current = Math.min(Math.max(i, 0), Math.max(slides.length - 1, 0));
+		scrollGuardUntil = Date.now() + 400;
+		pageNode(current)?.scrollIntoView({ block: "start", behavior: "auto" });
+	}
+
+	// Keep the focused page visible in the rail as the stage scrolls.
+	$effect(() => {
+		void current;
+		void showRail;
+		const el = railEl?.querySelector<HTMLElement>(
+			`[data-slide-idx="${current}"]`,
+		);
+		el?.scrollIntoView({ block: "nearest", behavior: "auto" });
+	});
+
+	function onStageScroll() {
+		if (scrollRaf) return;
+		scrollRaf = requestAnimationFrame(() => {
+			scrollRaf = 0;
+			if (Date.now() < scrollGuardUntil || !stageEl) return;
+			const probe = stageEl.getBoundingClientRect().top + stageH * 0.35;
+			const pages = stageEl.querySelectorAll<HTMLElement>(".ppt-page");
+			let idx = current;
+			pages.forEach((el, i) => {
+				if (el.getBoundingClientRect().top <= probe) idx = i;
+			});
+			if (idx !== current) current = idx;
+		});
 	}
 	const next = () => goTo(current + 1);
 	const prev = () => goTo(current - 1);
@@ -388,33 +451,6 @@
 		return [s.title, ...s.elements.map(elementText), s.notes].join(" ");
 	}
 
-	interface TextLine {
-		text: string;
-		level: number;
-		bullet?: string | null;
-	}
-	function textModeLines(s: PresentationSlide): TextLine[] {
-		const lines: TextLine[] = [];
-		for (const el of s.elements) {
-			if (el.kind === "text_shape") {
-				for (const p of el.text.paras) {
-					const t = p.runs.map((r) => r.text).join("");
-					if (t.trim()) lines.push({ text: t, level: p.level, bullet: p.bullet });
-				}
-			} else if (el.kind === "table") {
-				for (const row of el.rows) {
-					const t = row.cells
-						.map((c) => c.text.paras.map((p) => p.runs.map((r) => r.text).join("")).join(" "))
-						.join(" | ");
-					if (t.trim()) lines.push({ text: t, level: 0 });
-				}
-			} else if (el.kind === "chart" && el.chart.title) {
-				lines.push({ text: el.chart.title, level: 0 });
-			}
-		}
-		return lines;
-	}
-
 	const ACCENTS = ["#4472c4", "#ed7d31", "#a5a5a5", "#ffc000", "#5b9bd5", "#70ad47"];
 </script>
 
@@ -663,6 +699,7 @@
 {/snippet}
 
 <div class="ppt-viewer">
+
 	<header class="ppt-toolbar">
 		{#if !inSplit}
 			<div class="ppt-toolbar-title">
@@ -674,6 +711,16 @@
 			</div>
 		{/if}
 		<div class="ppt-toolbar-actions">
+			<TooltipButton
+				class="doc-tool-button {showRail ? "is-active" : ""}"
+				onclick={() => (showRail = !showRail)}
+				aria-pressed={showRail}
+				aria-label="Toggle pages panel"
+				label="Pages"
+			>
+				<Icon name="panel-left" size={15} />
+			</TooltipButton>
+			<span class="ppt-sep" aria-hidden="true"></span>
 			<TooltipButton class="doc-tool-button" onclick={prev} disabled={current === 0} aria-label="Previous slide" label="Previous slide" shortcut="←">
 				<Icon name="chevron-left" size={15} />
 			</TooltipButton>
@@ -681,34 +728,15 @@
 			<TooltipButton class="doc-tool-button" onclick={next} disabled={current >= slides.length - 1} aria-label="Next slide" label="Next slide" shortcut="→">
 				<Icon name="chevron-right" size={15} />
 			</TooltipButton>
-			<Tooltip label="Speaker notes">
-				<button type="button" class="doc-tool-button {showNotes ? "is-active" : ""}" aria-pressed={showNotes} onclick={() => (showNotes = !showNotes)}>Notes</button>
-			</Tooltip>
-			{#if mode === "drawn"}
-				<TooltipButton class="doc-tool-button" onclick={startShow} aria-label="Start slide show" label="Slide show" shortcut="F5">
-					<Icon name="presentation" size={15} />
-				</TooltipButton>
-				<TooltipButton class="doc-tool-button {fit ? "is-active" : ""}" onclick={() => (fit = true)} aria-label="Fit slide to view" label="Fit slide">
-					<Icon name="fit" size={15} />
-				</TooltipButton>
-				<TooltipButton class="doc-tool-button" onclick={() => { fit = false; zoom = Math.max(0.25, zoom - 0.15); }} aria-label="Zoom out" label="Zoom out">
-					<Icon name="zoom-out" size={15} />
-				</TooltipButton>
-				<TooltipButton class="doc-tool-button" onclick={() => { fit = false; zoom = Math.min(2.5, zoom + 0.15); }} aria-label="Zoom in" label="Zoom in">
-					<Icon name="zoom-in" size={15} />
-				</TooltipButton>
-				<span class="ppt-meta">{Math.round(effZoom * 100)}%</span>
-			{/if}
-			<Tooltip label="Switch between drawn slides and extracted text">
-				<button
-					type="button"
-					class="doc-tool-button {mode === "text" ? "is-active" : ""}"
-					aria-pressed={mode === "text"}
-					onclick={() => (mode = mode === "drawn" ? "text" : "drawn")}
-				>
-					<Icon name="list" size={14} /> {mode === "drawn" ? "Drawn" : "Text"}
-				</button>
-			</Tooltip>
+			<span class="ppt-sep" aria-hidden="true"></span>
+			<MagnificationPill
+				percent={Math.round(effZoom * 100)}
+				current={zoomCurrent}
+				onZoomOut={() => stepZoom(1 / 1.25)}
+				onZoomIn={() => stepZoom(1.25)}
+				onSelect={applyZoom}
+			/>
+			<span class="ppt-sep" aria-hidden="true"></span>
 			<div class="ppt-find">
 				<Icon name="search" size={15} />
 				<input
@@ -728,6 +756,13 @@
 			{#if query}
 				<span class="ppt-meta">{matches.length} {matches.length === 1 ? "slide" : "slides"}</span>
 			{/if}
+			<span class="ppt-sep" aria-hidden="true"></span>
+			<Tooltip label="Speaker notes">
+				<button type="button" class="doc-tool-button {showNotes ? "is-active" : ""}" aria-pressed={showNotes} onclick={() => (showNotes = !showNotes)}>Notes</button>
+			</Tooltip>
+			<TooltipButton class="doc-tool-button" onclick={startShow} aria-label="Start slide show" label="Slide show" shortcut="F5">
+				<Icon name="presentation" size={15} />
+			</TooltipButton>
 			{#if !inSplit && onToggleFocusMode}
 				<FocusModeButton class="doc-tool-button" active={focusMode} onToggle={onToggleFocusMode} />
 			{/if}
@@ -743,58 +778,59 @@
 		<div class="ppt-notice" role="status">{model.notice}</div>
 	{/if}
 
-	{#if !slide}
+	{#if !slides.length}
 		<div class="ppt-empty">This presentation has no slides.</div>
 	{:else}
 		<div class="ppt-body">
-			<aside class="ppt-rail" aria-label="Slides">
-				{#each slides as s, i}
-					<button
-						type="button"
-						class="ppt-rail-item {i === current ? "is-active" : ""} {matches.includes(i) ? "has-match" : ""}"
-						onclick={() => goTo(i)}
-						aria-current={i === current ? "true" : undefined}
-					>
-						<span class="ppt-rail-num">{s.number}</span>
-						<span class="ppt-rail-title">
-							{#each highlightParts(s.title || `Slide ${s.number}`) as part}
-								{#if part.hit}<mark>{part.t}</mark>{:else}{part.t}{/if}
-							{/each}
-						</span>
-						{#if s.hidden}<span class="ppt-hidden-badge">Hidden</span>{/if}
-					</button>
-				{/each}
-			</aside>
+			{#if showRail}
+				<aside class="ppt-rail" aria-label="Pages" bind:this={railEl}>
+					{#each slides as sld, i}
+						<button
+							type="button"
+							data-slide-idx={i}
+							class="ppt-rail-item {i === current ? "is-active" : ""} {matches.includes(i) ? "has-match" : ""}"
+							onclick={() => goTo(i)}
+							aria-current={i === current ? "true" : undefined}
+							aria-label={`Slide ${sld.number}${sld.hidden ? " (hidden)" : ""}: ${sld.title || "untitled"}`}
+						>
+							<span
+								class="ppt-thumb"
+								style={`width:${thumbW}px;height:${Math.round((thumbW * model.height) / model.width)}px;`}
+							>
+								{@render slideCanvas(sld, thumbW / model.width)}
+							</span>
+							<span class="ppt-rail-head">
+								<span class="ppt-rail-num">{sld.number}</span>
+								<span class="ppt-rail-title">
+									{#each highlightParts(sld.title || `Slide ${sld.number}`) as part}
+										{#if part.hit}<mark>{part.t}</mark>{:else}{part.t}{/if}
+									{/each}
+								</span>
+								{#if sld.hidden}<span class="ppt-hidden-badge">Hidden</span>{/if}
+							</span>
+						</button>
+					{/each}
+				</aside>
+			{/if}
 
-			<div class="ppt-stage" bind:this={stageEl} bind:clientWidth={stageW} bind:clientHeight={stageH}>
-				{#if mode === "drawn"}
-					<div style={`width:${model.width * effZoom}px;height:${model.height * effZoom}px;flex:none;`}>
-						{@render slideCanvas(slide, effZoom)}
-					</div>
-				{:else}
-					<article class="ppt-card">
-						<div class="ppt-card-label">
-							Slide {slide.number}
-							{#if slide.hidden}<span class="ppt-hidden-badge">Hidden</span>{/if}
-						</div>
-						{#if slide.title}<h2>{@render textRuns([{ text: slide.title, size: 32, bold: true, italic: false, underline: false, strike: false, alpha: 1, baseline: 0 }])}</h2>{/if}
-						{#each textModeLines(slide) as line}
-							<p style={`margin-left:${line.level * 22}px`}>
-								{#if line.bullet}<span class="ppt-bullet" aria-hidden="true">{line.bullet}</span>{/if}{@render textRuns([{ text: line.text, size: 18, bold: false, italic: false, underline: false, strike: false, alpha: 1, baseline: 0 }])}
-							</p>
-						{/each}
-						{#if showNotes}
-							<section class="ppt-notes">
-								<h3>Speaker notes</h3>
-								{#if slide.notes}
-									{#each slide.notes.split("\n") as line}<p>{@render textRuns([{ text: line, size: 16, bold: false, italic: false, underline: false, strike: false, alpha: 1, baseline: 0 }])}</p>{/each}
-								{:else}
-									<p class="ppt-empty-text">No speaker notes on this slide.</p>
-								{/if}
-							</section>
+			<div
+				class="ppt-stage"
+				bind:this={stageEl}
+				bind:clientWidth={stageW}
+				bind:clientHeight={stageH}
+				onscroll={onStageScroll}
+			>
+				{#each slides as sld, i}
+					<div
+						class="ppt-page"
+						style={`width:${model.width * effZoom}px;content-visibility:auto;contain-intrinsic-size:${model.width * effZoom}px ${model.height * effZoom}px;`}
+					>
+						{@render slideCanvas(sld, effZoom)}
+						{#if showNotes && sld.notes}
+							<div class="ppt-slide-notes">{sld.notes}</div>
 						{/if}
-					</article>
-				{/if}
+					</div>
+				{/each}
 			</div>
 		</div>
 	{/if}
@@ -996,8 +1032,9 @@
 	}
 	.ppt-rail-item {
 		display: flex;
-		align-items: center;
-		gap: 8px;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 6px;
 		text-align: left;
 		background: transparent;
 		border: 1px solid transparent;
@@ -1014,6 +1051,44 @@
 	}
 	.ppt-rail-item.has-match {
 		border-color: #e0a800;
+	}
+	.ppt-thumb {
+		overflow: hidden;
+		border-radius: 4px;
+		box-shadow: 0 1px 6px rgb(0 0 0 / 0.35);
+		pointer-events: none;
+		flex: none;
+	}
+	.ppt-thumb .ppt-slide {
+		box-shadow: none;
+	}
+	.ppt-rail-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+	}
+	.ppt-sep {
+		width: 1px;
+		height: 20px;
+		background: var(--line, #555);
+		flex: none;
+	}
+	.ppt-page {
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.ppt-slide-notes {
+		white-space: pre-wrap;
+		line-height: 1.5;
+		font-size: 13px;
+		background: var(--surface, #fff);
+		color: var(--ink, #111);
+		border: 1px solid var(--line, #ccc);
+		border-radius: 8px;
+		padding: 10px 14px;
 	}
 	.ppt-rail-num {
 		font-variant-numeric: tabular-nums;
@@ -1035,10 +1110,11 @@
 	}
 	.ppt-stage {
 		flex: 1;
-		overflow: auto;
+		overflow-y: auto;
 		display: flex;
-		align-items: flex-start;
-		justify-content: center;
+		flex-direction: column;
+		align-items: center;
+		gap: 24px;
 		padding: 24px;
 		background: color-mix(in srgb, var(--ink, #000) 9%, transparent);
 		min-width: 0;
@@ -1106,38 +1182,10 @@
 		text-align: center;
 		padding: 8px;
 	}
-	.ppt-card {
-		max-width: 896px;
-		width: 100%;
-		padding: 8px 12px 32px;
-	}
-	.ppt-card-label {
-		font-size: 12px;
-		color: var(--ink-soft, #666);
-		margin-bottom: 8px;
-		display: flex;
-		gap: 8px;
-		align-items: center;
-	}
-	.ppt-card h2 {
-		margin: 0 0 16px;
-	}
-	.ppt-card p {
-		line-height: 1.5;
-	}
-	.ppt-notes {
-		margin-top: 28px;
-		border-top: 1px solid var(--line, #ccc);
-		padding-top: 12px;
-	}
 	.ppt-empty {
 		padding: 40px;
 		text-align: center;
 		color: var(--ink-soft, #666);
-	}
-	.ppt-empty-text {
-		color: var(--ink-soft, #666);
-		font-style: italic;
 	}
 	.ppt-show {
 		position: fixed;

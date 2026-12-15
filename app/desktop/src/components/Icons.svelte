@@ -35,9 +35,11 @@
 		ListChecks,
 		ListOrdered,
 		Lock,
-		MousePointer2,
+		Minus,
+	MousePointer2,
 		NotebookText,
-		Pencil,
+		PanelLeft,
+	Pencil,
 		Plus,
 	Presentation,
 		Redo,
@@ -104,11 +106,13 @@
 		| "link"
 		| "lock"
 		| "maximize"
+		| "minus"
 		| "minimize"
 		| "more"
 		| "more-horizontal"
 		| "note"
 		| "open"
+		| "panel-left"
 		| "pencil"
 		| "plus"
 		| "presentation"
@@ -188,9 +192,11 @@
 		"list-ordered": ListOrdered,
 		link: Link,
 		lock: Lock,
+		minus: Minus,
 		more: EllipsisVertical,
 		"more-horizontal": Ellipsis,
 		open: ExternalLink,
+		"panel-left": PanelLeft,
 		pencil: Pencil,
 		plus: Plus,
 		presentation: Presentation,

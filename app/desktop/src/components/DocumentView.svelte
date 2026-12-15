@@ -6,6 +6,7 @@
 	import PresentationView from "./PresentationView.svelte";
 	import Icon from "./Icons.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
+	import MagnificationPill from "./MagnificationPill.svelte";
 	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
 	import { docFileUrl, type OpenFileResult } from "../lib/api";
 	import { formatBytes } from "../lib/format";
@@ -193,31 +194,21 @@
 		imageZoom = Math.min(8, Math.max(0.05, base * factor));
 	}
 
-	// One magnification menu (previous-build parity): the trigger shows
-	// the current zoom and toggles every resize action — zoom steps,
-	// fit modes, and percentage presets.
-	const IMAGE_ZOOM_PRESETS = [25, 50, 67, 75, 100, 125, 150, 200, 300, 400];
-	const imageZoomOptions: MenuSelectOption<string>[] = [
-		{ value: "__zoom-out", label: "Zoom out" },
-		{ value: "__zoom-in", label: "Zoom in" },
-		{ value: "__fit-width", label: "Fit width" },
-		{ value: "__fit-page", label: "Fit page" },
-		...IMAGE_ZOOM_PRESETS.map((p) => ({
-			value: String(p),
-			label: `${p}%`,
-			...(p === 100 ? { description: "Actual size" } : {}),
-		})),
-	];
-	const imageZoomValue = $derived(
-		IMAGE_ZOOM_PRESETS.includes(imageZoomPercent) ? String(imageZoomPercent) : "__current",
+	// Magnification pill (shared with the PDF/presentation viewers):
+	// Automatic maps to fit-width, the image viewer's default fit.
+	const IMAGE_ZOOM_PRESETS = [50, 75, 100, 125, 150, 175, 200];
+	const imageZoomCurrent = $derived(
+		imageFit !== "custom"
+			? imageFit
+			: IMAGE_ZOOM_PRESETS.includes(imageZoomPercent)
+				? String(imageZoomPercent)
+				: "",
 	);
-	function handleImageZoomMenu(value: string) {
-		if (value === "__zoom-out") stepImageZoom(1 / 1.25);
-		else if (value === "__zoom-in") stepImageZoom(1.25);
-		else if (value === "__fit-width") imageFit = "fit-width";
-		else if (value === "__fit-page") imageFit = "fit-page";
+	function applyImageZoom(key: string) {
+		if (key === "fit-page") imageFit = "fit-page";
+		else if (key === "fit-width" || key === "automatic") imageFit = "fit-width";
 		else {
-			const preset = Number(value);
+			const preset = Number(key);
 			if (!Number.isNaN(preset)) {
 				imageFit = "custom";
 				imageZoom = preset / 100;
@@ -234,10 +225,6 @@
 
 {#snippet readingWidthIcon()}
 	<Icon name="reading-width" size={15} />
-{/snippet}
-
-{#snippet magnificationLabel()}
-	<span>{imageZoomPercent}%</span>
 {/snippet}
 
 <svelte:window onkeydown={handleKeys} />
@@ -304,14 +291,12 @@
 			{#if result.kind === "markdown" || isBlockKind || result.table}
 				<!-- Markdown/block/table reading layout is fixed; nothing to toggle. -->
 			{:else if result.kind === "image"}
-				<MenuSelect
-					value={imageZoomValue}
-					options={imageZoomOptions}
-					onChange={handleImageZoomMenu}
-					label="Image magnification"
-					buttonClass="doc-tool-button"
-					align="right"
-					renderValue={magnificationLabel}
+				<MagnificationPill
+					percent={imageZoomPercent}
+					current={imageZoomCurrent}
+					onZoomOut={() => stepImageZoom(1 / 1.25)}
+					onZoomIn={() => stepImageZoom(1.25)}
+					onSelect={applyImageZoom}
 				/>
 			{:else}
 				<button

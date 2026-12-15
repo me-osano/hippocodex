@@ -245,11 +245,13 @@
 			}
 			const size = await win.outerSize();
 			const position = await win.outerPosition();
+			// A hidden window (close-to-tray race) may report 0 geometry;
+			// never overwrite the last good normal geometry with zeros.
 			persistWindowStateValue({
-				width: size.width,
-				height: size.height,
-				x: position.x,
-				y: position.y,
+				width: size.width > 0 ? size.width : (previous?.width ?? 1280),
+				height: size.height > 0 ? size.height : (previous?.height ?? 840),
+				x: size.width > 0 ? position.x : (previous?.x ?? 0),
+				y: size.width > 0 ? position.y : (previous?.y ?? 0),
 				maximized: false,
 			});
 		} catch (cause) {
@@ -412,6 +414,7 @@
 		void syncOs.catch((cause) => showToast(String(cause), "error"));
 		void invoke("set_tray_enabled", {
 			enabled: next.launchAtLogin || next.closeToTray,
+			closeToTray: next.closeToTray,
 		}).catch(() => undefined);
 	}
 
@@ -1829,7 +1832,7 @@
 				result.title ?? basename(result.path),
 				result.kind,
 				result.path,
-				1,
+				result.presentation?.slides.length ?? 1,
 			);
 		}
 		const tab: DocTab = {
@@ -2542,16 +2545,22 @@
 				if (windowCloseFlushed) return;
 				event.preventDefault();
 				if (startup.closeToTray) {
-					// Hide to the tray instead of quitting (drafts flushed;
-					// the process stays alive behind the tray icon).
-					await flushWindowStateAndDrafts();
+					// Hide to the tray instead of quitting. Hide FIRST
+					// (Rust also hides synchronously via on_window_event);
+					// the draft/geometry flush continues against the
+					// hidden window — it must never block the hide.
 					await win.hide().catch(() => undefined);
+					await flushWindowStateAndDrafts();
 					return;
 				}
 				// Unsaved note draft: ask first (previous-build parity);
 				// Save/Discard run the pending close, Cancel keeps it open.
-				if (deferForUnsaved(() => void finishWindowClose())) return;
-				await finishWindowClose();
+				// With a tray present, destroying the window alone would
+				// leave a windowless zombie process (tray "Show" could
+				// never reopen it) — quit the process explicitly.
+				const trayEnabled = startup.launchAtLogin || startup.closeToTray;
+				if (deferForUnsaved(() => void finishWindowClose(trayEnabled))) return;
+				await finishWindowClose(trayEnabled);
 			})
 			.then((unlisten) => cleanups.push(unlisten))
 			.catch(() => undefined);
@@ -2585,6 +2594,7 @@
 			} catch { /* plugin unavailable (e.g. browser harness) */ }
 			void invoke("set_tray_enabled", {
 				enabled: startup.launchAtLogin || startup.closeToTray,
+				closeToTray: startup.closeToTray,
 			}).catch(() => undefined);
 		})();
 

@@ -3,7 +3,7 @@
 	import Icon from "./Icons.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import FocusModeButton from "./FocusModeButton.svelte";
-	import MenuSelect from "./MenuSelect.svelte";
+	import MagnificationPill from "./MagnificationPill.svelte";
 	import Thumbnails from "./Thumbnails.svelte";
 	import Viewer from "./Viewer.svelte";
 	import {
@@ -65,17 +65,6 @@
 	}: PdfReaderProps = $props();
 
 
-	const ZOOM_OPTIONS = [
-		{ value: "fit-page", label: "Fit page" },
-		{ value: "fit-width", label: "Fit width" },
-		{ value: "automatic", label: "Automatic" },
-		{ value: "custom:75", label: "75%" },
-		{ value: "custom:100", label: "100%" },
-		{ value: "custom:125", label: "125%" },
-		{ value: "custom:150", label: "150%" },
-		{ value: "custom:175", label: "175%" },
-		{ value: "custom:200", label: "200%" },
-	] as const;
 
 	// Snapshot the resume position once. This reader is remounted per document
 	// (see App.svelte's keyed block), so later prop changes should not yank the
@@ -194,13 +183,13 @@
 		return customZoom;
 	});
 
-	const zoomValue = $derived(
-		fitMode === "custom" ? `custom:${Math.round(customZoom * 100)}` : fitMode,
-	);
-	const zoomOptions = $derived(
-		ZOOM_OPTIONS.some((option) => option.value === zoomValue)
-			? ZOOM_OPTIONS
-			: [...ZOOM_OPTIONS, { value: zoomValue, label: `${Math.round(customZoom * 100)}%` }],
+	const MAG_PRESETS = [50, 75, 100, 125, 150, 175, 200];
+	const zoomCurrent = $derived(
+		fitMode !== "custom"
+			? fitMode
+			: MAG_PRESETS.includes(Math.round(customZoom * 100))
+				? String(Math.round(customZoom * 100))
+				: "",
 	);
 
 	$effect(() => {
@@ -254,8 +243,8 @@
 			fitMode = value;
 			return;
 		}
-		const percent = Number(value.replace("custom:", ""));
-		if (Number.isFinite(percent)) {
+		const percent = Number(value);
+		if (Number.isFinite(percent) && percent > 0) {
 			fitMode = "custom";
 			customZoom = Math.min(8, Math.max(0.1, percent / 100));
 		}
@@ -883,22 +872,13 @@
 
 		<div class="pdf-toolbar-right">
 			<div class="toolbar-group zoom-group">
-				<TooltipButton class="tool-button" onclick={() => zoomBy(1 / 1.15)} aria-label="Zoom out" label="Zoom out">
-					<Icon name="zoom-out" size={17} />
-				</TooltipButton>
-				<MenuSelect
-					class="zoom-select"
-					value={zoomValue}
-					options={zoomOptions}
-					onChange={applyZoom}
-					label="Magnification"
-					buttonClass="zoom-value"
-					align="right"
-					hideChevron
+				<MagnificationPill
+					percent={Math.round(effectiveZoom * 100)}
+					current={zoomCurrent}
+					onZoomOut={() => zoomBy(1 / 1.15)}
+					onZoomIn={() => zoomBy(1.15)}
+					onSelect={applyZoom}
 				/>
-				<TooltipButton class="tool-button" onclick={() => zoomBy(1.15)} aria-label="Zoom in" label="Zoom in">
-					<Icon name="zoom-in" size={17} />
-				</TooltipButton>
 			</div>
 
 			<span class="pdf-toolbar-divider" aria-hidden="true"></span>

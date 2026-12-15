@@ -48,7 +48,16 @@ pub(super) fn emu_pt(v: f64) -> f32 {
 
 /// Parse a PowerPoint package into the viewer model.
 pub fn parse_pptx_model(bytes: &[u8]) -> Result<PresentationModel, String> {
-    let parts = crate::zipguard::extract_parts(
+    // Media parts get a larger per-part cap (16 MiB: phone-photo
+    // decks) and never-inflated entries (embedded video etc.) skip
+    // the per-entry checks; XML parts keep the strict 8 MiB cap.
+    let limits = crate::zipguard::ExtractLimits {
+        max_extracted_bytes: 64 * 1024 * 1024,
+        max_total_declared_bytes: 2 * 1024 * 1024 * 1024,
+        skip_non_candidate_checks: true,
+        ..Default::default()
+    };
+    let parts = crate::zipguard::extract_parts_with_limits(
         bytes,
         "PowerPoint presentation",
         &|name| {
@@ -83,6 +92,14 @@ pub fn parse_pptx_model(bytes: &[u8]) -> Result<PresentationModel, String> {
                     ))
         },
         &["ppt/presentation.xml"],
+        &limits,
+        &|name| {
+            if name.starts_with("ppt/media/") {
+                Some(16 * 1024 * 1024)
+            } else {
+                None
+            }
+        },
     )?;
     let pres_xml = parts
         .get("ppt/presentation.xml")
@@ -278,4 +295,202 @@ pub fn model_word_blocks(model: &PresentationModel) -> Vec<WordBlock> {
         }
     }
     blocks
+}
+
+#[cfg(test)]
+mod fixture_corpus_tests {
+    use super::*;
+    use std::io::Write as _;
+
+    fn zip_deck(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    const PNG_1X1: [u8; 68] = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
+        0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 251, 207, 192, 0, 0, 3,
+        0, 1, 0, 131, 201, 236, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    fn slide_with(body: &str, extra_attrs: &str) -> Vec<u8> {
+        format!(
+            r#"<?xml version="1.0"?><p:sld{extra_attrs} xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:spTree>{body}</p:spTree></p:cSld></p:sld>"#
+        )
+        .into_bytes()
+    }
+
+    fn text_shape(name: &str, x: i64, y: i64, text: &str, ph: Option<&str>) -> String {
+        let ph_xml = ph.map(|t| format!(r#"<p:nvPr><p:ph type="{t}"/></p:nvPr>"#)).unwrap_or_default();
+        format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="{name}"/><p:cNvSpPr/>{ph_xml}</p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="3657600" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2400"/><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>"#
+        )
+    }
+
+    fn rels_xml(rels: &[(&str, &str, &str)]) -> Vec<u8> {
+        let items: String = rels
+            .iter()
+            .map(|(id, ty, target)| format!(r#"<Relationship Id="{id}" Type="{ty}" Target="{target}"/>"#))
+            .collect::<Vec<_>>()
+            .join("");
+        format!(
+            r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{items}</Relationships>"#
+        )
+        .into_bytes()
+    }
+
+    const SLIDE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
+
+    fn deck(slides: &[Vec<u8>], extra: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let ids: String = slides
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!(r#"<p:sldId id="{}" r:id="rId{}"/>"#, 256 + i, i + 1))
+            .collect();
+        let pres = format!(
+            r#"<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldSz cx="9144000" cy="5143500"/><p:sldIdLst>{ids}</p:sldIdLst></p:presentation>"#
+        )
+        .into_bytes();
+        let pres_rels: Vec<(String, String, String)> = slides
+            .iter()
+            .enumerate()
+            .map(|(i, _)| (format!("rId{}", i + 1), SLIDE_REL.to_string(), format!("slides/slide{}.xml", i + 1)))
+            .collect();
+        let pres_rels_refs: Vec<(&str, &str, &str)> = pres_rels
+            .iter()
+            .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()))
+            .collect();
+        let mut entries: Vec<(&str, Vec<u8>)> = vec![
+            ("ppt/presentation.xml", pres),
+            ("ppt/_rels/presentation.xml.rels", rels_xml(&pres_rels_refs)),
+        ];
+        for (i, s) in slides.iter().enumerate() {
+            // Leak per-slide buffers into &'static via Box::leak would be
+            // ugly; instead entries own names only — store slides first.
+            let _ = (i, s);
+        }
+        let mut owned: Vec<(String, Vec<u8>)> = entries
+            .into_iter()
+            .map(|(n, d)| (n.to_string(), d))
+            .collect();
+        for (i, s) in slides.iter().enumerate() {
+            owned.push((format!("ppt/slides/slide{}.xml", i + 1), s.clone()));
+        }
+        for (n, d) in extra {
+            owned.push((n.to_string(), d.clone()));
+        }
+        let refs: Vec<(&str, Vec<u8>)> = owned.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
+        zip_deck(&refs)
+    }
+
+    #[test]
+    fn corpus_shapes_table_chart_hidden_notes() {
+        let s1_body = format!(
+            "{}{}",
+            text_shape("Title", 457200, 228600, "Fixture Title", Some("title")),
+            text_shape("Body", 457200, 1828800, "Body text here", Some("body")),
+        );
+        let s2_body = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Table 1"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="457200" y="457200"/><a:ext cx="7315200" cy="1828800"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblGrid><a:gridCol w="3657600"/><a:gridCol w="3657600"/></a:tblGrid><a:tr h="914400"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>CellA</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>CellB</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#;
+        let s3_body = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Chart 1"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="457200" y="457200"/><a:ext cx="7315200" cy="4572000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>"#;
+        let chart_xml = br#"<?xml version="1.0"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:tx><c:strRef><c:strCache><c:v>Apples</c:v></c:strCache></c:strRef></c:tx><c:cat><c:strRef><c:strCache><c:v>Q1</c:v><c:v>Q2</c:v></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:v>3</c:v><c:v>5</c:v></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#;
+        let notes_xml = br#"<?xml version="1.0"?><p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Speaker note text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>"#;
+        let s4_body = text_shape("T", 457200, 228600, "Hidden slide", Some("title"));
+
+        let slides = vec![
+            slide_with(&s1_body, ""),
+            slide_with(s2_body, ""),
+            slide_with(s3_body, ""),
+            slide_with(&s4_body, r#" show="0""#),
+        ];
+        let extra: Vec<(&str, Vec<u8>)> = vec![
+            ("ppt/slides/_rels/slide3.xml.rels", rels_xml(&[("rId2", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart", "../charts/chart1.xml")])),
+            ("ppt/charts/chart1.xml", chart_xml.to_vec()),
+            ("ppt/slides/_rels/slide4.xml.rels", rels_xml(&[("rId2", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide", "../notesSlides/notesSlide1.xml")])),
+            ("ppt/notesSlides/notesSlide1.xml", notes_xml.to_vec()),
+        ];
+        let model = parse_pptx_model(&deck(&slides, &extra)).unwrap();
+        assert_eq!(model.slides.len(), 4);
+        assert_eq!(model.slides[0].title, "Fixture Title");
+        assert!(matches!(model.slides[1].elements.first(), Some(SlideElement::Table { .. })));
+        if let Some(SlideElement::Table { rows, .. }) = model.slides[1].elements.first() {
+            let cell_text = &rows[0].cells[1].text.paras[0].runs[0].text;
+            assert_eq!(cell_text, "CellB");
+        }
+        match &model.slides[2].elements.last() {
+            Some(SlideElement::Chart { chart, .. }) => {
+                assert_eq!(chart.kind, "bar");
+                assert_eq!(chart.series[0].name, "Apples");
+                assert_eq!(chart.series[0].values, vec![3.0, 5.0]);
+                assert_eq!(chart.categories, vec!["Q1".to_string(), "Q2".to_string()]);
+            }
+            other => panic!("expected chart element, got {other:?}"),
+        }
+        assert!(model.slides[3].hidden);
+        assert_eq!(model.slides[3].notes, "Speaker note text");
+        // Corpus blocks carry the same content for FTS.
+        let blocks = model_word_blocks(&model);
+        let corpus = crate::docx::blocks_to_text(&blocks);
+        for needle in ["Fixture Title", "CellB", "Speaker note text"] {
+            assert!(corpus.contains(needle), "corpus missing {needle}: {corpus}");
+        }
+    }
+
+    #[test]
+    fn corpus_picture_and_rtl_text() {
+        let pic_body = r#"<p:pic><p:nvPicPr><p:cNvPr id="2" name="Pic"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:srcRect/></p:blipFill><p:spPr><a:xfrm><a:off x="457200" y="457200"/><a:ext cx="1828800" cy="1828800"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr></p:pic>"#;
+        let rtl_body = text_shape("T", 457200, 228600, "اردو عنوان", Some("title"));
+        let slides = vec![slide_with(pic_body, ""), slide_with(&rtl_body, "")];
+        let extra: Vec<(&str, Vec<u8>)> = vec![
+            ("ppt/slides/_rels/slide1.xml.rels", rels_xml(&[("rId2", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "../media/image1.png")])),
+            ("ppt/media/image1.png", PNG_1X1.to_vec()),
+        ];
+        let model = parse_pptx_model(&deck(&slides, &extra)).unwrap();
+        match &model.slides[0].elements.first() {
+            Some(SlideElement::Picture { image, .. }) => {
+                assert!(image.starts_with("data:image/png;base64,"), "{}", &image[..40]);
+            }
+            other => panic!("expected picture element, got {other:?}"),
+        }
+        assert_eq!(model.slides[1].title, "اردو عنوان");
+    }
+
+    #[test]
+    fn corpus_oversized_media_is_allowed_xml_is_not() {
+        // ~9 MiB of incompressible-ish media (above the old 8 MiB part
+        // cap): the deck must now parse and carry the picture.
+        let mut state: u32 = 0x1234_5678;
+        let mut media = vec![0u8; 9 * 1024 * 1024];
+        media[..8].copy_from_slice(&PNG_1X1[..8]);
+        for b in &mut media[8..] {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *b = (state >> 24) as u8;
+        }
+        let pic_body = r#"<p:pic><p:nvPicPr><p:cNvPr id="2" name="Pic"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr></p:pic>"#;
+        let slides = vec![slide_with(pic_body, "")];
+        let extra: Vec<(&str, Vec<u8>)> = vec![
+            ("ppt/slides/_rels/slide1.xml.rels", rels_xml(&[("rId2", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "../media/big.png")])),
+            ("ppt/media/big.png", media),
+            // A never-inflated embedded video entry must not fail the deck.
+            ("ppt/media/movie.mp4", vec![7u8; 1024]),
+        ];
+        let model = parse_pptx_model(&deck(&slides, &extra))
+            .expect("9 MiB media must parse under the raised media cap");
+        assert!(matches!(
+            model.slides[0].elements.first(),
+            Some(SlideElement::Picture { .. })
+        ));
+
+        // Oversized XML still hard-fails (strict part cap + ratio guard).
+        let mut fat_text = "a".repeat(9 * 1024 * 1024);
+        let fat_body = text_shape("T", 0, 0, &fat_text, Some("title"));
+        fat_text.clear();
+        let slides = vec![slide_with(&fat_body, "")];
+        assert!(parse_pptx_model(&deck(&slides, &[])).is_err());
+    }
 }

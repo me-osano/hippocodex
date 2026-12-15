@@ -198,23 +198,6 @@
   gap: 1px;
 }
 
-.zoom-value {
-  min-width: 51px;
-  height: 29px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-soft);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.zoom-value:hover {
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
-  color: var(--ink);
-}
-
 .reader-progress {
   flex: 0 0 auto;
   height: 3px;

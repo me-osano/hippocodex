@@ -51,7 +51,7 @@ use hippo_document::PdfEngine;
 use hippo_storage::Storage;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri::http::{Response, StatusCode, header};
@@ -88,6 +88,11 @@ pub struct AppState {
     /// Launched via the autostart entry (`--autostart` arg): start
     /// hidden in the tray instead of showing the window.
     started_silent: bool,
+    /// Close-to-tray setting mirrored from the frontend: when set, the
+    /// Rust window-event handler prevent_closes + hides synchronously
+    /// (the JS handler flushes drafts afterwards), so a close press
+    /// can never be swallowed by an async JS flush/IPC race.
+    close_to_tray_enabled: AtomicBool,
 }
 
 #[derive(Clone, Serialize)]
@@ -206,6 +211,7 @@ pub fn run() {
                 info: Mutex::new(None),
                 epoch: AtomicU64::new(0),
                 started_silent,
+                close_to_tray_enabled: AtomicBool::new(false),
             }));
             startup_log("state managed; pdf worker spawned");
             if started_silent && let Err(e) = ensure_tray(handle) {
@@ -414,6 +420,21 @@ pub fn run() {
                 };
                 responder.respond(response);
             });
+        })
+        .on_window_event(|window, event| {
+            // Close-to-tray, synchronously in Rust: hide immediately so
+            // a close press can never be lost to the JS handler's async
+            // flush. The frontend handler still runs (draft flush,
+            // geometry persist) against the now-hidden window.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+            {
+                let state = window.app_handle().state::<Arc<AppState>>();
+                if state.close_to_tray_enabled.load(Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             startup::get_started_silent,
@@ -923,6 +944,7 @@ mod file_tests {
             info: Mutex::new(None),
             epoch: AtomicU64::new(0),
             started_silent: false,
+            close_to_tray_enabled: AtomicBool::new(false),
         })
     }
 

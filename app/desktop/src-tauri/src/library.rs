@@ -294,17 +294,34 @@ pub(crate) fn import_to_library(
                 enc,
             )
         }
-        Sniffed::Zip => (
-            corpus
+        Sniffed::Zip => {
+            // Presentations record their slide count as page_count so
+            // recents/library lists can show "N slides".
+            let page_count = if corpus
                 .as_ref()
-                .map(|(kind, _)| *kind)
-                .unwrap_or(DocumentKind::Word),
-            file_title(canonical),
-            None,
-            1,
-            Vec::new(),
-            false,
-        ),
+                .is_some_and(|(kind, _)| *kind == DocumentKind::Pptx)
+            {
+                read_bounded(canonical, MAX_PACKAGE_BYTES, "document package")
+                    .ok()
+                    .and_then(|b| hippo_document::parse_pptx_model(&b).ok())
+                    .map(|m| m.slides.len() as u32)
+                    .filter(|n| *n > 0)
+                    .unwrap_or(1)
+            } else {
+                1
+            };
+            (
+                corpus
+                    .as_ref()
+                    .map(|(kind, _)| *kind)
+                    .unwrap_or(DocumentKind::Word),
+                file_title(canonical),
+                None,
+                page_count,
+                Vec::new(),
+                false,
+            )
+        }
         Sniffed::Svg => (
             DocumentKind::Image,
             file_title(canonical),

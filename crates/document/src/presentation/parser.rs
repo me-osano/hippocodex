@@ -142,10 +142,22 @@ impl Parser {
         if ln.child("noFill").is_some() {
             return None;
         }
-        let (color, alpha) = ln
-            .child("solidFill")
-            .and_then(|sf| self.palette.color_of(sf))
-            .unwrap_or_else(|| ("#000000".to_string(), 1.0));
+        // An <a:ln> with no paint child (the empty element exporters
+        // like Google Slides emit on borderless text boxes) specifies
+        // no outline — defaulting it to black would box every text
+        // shape. Only an explicit paint (solid/gradient) draws a line.
+        let paint = ln.child("solidFill").or_else(|| ln.child("gradFill"))?;
+        let (color, alpha) = if paint.name == "gradFill" {
+            paint
+                .child("gsLst")
+                .and_then(|gs| gs.child("gs"))
+                .and_then(|gs| self.palette.color_of(gs))
+                .unwrap_or_else(|| ("#000000".to_string(), 1.0))
+        } else {
+            self.palette
+                .color_of(paint)
+                .unwrap_or_else(|| ("#000000".to_string(), 1.0))
+        };
         let dash = ln
             .child("prstDash")
             .and_then(|d| d.attr("val"))
@@ -1379,5 +1391,67 @@ impl<'a> SlideCtx<'a> {
             cols,
             rows,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bare_parser() -> Parser {
+        Parser {
+            parts: BTreeMap::new(),
+            theme: Theme {
+                colors: HashMap::new(),
+                major_font: "Calibri".to_string(),
+                minor_font: "Calibri".to_string(),
+                fills: Vec::new(),
+                lines: Vec::new(),
+                effects: Vec::new(),
+            },
+            palette: Palette {
+                colors: HashMap::new(),
+                clr_map: default_clr_map(),
+            },
+            rels_cache: RefCell::new(HashMap::new()),
+            media_used: Cell::new(0),
+        }
+    }
+
+    fn props_with_ln(ln_xml: &str) -> Node {
+        let xml = format!(
+            "<spPr xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">{ln_xml}</spPr>"
+        );
+        build_dom(xml.as_bytes())
+            .unwrap()
+            .children
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    #[test]
+    fn empty_ln_means_no_line() {
+        let parser = bare_parser();
+        let props = props_with_ln("<a:ln/>");
+        assert!(parser.parse_line(Some(&props)).is_none());
+        let props = props_with_ln("<a:ln w=\"12700\"/>");
+        assert!(
+            parser.parse_line(Some(&props)).is_none(),
+            "width alone specifies no paint"
+        );
+    }
+
+    #[test]
+    fn ln_with_paint_draws_a_line() {
+        let parser = bare_parser();
+        let props = props_with_ln(
+            "<a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"C9502F\"/></a:solidFill></a:ln>",
+        );
+        let line = parser.parse_line(Some(&props)).expect("painted ln must draw");
+        assert!(line.color.eq_ignore_ascii_case("#c9502f"), "{}", line.color);
+        assert!((line.width - 1.0).abs() < 0.01);
+        let props = props_with_ln("<a:ln><a:noFill/></a:ln>");
+        assert!(parser.parse_line(Some(&props)).is_none());
     }
 }
