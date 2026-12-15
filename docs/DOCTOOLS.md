@@ -51,7 +51,7 @@ ToolsView.svelte ── ToolSource ──► desktop tools.rs ──► hippo-to
   new bytes or text. It reads no paths, writes no files, touches no
   network, and shells out to nothing — no LibreOffice, Ghostscript, qpdf
   or comrak processes (a deliberate deviation from the TODO sketch,
-  §9). Dependencies: `lopdf 0.34`, `image` (png/jpeg/gif/webp/bmp),
+  §9). Dependencies: `lopdf 0.42`, `image` (png/jpeg/gif/webp/bmp),
   `zip` (deflate), `flate2`, `quick-xml`.
 - **`app/desktop/src-tauri/src/tools.rs`** owns everything side-effectful:
   resolving sources, enforcing caps, guarding destinations, running the
