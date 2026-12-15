@@ -9,6 +9,49 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [0.1.5] - 2026-12-15
+
+A startup-and-settings round: Hippocodex can now launch at login
+hidden in the tray, be reopened instantly via single-instance
+focus, and be detected by other apps through OS file associations.
+Settings gains dedicated App and Shortcuts tabs.
+
+### Added
+
+- **Autostart cluster** (Settings → App → Startup, both off by
+  default):
+  - **Launch at login** — the app registers with the OS
+    (`tauri-plugin-autostart`, `--autostart` arg) and starts hidden
+    in the tray instead of showing a window.
+  - **Tray icon** with Show/Quit; left-click shows the window.
+    Quit runs the existing flush-then-exit path (unsaved-notes
+    guard included) before exiting the process.
+  - **Close to tray** — closing the window hides it (drafts and
+    window state flushed first) instead of quitting; quit fully
+    from the tray.
+  - **Single-instance** — second launches (dock icon, file
+    association) focus the running window and forward file paths
+    into the existing open pipeline instead of spawning a competing
+    process.
+  - **File associations** for all supported formats (Alternate
+    rank) so installers register Hippocodex in OS “Open With”
+    menus; launch paths open through the same validation/sniffing
+    as drag-and-drop, without auto-importing into the library.
+- **Settings → App tab** (above About): Updates group (check/
+  install + startup-check toggle, moved from About) and Startup
+  group (launch-at-login + close-to-tray, moved from Appearance).
+- **Settings → Shortcuts tab**: the full grouped shortcut
+  reference (General, PDF viewer, PDF selection, Notes, Library),
+  sharing one data source (`lib/shortcuts.ts`) with the sidebar
+  shortcut sheet so the two can’t drift.
+
+### Fixed
+
+- **Sidebar workspace menu when collapsed.** The menu now portals
+  to `<body>` with fixed positioning anchored to its trigger, so
+  it overlays the main view and stays fully visible from the
+  collapsed rail instead of being clipped by the sidebar box.
+
 ## [0.1.4] - 2026-12-15
 
 A performance-and-polish round on top of 0.1.3: startup is rebuilt

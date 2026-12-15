@@ -1,6 +1,6 @@
 # Releasing Hippocodex
 
-> Current version: **0.1.4** (Cargo workspace crates, `tauri.conf.json`,
+> Current version: **0.1.5** (Cargo workspace crates, `tauri.conf.json`,
 > and `app/desktop/package.json` all carry it; keep them in sync when
 > bumping). The project is pre-release and was never distributed
 > before v0.1.0, so databases are always created fresh at the current
