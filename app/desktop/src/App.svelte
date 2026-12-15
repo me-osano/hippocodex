@@ -80,15 +80,11 @@
 	import HomeView from "./components/HomeView.svelte";
 	import PdfReader from "./components/PdfReader.svelte";
 	import LibraryView from "./components/LibraryView.svelte";
-	import DocumentView from "./components/DocumentView.svelte";
 	import ImportDialog from "./components/ImportDialog.svelte";
 	import type { ImportProgress } from "./components/ImportDialog.svelte";
 	import HippobundleDialog from "./components/HippobundleDialog.svelte";
 	import type { HippobundleExportResult } from "./components/HippobundleDialog.svelte";
-	import ToolsView from "./components/ToolsView.svelte";
-	import NotesView from "./components/NotesView.svelte";
 	import SplitPicker from "./components/SplitPicker.svelte";
-	import SettingsPanel from "./components/SettingsPanel.svelte";
 	import ShortcutHelp from "./components/ShortcutHelp.svelte";
 	import { MAX_NOTIFICATIONS, type AppNotification } from "./lib/notifications";
 	import CommandPalette from "./components/CommandPalette.svelte";
@@ -283,8 +279,10 @@
 				width = clamp(width, 760, 7680);
 				height = clamp(height, 520, 4320);
 			}
-			await win.setSize(new PhysicalSize(width, height));
-			await win.setPosition(new PhysicalPosition(x, y));
+			await Promise.all([
+				win.setSize(new PhysicalSize(width, height)),
+				win.setPosition(new PhysicalPosition(x, y)),
+			]);
 			if (saved.maximized) {
 				await win.maximize();
 				windowMaximized = true;
@@ -309,6 +307,72 @@
 	let settingsOpen = $state(false);
 	let textScale = $state(readTextScale());
 	let uiFont = $state<UiFontId>(readUiFont());
+
+	// Lazy screens (docs/PERFORMANCE.md): heavy views load on first
+	// use, then warm at idle ~1.5s after launch so a first open is
+	// fast without paying their parse cost at cold start.
+	let NotesViewComp =
+		$state<(typeof import("./components/NotesView.svelte"))["default"] | null>(null);
+	let DocumentViewComp =
+		$state<(typeof import("./components/DocumentView.svelte"))["default"] | null>(null);
+	let ToolsViewComp =
+		$state<(typeof import("./components/ToolsView.svelte"))["default"] | null>(null);
+	let SettingsPanelComp =
+		$state<(typeof import("./components/SettingsPanel.svelte"))["default"] | null>(null);
+	async function loadNotesView() {
+		if (!NotesViewComp) {
+			try {
+				NotesViewComp = (await import("./components/NotesView.svelte")).default;
+			} catch { /* chunk load failed; retry on next need */ }
+		}
+	}
+	async function loadDocumentView() {
+		if (!DocumentViewComp) {
+			try {
+				DocumentViewComp = (await import("./components/DocumentView.svelte")).default;
+			} catch { /* chunk load failed; retry on next need */ }
+		}
+	}
+	async function loadToolsView() {
+		if (!ToolsViewComp) {
+			try {
+				ToolsViewComp = (await import("./components/ToolsView.svelte")).default;
+			} catch { /* chunk load failed; retry on next need */ }
+		}
+	}
+	async function loadSettingsPanel() {
+		if (!SettingsPanelComp) {
+			try {
+				SettingsPanelComp = (await import("./components/SettingsPanel.svelte")).default;
+			} catch { /* chunk load failed; retry on next need */ }
+		}
+	}
+	$effect(() => {
+		if (view === "notes" || splitNoteId) void loadNotesView();
+	});
+	$effect(() => {
+		if (view === "document" || (splitTab && splitTab.kind !== "pdf")) void loadDocumentView();
+	});
+	$effect(() => {
+		if (view === "tools") void loadToolsView();
+	});
+	$effect(() => {
+		if (settingsOpen) void loadSettingsPanel();
+	});
+	$effect(() => {
+		const t = setTimeout(() => {
+			const warm = () => {
+				void loadNotesView();
+				void loadDocumentView();
+				void loadToolsView();
+				void loadSettingsPanel();
+			};
+			if ("requestIdleCallback" in window)
+				window.requestIdleCallback(warm, { timeout: 4000 });
+			else warm();
+		}, 1500);
+		return () => clearTimeout(t);
+	});
 
 	let ocrLanguages = $state<string[]>([]);
 	// Version found by a startup/manual update check (Settings → About
@@ -2578,7 +2642,7 @@
 								/>
 							{/key}
 						{:else if fileDoc}
-							<DocumentView
+							{#if DocumentViewComp}<DocumentViewComp
 								result={fileDoc}
 								onAddToLibrary={() => void importCurrentExternal()}
 								onOpenInNotes={() => void openDocumentNote(fileDoc.document_id)}
@@ -2587,7 +2651,7 @@
 								onToggleFocusMode={toggleFocusMode}
 								wordTheme={notesSettings.wordDocumentTheme}
 								sheetTheme={notesSettings.sheetDocumentTheme}
-							/>
+							/>{:else}<div class="view-loading">Loading…</div>{/if}
 						{/if}
 					</div>
 					{#if hasSplit}
@@ -2625,7 +2689,7 @@
 										/>
 									{/key}
 								{:else}
-									<DocumentView
+									{#if DocumentViewComp}<DocumentViewComp
 										inSplit
 										result={splitTab.file}
 										onOpenInNotes={() => void openDocumentNote(splitTab.file.document_id)}
@@ -2634,11 +2698,11 @@
 										onToggleFocusMode={toggleFocusMode}
 										wordTheme={notesSettings.wordDocumentTheme}
 										sheetTheme={notesSettings.sheetDocumentTheme}
-									/>
+									/>{:else}<div class="view-loading">Loading…</div>{/if}
 								{/if}
 							{:else if splitNoteId}
 								{#key splitNoteId}
-									<NotesView
+									{#if NotesViewComp}<NotesViewComp
 										embeddedNoteId={splitNoteId}
 										onToast={showToast}
 										{notesSettings}
@@ -2648,7 +2712,7 @@
 										onOpenDocumentSplit={(id) => void openSplitFromLibrary(id)}
 										onOpenNoteInNewTab={(noteId, label) => openNoteInNewTab(noteId, label)}
 										onNoteTitleChange={onNoteTitleChange}
-									/>
+									/>{:else}<div class="view-loading">Loading…</div>{/if}
 								{/key}
 							{:else}
 								<SplitPicker
@@ -2663,9 +2727,9 @@
 					{/if}
 				</div>
 			{:else if view === "tools"}
-				<ToolsView documents={libraryDocs} onToast={showToast} />
+				{#if ToolsViewComp}<ToolsViewComp documents={libraryDocs} onToast={showToast} />{:else}<div class="view-loading">Loading…</div>{/if}
 			{:else if view === "notes"}
-				<NotesView
+				{#if NotesViewComp}<NotesViewComp
 					onToast={showToast}
 					{notesSettings}
 					focusNote={pendingNoteFocus}
@@ -2682,7 +2746,7 @@
 					}}
 					registerSaver={(saver) => (noteSaver = saver)}
 					onNoteTitleChange={onNoteTitleChange}
-				/>
+				/>{:else}<div class="view-loading">Loading…</div>{/if}
 			{:else if view === "library" || view === "trash"}
 				<LibraryView
 					documents={libraryDocs}
@@ -2792,7 +2856,7 @@
 		}}
 	/>
 
-	<SettingsPanel
+	{#if SettingsPanelComp}<SettingsPanelComp
 		open={settingsOpen}
 		{identity}
 		{appearance}
@@ -2828,7 +2892,7 @@
 		onChangeVaultPassphrase={async (oldPassphrase, newPassphrase) => {
 			await changeActiveVaultPassphrase(oldPassphrase, newPassphrase);
 		}}
-	/>
+	/>{:else}<div class="view-loading">Loading…</div>{/if}
 
 	{#if hippobundleOpen}
 		<HippobundleDialog

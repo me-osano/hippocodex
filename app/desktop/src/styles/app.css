@@ -207,6 +207,13 @@
   --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
 }
 
+/* Fallback shown while a lazy screen chunk loads (App.svelte). */
+.view-loading {
+  padding: 28px;
+  color: var(--ink-faint);
+  font-size: 13px;
+}
+
 :root[data-theme="dark"] {
   --bg: #16171b;
   --bg-elevated: #121316;
