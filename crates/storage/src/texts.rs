@@ -22,23 +22,39 @@ pub fn extraction_quality(chars: usize, width_pt: f32, height_pt: f32) -> f64 {
     1.0 - (-density / 8.0).exp()
 }
 
-/// Density score discounted by unusable characters: control chars and
-/// Private Use Area codepoints (the signature of CID fonts without a
-/// ToUnicode map, which extract at full density as gibberish).
+/// Density score discounted by unusable characters and scaled by
+/// readability (adapted from archive1's multi-term gate):
+/// - unusable weight: Private-Use/control chars count 1× (the
+///   signature of CID fonts without a ToUnicode map, which extract
+///   at full density as gibberish) and U+FFFD replacement chars
+///   count 3× (decoder failures are stronger evidence of garbage);
+/// - readable ratio: share of alphanumeric/whitespace characters
+///   (CJK counts alphabetic, so non-space scripts are not penalized
+///   the way a word-count term would penalize them), applied as a
+///   0.65–1.0 factor so symbol soup scores below real text while
+///   punctuation-heavy code stays near the density score.
 pub fn extraction_quality_of(text: &str, width_pt: f32, height_pt: f32) -> f64 {
     let total = text.chars().count();
     if total == 0 {
         return 0.0;
     }
-    let bad = text
-        .chars()
-        .filter(|c| {
-            (c.is_control() && *c != '\n' && *c != '\t' && *c != '\r')
-                || ('\u{E000}'..='\u{F8FF}').contains(c)
-        })
-        .count();
-    let usable = 1.0 - bad as f64 / total as f64;
-    extraction_quality(total, width_pt, height_pt) * usable
+    let mut bad_weight = 0.0f64;
+    let mut readable = 0usize;
+    for c in text.chars() {
+        if c == '\u{FFFD}' {
+            bad_weight += 3.0;
+        } else if (c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
+            || ('\u{E000}'..='\u{F8FF}').contains(&c)
+        {
+            bad_weight += 1.0;
+        }
+        if c.is_alphanumeric() || c.is_whitespace() {
+            readable += 1;
+        }
+    }
+    let usable = (1.0 - bad_weight / total as f64).clamp(0.0, 1.0);
+    let readable_ratio = readable as f64 / total as f64;
+    extraction_quality(total, width_pt, height_pt) * usable * (0.65 + 0.35 * readable_ratio)
 }
 
 impl Storage {

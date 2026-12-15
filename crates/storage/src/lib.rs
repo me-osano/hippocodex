@@ -424,6 +424,22 @@ mod tests {
         assert!(extraction_quality_of(&pua, 595.0, 842.0) < 0.05);
         let good = "word ".repeat(600);
         assert!(extraction_quality_of(&good, 595.0, 842.0) > 0.95);
+        // Replacement-char decoder garbage discounts to ~0 (weighted 3x).
+        let fffd = "\u{FFFD}".repeat(3000);
+        assert!(extraction_quality_of(&fffd, 595.0, 842.0) < 0.05);
+        // CJK prose (no inter-word spaces) is fully readable text and
+        // must not be penalized like symbol soup.
+        let cjk = "这是一个用于测试的中文段落。".repeat(220);
+        assert!(
+            extraction_quality_of(&cjk, 595.0, 842.0) > 0.9,
+            "cjk={}",
+            extraction_quality_of(&cjk, 595.0, 842.0)
+        );
+        // Symbol soup at full density scores well below real text via
+        // the readable-ratio factor, but stays above zero.
+        let symbols = "§±×÷".repeat(750);
+        let sym = extraction_quality_of(&symbols, 595.0, 842.0);
+        assert!(sym < 0.75 && sym > 0.4, "symbols={sym}");
     }
 
     #[test]
