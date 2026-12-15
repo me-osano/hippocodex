@@ -68,10 +68,37 @@
 
 	let menuOpen = $state(false);
 
+	// The workspace menu portals to <body> with fixed positioning:
+	// absolutely positioned inside the (possibly collapsed) sidebar it
+	// was clipped by the sidebar's own box and invisible from the rail.
+	let menuAnchor = $state<{ x: number; y: number } | null>(null);
+
+	function portal(node: HTMLElement) {
+		document.body.appendChild(node);
+		return {
+			destroy() {
+				node.remove();
+			},
+		};
+	}
+
+	function toggleMenu(event: MouseEvent) {
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		menuAnchor = { x: rect.left, y: rect.top };
+		menuOpen = !menuOpen;
+	}
+
+	const menuLeft = $derived(
+		Math.min(Math.max(menuAnchor?.x ?? 8, 8), Math.max(8, window.innerWidth - 280)),
+	);
+	const menuBottom = $derived(
+		Math.max(8, window.innerHeight - (menuAnchor?.y ?? 0) + 8),
+	);
+
 	$effect(() => {
 		if (!menuOpen) return;
 		const onPointerDown = (event: PointerEvent) => {
-			if (!(event.target as Element | null)?.closest(".workspace-switch")) {
+			if (!(event.target as Element | null)?.closest(".workspace-switch, .workspace-menu-portal")) {
 				menuOpen = false;
 			}
 		};
@@ -225,7 +252,7 @@
 		<div class="workspace-switch workspace-switch-bottom">
 			<TooltipButton
 				class={`sidebar-rail-button ${menuOpen ? "is-active" : ""}`}
-				onclick={() => (menuOpen = !menuOpen)}
+				onclick={toggleMenu}
 				aria-label={`Workspaces for ${identity.account.username}, ${activeWorkspace.name}`}
 				aria-haspopup="menu"
 				aria-expanded={menuOpen}
@@ -239,14 +266,20 @@
 					{/if}
 				</span>
 			</TooltipButton>
-			{#if menuOpen}
-				<WorkspaceMenu
-					{identity}
-					onActivate={onActivateWorkspace}
-					{onAddWorkspace}
-					{onRenameUser}
-					onClose={() => (menuOpen = false)}
-				/>
+			{#if menuOpen && menuAnchor}
+				<div
+					use:portal
+					class="workspace-menu-portal"
+					style="left: {menuLeft}px; bottom: {menuBottom}px"
+				>
+					<WorkspaceMenu
+						{identity}
+						onActivate={onActivateWorkspace}
+						{onAddWorkspace}
+						{onRenameUser}
+						onClose={() => (menuOpen = false)}
+					/>
+				</div>
 			{/if}
 		</div>
 	</div>
@@ -358,7 +391,7 @@
 					aria-expanded={menuOpen}
 					aria-controls="workspace-menu"
 					aria-label={`Switch workspace for ${identity.account.username}, ${activeWorkspace.name}`}
-					onclick={() => (menuOpen = !menuOpen)}
+					onclick={toggleMenu}
 				>
 					<span class="account-avatar account-avatar-small">
 						{#if identity.account.avatarDataUrl}
@@ -372,8 +405,13 @@
 						<span class="sidebar-account-sub">{activeWorkspace.name}</span>
 					</span>
 				</button>
-				{#if menuOpen}
-					<div id="workspace-menu">
+				{#if menuOpen && menuAnchor}
+					<div
+						use:portal
+						id="workspace-menu"
+						class="workspace-menu-portal"
+						style="left: {menuLeft}px; bottom: {menuBottom}px"
+					>
 						<WorkspaceMenu
 							{identity}
 							onActivate={onActivateWorkspace}

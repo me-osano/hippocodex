@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount, onDestroy, untrack } from "svelte";
 	import { currentMonitor, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
+	import { invoke } from "@tauri-apps/api/core";
+	import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
 	import { listen } from "@tauri-apps/api/event";
 	import {
 		addDocumentToCollection,
@@ -119,6 +121,7 @@
 		readUiFont,
 		type UiFontId,
 	} from "./lib/fonts";
+	import { persistStartupSettings, readStartupSettings, type StartupSettings } from "./lib/startup";
 	import {
 		addExternalRecent,
 		clearExternalRecents,
@@ -307,6 +310,7 @@
 	let settingsOpen = $state(false);
 	let textScale = $state(readTextScale());
 	let uiFont = $state<UiFontId>(readUiFont());
+	let startup = $state<StartupSettings>(readStartupSettings());
 
 	// Lazy screens (docs/PERFORMANCE.md): heavy views load on first
 	// use, then warm at idle ~1.5s after launch so a first open is
@@ -399,6 +403,16 @@
 		uiFont = next;
 		persistUiFont(next);
 		applyUiFont(next);
+	}
+
+	function changeStartup(next: StartupSettings) {
+		startup = next;
+		persistStartupSettings(next);
+		const syncOs = next.launchAtLogin ? enableAutostart() : disableAutostart();
+		void syncOs.catch((cause) => showToast(String(cause), "error"));
+		void invoke("set_tray_enabled", {
+			enabled: next.launchAtLogin || next.closeToTray,
+		}).catch(() => undefined);
 	}
 
 	function stepTextScale(direction: 1 | -1) {
@@ -2492,9 +2506,7 @@
 		// Flush window state on close: without this, unmaximizing and
 		// closing within the 400 ms debounce window loses the save and
 		// the next launch restores maximized=true again.
-		async function finishWindowClose() {
-			if (windowCloseFlushed) return;
-			windowCloseFlushed = true;
+		async function flushWindowStateAndDrafts() {
 			clearTimeout(windowStateTimer);
 			// Flush, but never let a hung IPC keep the window open.
 			await Promise.race([
@@ -2505,12 +2517,33 @@
 				]),
 				new Promise((resolve) => setTimeout(resolve, 1000)),
 			]).catch(() => undefined);
-			await win.destroy().catch(() => undefined);
 		}
+		async function finishWindowClose(forceQuit = false) {
+			if (windowCloseFlushed) return;
+			windowCloseFlushed = true;
+			await flushWindowStateAndDrafts();
+			await win.destroy().catch(() => undefined);
+			// With a tray present, destroying the window does not exit
+			// the process; tray-quit must ask Rust to exit explicitly.
+			if (forceQuit) await invoke("quit_app").catch(() => undefined);
+		}
+		void listen("hippo:quit-requested", async () => {
+			if (deferForUnsaved(() => void finishWindowClose(true))) return;
+			await finishWindowClose(true);
+		})
+			.then((unlisten) => cleanups.push(unlisten))
+			.catch(() => undefined);
 		void win
 			.onCloseRequested(async (event) => {
 				if (windowCloseFlushed) return;
 				event.preventDefault();
+				if (startup.closeToTray) {
+					// Hide to the tray instead of quitting (drafts flushed;
+					// the process stays alive behind the tray icon).
+					await flushWindowStateAndDrafts();
+					await win.hide().catch(() => undefined);
+					return;
+				}
 				// Unsaved note draft: ask first (previous-build parity);
 				// Save/Discard run the pending close, Cancel keeps it open.
 				if (deferForUnsaved(() => void finishWindowClose())) return;
@@ -2522,16 +2555,33 @@
 		// (incl. maximized) has been applied, so launch never paints at
 		// the config size and then jumps.
 		void (async () => {
+			const silent = await invoke<boolean>("get_started_silent").catch(() => false);
 			try {
 				await restoreWindowState(win);
 			} catch {
 				/* restore already logs; showing must not depend on it */
 			}
-			try {
-				await win.show();
-			} catch {
-				/* Rust fallback timer will show the window */
+			// Autostart launches stay hidden in the tray until the user
+			// asks for the window (tray click / second launch).
+			if (!silent) {
+				try {
+					await win.show();
+				} catch {
+					/* Rust fallback timer will show the window */
+				}
 			}
+		})();
+		// Sync OS autostart registration + tray presence with settings
+		// (non-blocking; failures surface only via the settings toggle).
+		void (async () => {
+			try {
+				const on = await autostartEnabled();
+				if (startup.launchAtLogin && !on) await enableAutostart();
+				else if (!startup.launchAtLogin && on) await disableAutostart();
+			} catch { /* plugin unavailable (e.g. browser harness) */ }
+			void invoke("set_tray_enabled", {
+				enabled: startup.launchAtLogin || startup.closeToTray,
+			}).catch(() => undefined);
 		})();
 
 		return () => {
@@ -2863,6 +2913,7 @@
 		{notesSettings}
 		{textScale}
 		{uiFont}
+		{startup}
 		{ocrLanguages}
 		updateAvailableVersion={availableUpdateVersion}
 		hasUnsavedNotes={notesDirty}
@@ -2870,6 +2921,7 @@
 		onAppearanceChange={changeAppearance}
 		onTextScaleStep={stepTextScale}
 		onUiFontChange={changeUiFont}
+		onStartupChange={changeStartup}
 		onDocumentTabsChange={(enabled) => changeAppearance({ ...appearance, showTabs: enabled })}
 		onNotesSettingsChange={changeNotesSettings}
 		onUsernameSave={async (name) => renameUser(name)}

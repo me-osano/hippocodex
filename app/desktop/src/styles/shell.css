@@ -1126,6 +1126,19 @@
   color: var(--ink-faint);
 }
 
+/* Portaled workspace menu (Sidebar.svelte): fixed to the viewport
+   so it overlays the main view and stays visible when the sidebar
+   is collapsed to the rail. */
+.workspace-menu-portal {
+  position: fixed;
+  z-index: 1300;
+}
+
+.workspace-menu-portal .workspace-menu {
+  position: static;
+  width: min(264px, calc(100vw - 36px));
+}
+
 .sidebar-footer-utilities .workspace-menu,
 .sidebar-rail-footer .workspace-menu {
   top: auto;
