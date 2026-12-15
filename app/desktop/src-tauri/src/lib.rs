@@ -459,7 +459,7 @@ fn scan_unindexed(state: &Arc<AppState>) {
                         d.kind,
                         d.needs_password,
                         d.page_count,
-                        storage.get_page_texts(&d.id).map(|t| t.len()).unwrap_or(0),
+                        storage.count_page_texts(&d.id).unwrap_or(0),
                     )
             })
             .map(|d| d.id)
@@ -622,7 +622,11 @@ fn index_document_blocking(state: &Arc<AppState>, id: &str) {
 
 /// Background indexer thread: startup scan, then drain the queue.
 fn indexer_loop(state: Arc<AppState>) {
+    // Let first paint win: the startup scan (and its storage-lock
+    // passes over the library) begins just after the UI settles.
+    std::thread::sleep(std::time::Duration::from_millis(750));
     scan_unindexed(&state);
+    startup_log("indexer initial scan done");
     loop {
         let next = state.index_queue.lock().unwrap().pop_front();
         match next {
@@ -3524,16 +3528,23 @@ fn attachment_refs_in_body(body: &str) -> Vec<String> {
 fn referenced_attachments(state: &Arc<AppState>) -> std::collections::HashSet<String> {
     let mut set = std::collections::HashSet::new();
     let storage = state.storage.lock().unwrap();
-    if let Ok(summaries) = storage.list_notes() {
-        for summary in summaries {
-            if let Ok(Some(note)) = storage.get_note(&summary.id) {
-                for name in attachment_refs_in_body(&note.body) {
-                    set.insert(name);
-                }
+    if let Ok(bodies) = storage.all_note_bodies() {
+        for body in &bodies {
+            for name in attachment_refs_in_body(body) {
+                set.insert(name);
             }
         }
     }
     set
+}
+
+/// Startup phase marks (debug builds / HIPPO_DEBUG_LOG only, mirroring
+/// the render-timing logs in the engine) so startup regressions are
+/// attributable instead of anecdotal. See docs/PERFORMANCE.md.
+fn startup_log(label: &str) {
+    if std::env::var_os("HIPPO_DEBUG_LOG").is_some() {
+        eprintln!("[startup] {label}");
+    }
 }
 
 /// Delete attachment files no note references (startup sweep).
@@ -4664,23 +4675,14 @@ pub fn run() {
             let (db_path, blobs_dir) = workspace_paths(&data_dir, "default");
             std::fs::create_dir_all(&blobs_dir)?;
             let locked = vault_json_path(&data_dir, "default").exists();
-            let mut storage = if locked {
+            let storage = if locked {
                 Storage::in_memory().map_err(|e| e.to_string())?
             } else {
                 Storage::open(&db_path).map_err(|e| e.to_string())?
             };
-            if !locked {
-                // Permanently purge trash past the retention window at startup.
-                match storage.purge_expired_trash_ids(hippo_storage::TRASH_RETENTION_SECS) {
-                    Ok(ids) => {
-                        if !ids.is_empty() {
-                            eprintln!("[startup] purged {} expired trashed documents", ids.len());
-                        }
-                        remove_blob_files(&blobs_dir, &blob_keys_with_thumbs(&ids));
-                    }
-                    Err(e) => eprintln!("[startup] trash purge failed: {e}"),
-                }
-            }
+            startup_log("storage open");
+            // Trash purge runs on a spawned thread after manage() below
+            // (see the purge block there) so first paint never waits on it.
             let mut pdf_engine = PdfEngine::new();
             let resource_dir = handle.path().resource_dir().ok();
             if let Some(lib) = resolve_pdfium_path_in(resource_dir.as_deref()) {
@@ -4723,6 +4725,7 @@ pub fn run() {
                 info: Mutex::new(None),
                 epoch: AtomicU64::new(0),
             }));
+            startup_log("state managed; pdf worker spawned");
             // Background library indexer: drains index_queue, starting
             // with a scan for PDFs imported but never opened/indexed.
             {
@@ -4731,14 +4734,52 @@ pub fn run() {
             }
             // Register any library Markdown documents that predate
             // linked notes (no-op while a vault is locked; activation
-            // re-runs this after unlock).
+            // re-runs this after unlock). Delayed briefly so first
+            // paint wins the storage lock.
             {
                 let notes_state: Arc<AppState> = (*handle.state::<Arc<AppState>>()).clone();
-                std::thread::spawn(move || backfill_document_notes(&notes_state));
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(750));
+                    backfill_document_notes(&notes_state);
+                    startup_log("document-note backfill done");
+                });
             }
+            // Attachment GC off the critical path: it scans every note
+            // body under the storage lock, which used to stall the
+            // first library reads on launch.
             {
                 let gc_state: Arc<AppState> = (*handle.state::<Arc<AppState>>()).clone();
-                gc_attachments(&gc_state);
+                std::thread::spawn(move || {
+                    gc_attachments(&gc_state);
+                    startup_log("attachment gc done");
+                });
+            }
+            // Expired-trash purge likewise runs in the background.
+            {
+                let purge_state: Arc<AppState> = (*handle.state::<Arc<AppState>>()).clone();
+                std::thread::spawn(move || {
+                    if vault_is_locked(&purge_state) {
+                        return;
+                    }
+                    let blobs_dir = purge_state.blobs_dir.lock().unwrap().clone();
+                    let ids = {
+                        let mut storage = purge_state.storage.lock().unwrap();
+                        storage.purge_expired_trash_ids(hippo_storage::TRASH_RETENTION_SECS)
+                    };
+                    match ids {
+                        Ok(ids) => {
+                            if !ids.is_empty() {
+                                eprintln!(
+                                    "[startup] purged {} expired trashed documents",
+                                    ids.len()
+                                );
+                                remove_blob_files(&blobs_dir, &blob_keys_with_thumbs(&ids));
+                            }
+                        }
+                        Err(e) => eprintln!("[startup] trash purge failed: {e}"),
+                    }
+                    startup_log("trash purge done");
+                });
             }
             // Diagnostic / file-association hook: HIPPO_OPEN_ON_START=<path>
             // opens a document on launch and notifies the frontend.

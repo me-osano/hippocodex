@@ -131,6 +131,20 @@ impl Storage {
         }
         Ok(out)
     }
+    /// Number of persisted text rows for a document (startup scan:
+    /// counting without loading every page's text).
+    pub fn count_page_texts(&self, document_id: &str) -> CoreResult<usize> {
+        let n: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM page_texts WHERE document_id = ?1",
+                params![document_id],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        Ok(n.max(0) as usize)
+    }
+
     /// Replace the persisted OCR line boxes for one page (selection
     /// layer for scanned pages; words are not persisted — lines carry
     /// the joined text the layer needs).

@@ -189,9 +189,31 @@ impl Storage {
     }
 
     fn init(conn: Connection) -> CoreResult<Self> {
-        conn.execute_batch("PRAGMA foreign_keys = ON;")
-            .map_err(db_err)?;
-        conn.execute_batch(schema::SCHEMA).map_err(db_err)?;
+        // WAL + NORMAL synchronous: the background indexer and UI reads
+        // no longer serialize on a rollback journal (startup + steady
+        // state). WAL is a no-op for in-memory databases.
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
+        )
+        .map_err(db_err)?;
+        // Fast path on warm opens: the full DDL batch (dozens of
+        // CREATE/INDEX statements + FTS shadow checks) only runs when
+        // the stamped schema version is stale or the schema is absent.
+        // The additive column repair below still runs every open.
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap_or(0);
+        let has_documents: bool = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'documents'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+            .unwrap_or(false);
+        if version != schema::SCHEMA_VERSION || !has_documents {
+            conn.execute_batch(schema::SCHEMA).map_err(db_err)?;
+        }
         // Additive repair for pre-v10 databases (missing columns on
         // existing tables are not covered by CREATE IF NOT EXISTS).
         schema::ensure_annotation_columns(&conn)?;

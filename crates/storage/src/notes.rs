@@ -153,6 +153,23 @@ impl Storage {
             .map_err(db_err)
     }
 
+    /// Every note body in one query (attachment GC sweep: avoids an
+    /// N+1 of list + per-note loads under the storage lock).
+    pub fn all_note_bodies(&self) -> CoreResult<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT body FROM notes")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+
     /// The note registered from a library document, if any.
     pub fn get_note_by_document(&self, document_id: &str) -> CoreResult<Option<Note>> {
         let mut stmt = self
