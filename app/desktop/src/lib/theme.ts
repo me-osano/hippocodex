@@ -100,7 +100,14 @@ export const DEFAULT_APPEARANCE: Appearance = {
 
 /** Editor defaults for created notes (Settings → Editor). Consumed by
  * the Notes workspace; persisted locally like Appearance. */
-export type NoteFontFamily = "system" | "serif" | "sans" | "mono" | "handwriting";
+export type NoteFontFamily =
+  | "system"
+  | "serif"
+  | "sans"
+  | "mono"
+  | "handwriting"
+  | "inter"
+  | "google-sans";
 export type NoteDefaultMode = "editing" | "reading";
 export type ReadingWidth = "comfortable" | "wide" | "full";
 /** Light/dark page surface for Word and Excel previews (previous-build
@@ -162,7 +169,15 @@ export function readNotesSettings(): NotesSettings {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return { ...DEFAULT_NOTES_SETTINGS };
     const value = parsed as Partial<NotesSettings>;
-    const families: NoteFontFamily[] = ["system", "serif", "sans", "mono", "handwriting"];
+    const families: NoteFontFamily[] = [
+      "system",
+      "serif",
+      "sans",
+      "mono",
+      "handwriting",
+      "inter",
+      "google-sans",
+    ];
     const modes: NoteDefaultMode[] = ["editing", "reading"];
     const widths: ReadingWidth[] = ["comfortable", "wide", "full"];
     return {

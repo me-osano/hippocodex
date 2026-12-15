@@ -7,7 +7,6 @@
 	import PasswordInput from "./PasswordInput.svelte";
 	import EncryptWorkspaceDialog from "./EncryptWorkspaceDialog.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
-	import Tooltip from "./Tooltip.svelte";
 	import { DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
 	import { UI_FONT_OPTIONS, type UiFontId } from "../lib/fonts";
 	import type { Appearance, NotesSettings } from "../lib/theme";
@@ -60,7 +59,6 @@
 		}
 	];
 
-
 	const TAB_SESSION_OPTIONS = [
 		{ value: "clear", label: "Clear tabs" },
 		{ value: "restore", label: "Restore tabs" }
@@ -76,13 +74,14 @@
 		{ value: "all", label: "All tabs" }
 	] as const;
 
-
 	const NOTE_FONT_OPTIONS = [
 		{ value: "system", label: "System UI" },
-		{ value: "serif", label: "Serif" },
 		{ value: "sans", label: "Sans" },
-		{ value: "mono", label: "Mono" },
-		{ value: "handwriting", label: "Handwriting" }
+		{ value: "inter", label: "Inter" },
+		{ value: "google-sans", label: "Google Sans" },
+		{ value: "serif", label: "Serif" },
+		{ value: "handwriting", label: "Handwriting" },
+		{ value: "mono", label: "Mono" }
 	] as const;
 
 	const UI_FONT_MENU_OPTIONS = UI_FONT_OPTIONS.map((option) => ({
@@ -108,7 +107,6 @@
 		{ value: "4", label: "4 spaces" },
 		{ value: "8", label: "8 spaces" }
 	] as const;
-
 
 	const VERSION_LIMIT_OPTIONS = [
 		{ value: "10", label: "10 versions" },
@@ -393,17 +391,15 @@
 			<div class="settings-body">
 				<header class="settings-header">
 					<h1 id="settings-title">{TABS.find((item) => item.id === tab)?.label}</h1>
-					<Tooltip label="Close settings" shortcut="Esc">
-						<button
-							bind:this={closeRef}
-							type="button"
-							class="settings-close"
-							onclick={onClose}
-							aria-label="Close settings"
-						>
-							<Icon name="close" size={16} />
-						</button>
-					</Tooltip>
+					<button
+						bind:this={closeRef}
+						type="button"
+						class="settings-close"
+						onclick={onClose}
+						aria-label="Close settings"
+					>
+						<Icon name="close" size={16} />
+					</button>
 				</header>
 
 				{#if error}
@@ -466,21 +462,21 @@
 									</button>
 								</div>
 
-								<div class="settings-field">
-									<span id="settings-text-size">Text size</span>
-									<div class="scale-control" role="group" aria-labelledby="settings-text-size">
-										<button type="button" class="tool-button" onclick={() => onTextScaleStep(-1)}>A−</button>
-										<span class="scale-value" aria-live="polite">{Math.round(textScale * 100)}%</span>
-										<button type="button" class="tool-button" onclick={() => onTextScaleStep(1)}>A+</button>
-									</div>
-								</div>
 							</div>
 
 							<div class="settings-group">
 								<h3 class="settings-group-title">Typography</h3>
 
-								<div class="settings-field">
-									<span id="settings-ui-font">Interface font</span>
+								<div class="settings-row">
+									<div>
+										<span class="settings-row-label">Interface font</span>
+										<p class="settings-help">
+											{(UI_FONT_OPTIONS.find((o) => o.id === uiFont) ?? UI_FONT_OPTIONS[0]).description}
+											<span
+												style={`font-family: ${(UI_FONT_OPTIONS.find((o) => o.id === uiFont) ?? UI_FONT_OPTIONS[0]).previewFamily}; margin-inline-start: 6px;`}
+											>AaBbCc 0123</span>
+										</p>
+									</div>
 									<MenuSelect
 										value={uiFont}
 										options={UI_FONT_MENU_OPTIONS}
@@ -488,15 +484,18 @@
 										label="Interface font"
 										align="right"
 									/>
-									<p class="settings-help">
-										{(UI_FONT_OPTIONS.find((o) => o.id === uiFont) ?? UI_FONT_OPTIONS[0])
-											.description}
-										<span
-											style={`font-family: ${(UI_FONT_OPTIONS.find((o) => o.id === uiFont) ?? UI_FONT_OPTIONS[0])
-												.previewFamily}`}
-										>AaBbCc 0123</span
-										>
-									</p>
+								</div>
+
+								<div class="settings-row">
+									<div>
+										<span class="settings-row-label" id="settings-text-size">Interface text size</span>
+										<p class="settings-help">Scales interface text. Note editors have their own size in Editor settings.</p>
+									</div>
+									<div class="scale-control" role="group" aria-labelledby="settings-text-size">
+										<button type="button" class="tool-button" onclick={() => onTextScaleStep(-1)}>A−</button>
+										<span class="scale-value" aria-live="polite">{Math.round(textScale * 100)}%</span>
+										<button type="button" class="tool-button" onclick={() => onTextScaleStep(1)}>A+</button>
+									</div>
 								</div>
 							</div>
 

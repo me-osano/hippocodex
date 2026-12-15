@@ -18,9 +18,15 @@ export interface UiFontOption {
 
 export const UI_FONT_OPTIONS: readonly UiFontOption[] = [
 	{
+		id: "system",
+		label: "System",
+		description: "Your operating system's UI font (default).",
+		previewFamily: "system-ui",
+	},
+	{
 		id: "inter",
 		label: "Inter",
-		description: "Clean, highly legible UI sans (default).",
+		description: "Clean, highly legible UI sans.",
 		previewFamily: "Inter",
 	},
 	{
@@ -35,12 +41,6 @@ export const UI_FONT_OPTIONS: readonly UiFontOption[] = [
 		description: "Familiar Android-style sans.",
 		previewFamily: "Roboto",
 	},
-	{
-		id: "system",
-		label: "System",
-		description: "Your operating system's UI font.",
-		previewFamily: "system-ui",
-	},
 ];
 
 export function isUiFontId(value: unknown): value is UiFontId {
@@ -52,9 +52,9 @@ export function isUiFontId(value: unknown): value is UiFontId {
 export function readUiFont(): UiFontId {
 	try {
 		const raw = window.localStorage.getItem(UI_FONT_STORAGE_KEY);
-		return isUiFontId(raw) ? raw : "inter";
+		return isUiFontId(raw) ? raw : "system";
 	} catch {
-		return "inter";
+		return "system";
 	}
 }
 
