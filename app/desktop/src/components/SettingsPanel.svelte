@@ -10,16 +10,24 @@
 	import { DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
 	import { UI_FONT_OPTIONS, type UiFontId } from "../lib/fonts";
 	import type { StartupSettings } from "../lib/startup";
+	import { shortcutGroups } from "../lib/shortcuts";
+
+	import "../styles/shortcuts.css";
 	import type { Appearance, NotesSettings } from "../lib/theme";
 	import type { LocalIdentity, Workspace } from "../lib/identity";
 	import type { VaultStatus } from "../lib/api";
 
-	type SettingsTab = "appearance" | "editor" | "reading" | "workspaces" | "account" | "about";
+	const modKey =
+		typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "")
+			? "⌘"
+			: "Ctrl";
+
+	type SettingsTab = "appearance" | "editor" | "reading" | "workspaces" | "account" | "app" | "shortcuts" | "about";
 
 	const TABS: Array<{
 		id: SettingsTab;
 		label: string;
-		icon: "gear" | "settings" | "pencil" | "book" | "vault" | "user";
+		icon: "gear" | "settings" | "pencil" | "book" | "vault" | "user" | "keyboard";
 		keywords: string;
 	}> = [
 		{
@@ -51,6 +59,18 @@
 			label: "Account",
 			icon: "user",
 			keywords: "username profile avatar picture"
+		},
+		{
+			id: "app",
+			label: "App",
+			icon: "gear",
+			keywords: "updates check download install startup launch login autostart tray close background"
+		},
+		{
+			id: "shortcuts",
+			label: "Shortcuts",
+			icon: "keyboard",
+			keywords: "keyboard shortcuts hotkeys keys"
 		},
 		{
 			id: "about",
@@ -191,7 +211,7 @@
 	let busy = $state(false);
 	let rebuildResult = $state<string | null>(null);
 
-	// App updates (Settings → About). Manual check always available;
+	// App updates (Settings → App). Manual check always available;
 	// startup check only when appearance.autoUpdateCheck is on.
 	let appVersion = $state("");
 	let updateBusy = $state<"checking" | "downloading" | null>(null);
@@ -504,45 +524,6 @@
 								</div>
 							</div>
 
-							<div class="settings-group">
-							<h3 class="settings-group-title">Startup</h3>
-
-							<div class="settings-toggle-row">
-								<div class="settings-toggle-copy">
-									<label id="settings-launch-login-label" class="settings-row-label" for="settings-launch-login">Launch at login</label>
-									<p class="settings-help">Start Hippocodex hidden in the tray when you sign in. Reopen it from the tray icon.</p>
-								</div>
-								<button
-									id="settings-launch-login"
-									type="button"
-									role="switch"
-									aria-checked={startup.launchAtLogin}
-									aria-labelledby="settings-launch-login-label"
-									class={`settings-switch ${startup.launchAtLogin ? "is-on" : ""}`}
-									onclick={() => onStartupChange({ ...startup, launchAtLogin: !startup.launchAtLogin })}
-								>
-									<span class="settings-switch-thumb"></span>
-								</button>
-							</div>
-
-							<div class="settings-toggle-row">
-								<div class="settings-toggle-copy">
-									<label id="settings-close-tray-label" class="settings-row-label" for="settings-close-tray">Close to tray</label>
-									<p class="settings-help">Closing the window hides it to the tray instead of quitting. Quit fully from the tray icon.</p>
-								</div>
-								<button
-									id="settings-close-tray"
-									type="button"
-									role="switch"
-									aria-checked={startup.closeToTray}
-									aria-labelledby="settings-close-tray-label"
-									class={`settings-switch ${startup.closeToTray ? "is-on" : ""}`}
-									onclick={() => onStartupChange({ ...startup, closeToTray: !startup.closeToTray })}
-								>
-									<span class="settings-switch-thumb"></span>
-								</button>
-							</div>
-</div>
 
 							<div class="settings-group">
 								<h3 class="settings-group-title">Tabs</h3>
@@ -1139,13 +1120,13 @@
 								</div>
 							</div>
 						</section>
-					{:else if tab === "about"}
-						<section class="settings-section" aria-labelledby="settings-about-heading">
-							<h2 id="settings-about-heading">About</h2>
-							<p class="settings-lede">Hippocodex v2 — Offline-first document reader.</p>
-							<p>Version {appVersion || "0.1.2"}</p>
-							<p class="settings-help">Built with Tauri, Svelte 5, and PDFium.</p>
-							<p class="settings-help">No telemetry. No network. Your data stays on your device.</p>
+					{:else if tab === "app"}
+							<section class="settings-section" aria-labelledby="settings-app-heading">
+								<h2 id="settings-app-heading">App</h2>
+								<p class="settings-lede">Updates and startup behaviour for Hippocodex on this device.</p>
+
+								<div class="settings-group">
+									<h3 class="settings-group-title">Updates</h3>
 
 							<div class="settings-row">
 								<div>
@@ -1208,6 +1189,85 @@
 									<span class="settings-switch-thumb"></span>
 								</button>
 							</div>
+								</div>
+
+								<div class="settings-group">
+									<h3 class="settings-group-title">Startup</h3>
+
+							<div class="settings-toggle-row">
+								<div class="settings-toggle-copy">
+									<label id="settings-launch-login-label" class="settings-row-label" for="settings-launch-login">Launch at login</label>
+									<p class="settings-help">Start Hippocodex hidden in the tray when you sign in. Reopen it from the tray icon.</p>
+								</div>
+								<button
+									id="settings-launch-login"
+									type="button"
+									role="switch"
+									aria-checked={startup.launchAtLogin}
+									aria-labelledby="settings-launch-login-label"
+									class={`settings-switch ${startup.launchAtLogin ? "is-on" : ""}`}
+									onclick={() => onStartupChange({ ...startup, launchAtLogin: !startup.launchAtLogin })}
+								>
+									<span class="settings-switch-thumb"></span>
+								</button>
+							</div>
+
+							<div class="settings-toggle-row">
+								<div class="settings-toggle-copy">
+									<label id="settings-close-tray-label" class="settings-row-label" for="settings-close-tray">Close to tray</label>
+									<p class="settings-help">Closing the window hides it to the tray instead of quitting. Quit fully from the tray icon.</p>
+								</div>
+								<button
+									id="settings-close-tray"
+									type="button"
+									role="switch"
+									aria-checked={startup.closeToTray}
+									aria-labelledby="settings-close-tray-label"
+									class={`settings-switch ${startup.closeToTray ? "is-on" : ""}`}
+									onclick={() => onStartupChange({ ...startup, closeToTray: !startup.closeToTray })}
+								>
+									<span class="settings-switch-thumb"></span>
+								</button>
+							</div>
+								</div>
+							</section>
+{:else if tab === "shortcuts"}
+							<section class="settings-section" aria-labelledby="settings-shortcuts-heading">
+								<h2 id="settings-shortcuts-heading">Shortcuts</h2>
+								<p class="settings-lede">Keyboard shortcuts, also available from the sidebar sheet (? key).</p>
+
+								<div class="shortcut-groups">
+									{#each shortcutGroups(modKey) as group (group.title)}
+										<section>
+											<h3>{group.title}</h3>
+											<dl>
+												{#each group.shortcuts as shortcut, i (`${shortcut.label}-${i}`)}
+													<div class="shortcut-row">
+														<dt>{shortcut.label}</dt>
+														<dd>
+															{#each shortcut.keys as key, j (`${key}-${j}`)}
+																<kbd>{key}</kbd>
+															{/each}
+														</dd>
+													</div>
+												{/each}
+											</dl>
+										</section>
+									{/each}
+								</div>
+
+								<p class="shortcut-footnote">
+									Most shortcuts are inactive while typing in a text field. Everything runs locally.
+								</p>
+							</section>
+{:else if tab === "about"}
+						<section class="settings-section" aria-labelledby="settings-about-heading">
+							<h2 id="settings-about-heading">About</h2>
+							<p class="settings-lede">Hippocodex v2 — Offline-first document reader.</p>
+							<p>Version {appVersion || "0.1.2"}</p>
+							<p class="settings-help">Built with Tauri, Svelte 5, and PDFium.</p>
+							<p class="settings-help">No telemetry. No network. Your data stays on your device.</p>
+
 							{#if onRebuildSearchIndex}
 								<div class="settings-row">
 									<div>

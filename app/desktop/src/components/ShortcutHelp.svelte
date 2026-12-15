@@ -3,6 +3,7 @@
 	import Tooltip from "./Tooltip.svelte";
 
 	import "../styles/shortcuts.css";
+	import { shortcutGroups } from "../lib/shortcuts";
 
 	interface ShortcutHelpProps {
 		open: boolean;
@@ -16,36 +17,7 @@
 			? "⌘"
 			: "Ctrl";
 
-	// Only shortcuts that are actually wired in this build.
-	const GROUPS: Array<{ title: string; shortcuts: Array<{ keys: string[]; label: string }> }> = [
-		{
-			title: "General",
-			shortcuts: [
-				{ keys: [mod, "O"], label: "Open a local document" },
-				{ keys: [mod, "K"], label: "Open the command palette" },
-				{ keys: [mod, "P"], label: "Toggle palette preview (while the palette is open)" },
-				{ keys: [mod, ","], label: "Open settings" },
-				{ keys: [mod, "Shift", "F"], label: "Toggle focus mode" },
-				{ keys: ["F11"], label: "Toggle fullscreen" },
-				{ keys: ["?"], label: "Show this shortcut sheet" },
-				{ keys: ["Esc"], label: "Close panels and dialogs" },
-			],
-		},
-		{
-			title: "PDF viewer",
-			shortcuts: [
-				{ keys: [mod, "F"], label: "Search the document" },
-				{ keys: [mod, "G"], label: "Go to page" },
-				{ keys: [mod, "D"], label: "Bookmark the current page" },
-				{ keys: [mod, "+"], label: "Zoom in" },
-				{ keys: [mod, "−"], label: "Zoom out" },
-				{ keys: [mod, "0"], label: "Fit page" },
-				{ keys: ["←", "→"], label: "Previous / next page" },
-				{ keys: ["PgUp", "PgDn"], label: "Previous / next page" },
-				{ keys: ["Home", "End"], label: "First / last page" },
-			],
-		},
-	];
+	const GROUPS = shortcutGroups(mod);
 
 	let dialogRef: HTMLDivElement | null = $state(null);
 	let closeRef: HTMLButtonElement | null = $state(null);
