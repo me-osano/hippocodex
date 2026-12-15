@@ -93,6 +93,9 @@ pub struct AppState {
     /// (the JS handler flushes drafts afterwards), so a close press
     /// can never be swallowed by an async JS flush/IPC race.
     close_to_tray_enabled: AtomicBool,
+    /// Library setting (Settings → Library): store imported
+    /// presentations as LibreOffice-converted PDFs when available.
+    convert_pptx_on_import: AtomicBool,
 }
 
 #[derive(Clone, Serialize)]
@@ -212,6 +215,7 @@ pub fn run() {
                 epoch: AtomicU64::new(0),
                 started_silent,
                 close_to_tray_enabled: AtomicBool::new(false),
+                convert_pptx_on_import: AtomicBool::new(true),
             }));
             startup_log("state managed; pdf worker spawned");
             if started_silent && let Err(e) = ensure_tray(handle) {
@@ -442,6 +446,7 @@ pub fn run() {
             startup::quit_app,
             reader::engine_status,
             reader::open_document,
+            library::set_convert_pptx_on_import,
             library::open_any_document,
             library::import_document,
             library::open_library_document,
@@ -460,6 +465,9 @@ pub fn run() {
             tools::tool_pdf_to_markdown,
             tools::tool_markdown_to_pdf,
             tools::tool_word_to_pdf,
+            tools::tool_pptx_to_pdf,
+            tools::tool_xlsx_to_pdf,
+            tools::libreoffice_available,
             tools::tool_images_to_pdf,
             tools::tool_pdf_to_jpg,
             tools::tool_pdf_page_count,
@@ -594,6 +602,8 @@ mod tests {
         assert!(!needs_indexing(Word, false, 1, 1));
         assert!(needs_indexing(Csv, false, 1, 0));
         assert!(needs_indexing(Xlsx, false, 1, 0));
+        assert!(needs_indexing(Pptx, false, 10, 0)); // per-slide rows, like PDF pages
+        assert!(!needs_indexing(Pptx, false, 10, 10));
         assert!(needs_indexing(Epub, false, 1, 0));
         assert!(needs_indexing(Html, false, 1, 0));
     }
@@ -945,6 +955,7 @@ mod file_tests {
             epoch: AtomicU64::new(0),
             started_silent: false,
             close_to_tray_enabled: AtomicBool::new(false),
+            convert_pptx_on_import: AtomicBool::new(true),
         })
     }
 

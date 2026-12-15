@@ -27,6 +27,8 @@ Ctrl+K command palette's "Go to Tools" entry). The catalog has a search box
 | 9 | Markdown → PDF | 1 `.md` → 1 PDF | Conversion |
 | 10 | PDF → Text | 1 PDF → `.txt` | Extraction |
 | 11 | PDF → Markdown | 1 PDF → `.md` (heuristic) | Extraction |
+| 12 | PowerPoint → PDF | 1 `.pptx` → 1 PDF | Conversion (LibreOffice) |
+| 13 | Excel → PDF | 1 `.xlsx` → 1 PDF | Conversion (LibreOffice) |
 
 Default output names (overridable in the save dialog): `merged.pdf`,
 `images.pdf`, `<stem>-organized.pdf`, `<stem>-rotated.pdf`,
@@ -206,6 +208,34 @@ items; tabs/breaks become spaces. Runs' bold/italic, tables, images,
 headers/footers, footnotes and text boxes are not read — a document with
 no extractable paragraph text is rejected ("the Word document contains no
 text"). There is no LibreOffice dependency; fidelity limits are in §9.
+
+#### LibreOffice conversions (PowerPoint/Excel → PDF, Word preferred path)
+
+`tool_pptx_to_pdf` / `tool_xlsx_to_pdf` (and `tool_word_to_pdf` when
+available) convert via a **feature-detected system LibreOffice** —
+the one deliberate exception to the no-shell-out rule above, kept in
+the host layer (`app/desktop/src-tauri/src/tools.rs`), never in the
+pure `hippo-tools` crate. Detection probes `PATH`
+(`soffice`/`libreoffice`) and known install locations (Linux
+`/usr/bin`, macOS `/Applications/LibreOffice.app`, Windows
+`%ProgramFiles%\LibreOffice`); the UI surfaces availability
+(`libreoffice_available`) before the user runs a conversion.
+Conversion runs serialized behind a lock with a unique
+`-env:UserInstallation` profile and `HOME` per job in a wiped temp
+dir, a size-scaled timeout (60–180 s) with process-group kill, and
+output validation (PDF magic + page count via lopdf). Inputs pass a
+ZIP preflight (entry/size/encryption) first. DOCX falls back to the
+§5.8 text writer when LibreOffice is absent or fails; PPTX/XLSX have
+no fallback — the error says to install LibreOffice or export from
+the original app. See `docs/PRESENTATION.md` §3 for the full design
+history. The same engine backs the optional **convert presentations
+to PDF on import** library setting (Settings → Library, default on):
+imported `.pptx` files are stored as converted PDFs under the
+presentation's own content hash when LibreOffice is detected, and
+natively otherwise — conversion failure always falls back to storing
+the original. It is synced to the backend
+(`set_convert_pptx_on_import`) because import paths are Rust-side. The presentation viewer's print stylesheet (all slides,
+one per printed page) complements this for paper output.
 
 ### 5.9 Images → PDF (`images_to_pdf`)
 

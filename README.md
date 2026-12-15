@@ -47,9 +47,13 @@ original plan.
   Search results quote your own documents — nothing is generated.
 - **Formats** — PDFium-first PDF extraction with a guarded, bounded parser
   boundary shared by Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and EPUB; CSV/TSV table viewer and HTML text blocks round out the set. Every
-  format is full-text indexed.
+  format is full-text indexed (presentations per slide). PowerPoint files
+  open in a native drawn-slide viewer (continuous scroll, thumbnail pages,
+  speaker notes, slide show + presenter view; see `docs/PRESENTATION.md`).
 - **Tools** — local document utilities (merge/split/rotate/compress/convert)
-  implemented in pure Rust; no files leave the machine.
+  implemented in pure Rust; no files leave the machine. PowerPoint/Excel →
+  PDF conversion (and the default for Word) uses a feature-detected system
+  LibreOffice when present.
 - **Encrypted vault** — optional per-workspace encryption (SQLCipher store,
   encrypted blobs/attachments, Argon2id-wrapped data key) with unlock,
   lock, and passphrase-management flows.
@@ -60,14 +64,18 @@ original plan.
 
 ## Status
 
-Viewer + library + tools, FTS5 search (Stages 1–3), rich-text notes,
-multi-format breadth, split view, selection-driven marks with PDF export,
-optional OCR, encrypted vaults, and signed updates are all implemented.
+Viewer + library + tools, FTS5 search (Stages 1–3), rich-text notes
+(inline/display math, code blocks with languages and copy buttons,
+blockquotes), multi-format breadth incl. the native presentation viewer,
+split view, selection-driven marks with PDF export, optional OCR,
+encrypted vaults, system-tray launch, and signed updates are all
+implemented.
 Roadmap and remaining work: see `TODO.md` (status snapshot included).
 
 Feature guides live in `docs/feature/` (library, notes, PDF reader, search,
 OCR, vault, tools); design notes in `docs/ARCHITECTURE.md`, `docs/LIBRARY.md`,
-`docs/SEARCH.md`, `docs/DOCTOOLS.md`, and `docs/RELEASING.md`.
+`docs/SEARCH.md`, `docs/DOCTOOLS.md`, `docs/PRESENTATION.md`, and
+`docs/RELEASING.md`.
 
 ## Prerequisites
 

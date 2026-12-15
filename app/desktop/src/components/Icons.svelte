@@ -31,7 +31,8 @@
 		Keyboard,
 		LayoutGrid,
 		Link,
-		List,
+		Library,
+	List,
 		ListChecks,
 		ListOrdered,
 		Lock,
@@ -100,6 +101,7 @@
 		| "highlight"
 		| "image"
 		| "keyboard"
+		| "library"
 		| "list"
 		| "list-check"
 		| "list-ordered"
@@ -187,6 +189,7 @@
 		highlight: Highlighter,
 		image: ImageIcon,
 		keyboard: Keyboard,
+		library: Library,
 		list: List,
 		"list-check": ListChecks,
 		"list-ordered": ListOrdered,

@@ -3,7 +3,7 @@
 use super::schema::PARSER_VERSION;
 use super::{Storage, db_err};
 use hippo_core::*;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 /// Extraction-quality heuristic (0.0–1.0): saturating character-density
 /// curve. The previous linear density/60 saturated only at ~3,000
@@ -133,6 +133,26 @@ impl Storage {
     }
     /// Number of persisted text rows for a document (startup scan:
     /// counting without loading every page's text).
+    /// Parser version stamped on the stored page texts (all rows of a
+    /// document share one version per save), or `None` when unindexed.
+    /// Used to detect rows saved by an older parser (e.g. pptx-v1
+    /// page-0 corpora) that need reindexing under the current scheme.
+    pub fn page_texts_parser_version(
+        &self,
+        document_id: &str,
+    ) -> CoreResult<Option<String>> {
+        let v: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT parser_version FROM page_texts WHERE document_id = ?1 ORDER BY page LIMIT 1",
+                params![document_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        Ok(v)
+    }
+
     pub fn count_page_texts(&self, document_id: &str) -> CoreResult<usize> {
         let n: i64 = self
             .conn

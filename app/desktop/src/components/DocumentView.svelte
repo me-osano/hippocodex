@@ -41,6 +41,8 @@
 		/** Split-pane host: the pane bar already shows title/focus/close,
 		 *  so the duplicated toolbar title block and buttons are hidden. */
 		inSplit?: boolean;
+		/** 0-based slide to scroll to on open (search-hit provenance). */
+		initialPage?: number | null;
 	}
 
 	let {
@@ -53,6 +55,7 @@
 		wordTheme = "light",
 		sheetTheme = "light",
 		inSplit = false,
+		initialPage = null,
 	}: DocumentViewProps = $props();
 	const wordDark = $derived(wordTheme === "dark");
 	const sheetDark = $derived(sheetTheme === "dark");
@@ -234,6 +237,7 @@
 		{#if result.presentation}
 			<PresentationView
 				model={result.presentation}
+				{initialPage}
 				{title}
 				{inSplit}
 				{focusMode}

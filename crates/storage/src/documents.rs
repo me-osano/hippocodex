@@ -277,6 +277,19 @@ impl Storage {
             .map_err(db_err)?;
         Ok(())
     }
+    /// Update the stored page count (e.g. presentation reindexing
+    /// discovers the real slide count for legacy rows imported with
+    /// the placeholder count of 1).
+    pub fn set_document_page_count(&mut self, id: &str, page_count: u32) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "UPDATE documents SET page_count=?1 WHERE id=?2",
+                params![page_count as i64, id],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
     pub fn delete_document(&mut self, id: &str) -> CoreResult<()> {
         // FTS5 rows do not cascade with the FK; delete them in the
         // same transaction (SEARCH.md §5).

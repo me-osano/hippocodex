@@ -227,18 +227,18 @@ pub fn parse_pptx_model(bytes: &[u8]) -> Result<PresentationModel, String> {
 /// Flatten a presentation model to word blocks for the FTS corpus
 /// (title heading per slide, then one paragraph-block per text /
 /// table-cell paragraph, then speaker-notes lines).
-pub fn model_word_blocks(model: &PresentationModel) -> Vec<WordBlock> {
-    let mut blocks: Vec<WordBlock> = Vec::new();
-    let push = |blocks: &mut Vec<WordBlock>, kind: WordBlockKind, text: &str| {
-        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !text.is_empty() && blocks.len() < crate::docx::MAX_BLOCKS {
-            blocks.push(WordBlock {
-                kind,
-                text: text.chars().take(crate::docx::MAX_BLOCK_CHARS).collect(),
-            });
-        }
-    };
-    let para_text = |body: &TextBody| -> Vec<String> {
+fn push_block(blocks: &mut Vec<WordBlock>, kind: WordBlockKind, text: &str) {
+    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !text.is_empty() && blocks.len() < crate::docx::MAX_BLOCKS {
+        blocks.push(WordBlock {
+            kind,
+            text: text.chars().take(crate::docx::MAX_BLOCK_CHARS).collect(),
+        });
+    }
+}
+
+fn slide_word_blocks(slide: &PresentationSlide) -> Vec<WordBlock> {
+    fn para_text(body: &TextBody) -> Vec<String> {
         body.paras
             .iter()
             .map(|p| {
@@ -250,51 +250,79 @@ pub fn model_word_blocks(model: &PresentationModel) -> Vec<WordBlock> {
             })
             .filter(|t| !t.trim().is_empty())
             .collect()
+    }
+    let mut blocks: Vec<WordBlock> = Vec::new();
+    let heading = if slide.title.trim().is_empty() {
+        format!("Slide {}", slide.number)
+    } else {
+        slide.title.clone()
     };
-    for slide in &model.slides {
-        let heading = if slide.title.trim().is_empty() {
-            format!("Slide {}", slide.number)
-        } else {
-            slide.title.clone()
-        };
-        push(&mut blocks, WordBlockKind::Heading, &heading);
-        for el in &slide.elements {
-            match el {
-                SlideElement::TextShape { text, .. } => {
-                    for line in para_text(text) {
-                        push(&mut blocks, WordBlockKind::Paragraph, &line);
-                    }
+    push_block(&mut blocks, WordBlockKind::Heading, &heading);
+    for el in &slide.elements {
+        match el {
+            SlideElement::TextShape { text, .. } => {
+                for line in para_text(text) {
+                    push_block(&mut blocks, WordBlockKind::Paragraph, &line);
                 }
-                SlideElement::Table { rows, .. } => {
-                    for row in rows {
-                        for cell in &row.cells {
-                            for line in para_text(&cell.text) {
-                                push(&mut blocks, WordBlockKind::Paragraph, &line);
-                            }
-                        }
-                    }
-                }
-                SlideElement::Chart { chart, .. } => {
-                    if !chart.title.trim().is_empty() {
-                        push(&mut blocks, WordBlockKind::Paragraph, &chart.title);
-                    }
-                    for s in &chart.series {
-                        for v in &s.values {
-                            push(&mut blocks, WordBlockKind::Paragraph, &format!("{v}"));
-                        }
-                    }
-                }
-                _ => {}
             }
+            SlideElement::Table { rows, .. } => {
+                for row in rows {
+                    for cell in &row.cells {
+                        for line in para_text(&cell.text) {
+                            push_block(&mut blocks, WordBlockKind::Paragraph, &line);
+                        }
+                    }
+                }
+            }
+            SlideElement::Chart { chart, .. } => {
+                if !chart.title.trim().is_empty() {
+                    push_block(&mut blocks, WordBlockKind::Paragraph, &chart.title);
+                }
+                for s in &chart.series {
+                    for v in &s.values {
+                        push_block(&mut blocks, WordBlockKind::Paragraph, &format!("{v}"));
+                    }
+                }
+            }
+            _ => {}
         }
-        for line in slide.notes.lines() {
-            push(&mut blocks, WordBlockKind::Paragraph, line);
-        }
-        if blocks.len() >= crate::docx::MAX_BLOCKS {
-            break;
+    }
+    for line in slide.notes.lines() {
+        push_block(&mut blocks, WordBlockKind::Paragraph, line);
+    }
+    blocks
+}
+
+/// Flatten a presentation model to word blocks for the FTS corpus
+/// (title heading per slide, then one paragraph-block per text /
+/// table-cell paragraph, then speaker-notes lines).
+pub fn model_word_blocks(model: &PresentationModel) -> Vec<WordBlock> {
+    let mut blocks: Vec<WordBlock> = Vec::new();
+    for slide in &model.slides {
+        for block in slide_word_blocks(slide) {
+            if blocks.len() >= crate::docx::MAX_BLOCKS {
+                return blocks;
+            }
+            blocks.push(block);
         }
     }
     blocks
+}
+
+/// Per-slide corpus texts (0-based page = slide index) for per-slide
+/// FTS rows, so search hits can jump to the responsible slide.
+pub fn model_slide_texts(model: &PresentationModel) -> Vec<(u32, String)> {
+    model
+        .slides
+        .iter()
+        .enumerate()
+        .map(|(i, slide)| {
+            (
+                i as u32,
+                crate::docx::blocks_to_text(&slide_word_blocks(slide)),
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -30,5 +30,5 @@ pub use formats::{
     parse_csv, parse_csv_auto, parse_epub, parse_html_blocks, parse_xlsx, table_to_text,
 };
 pub use pdf::PdfEngine;
-pub use presentation::{model_word_blocks, parse_pptx_model};
+pub use presentation::{model_slide_texts, model_word_blocks, parse_pptx_model};
 pub use scheduling::{LruCache, bucket_scale, capped_render_scale};

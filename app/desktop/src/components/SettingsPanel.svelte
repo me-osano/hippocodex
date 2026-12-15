@@ -10,6 +10,8 @@
 	import { DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
 	import { UI_FONT_OPTIONS, type UiFontId } from "../lib/fonts";
 	import type { StartupSettings } from "../lib/startup";
+	import type { LibrarySettings } from "../lib/librarySettings";
+	import { libreofficeAvailable } from "../lib/api";
 	import { shortcutGroups } from "../lib/shortcuts";
 
 	import "../styles/shortcuts.css";
@@ -22,12 +24,12 @@
 			? "⌘"
 			: "Ctrl";
 
-	type SettingsTab = "appearance" | "editor" | "reading" | "workspaces" | "account" | "app" | "shortcuts" | "about";
+	type SettingsTab = "appearance" | "editor" | "reading" | "workspaces" | "account" | "app" | "library" | "shortcuts" | "about";
 
 	const TABS: Array<{
 		id: SettingsTab;
 		label: string;
-		icon: "gear" | "settings" | "pencil" | "book" | "vault" | "user" | "keyboard";
+		icon: "gear" | "settings" | "pencil" | "book" | "vault" | "user" | "keyboard" | "library";
 		keywords: string;
 	}> = [
 		{
@@ -35,6 +37,12 @@
 			label: "Appearance",
 			icon: "settings",
 			keywords: "theme light dark amoled paper effects blur motion text scale tabs containers borders close"
+		},
+		{
+			id: "account",
+			label: "Account",
+			icon: "user",
+			keywords: "username profile avatar picture"
 		},
 		{
 			id: "editor",
@@ -55,22 +63,22 @@
 			keywords: "create rename delete activate vault"
 		},
 		{
-			id: "account",
-			label: "Account",
-			icon: "user",
-			keywords: "username profile avatar picture"
-		},
-		{
-			id: "app",
-			label: "App",
-			icon: "gear",
-			keywords: "updates check download install startup launch login autostart tray close background"
+			id: "library",
+			label: "Library",
+			icon: "library",
+			keywords: "import store presentations powerpoint pptx pdf convert libreoffice documents files"
 		},
 		{
 			id: "shortcuts",
 			label: "Shortcuts",
 			icon: "keyboard",
 			keywords: "keyboard shortcuts hotkeys keys"
+		},
+		{
+			id: "app",
+			label: "App",
+			icon: "gear",
+			keywords: "updates check download install startup launch login autostart tray close background"
 		},
 		{
 			id: "about",
@@ -144,6 +152,7 @@
 		textScale: number;
 		uiFont: UiFontId;
 		startup: StartupSettings;
+		librarySettings: LibrarySettings;
 		/** Tessdata language codes present on this install (OCR). */
 		ocrLanguages?: string[];
 		/** Version found by a startup update check, if any. */
@@ -155,6 +164,7 @@
 		onTextScaleStep: (direction: 1 | -1) => void;
 		onUiFontChange: (next: UiFontId) => void;
 		onStartupChange: (next: StartupSettings) => void;
+		onLibraryChange: (next: LibrarySettings) => void;
 		onDocumentTabsChange: (enabled: boolean) => void;
 		onNotesSettingsChange: (next: NotesSettings) => void;
 		onUsernameSave: (username: string) => Promise<void>;
@@ -180,6 +190,7 @@
 		textScale,
 		uiFont,
 		startup,
+		librarySettings,
 		ocrLanguages = [],
 		updateAvailableVersion = null,
 		hasUnsavedNotes = false,
@@ -188,6 +199,7 @@
 		onTextScaleStep,
 		onUiFontChange,
 		onStartupChange,
+		onLibraryChange,
 		onDocumentTabsChange,
 		onNotesSettingsChange,
 		onUsernameSave,
@@ -206,6 +218,12 @@
 	}: SettingsPanelProps = $props();
 
 	let tab = $state<SettingsTab>("appearance");
+	let loAvailable = $state<boolean | null>(null);
+	onMount(() => {
+		void libreofficeAvailable()
+			.then((v) => (loAvailable = v))
+			.catch(() => (loAvailable = false));
+	});
 	let settingsSearch = $state("");
 	let error = $state<string | null>(null);
 	let busy = $state(false);
@@ -1229,6 +1247,47 @@
 									<span class="settings-switch-thumb"></span>
 								</button>
 							</div>
+								</div>
+							</section>
+{:else if tab === "library"}
+							<section class="settings-section" aria-labelledby="settings-library-heading">
+								<h2 id="settings-library-heading">Library</h2>
+								<p class="settings-lede">How imported documents are stored in this workspace's library.</p>
+
+								<div class="settings-group">
+									<h3 class="settings-group-title">Presentations</h3>
+
+									<div class="settings-toggle-row">
+										<div class="settings-toggle-copy">
+											<label id="settings-pptx-pdf-label" class="settings-row-label" for="settings-pptx-pdf">Convert presentations to PDF on import</label>
+											<p class="settings-help">
+												When importing a PowerPoint presentation, store the LibreOffice-converted PDF
+												instead of the original file. Decks open in the PDF reader and index per
+												page. When this is off (or LibreOffice is unavailable/fails), presentations
+												are stored as-is and open in the presentation viewer.
+											</p>
+											{#if loAvailable === true}
+												<p class="settings-help">LibreOffice detected — imports will convert with it.</p>
+											{:else if loAvailable === false}
+												<p class="settings-help">LibreOffice not detected — install it to enable conversion (Tools → PowerPoint → PDF uses it too).</p>
+											{/if}
+										</div>
+										<button
+											id="settings-pptx-pdf"
+											type="button"
+											role="switch"
+											aria-checked={librarySettings.convertPptxToPdfOnImport}
+											aria-labelledby="settings-pptx-pdf-label"
+											class={`settings-switch ${librarySettings.convertPptxToPdfOnImport ? "is-on" : ""}`}
+											onclick={() =>
+												onLibraryChange({
+													...librarySettings,
+													convertPptxToPdfOnImport: !librarySettings.convertPptxToPdfOnImport,
+												})}
+										>
+											<span class="settings-switch-thumb"></span>
+										</button>
+									</div>
 								</div>
 							</section>
 {:else if tab === "shortcuts"}

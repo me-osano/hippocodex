@@ -9,17 +9,83 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-16
+
+The presentation round: a native drawn-slide viewer with per-slide
+search, LibreOffice-backed PDF conversion in Tools (and optionally
+on import), a shared magnification pill across every viewer, and a
+math/blockquote polish pass in notes.
 
 ### Added
 
-- **Native PowerPoint viewer**: `.pptx` files now open as drawn
-  slides (masters/layouts/theme inheritance, shapes, text with
-  styles and bullets, pictures, tables, basic charts, speaker
-  notes, hidden slides) with a text mode, slide rail, find-in-slides,
-  zoom/fit, and a slide-show mode. Parsing is guarded (central-
-  directory preflight, part allowlist, size/node caps) in
-  `hippo-document`; see `docs/PRESENTATION.md` for design and limits.
+- **Native PowerPoint viewer**: `.pptx` files open as drawn slides
+  (masters/layouts/theme inheritance, shapes with gradients and
+  shadows, styled text with bullets and autofit, pictures with
+  crop, tables, charts from caches, SmartArt from its saved drawing,
+  speaker notes, hidden slides) in a continuous-scroll view with a
+  thumbnail pages rail (auto-scrolling, toggleable), find-in-slides,
+  and a print stylesheet. Parsing is guarded (central-directory
+  preflight, part allowlist, size/node caps, larger presentation
+  media allowances) in `hippo-document`; see
+  `docs/PRESENTATION.md` for design and limits.
+- **Fullscreen slide show + presenter view**: real fullscreen via
+  the Fullscreen API (graceful overlay fallback), hidden-slide
+  skipping, next-slide preview, notes, and an elapsed-time clock.
+- **Per-slide presentation search** (`pptx-v2`): one FTS row per
+  slide instead of a single page-0 corpus row, so hits jump straight
+  to the responsible slide; legacy `pptx-v1` rows reindex
+  automatically.
+- **LibreOffice-backed conversions (Tools)**: PowerPoint → PDF and
+  Excel → PDF via a feature-detected system LibreOffice (probe of
+  PATH + known install locations, serialized conversions with
+  isolated profiles and timeouts, output validation); Word → PDF
+  prefers LibreOffice and falls back to the simple layout writer.
+- **Settings → Library tab**: new tab whose first option converts
+  imported presentations to PDF on import (default on, only when
+  LibreOffice is detected; stored under the presentation's own
+  content hash, native import otherwise, including in-place
+  conversion of existing native rows on re-import).
+- **Magnification pill**: one shared `- | % | +` pill across the PDF,
+  image, and presentation viewers; the centre opens a menu with
+  Fit Page, Fit Width, Automatic, and 50–200% presets (with the
+  PdfReader, image viewer, and a polished hover/open/focus treatment).
+- **Notes math & quoting polish**: `/math` inserts inline math
+  (`$…$`) in the text flow; Insert → Math block inserts a displayed
+  equation; the math editor gained click-stage flow (click selects,
+  next click opens at end, double-click selects all), Enter for
+  newlines, arrow-key block exit, note-font-sized inputs with
+  darker inset styling, and a hover copy button on code blocks.
+  ```` ```lang ```` + space now creates a code block in that language.
+  Blockquote is in the Insert menu (with the slash command), the
+  style dropdown toggles it off, and quotes render with a tinted
+  panel style (multi-paragraph and nested round-trip tested).
+
+### Changed
+
+- **Settings tab order**: Appearance, Account, Editor, Reading,
+  Workspaces, Library, Shortcuts, App, About.
+- **Slash `/math`** now inserts inline math instead of a math block
+  (existing `$$…$$` display blocks are unaffected).
+
+### Fixed
+
+- **Close-to-tray**: window close is intercepted synchronously in
+  Rust (no more lost closes from the async JS flush), hides first
+  and flushes after; with a tray present but close-to-tray off,
+  closing now quits explicitly instead of stranding a windowless
+  zombie process; hidden-window geometry can no longer overwrite
+  saved window state with zeros.
+- **Presentation colours**: theme scheme colours now resolve
+  (clrScheme wrapper bug left the palette empty), style-matrix
+  `phClr` fills/lines resolve via their referencing element,
+  explicit `noFill` is no longer overridden by theme lines, and
+  empty `<a:ln/>` elements no longer draw black outlines around
+  text boxes.
+- **Presentation media**: decks with >8 MiB images (or large
+  never-inflated embedded media) no longer fail to import.
+- **Presentation rail**: focused page now scrolls into view in the
+  pages rail; gradient/pattern IDs no longer collide across slides
+  and thumbnails.
 
 ## [0.1.5] - 2026-12-15
 

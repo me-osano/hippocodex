@@ -18,6 +18,18 @@ check(
 );
 
 check(
+	"blockquote multi-paragraph",
+	"> line one\n>\n> line two\n",
+	["> line one", ">", "> line two"],
+);
+
+check(
+	"nested blockquote",
+	"> outer\n>\n> > inner\n",
+	["> outer", "> > inner"],
+);
+
+check(
 	"gfm table",
 	"| Name | Value |\n| --- | --- |\n| alpha | 1 |\n| beta | 2 |\n",
 	["| Name | Value |", "| --- | --- |", "| alpha | 1 |", "| beta | 2 |"],

@@ -16,7 +16,10 @@
 		toolPdfToText,
 		toolRotate,
 		toolSplit,
+		libreofficeAvailable,
+		toolPptxToPdf,
 		toolWordToPdf,
+		toolXlsxToPdf,
 		type LibraryDocument,
 		type ToolSource,
 	} from "../lib/api";
@@ -33,6 +36,8 @@
 		| "images-pdf"
 		| "pdf-jpg"
 		| "word-pdf"
+		| "pptx-pdf"
+		| "xlsx-pdf"
 		| "pdf-text"
 		| "pdf-md"
 		| "md-pdf";
@@ -54,6 +59,10 @@
 	const isMarkdown = (doc: LibraryDocument) => doc.kind === "markdown";
 	const isDocx = (doc: LibraryDocument) =>
 		doc.kind === "word" || doc.original_name.toLowerCase().endsWith(".docx");
+	const isPptx = (doc: LibraryDocument) =>
+		doc.kind === "pptx" || doc.original_name.toLowerCase().endsWith(".pptx");
+	const isXlsx = (doc: LibraryDocument) =>
+		doc.kind === "xlsx" || doc.original_name.toLowerCase().endsWith(".xlsx");
 
 	const TOOL_DEFS: ToolDef[] = [
 		{
@@ -137,12 +146,37 @@
 			id: "word-pdf",
 			title: "Word → PDF",
 			category: "Convert",
-			description: "Convert a .docx document to a simple laid-out PDF (headings, lists, paragraphs).",
+			description:
+				"Convert a .docx document to PDF — faithful layout via LibreOffice when available, otherwise a simple laid-out PDF.",
 			icon: "doc",
 			multi: false,
 			dest: "file",
 			defaultName: (stem) => `${stem}.pdf`,
 			accepts: isDocx,
+		},
+		{
+			id: "pptx-pdf",
+			title: "PowerPoint → PDF",
+			category: "Convert",
+			description:
+				"Convert a .pptx presentation to PDF via LibreOffice (one page per visible slide). Requires LibreOffice installed.",
+			icon: "doc",
+			multi: false,
+			dest: "file",
+			defaultName: (stem) => `${stem}.pdf`,
+			accepts: isPptx,
+		},
+		{
+			id: "xlsx-pdf",
+			title: "Excel → PDF",
+			category: "Convert",
+			description:
+				"Convert an .xlsx workbook to PDF via LibreOffice. Requires LibreOffice installed.",
+			icon: "doc",
+			multi: false,
+			dest: "file",
+			defaultName: (stem) => `${stem}.pdf`,
+			accepts: isXlsx,
 		},
 		{
 			id: "md-pdf",
@@ -193,6 +227,12 @@
 	let selectedLibIds = $state<string[]>([]);
 	let externalPaths = $state<string[]>([]);
 	let busy = $state(false);
+	let loAvailable = $state<boolean | null>(null);
+	$effect(() => {
+		void libreofficeAvailable()
+			.then((v) => (loAvailable = v))
+			.catch(() => (loAvailable = false));
+	});
 
 	let splitSpec = $state("1-3, 5");
 	let rotateQuarter = $state(1);
@@ -352,6 +392,12 @@
 						break;
 					case "word-pdf":
 						report = await toolWordToPdf(sources[0], dest);
+						break;
+					case "pptx-pdf":
+						report = await toolPptxToPdf(sources[0], dest);
+						break;
+					case "xlsx-pdf":
+						report = await toolXlsxToPdf(sources[0], dest);
 						break;
 					case "images-pdf":
 						report = await toolImagesToPdf(sources, dest);
@@ -564,6 +610,22 @@
 					</p>
 				{/if}
 			</div>
+		{/if}
+
+		{#if loAvailable === false && (toolId === "pptx-pdf" || toolId === "xlsx-pdf")}
+			<p class="tools-field-hint">
+				LibreOffice wasn't detected on this system — install it to use this conversion, or
+				export to PDF from PowerPoint/Excel directly.
+			</p>
+		{:else if loAvailable === true && toolId === "pptx-pdf"}
+			<p class="tools-field-hint">
+				Tip: with Settings → Library → “Convert presentations to PDF on import” on,
+				imported decks are already stored as PDFs — this tool is for one-off files.
+			</p>
+		{:else if loAvailable === false && toolId === "word-pdf"}
+			<p class="tools-field-hint">
+				LibreOffice wasn't detected — Word documents will use the simple layout converter.
+			</p>
 		{/if}
 
 		<div class="tools-run-row">

@@ -2,17 +2,22 @@
 
 > **Status: implemented (native viewer, §4), with limits.** Hippocodex
 > ships a guarded native presentation viewer: opening/importing a
-> `.pptx` parses it in `hippo-document` (`presentation.rs`) into a
-> slide model rendered by `PresentationView.svelte` (drawn/text
-> modes, rail, find, zoom/fit, notes, slide show), and indexes its
-> text as a page-0 corpus. Fidelity limits: preset geometries beyond
-> the common set fall back to rectangles, charts render bar/line/
-> pie/area/doughnut from caches (others as data listings), SmartArt
-> uses the saved drawing cache, EMF/WMF/TIFF media and >8 MiB
-> single images degrade to placeholders/errors, and there is no
-> legacy binary `.ppt` support. This document remains the design
-> record for extending fidelity (including the LibreOffice
-> converter alternative in §3).
+> `.pptx` parses it in `hippo-document` (`presentation/` modules) into
+> a slide model rendered by `PresentationView.svelte` (continuous
+> scroll, thumbnail pages rail, find-in-slides, speaker notes,
+> fullscreen slide show + presenter view, print stylesheet), and
+> indexes one FTS row per slide (`pptx-v2`) so search hits jump to
+> the responsible slide. Imports can alternatively be stored as
+> LibreOffice-converted PDFs (Settings → Library, default on, only
+> when a system LibreOffice is detected). Fidelity limits: preset
+> geometries beyond the common set fall back to rectangles, charts
+> render bar/line/pie/area/doughnut from caches (others as data
+> listings), SmartArt uses the saved drawing cache, EMF/WMF/TIFF
+> media and >16 MiB single images degrade to placeholders, and there
+> is no legacy binary `.ppt` support. Tools → PowerPoint/Excel → PDF
+> (and preferred Word → PDF) use the feature-detected LibreOffice
+> converter from §3. This document remains the design record for
+> extending fidelity.
 >
 > 1. **LibreOffice converter** (§3): convert the deck to PDF with a
 >    headless LibreOffice process at open/import time, then use the

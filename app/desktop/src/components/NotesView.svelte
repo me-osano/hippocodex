@@ -4,7 +4,9 @@
 		EditorState,
 		Plugin,
 		PluginKey,
-		TextSelection,
+		Selection,
+	NodeSelection,
+	TextSelection,
 		type Command,
 		type Transaction,
 	} from "prosemirror-state";
@@ -335,9 +337,24 @@
 	}
 	let slashMenu = $state<SlashMenuState | null>(null);
 
-	// Slash /math popup: write LaTeX in a small floating editor first;
-	// confirming inserts the block at the captured caret position.
-	let mathPopup = $state<{ pos: number; x: number; y: number } | null>(null);
+	// /math + Insert-menu popup: write LaTeX in a small floating editor
+	// first; confirming inserts inline math or a math block (by kind)
+	// at the captured caret position.
+	let mathPopup = $state<{
+		pos: number;
+		x: number;
+		y: number;
+		kind: "inline" | "block";
+	} | null>(null);
+
+	function openMathPopup(kind: "inline" | "block") {
+		const view = editorView;
+		if (!view) return;
+		const pos = view.state.selection.from;
+		const coords = view.coordsAtPos(pos);
+		mathDraft = "";
+		mathPopup = { pos, x: coords.left, y: coords.bottom, kind };
+	}
 	let mathDraft = $state("");
 	let mathInputEl = $state<HTMLTextAreaElement | null>(null);
 	$effect(() => {
@@ -877,15 +894,10 @@
 		{ id: "code", label: "Code block", hint: "</>", icon: "code", apply: (v) => setBlockType(editorSchema.nodes.code_block)(v.state, v.dispatch.bind(v)) },
 		{
 			id: "math",
-			label: "Math block",
+			label: "Math",
 			hint: "∑",
 			icon: "sigma",
-			apply: (v) => {
-				const pos = v.state.selection.from;
-				const coords = v.coordsAtPos(pos);
-				mathDraft = "";
-				mathPopup = { pos, x: coords.left, y: coords.bottom };
-			},
+			apply: () => openMathPopup("inline"),
 		},
 		{
 			id: "divider",
@@ -935,7 +947,13 @@
 		mathPopup = null;
 		mathDraft = "";
 		if (latex) {
-			const node = editorSchema.nodes.math_block.create({ latex });
+			// Inline math lives in the text flow ($…$); a math block is
+			// a displayed equation on its own line. Both insert at the
+			// captured caret position.
+			const node =
+				pop.kind === "block"
+					? editorSchema.nodes.math_block.create({ latex })
+					: editorSchema.nodes.math_inline.create({ latex });
 			const at = Math.min(pop.pos, view.state.doc.content.size);
 			const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, at));
 			tr.replaceSelectionWith(node);
@@ -1341,7 +1359,9 @@
 			textblockTypeInputRule(/^#{1,6}\s$/, schema.nodes.heading, (m) => ({
 				level: Math.min(6, m[0].trim().length),
 			})),
-			textblockTypeInputRule(/^```\s$/, schema.nodes.code_block),
+			textblockTypeInputRule(/^```([^\s`]*)\s$/, schema.nodes.code_block, (m) => ({
+				language: m[1] || null,
+			})),
 			wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
 			wrappingInputRule(/^\s*[-*+]\s$/, schema.nodes.bullet_list),
 			wrappingInputRule(/^\s*\d+[.)]\s$/, schema.nodes.ordered_list, (m) => ({
@@ -1633,7 +1653,7 @@
 					const ta = document.createElement("textarea");
 					ta.className = "math-edit";
 					ta.value = String(node.attrs.latex ?? "");
-					ta.rows = 2;
+					ta.rows = 1;
 					ta.spellcheck = false;
 					ta.placeholder = "LaTeX, e.g. \\frac{a}{b} + x^2";
 					ta.style.display = "none";
@@ -1641,6 +1661,7 @@
 					let current = node;
 					const save = () => {
 						if (ta.style.display === "none") return;
+						clickStage = 0;
 						const v = ta.value;
 						ta.style.display = "none";
 						renderEl.innerHTML = renderMath(v);
@@ -1652,22 +1673,85 @@
 						}
 						view.focus();
 					};
+					const exitBlock = (dir: 1 | -1) => {
+						clickStage = 0;
+						const pos = getPos();
+						const v = ta.value;
+						ta.style.display = "none";
+						renderEl.innerHTML = renderMath(v);
+						if (pos != null && v !== current.attrs.latex) {
+							view.dispatch(
+								view.state.tr.setNodeMarkup(pos, undefined, { latex: v }),
+							);
+						}
+						const doc = view.state.doc;
+						const target =
+							dir < 0 ? (pos ?? 0) : (pos ?? 0) + current.nodeSize;
+						const clamped = Math.max(0, Math.min(target, doc.content.size));
+						const sel = Selection.findFrom(doc.resolve(clamped), dir);
+						if (sel) view.dispatch(view.state.tr.setSelection(sel));
+						view.focus();
+					};
 					ta.addEventListener("keydown", (e) => {
 						e.stopPropagation();
-						if (e.key === "Enter" && !e.shiftKey) {
+						if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 							e.preventDefault();
-							save();
+							exitBlock(1);
+						} else if (e.key === "ArrowUp") {
+							e.preventDefault();
+							exitBlock(-1);
+						} else if (e.key === "ArrowDown") {
+							e.preventDefault();
+							exitBlock(1);
 						} else if (e.key === "Escape") {
+							clickStage = 0;
 							ta.value = String(current.attrs.latex ?? "");
 							ta.style.display = "none";
 						}
+						// Plain Enter falls through: newline in the LaTeX source.
 					});
 					ta.addEventListener("blur", save);
-					renderEl.addEventListener("dblclick", () => {
-						ta.value = String(current.attrs.latex ?? "");
+					// Click flow: 1st click selects the math node, 2nd click
+					// opens the editor with the cursor at the end (no
+					// toggling); a double-click opens with all selected.
+					// Tracked explicitly because ProseMirror preselects the
+					// atom on mousedown, so is-selected can't tell 1st from
+					// 2nd click.
+					let clickStage = 0;
+					const openEditor = (selectAll: boolean) => {
+						if (ta.style.display === "none") {
+							ta.value = String(current.attrs.latex ?? "");
+						}
 						ta.style.display = "block";
 						ta.focus();
-						ta.select();
+						if (selectAll) ta.select();
+						else ta.setSelectionRange(ta.value.length, ta.value.length);
+					};
+					renderEl.addEventListener("click", () => {
+						if (ta.style.display !== "none") {
+							ta.focus();
+							ta.setSelectionRange(ta.value.length, ta.value.length);
+							return;
+						}
+						if (clickStage === 0) {
+							clickStage = 1;
+							const pos = getPos();
+							if (pos != null) {
+								view.dispatch(
+									view.state.tr.setSelection(
+										NodeSelection.create(view.state.doc, pos),
+									),
+								);
+							}
+						} else {
+							clickStage = 2;
+							openEditor(false);
+						}
+					});
+					renderEl.addEventListener("dblclick", (e) => {
+						e.stopPropagation();
+						clickStage = 2;
+						openEditor(true);
 					});
 					if (!node.attrs.latex) {
 						requestAnimationFrame(() => {
@@ -1695,6 +1779,7 @@
 						},
 						deselectNode() {
 							dom.classList.remove("is-selected");
+							clickStage = 0;
 						},
 					};
 				},
@@ -1743,7 +1828,7 @@
 						input.value = String(current.attrs.latex ?? "");
 						input.style.display = "inline-block";
 						input.focus();
-						input.select();
+						input.setSelectionRange(input.value.length, input.value.length);
 					});
 					return {
 						dom,
@@ -1985,7 +2070,7 @@
 				runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 3 })(st, di));
 				break;
 			case "quote":
-				if (!blockActive("blockquote")) toggleBlockquote();
+				toggleBlockquote();
 				break;
 			case "code":
 				runCommand((st, di) => setBlockType(editorSchema.nodes.code_block)(st, di));
@@ -2581,6 +2666,14 @@
 											<span class="notes-menu-action-icon"><Icon name="code" size={14} /></span>
 											<span class="notes-menu-action-copy"><span>Code block</span></span>
 										</button>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); toggleBlockquote(); }}>
+											<span class="notes-menu-action-icon"><Icon name="align-left" size={14} /></span>
+											<span class="notes-menu-action-copy"><span>Quote</span></span>
+										</button>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); openMathPopup("block"); }}>
+											<span class="notes-menu-action-icon"><Icon name="sigma" size={14} /></span>
+											<span class="notes-menu-action-copy"><span>Math block</span></span>
+										</button>
 										<div
 											class="notes-menu-submenu"
 											role="none"
@@ -3087,21 +3180,15 @@
 					bind:this={mathInputEl}
 					bind:value={mathDraft}
 					class="math-popup-input"
-					rows={2}
+					style={`font-size:${notesSettings.fontSize}px`}
+					rows={1}
 					spellcheck="false"
 					placeholder={"LaTeX, e.g. \\frac{a}{b} + x^2"}
 					aria-label="LaTeX"
 				></textarea>
-				<div class="math-popup-preview">{@html renderMath(mathDraft)}</div>
-				<div class="math-popup-actions">
-					<button type="button" class="math-popup-btn" onclick={cancelMathPopup}>Cancel</button>
-					<button
-						type="button"
-						class="math-popup-btn is-primary"
-						disabled={!mathDraft.trim()}
-						onclick={confirmMathPopup}>Insert</button
-					>
-				</div>
+				{#if mathDraft.trim()}
+					<div class="math-popup-preview">{@html renderMath(mathDraft)}</div>
+				{/if}
 			</div>
 		{/if}
 

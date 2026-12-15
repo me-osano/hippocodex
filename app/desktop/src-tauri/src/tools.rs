@@ -7,7 +7,10 @@ use crate::engine;
 use crate::{AppState, blob_path, blobs_dir_of, open_document_blocking};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use std::sync::atomic::Ordering as AtomicOrdering;
 use tauri::State;
 
@@ -423,6 +426,249 @@ pub async fn tool_markdown_to_pdf(
     .map_err(|e| e.to_string())?
 }
 
+
+// ---------------------------------------------------------------------------
+// LibreOffice feature-detected conversion (host layer only: process
+// spawning, temp files and profile isolation live here, never in the
+// pure `hippo-tools` crate). Used for PPTX/XLSX (no native converter)
+// and preferred for DOCX when a system LibreOffice is detected;
+// otherwise DOCX falls back to the built-in text-reflow writer.
+// ---------------------------------------------------------------------------
+
+static LO_LOCK: Mutex<()> = Mutex::new(());
+static LO_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn libreoffice_path() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in ["soffice", "libreoffice", "soffice.exe", "libreoffice.exe"] {
+                candidates.push(dir.join(name));
+            }
+        }
+    }
+    for known in [
+        "/usr/bin/soffice",
+        "/usr/local/bin/soffice",
+        "/opt/libreoffice/program/soffice",
+        "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+    ] {
+        candidates.push(PathBuf::from(known));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(
+            Path::new(&home).join("Applications/LibreOffice.app/Contents/MacOS/soffice"),
+        );
+    }
+    #[cfg(windows)]
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(base) = std::env::var(var) {
+            candidates.push(
+                Path::new(&base).join("LibreOffice/program/soffice.exe"),
+            );
+        }
+    }
+    candidates.into_iter().find(|c| c.is_file())
+}
+
+#[tauri::command]
+pub fn libreoffice_available() -> bool {
+    libreoffice_path().is_some()
+}
+
+fn guard_lo_input(bytes: &[u8], label: &str) -> Result<(), String> {
+    if bytes.len() as u64 > hippo_tools::MAX_INPUT_BYTES {
+        return Err(format!(
+            "this {label} is too large (max {} bytes)",
+            hippo_tools::MAX_INPUT_BYTES
+        ));
+    }
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|_| format!("this does not look like a readable {label}"))?;
+    if archive.len() > 4096 {
+        return Err(format!(
+            "this {label} holds more than 4096 entries and cannot be opened safely"
+        ));
+    }
+    let mut total: u64 = 0;
+    for index in 0..archive.len() {
+        let file = archive
+            .by_index(index)
+            .map_err(|_| format!("this {label} has a damaged directory"))?;
+        if file.encrypted() {
+            return Err(format!(
+                "this {label} is password-protected and cannot be converted"
+            ));
+        }
+        if file.size() > 512 * 1024 * 1024 {
+            return Err("an entry in this document claims too much memory".to_string());
+        }
+        total = total.saturating_add(file.size());
+        if total > 1024 * 1024 * 1024 {
+            return Err("this document declares more data than is safe to open".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn kill_tree(pid: u32) {
+    #[cfg(unix)]
+    {
+        // Negative pid: kill the child's process group (soffice.bin too).
+        let _ = Command::new("kill")
+            .args(["-KILL", &format!("-{pid}")])
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .status();
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+    }
+}
+
+pub(crate) fn libreoffice_convert(bytes: &[u8], ext: &str, label: &str) -> Result<Vec<u8>, String> {
+    let soffice = libreoffice_path().ok_or_else(|| {
+        format!(
+            "LibreOffice wasn't found on this system. Install LibreOffice to convert {label} files, or export to PDF from the original app."
+        )
+    })?;
+    guard_lo_input(bytes, label)?;
+    // Serialize conversions: LO is heavyweight and its profile/cache
+    // machinery is not concurrency-friendly even with unique profiles.
+    let _lock = LO_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let seq = LO_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+    let root = std::env::temp_dir().join(format!("hippo-lo-{}-{seq}", std::process::id()));
+    let result = libreoffice_convert_inner(&soffice, bytes, ext, label, &root);
+    let _ = std::fs::remove_dir_all(&root);
+    result
+}
+
+fn libreoffice_convert_inner(
+    soffice: &Path,
+    bytes: &[u8],
+    ext: &str,
+    label: &str,
+    root: &Path,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let in_dir = root.join("input");
+    let out_dir = root.join("output");
+    let profile = root.join("profile");
+    let home = root.join("home");
+    for dir in [&in_dir, &out_dir, &profile, &home] {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create temp folder: {e}"))?;
+    }
+    let input = in_dir.join(format!("input.{ext}"));
+    std::fs::write(&input, bytes).map_err(|e| format!("cannot write temp file: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&input, std::fs::Permissions::from_mode(0o600));
+    }
+
+    let mut cmd = Command::new(soffice);
+    cmd.arg("--headless")
+        .arg("--norestore")
+        .arg("--convert-to")
+        .arg("pdf")
+        .arg("--outdir")
+        .arg(&out_dir)
+        .arg(format!("-env:UserInstallation=file://{}", profile.display()))
+        .arg(&input)
+        .env("HOME", &home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("could not start LibreOffice: {e}"))?;
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let out_thread = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(p) = out_pipe.as_mut() {
+            let _ = p.read_to_end(&mut v);
+        }
+        v
+    });
+    let err_thread = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(p) = err_pipe.as_mut() {
+            let _ = p.read_to_end(&mut v);
+        }
+        v
+    });
+
+    let timeout = Duration::from_secs(
+        60 + ((bytes.len() / (5 * 1024 * 1024)) as u64).min(120),
+    );
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() > deadline {
+                    kill_tree(child.id());
+                    let _ = child.wait();
+                    return Err(format!(
+                        "LibreOffice conversion of this {label} timed out after {}s",
+                        timeout.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(format!("LibreOffice conversion failed: {e}")),
+        }
+    };
+    let _ = out_thread.join();
+    let stderr = err_thread.join().unwrap_or_default();
+    let tail = |v: &[u8]| -> String {
+        let text = String::from_utf8_lossy(v).into_owned();
+        let chars: Vec<char> = text.chars().collect();
+        let start = chars.len().saturating_sub(500);
+        chars[start..].iter().collect::<String>().trim().to_string()
+    };
+    if !status.success() {
+        return Err(format!(
+            "LibreOffice could not convert this {label}: {}",
+            tail(&stderr)
+        ));
+    }
+    let pdf_path = out_dir.join("input.pdf");
+    let pdf = std::fs::read(&pdf_path).map_err(|_| {
+        format!(
+            "LibreOffice could not convert this {label}: no PDF was produced {}",
+            tail(&stderr)
+        )
+    })?;
+    if pdf.len() > 256 * 1024 * 1024 {
+        return Err(format!(
+            "LibreOffice conversion of this {label} produced an oversized PDF"
+        ));
+    }
+    if !pdf.starts_with(b"%PDF-") {
+        return Err(format!(
+            "LibreOffice conversion of this {label} produced an invalid PDF"
+        ));
+    }
+    match hippo_tools::pdf_page_count(&pdf) {
+        Ok(n) if n > 0 => Ok(pdf),
+        _ => Err(format!(
+            "LibreOffice conversion of this {label} produced an unreadable PDF"
+        )),
+    }
+}
+
 #[tauri::command]
 pub async fn tool_word_to_pdf(
     source: ToolSource,
@@ -437,11 +683,72 @@ pub async fn tool_word_to_pdf(
             Path::new(&dest),
             std::slice::from_ref(&resolved.guard_path),
         )?;
-        let pdf = hippo_tools::docx_to_pdf(&resolved.bytes)?;
+        let (pdf, message) =
+            match libreoffice_convert(&resolved.bytes, "docx", "Word document") {
+                Ok(pdf) => (
+                    pdf,
+                    "Created PDF from Word document (via LibreOffice)".to_string(),
+                ),
+                Err(_) => (
+                    hippo_tools::docx_to_pdf(&resolved.bytes)?,
+                    "Created PDF from Word document (simple layout)".to_string(),
+                ),
+            };
+        write_output(&dest, &pdf)?;
+        Ok(ToolReport { outputs: 1, message })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn tool_pptx_to_pdf(
+    source: ToolSource,
+    dest: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ToolReport, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = single_input!(&state, &source);
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
+        let pdf = libreoffice_convert(
+            &resolved.bytes,
+            "pptx",
+            "PowerPoint presentation",
+        )?;
         write_output(&dest, &pdf)?;
         Ok(ToolReport {
             outputs: 1,
-            message: "Created PDF from Word document".to_string(),
+            message: "Created PDF from PowerPoint presentation (via LibreOffice)".to_string(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn tool_xlsx_to_pdf(
+    source: ToolSource,
+    dest: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ToolReport, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = single_input!(&state, &source);
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
+        let pdf = libreoffice_convert(&resolved.bytes, "xlsx", "Excel spreadsheet")?;
+        write_output(&dest, &pdf)?;
+        Ok(ToolReport {
+            outputs: 1,
+            message: "Created PDF from Excel spreadsheet (via LibreOffice)".to_string(),
         })
     })
     .await
@@ -620,4 +927,54 @@ pub async fn tool_pdf_to_jpg(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+fn minimal_pptx() -> Vec<u8> {
+        // Structurally complete minimal deck (content types, layout,
+        // master, theme) — LibreOffice rejects bare-minimum packages
+        // that Hippocodex's own parser tolerates.
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in [
+            ("[Content_Types].xml", br##"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>"## as &[u8]),
+            ("_rels/.rels", br##"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>"## as &[u8]),
+            ("ppt/presentation.xml", br##"<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldSz cx="9144000" cy="5143500"/><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"## as &[u8]),
+            ("ppt/_rels/presentation.xml.rels", br##"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>"## as &[u8]),
+            ("ppt/slides/slide1.xml", br##"<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="457200" y="228600"/><a:ext cx="8229600" cy="1143000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="3200" b="1"/><a:t>Hello slides</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"## as &[u8]),
+            ("ppt/slides/_rels/slide1.xml.rels", br##"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"## as &[u8]),
+            ("ppt/slideLayouts/slideLayout1.xml", br##"<?xml version="1.0"?><p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" type="blank"><p:cSld name="Blank"><p:spTree/></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"## as &[u8]),
+            ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", br##"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"## as &[u8]),
+            ("ppt/slideMasters/slideMaster1.xml", br##"<?xml version="1.0"?><p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree/></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle/></p:txStyles></p:sldMaster>"## as &[u8]),
+            ("ppt/slideMasters/_rels/slideMaster1.xml.rels", br##"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/></Relationships>"## as &[u8]),
+            ("ppt/theme/theme1.xml", br##"<?xml version="1.0"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office Theme"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2><a:accent1><a:srgbClr val="4472C4"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2><a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4><a:accent5><a:srgbClr val="5B9BD5"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6><a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme><a:fontScheme name="Office"><a:majorFont><a:latin typeface="Calibri"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme><a:fmtScheme name="Office"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectLst/></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"## as &[u8]),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn libreoffice_converts_pptx_when_available() {
+        if libreoffice_path().is_none() {
+            eprintln!("skipping: LibreOffice not detected on this system");
+            return;
+        }
+        let pdf = libreoffice_convert(&minimal_pptx(), "pptx", "PowerPoint presentation")
+            .expect("LibreOffice conversion must succeed");
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert_eq!(hippo_tools::pdf_page_count(&pdf).unwrap_or(0), 1);
+    }
+
+    #[test]
+    fn libreoffice_guard_rejects_non_zip() {
+        let err = guard_lo_input(b"not a zip", "PowerPoint presentation").unwrap_err();
+        assert!(err.contains("readable"), "{err}");
+    }
 }

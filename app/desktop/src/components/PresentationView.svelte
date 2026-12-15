@@ -18,6 +18,8 @@
 	interface PresentationViewProps {
 		model: PresentationModel;
 		title: string;
+		/** 0-based slide to scroll to on open (search-hit provenance). */
+		initialPage?: number | null;
 		inSplit?: boolean;
 		focusMode?: boolean;
 		onToggleFocusMode?: () => void;
@@ -27,6 +29,7 @@
 	let {
 		model,
 		title,
+		initialPage = null,
 		inSplit = false,
 		focusMode = false,
 		onToggleFocusMode,
@@ -60,9 +63,18 @@
 		query = "";
 		showNotes = false;
 		presenting = false;
+		appliedInitialPage = false;
 		stageEl?.scrollTo(0, 0);
 		fit = true;
 		zoom = 1;
+	});
+
+	// Jump to the search-hit slide once per deck mount.
+	let appliedInitialPage = false;
+	$effect(() => {
+		if (appliedInitialPage || initialPage == null) return;
+		appliedInitialPage = true;
+		goTo(initialPage);
 	});
 
 	const slides = $derived(model.slides);
@@ -599,9 +611,9 @@
 	{/if}
 {/snippet}
 
-{#snippet elementEl(el: SlideElement, idx: number, k = 1)}
+{#snippet elementEl(el: SlideElement, idx: number, k = 1, uid = "m")}
 	{#if el.kind === "text_shape"}
-		{@const gid = `pptg-${el.kind}-${idx}`}
+		{@const gid = `pptg-${uid}-${idx}`}
 		<div
 			class="ppt-el"
 			style={`left:${el.x * k}px;top:${el.y * k}px;width:${el.w * k}px;height:${el.h * k}px;transform:${transformOf(el)};${shadowFilter(el, k) ? `filter:${shadowFilter(el, k)};` : ""}`}
@@ -687,13 +699,13 @@
 	{/if}
 {/snippet}
 
-{#snippet slideCanvas(s: PresentationSlide, scale: number)}
+{#snippet slideCanvas(s: PresentationSlide, scale: number, uid = "stage")}
 	<div
 		class="ppt-slide"
 		style={`width:${model.width * scale}px;height:${model.height * scale}px;background:${s.background ? fillCss(s.background) : "#ffffff"};${s.background?.kind === "blip" ? `background-image:url("${s.background.image}");background-size:cover;` : ""}`}
 	>
 		{#each s.elements as el, i}
-			{@render elementEl(el, i, scale)}
+			{@render elementEl(el, i, scale, `${uid}-${s.number}`)}
 		{/each}
 	</div>
 {/snippet}
@@ -797,7 +809,7 @@
 								class="ppt-thumb"
 								style={`width:${thumbW}px;height:${Math.round((thumbW * model.height) / model.width)}px;`}
 							>
-								{@render slideCanvas(sld, thumbW / model.width)}
+								{@render slideCanvas(sld, thumbW / model.width, "thumb")}
 							</span>
 							<span class="ppt-rail-head">
 								<span class="ppt-rail-num">{sld.number}</span>
@@ -860,7 +872,7 @@
 			<div class="ppt-presenter">
 				<div class="ppt-presenter-main">
 					<div style={`width:${model.width * presenterScale}px;height:${model.height * presenterScale}px;flex:none;`}>
-						{@render slideCanvas(showSlide, presenterScale)}
+						{@render slideCanvas(showSlide, presenterScale, "pmain")}
 					</div>
 					<span>{showIndex + 1} / {visibleSlides.length}</span>
 				</div>
@@ -869,7 +881,7 @@
 						<h4>Next slide</h4>
 						{#if nextSlide}
 							<div style={`width:${model.width * nextScale}px;height:${model.height * nextScale}px;`}>
-								{@render slideCanvas(nextSlide, nextScale)}
+								{@render slideCanvas(nextSlide, nextScale, "pnext")}
 							</div>
 						{:else}
 							<p class="ppt-presenter-empty">No next slide</p>
@@ -895,7 +907,7 @@
 		{:else}
 			{#if showSlide}
 				<div style={`width:${model.width * showScale}px;height:${model.height * showScale}px;flex:none;`}>
-					{@render slideCanvas(showSlide, showScale)}
+					{@render slideCanvas(showSlide, showScale, "show")}
 				</div>
 			{/if}
 			<div class="ppt-show-bar">
@@ -1031,6 +1043,8 @@
 		gap: 4px;
 	}
 	.ppt-rail-item {
+		content-visibility: auto;
+		contain-intrinsic-size: 168px 172px;
 		display: flex;
 		flex-direction: column;
 		align-items: stretch;
@@ -1287,6 +1301,31 @@
 		color: inherit;
 		padding: 0 1px;
 		border-radius: 2px;
+	}
+	@media print {
+		.ppt-toolbar,
+		.ppt-rail,
+		.ppt-notice,
+		.ppt-show {
+			display: none !important;
+		}
+		.ppt-stage {
+			overflow: visible;
+			padding: 0;
+			background: #fff;
+			gap: 0;
+		}
+		.ppt-page {
+			content-visibility: visible !important;
+			break-after: page;
+			page-break-after: always;
+		}
+		.ppt-slide {
+			box-shadow: none;
+		}
+		.ppt-viewer {
+			height: auto;
+		}
 	}
 	@media (max-width: 760px) {
 		.ppt-rail {

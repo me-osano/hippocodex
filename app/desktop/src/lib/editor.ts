@@ -746,6 +746,62 @@ export function codeHighlightPlugin(): Plugin {
 		return make;
 	};
 
+	const COPY_SVG =
+		'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+	const CHECK_SVG =
+		'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+	async function copyText(text: string): Promise<boolean> {
+		try {
+			await navigator.clipboard.writeText(text);
+			return true;
+		} catch {
+			const ta = document.createElement("textarea");
+			ta.value = text;
+			ta.style.position = "fixed";
+			ta.style.opacity = "0";
+			document.body.append(ta);
+			ta.select();
+			let ok = false;
+			try {
+				ok = document.execCommand("copy");
+			} catch {
+				ok = false;
+			}
+			ta.remove();
+			return ok;
+		}
+	}
+
+	function makeCopyButton(text: string): HTMLElement {
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "code-copy-btn";
+		btn.title = "Copy code";
+		btn.setAttribute("aria-label", "Copy code");
+		btn.innerHTML = COPY_SVG;
+		const stop = (e: Event) => {
+			e.preventDefault();
+			e.stopPropagation();
+		};
+		btn.addEventListener("pointerdown", stop);
+		btn.addEventListener("mousedown", stop);
+		btn.addEventListener("click", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			void copyText(text).then((ok) => {
+				if (!ok) return;
+				btn.classList.add("is-copied");
+				btn.innerHTML = CHECK_SVG;
+				window.setTimeout(() => {
+					btn.classList.remove("is-copied");
+					btn.innerHTML = COPY_SVG;
+				}, 1200);
+			});
+		});
+		return btn;
+	}
+
 	const build = (state: EditorState): DecorationSet | null => {
 		const decos: Decoration[] = [];
 		state.doc.descendants((node, pos) => {
@@ -770,6 +826,12 @@ export function codeHighlightPlugin(): Plugin {
 					decos.push(Decoration.widget(pos + 1, labelWidgetFor(label), { side: -1 }));
 				}
 			}
+			decos.push(
+				Decoration.widget(pos + node.nodeSize - 1, () => makeCopyButton(text), {
+					side: 1,
+					ignoreSelection: true,
+				}),
+			);
 		});
 		return decos.length ? DecorationSet.create(state.doc, decos) : null;
 	};

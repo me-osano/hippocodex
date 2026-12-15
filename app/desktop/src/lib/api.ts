@@ -480,6 +480,20 @@ export function toolWordToPdf(source: ToolSource, dest: string): Promise<ToolRep
   return invoke<ToolReport>("tool_word_to_pdf", { source, dest });
 }
 
+export function toolPptxToPdf(source: ToolSource, dest: string): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_pptx_to_pdf", { source, dest });
+}
+
+export function toolXlsxToPdf(source: ToolSource, dest: string): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_xlsx_to_pdf", { source, dest });
+}
+
+/** Whether a system LibreOffice executable is available for the
+ *  PowerPoint/Excel → PDF tools (feature-detected at runtime). */
+export function libreofficeAvailable(): Promise<boolean> {
+  return invoke<boolean>("libreoffice_available");
+}
+
 
 export function toolImagesToPdf(sources: ToolSource[], dest: string): Promise<ToolReport> {
   return invoke<ToolReport>("tool_images_to_pdf", { sources, dest });

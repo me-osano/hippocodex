@@ -11,6 +11,7 @@ use hippo_core::*;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tauri::{Manager, State};
 
 use crate::reader::*;
@@ -39,6 +40,56 @@ pub struct LibraryOpenResult {
 /// Import a local file into the library: copy its bytes into the managed
 /// blob store, register it under its content hash, and open the managed
 /// copy. Returns the opened document (PDF engine or file viewer payload).
+
+/// Library setting mirror (Settings → Library), synced from the
+/// frontend at startup and on every change.
+#[tauri::command]
+pub fn set_convert_pptx_on_import(state: State<'_, Arc<AppState>>, enabled: bool) {
+    state
+        .convert_pptx_on_import
+        .store(enabled, Ordering::Relaxed);
+}
+
+/// Convert-on-import is active only when the setting is on AND a
+/// system LibreOffice is detected (feature-detected, never bundled).
+fn convert_pptx_on_import_enabled(state: &Arc<AppState>) -> bool {
+    state.convert_pptx_on_import.load(Ordering::Relaxed)
+        && crate::tools::libreoffice_path().is_some()
+}
+
+/// Store a LibreOffice-converted PDF as the managed blob for a
+/// presentation, registering it as a PDF document under the
+/// presentation's own content hash (stable identity/dedup; the blob
+/// bytes are the PDF). Stale texts are cleared so the PDF indexer
+/// repopulates per-page rows.
+fn store_converted_pptx_pdf(
+    state: &Arc<AppState>,
+    pptx_hash: &str,
+    stem: &str,
+    pdf: &[u8],
+) -> Result<String, String> {
+    write_blob_bytes(state, pptx_hash, pdf)?;
+    let page_count = lopdf::Document::load_from(pdf)
+        .map(|d| d.get_pages().len() as u32)
+        .unwrap_or(0);
+    let info = DocumentInfo {
+        id: pptx_hash.to_string(),
+        title: None,
+        author: None,
+        page_count,
+        page_sizes: Vec::new(),
+        needs_password: false,
+        source_path: None,
+        kind: DocumentKind::Pdf,
+    };
+    let mut storage = state.storage.lock().unwrap();
+    let id = storage
+        .upsert_document(&info, pptx_hash, &format!("{stem}.pdf"), Some(pdf.len() as i64))
+        .map_err(err_string)?;
+    storage.save_page_texts(&id, &[], &[]).map_err(err_string)?;
+    Ok(id)
+}
+
 #[tauri::command]
 pub async fn import_document(
     path: String,
@@ -61,6 +112,37 @@ pub async fn import_document(
                 pdf: Some(result),
                 file: None,
             });
+        }
+        // Presentations convert to PDF on import when the Library
+        // setting is on and LibreOffice is detected; on any failure
+        // the original file is stored natively instead.
+        if matches!(sniff_kind(&head), Sniffed::Zip)
+            && convert_pptx_on_import_enabled(&state)
+            && let Ok(bytes) = read_bounded(&canonical, MAX_PACKAGE_BYTES, "document package")
+            && is_pptx_package(&bytes)
+        {
+            match crate::tools::libreoffice_convert(
+                &bytes,
+                "pptx",
+                "PowerPoint presentation",
+            ) {
+                Ok(pdf) => {
+                    let hash =
+                        hash_of_file(&canonical).ok_or_else(|| "cannot access file".to_string())?;
+                    let stem = file_title(&canonical).unwrap_or_else(|| "document".to_string());
+                    let id = store_converted_pptx_pdf(&state, &hash, &stem, &pdf)?;
+                    let blob = blob_path(&blobs_dir_of(&state), &id);
+                    let result = open_document_blocking(&state, &blob, None, true)?;
+                    return Ok(LibraryOpenResult {
+                        kind: DocumentKind::Pdf,
+                        pdf: Some(result),
+                        file: None,
+                    });
+                }
+                Err(e) => {
+                    eprintln!("[import] LibreOffice presentation conversion failed, storing original: {e}");
+                }
+            }
         }
         let hash = hash_of_file(&canonical).ok_or_else(|| "cannot access file".to_string())?;
         let blobs = blobs_dir_of(&state);
@@ -257,11 +339,56 @@ pub(crate) fn import_to_library(
         );
     }
     let hash = hash_of_file(canonical).ok_or_else(|| "cannot access file".to_string())?;
-    {
+    let existing = {
+        let storage = state.storage.lock().unwrap();
+        storage.get_document_by_hash(&hash).map_err(err_string)?
+    };
+    if let Some(existing) = existing {
+        // Native presentation rows convert in place when the Library
+        // setting is on and LibreOffice is available.
+        if existing.kind == DocumentKind::Pptx && convert_pptx_on_import_enabled(state) {
+            if let Ok(bytes) = read_blob_bytes(state, &existing.id) {
+                match crate::tools::libreoffice_convert(
+                    &bytes,
+                    "pptx",
+                    "PowerPoint presentation",
+                ) {
+                    Ok(pdf) => {
+                        let stem = Path::new(&existing.original_name)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("document");
+                        let _ = store_converted_pptx_pdf(state, &existing.id, stem, &pdf);
+                    }
+                    Err(e) => {
+                        eprintln!("[import] LibreOffice presentation conversion failed, keeping original: {e}");
+                    }
+                }
+            }
+        }
         let mut storage = state.storage.lock().unwrap();
-        if let Some(existing) = storage.get_document_by_hash(&hash).map_err(err_string)? {
-            let _ = storage.touch_last_opened(&existing.id);
-            return Ok((existing.id, false));
+        let _ = storage.touch_last_opened(&existing.id);
+        return Ok((existing.id, false));
+    }
+    // Convert-on-import (Library setting + LibreOffice detected):
+    // store the converted PDF under the presentation's hash.
+    if matches!(sniffed, Sniffed::Zip) && convert_pptx_on_import_enabled(state) {
+        let bytes = read_bounded(canonical, MAX_PACKAGE_BYTES, "document package")?;
+        if is_pptx_package(&bytes) {
+            match crate::tools::libreoffice_convert(
+                &bytes,
+                "pptx",
+                "PowerPoint presentation",
+            ) {
+                Ok(pdf) => {
+                    let stem = file_title(canonical).unwrap_or_else(|| "document".to_string());
+                    let id = store_converted_pptx_pdf(state, &hash, &stem, &pdf)?;
+                    return Ok((id, true));
+                }
+                Err(e) => {
+                    eprintln!("[import] LibreOffice presentation conversion failed, storing original: {e}");
+                }
+            }
         }
     }
     ensure_blob_state(state, canonical)
@@ -275,7 +402,20 @@ pub(crate) fn import_to_library(
     // front so their text indexes as a page-0 corpus row alongside
     // registration, and so unreadable packages fail before any row lands.
     let path_kind = kind_for_path(canonical);
-    let corpus: Option<(DocumentKind, String)> = if matches!(sniffed, Sniffed::Zip)
+    // Presentations index per slide (page = slide index) rather than
+    // as one page-0 corpus row, so hits jump to the right slide.
+    let mut pptx_pages: Option<(Vec<(u32, String)>, f32, f32)> = None;
+    if matches!(sniffed, Sniffed::Zip) {
+        let bytes = read_bounded(canonical, MAX_PACKAGE_BYTES, "document package")?;
+        if is_pptx_package(&bytes) {
+            let model = hippo_document::parse_pptx_model(&bytes)?;
+            let pages = hippo_document::model_slide_texts(&model);
+            pptx_pages = Some((pages, model.width, model.height));
+        }
+    }
+    let corpus: Option<(DocumentKind, String)> = if pptx_pages.is_some() {
+        None
+    } else if matches!(sniffed, Sniffed::Zip)
         || matches!(path_kind, DocumentKind::Csv | DocumentKind::Html)
     {
         Some(extract_corpus_text(canonical, canonical)?)
@@ -297,19 +437,11 @@ pub(crate) fn import_to_library(
         Sniffed::Zip => {
             // Presentations record their slide count as page_count so
             // recents/library lists can show "N slides".
-            let page_count = if corpus
+            let page_count = pptx_pages
                 .as_ref()
-                .is_some_and(|(kind, _)| *kind == DocumentKind::Pptx)
-            {
-                read_bounded(canonical, MAX_PACKAGE_BYTES, "document package")
-                    .ok()
-                    .and_then(|b| hippo_document::parse_pptx_model(&b).ok())
-                    .map(|m| m.slides.len() as u32)
-                    .filter(|n| *n > 0)
-                    .unwrap_or(1)
-            } else {
-                1
-            };
+                .map(|(pages, _, _)| pages.len() as u32)
+                .filter(|n| *n > 0)
+                .unwrap_or(1);
             (
                 corpus
                     .as_ref()
@@ -379,7 +511,22 @@ pub(crate) fn import_to_library(
     let id = storage
         .upsert_document(&info, &hash, &original_name, Some(metadata.len() as i64))
         .map_err(err_string)?;
-    if let Some((corpus_kind, text)) = &corpus
+    if let Some((pages, w, h)) = &pptx_pages {
+        let qualities: Vec<(u32, f64)> = pages
+            .iter()
+            .map(|(page, text)| {
+                (*page, hippo_storage::extraction_quality_of(text, *w, *h))
+            })
+            .collect();
+        storage
+            .save_page_texts_versioned(
+                &id,
+                pages,
+                &qualities,
+                hippo_storage::PPTX_PARSER_VERSION,
+            )
+            .map_err(err_string)?;
+    } else if let Some((corpus_kind, text)) = &corpus
         && let Some(version) = corpus_parser_version(*corpus_kind)
     {
         storage

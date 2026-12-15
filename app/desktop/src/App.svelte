@@ -123,6 +123,11 @@
 	} from "./lib/fonts";
 	import { persistStartupSettings, readStartupSettings, type StartupSettings } from "./lib/startup";
 	import {
+		persistLibrarySettings,
+		readLibrarySettings,
+		type LibrarySettings,
+	} from "./lib/librarySettings";
+	import {
 		addExternalRecent,
 		clearExternalRecents,
 		loadExternalRecents,
@@ -313,6 +318,7 @@
 	let textScale = $state(readTextScale());
 	let uiFont = $state<UiFontId>(readUiFont());
 	let startup = $state<StartupSettings>(readStartupSettings());
+	let librarySettings = $state<LibrarySettings>(readLibrarySettings());
 
 	// Lazy screens (docs/PERFORMANCE.md): heavy views load on first
 	// use, then warm at idle ~1.5s after launch so a first open is
@@ -406,6 +412,19 @@
 		persistUiFont(next);
 		applyUiFont(next);
 	}
+
+	function changeLibrarySettings(next: LibrarySettings) {
+		librarySettings = next;
+		persistLibrarySettings(next);
+	}
+
+	// Mirror the Library convert-on-import setting to the backend
+	// (initial sync + every change) so import paths can act on it.
+	$effect(() => {
+		void invoke("set_convert_pptx_on_import", {
+			enabled: librarySettings.convertPptxToPdfOnImport,
+		}).catch(() => undefined);
+	});
 
 	function changeStartup(next: StartupSettings) {
 		startup = next;
@@ -706,6 +725,9 @@
 	// re-picking the file).
 	let pendingBundlePath = $state<string | null>(null);
 	let pendingGotoPage: number | null = null;
+	// Search-hit target page for file (non-PDF) tabs, consumed by
+	// the presentation viewer to scroll to the responsible slide.
+	let fileInitialPage = $state<number | null>(null);
 	const libraryCount = $derived(
 		libraryDocs.filter((item) => item.deleted_at_unix === null).length,
 	);
@@ -1825,6 +1847,8 @@
 
 	function adoptFile(result: OpenFileResult, opts?: { newTab?: boolean }) {
 		if (deferForUnsaved(() => adoptFile(result, opts))) return;
+		fileInitialPage = pendingGotoPage;
+		pendingGotoPage = null;
 		unhideRecentIds([result.document_id, result.document_id.replace(/^external:/, "")]);
 		if (!result.in_library) {
 			recordExternalRecent(
@@ -2708,6 +2732,7 @@
 						{:else if fileDoc}
 							{#if DocumentViewComp}<DocumentViewComp
 								result={fileDoc}
+								initialPage={fileInitialPage}
 								onAddToLibrary={() => void importCurrentExternal()}
 								onOpenInNotes={() => void openDocumentNote(fileDoc.document_id)}
 								onClose={() => void closeCurrent()}
@@ -2928,6 +2953,7 @@
 		{textScale}
 		{uiFont}
 		{startup}
+		{librarySettings}
 		{ocrLanguages}
 		updateAvailableVersion={availableUpdateVersion}
 		hasUnsavedNotes={notesDirty}
@@ -2936,6 +2962,7 @@
 		onTextScaleStep={stepTextScale}
 		onUiFontChange={changeUiFont}
 		onStartupChange={changeStartup}
+		onLibraryChange={changeLibrarySettings}
 		onDocumentTabsChange={(enabled) => changeAppearance({ ...appearance, showTabs: enabled })}
 		onNotesSettingsChange={changeNotesSettings}
 		onUsernameSave={async (name) => renameUser(name)}

@@ -27,7 +27,12 @@ pub(crate) fn needs_indexing(
         return false;
     }
     match kind {
-        DocumentKind::Pdf => page_count > 0 && stored_texts != page_count as usize,
+        // PDFs and presentations index per page/slide; the counts must
+        // cover every page (legacy pptx-v1 page-0 rows additionally
+        // fail the version check at the call sites below).
+        DocumentKind::Pdf | DocumentKind::Pptx => {
+            page_count > 0 && stored_texts != page_count as usize
+        }
         DocumentKind::Word
         | DocumentKind::Csv
         | DocumentKind::Xlsx
@@ -47,6 +52,25 @@ pub(crate) fn enqueue_index(state: &Arc<AppState>, ids: impl IntoIterator<Item =
     }
 }
 
+/// Legacy pptx rows saved under the old page-0 corpus scheme
+/// (`pptx-v1`) need reindexing into per-slide rows (`pptx-v2`) even
+/// when their row count happens to match the slide count.
+fn pptx_version_stale(
+    storage: &hippo_storage::Storage,
+    id: &str,
+    kind: DocumentKind,
+    stored_texts: usize,
+) -> bool {
+    kind == DocumentKind::Pptx
+        && stored_texts > 0
+        && storage
+            .page_texts_parser_version(id)
+            .ok()
+            .flatten()
+            .as_deref()
+            != Some(hippo_storage::PPTX_PARSER_VERSION)
+}
+
 /// Queue every library document whose stored texts are incomplete.
 pub(crate) fn scan_unindexed(state: &Arc<AppState>) {
     if vault_is_locked(state) {
@@ -59,13 +83,12 @@ pub(crate) fn scan_unindexed(state: &Arc<AppState>) {
         };
         docs.into_iter()
             .filter(|d| {
-                d.deleted_at_unix.is_none()
-                    && needs_indexing(
-                        d.kind,
-                        d.needs_password,
-                        d.page_count,
-                        storage.count_page_texts(&d.id).unwrap_or(0),
-                    )
+                if d.deleted_at_unix.is_some() {
+                    return false;
+                }
+                let stored = storage.count_page_texts(&d.id).unwrap_or(0);
+                needs_indexing(d.kind, d.needs_password, d.page_count, stored)
+                    || pptx_version_stale(&storage, &d.id, d.kind, stored)
             })
             .map(|d| d.id)
             .collect()
@@ -143,12 +166,10 @@ pub(crate) fn index_document_blocking(state: &Arc<AppState>, id: &str) {
         let Some(doc) = storage.get_document_by_hash(id).ok().flatten() else {
             return;
         };
-        if !needs_indexing(
-            doc.kind,
-            doc.needs_password,
-            doc.page_count,
-            storage.get_page_texts(id).map(|t| t.len()).unwrap_or(0),
-        ) {
+        let stored_count = storage.get_page_texts(id).map(|t| t.len()).unwrap_or(0);
+        if !needs_indexing(doc.kind, doc.needs_password, doc.page_count, stored_count)
+            && !pptx_version_stale(&storage, id, doc.kind, stored_count)
+        {
             return;
         }
         (
@@ -176,6 +197,45 @@ pub(crate) fn index_document_blocking(state: &Arc<AppState>, id: &str) {
             let _ = state.storage.lock().unwrap().finish_job(job, status, error);
         }
     };
+    if kind == DocumentKind::Pptx {
+        // Per-slide texts (page = slide index) so search hits jump to
+        // the responsible slide, exactly like PDF pages.
+        let result = read_blob_bytes(state, id)
+            .and_then(|bytes| hippo_document::parse_pptx_model(&bytes));
+        match result {
+            Ok(model) => {
+                let pages = hippo_document::model_slide_texts(&model);
+                let qualities: Vec<(u32, f64)> = pages
+                    .iter()
+                    .map(|(page, text)| {
+                        (
+                            *page,
+                            hippo_storage::extraction_quality_of(text, model.width, model.height),
+                        )
+                    })
+                    .collect();
+                let slide_count = pages.len() as u32;
+                let saved = {
+                    let mut storage = state.storage.lock().unwrap();
+                    if slide_count != page_count && slide_count > 0 {
+                        let _ = storage.set_document_page_count(id, slide_count);
+                    }
+                    storage.save_page_texts_versioned(
+                        id,
+                        &pages,
+                        &qualities,
+                        hippo_storage::PPTX_PARSER_VERSION,
+                    )
+                };
+                match saved {
+                    Ok(()) => finish("done", None),
+                    Err(e) => finish("error", Some(&e.to_string())),
+                }
+            }
+            Err(e) => finish("error", Some(&e)),
+        }
+        return;
+    }
     if kind == DocumentKind::Pdf {
         let progress_state = state.clone();
         let progress_job = job_id.clone();

@@ -221,6 +221,12 @@ impl Parser {
         let Some(style) = style_node else {
             return (None, None);
         };
+        // phClr in a style-matrix entry means "the colour carried by
+        // the referencing fillRef/lnRef element" — resolve that first.
+        let ref_color = |r: &Node| -> Option<(String, f32)> {
+            r.child("schemeClr")
+                .and_then(|c| self.palette.resolve_color_node(c))
+        };
         let mut fill = None;
         if let Some(fr) = style.child("fillRef") {
             let idx = attr_f64(fr, "idx").unwrap_or(0.0) as usize;
@@ -228,7 +234,9 @@ impl Parser {
                 && let Some(entry) = self.theme.fills.get(idx - 1)
             {
                 // Style-matrix entries are fill property bags (a:solidFill…).
-                fill = self.parse_fill(Some(entry), source_part);
+                fill = self.parse_fill(Some(entry), source_part).or_else(|| {
+                    ref_color(fr).map(|(color, alpha)| Fill::Solid { color, alpha })
+                });
             }
         }
         let mut line = None;
@@ -237,14 +245,33 @@ impl Parser {
             if idx > 0
                 && let Some(entry) = self.theme.lines.get(idx - 1)
             {
-                // lnStyleLst entries wrap properties in a:ln.
-                let wrapped = Node {
-                    name: "wrap".to_string(),
-                    attrs: Vec::new(),
-                    children: vec![entry.clone()],
-                    text: String::new(),
-                };
-                line = self.parse_line(Some(&wrapped));
+                let entry_is_phclr = entry
+                    .child("solidFill")
+                    .and_then(|sf| sf.child("schemeClr"))
+                    .and_then(|c| c.attr("val"))
+                    .is_some_and(|v| v == "phClr");
+                if entry_is_phclr {
+                    if let Some((color, alpha)) = ref_color(lr) {
+                        line = Some(LineStyle {
+                            color,
+                            alpha,
+                            width: emu_pt(attr_f64(entry, "w").unwrap_or(9525.0)),
+                            dash: entry
+                                .child("prstDash")
+                                .and_then(|d| d.attr("val"))
+                                .unwrap_or_else(|| "solid".to_string()),
+                        });
+                    }
+                } else {
+                    // lnStyleLst entries wrap properties in a:ln.
+                    let wrapped = Node {
+                        name: "wrap".to_string(),
+                        attrs: Vec::new(),
+                        children: vec![entry.clone()],
+                        text: String::new(),
+                    };
+                    line = self.parse_line(Some(&wrapped));
+                }
             }
         }
         (fill, line)
@@ -900,12 +927,23 @@ pub(super) fn parse_theme(parts: &BTreeMap<String, Vec<u8>>, theme_path: Option<
         .and_then(|e| e.child("clrScheme"))
     {
         for c in &scheme.children {
-            let hex = match c.name.as_str() {
-                "srgbClr" => c.attr("val").map(|v| format!("#{v}")),
-                "sysClr" => c
+            // Entries wrap the actual colour: <a:accent1><a:srgbClr …/></a:accent1>.
+            let Some(inner) = c.children.first() else { continue };
+            let hex = match inner.name.as_str() {
+                "srgbClr" => inner.attr("val").map(|v| format!("#{v}")),
+                "sysClr" => inner
                     .attr("lastClr")
+                    .or_else(|| {
+                        Some(
+                            if inner.attr("val").as_deref() == Some("window") {
+                                "ffffff".to_string()
+                            } else {
+                                "000000".to_string()
+                            },
+                        )
+                    })
                     .map(|v| format!("#{}", v.to_ascii_lowercase())),
-                "prstClr" => c
+                "prstClr" => inner
                     .attr("val")
                     .and_then(|v| preset_color(&v).map(|s| s.to_string())),
                 _ => None,
@@ -1111,8 +1149,23 @@ impl<'a> SlideCtx<'a> {
         } else {
             (None, None)
         };
-        let fill = self.parser.parse_fill(sppr, source_part).or(style_fill);
-        let line = self.parser.parse_line(sppr).or(style_line);
+        let has_fill_spec = sppr.is_some_and(|n| {
+            n.child("solidFill").is_some()
+                || n.child("gradFill").is_some()
+                || n.child("blipFill").is_some()
+                || n.child("noFill").is_some()
+                || n.child("pattFill").is_some()
+        });
+        let fill = if has_fill_spec {
+            self.parser.parse_fill(sppr, source_part)
+        } else {
+            style_fill
+        };
+        let line = if sppr.is_some_and(|n| n.child("ln").is_some()) {
+            self.parser.parse_line(sppr)
+        } else {
+            style_line
+        };
         let shadow = self.parser.parse_shadow(sppr, style);
         let category = match ph.as_ref().map(|(t, _)| t.as_str()) {
             Some("title") => "title",
@@ -1453,5 +1506,27 @@ mod tests {
         assert!((line.width - 1.0).abs() < 0.01);
         let props = props_with_ln("<a:ln><a:noFill/></a:ln>");
         assert!(parser.parse_line(Some(&props)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn clr_scheme_entries_resolve_wrapped_colours() {
+        // clrScheme children (dk1, accent1, …) wrap the actual colour
+        // element — matching the wrapper name against srgbClr/sysClr
+        // (the old bug) yielded an empty palette and every schemeClr
+        // fill silently fell back to none/black.
+        let theme_xml = br#"<?xml version="1.0"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="C9500F"/></a:accent1></a:clrScheme><a:fontScheme name="Office"><a:majorFont><a:latin typeface="Calibri"/></a:majorFont><a:minorFont><a:latin typeface="Arial"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#;
+        let mut parts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        parts.insert("ppt/theme/theme1.xml".to_string(), theme_xml.to_vec());
+        let theme = parse_theme(&parts, Some("ppt/theme/theme1.xml"));
+        assert_eq!(theme.colors.get("accent1").map(|s| s.as_str()), Some("#C9500F"));
+        assert_eq!(theme.colors.get("dk1").map(|s| s.as_str()), Some("#000000"));
+        assert_eq!(theme.colors.get("lt1").map(|s| s.as_str()), Some("#FFFFFF"));
+        assert_eq!(theme.major_font, "Calibri");
+        assert_eq!(theme.minor_font, "Arial");
     }
 }

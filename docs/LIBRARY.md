@@ -153,7 +153,13 @@ library row's displayed kind comes from its stored `kind` column (§5).
 ZIP packages (Word/Excel/PowerPoint/EPUB) are sniffed as an archive and
 then validated by guarded parse, routed by *content* (the extension
 only chooses the first parser tried); other ZIP containers and legacy
-OLE `.doc` are rejected with an explanation. CSV/TSV and HTML are text
+OLE `.doc` are rejected with an explanation. Presentations imported
+with Settings → Library → “Convert presentations to PDF on import”
+on (the default) are stored as LibreOffice-converted PDFs under the
+presentation's own content hash — kind `pdf`, per-page indexed —
+whenever a system LibreOffice is detected; otherwise (or on
+conversion failure) they import natively as `pptx` documents.
+CSV/TSV and HTML are text
 files parsed into a table / text blocks at open. Open-time
 bounds: text files ≤ 8 MiB, images ≤ 32 MiB, ZIP packages ≤ 64 MiB (the
 guarded parser additionally caps declared/inflated ZIP sizes). Image
@@ -352,10 +358,13 @@ not part of bundles yet (thin-slice records stay in the workspace DB).
   `MATCH` + BM25 + built-in `snippet()` over `search_fts`, populated in
   the same transaction as `page_texts`, 100-hit cap, trashed documents
   excluded at query time. Corpus-format documents (Word, CSV, Excel,
-  PowerPoint, EPUB, HTML) store their extracted text as a single
+  EPUB, HTML) store their extracted text as a single
   page-0 row at import (`parser_version` = `docx-v1`/`csv-v1`/`xlsx-v1`/
-  `pptx-v1`/`epub-v1`/`html-v1`), so they are full-text searchable too;
-  the background indexer backfills any corpus row missing one. Created notes join the same index
+  `epub-v1`/`html-v1`), so they are full-text searchable too.
+  Presentations instead store one row per slide (page = slide index,
+  `pptx-v2`), so hits open at the responsible slide; legacy `pptx-v1`
+  page-0 rows reindex automatically; the background indexer
+  backfills any corpus row missing one. Created notes join the same index
   (`origin='note'`, one row per note maintained transactionally with
   note create/save/delete) and surface as `kind="note"` hits that open
   the Notes workspace. One metadata row per document (page `-1`)
