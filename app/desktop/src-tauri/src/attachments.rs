@@ -4,6 +4,7 @@
 use super::AppState;
 use crate::formats::*;
 use crate::vault::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::State;
@@ -96,39 +97,6 @@ pub(crate) fn write_attachment(
     Ok(filename)
 }
 
-pub(crate) fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
-    fn sextet(c: u8) -> Result<u8, String> {
-        match c {
-            b'A'..=b'Z' => Ok(c - b'A'),
-            b'a'..=b'z' => Ok(c - b'a' + 26),
-            b'0'..=b'9' => Ok(c - b'0' + 52),
-            b'+' => Ok(62),
-            b'/' => Ok(63),
-            _ => Err("invalid base64 in attachment data".to_string()),
-        }
-    }
-    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if !clean.len().is_multiple_of(4) {
-        return Err("invalid base64 in attachment data".to_string());
-    }
-    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
-    for chunk in clean.chunks(4) {
-        let pad = chunk.iter().filter(|&&c| c == b'=').count();
-        let mut vals = [0u8; 4];
-        for (i, &c) in chunk.iter().enumerate() {
-            vals[i] = if c == b'=' { 0 } else { sextet(c)? };
-        }
-        out.push((vals[0] << 2) | (vals[1] >> 4));
-        if pad < 2 {
-            out.push(((vals[1] & 0xf) << 4) | (vals[2] >> 2));
-        }
-        if pad < 1 {
-            out.push(((vals[2] & 0x3) << 6) | vals[3]);
-        }
-    }
-    Ok(out)
-}
-
 /// Save a pasted/dropped image (base64 from the webview) as an attachment.
 #[tauri::command]
 pub fn save_attachment(
@@ -136,7 +104,13 @@ pub fn save_attachment(
     data_base64: String,
     state: State<'_, Arc<AppState>>,
 ) -> Result<String, String> {
-    let bytes = base64_decode(&data_base64)?;
+    let clean: String = data_base64
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .collect();
+    let bytes = STANDARD
+        .decode(clean)
+        .map_err(|_| "invalid base64 in attachment data".to_string())?;
     write_attachment(&state, &id, &bytes)
 }
 

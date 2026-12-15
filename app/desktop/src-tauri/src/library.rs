@@ -6,6 +6,7 @@ use crate::blobs::*;
 use crate::bundle;
 use crate::formats::*;
 use crate::indexer::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hippo_core::*;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -661,32 +662,6 @@ pub fn list_jobs(
         .map_err(err_string)
 }
 
-pub(crate) fn base64_encode(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        out.push(ALPHABET[(b[0] >> 2) as usize] as char);
-        out.push(ALPHABET[(((b[0] & 0x3) << 4) | (b[1] >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            ALPHABET[(((b[1] & 0xf) << 2) | (b[2] >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            ALPHABET[(b[2] & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
-/// Max profile-picture bytes (mirrors the identity model's frontend cap).
 pub const MAX_AVATAR_BYTES: u64 = 512 * 1024;
 
 /// Load a picker-approved picture file as a bounded data URL for the
@@ -715,7 +690,7 @@ pub fn load_avatar(path: String) -> Result<String, String> {
         _ => return Err("choose a PNG, JPEG or WebP picture".to_string()),
     };
     let bytes = std::fs::read(&canonical).map_err(|e| format!("cannot read file: {e}"))?;
-    Ok(format!("data:{mime};base64,{}", base64_encode(&bytes)))
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
 }
 
 /// Rebuild the disposable FTS5 search index from canonical rows
