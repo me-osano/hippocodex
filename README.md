@@ -57,7 +57,7 @@ original plan.
 - **Encrypted vault** — optional per-workspace encryption (SQLCipher store,
   encrypted blobs/attachments, Argon2id-wrapped data key) with unlock,
   lock, and passphrase-management flows.
-- **Shell** — seven themes (incl. Pure black) plus reduce-effects and text scale, command palette
+- **Shell** — six themes (incl. Pure black, Matte lavish) plus reduce-effects and text scale, command palette
   (Ctrl+K), shortcuts sheet, notifications, and signed self-updates from
   GitHub releases (manual check in Settings → About; the opt-in startup
   check is off by default — see `docs/RELEASING.md`).

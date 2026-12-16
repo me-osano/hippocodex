@@ -1,8 +1,7 @@
 /* ---------------------------------------------------------------------------
    Hippocodex viewer
-   Seven restrained, local palettes: Light, Dark, AMOLED black, Pure black,
-   Paper, Darkish
-   and Whitish. Ported from the reference build so the new shell and the old
+   Six restrained, local palettes: Light, Dark, Matte lavish, Pure black,
+   Paper and Darkish. Ported from the reference build so the new shell and the old
    surfaces share one token vocabulary.
 --------------------------------------------------------------------------- */
 
@@ -109,72 +108,15 @@
   --text-muted: var(--ink-soft);
 }
 
-:root,
-:root[data-theme="light"] {
+/* Shared defaults for every theme: fonts and note-reading layout.
+   Theme blocks below override the color tokens; note-highlight
+   tokens live in styles/notes.css. */
+:root {
   --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
   --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --font-mono: "SFMono-Regular", ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
   --font-handwriting: "Handwriting", "Edu VIC WA NT Hand", cursive;
   --font-signature: "Autography", cursive;
-
-  /* Light: clean and minimal. */
-  --bg: #ffffff;
-  --bg-elevated: #f7f7f7;
-  --surface: #ffffff;
-  --sidebar-bg: #f2f2f2;
-  --ink: #141414;
-  --ink-soft: #4f4f4f;
-  --ink-faint: #686868;
-  --line: #e4e4e4;
-  --line-strong: #cfcfcf;
-  --accent: #262626;
-  --accent-strong: #111111;
-  --accent-soft: #ededed;
-  --on-accent: #ffffff;
-  --warm: #7a5c2e;
-  --danger: #b52d22;
-  --danger-soft: #f7e2df;
-  --highlight: #f1df9d;
-  --highlight-strong: #dcc05a;
-
-  /* Notes highlight palette. Shared by the toolbar, bubble and rendered text. */
-  --note-highlight-yellow: #f1df9d;
-  --note-highlight-yellow-ink: #2d2510;
-  --note-highlight-green: #8fd0b6;
-  --note-highlight-green-ink: #102e24;
-  --note-highlight-blue: #a9c7ff;
-  --note-highlight-blue-ink: #12233f;
-  --note-highlight-pink: #ff9ba7;
-  --note-highlight-pink-ink: #3a1119;
-  --note-highlight-orange: #f6c98f;
-  --note-highlight-orange-ink: #3d2608;
-  --note-highlight-purple: #d8bdf5;
-  --note-highlight-purple-ink: #301446;
-  --note-highlight-teal: #a7ded2;
-  --note-highlight-teal-ink: #0c342c;
-  --note-highlight-gray: #d9dde5;
-  --note-highlight-gray-ink: #252932;
-
-  --pdf-bg: #ececec;
-  --shadow-soft: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 28px rgb(0 0 0 / 6%);
-  --shadow-float: 0 10px 40px rgb(0 0 0 / 12%);
-
-  --kind-pdf: #a34b3c;
-  --kind-markdown: #3f5d78;
-  --kind-text: #626262;
-  --kind-code: #62466f;
-  --kind-image: #3b6350;
-  --kind-csv: #456238;
-  --kind-spreadsheet: #39734a;
-  --kind-docx: #3f5278;
-
-  --syntax-comment: #7b808a;
-  --syntax-keyword: #70448e;
-  --syntax-string: #2f7a53;
-  --syntax-number: #b06a1d;
-  --syntax-title: #2d67b2;
-  --syntax-variable: #7a4ea3;
-  --syntax-meta: #8a6238;
 
   /* Calm note-reading and list surfaces. Reused by Notes and Markdown viewers. */
   --note-reading-max-width: 720px;
@@ -187,13 +129,11 @@
   --note-row-hover: color-mix(in srgb, var(--ink) 4%, transparent);
   --note-row-selected: color-mix(in srgb, var(--accent) 10%, transparent);
   --note-row-selected-border: color-mix(in srgb, var(--accent) 22%, var(--line));
-
-  color-scheme: light;
 }
 
 /* Dark: nearby graphite surfaces with a pale pearl highlight. */
 /* Interface font overrides (Settings → Appearance; lib/fonts.ts).
-   Placed after the light block so they win the specificity tie. */
+   Placed after the shared defaults so they win the specificity tie. */
 :root[data-ui-font="inter"] {
   --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
 }
@@ -259,8 +199,8 @@
   color-scheme: dark;
 }
 
-/* AMOLED black: true black with a void violet highlight. */
-:root[data-theme="amoled"] {
+/* Matte lavish: matte true black with a lavish violet highlight. */
+:root[data-theme="matte-lavish"] {
   --bg: #000000;
   --bg-elevated: #07050d;
   --surface: #0b0712;
@@ -448,8 +388,8 @@
   color-scheme: dark;
 }
 
-/* Whitish: subtle cool-white surfaces with a near-black highlight. */
-:root[data-theme="whitish"] {
+/* Light: bright neutral surfaces with a near-black highlight (formerly Whitish). */
+:root[data-theme="light"] {
   --bg: #ffffff;
   --bg-elevated: #f8f8f9;
   --surface: #ffffff;

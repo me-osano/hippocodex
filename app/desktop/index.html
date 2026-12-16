@@ -14,17 +14,18 @@
           var colors = {
             light: "#ffffff",
             dark: "#16171b",
-            amoled: "#000000",
+            "matte-lavish": "#000000",
             "pure-black": "#000000",
             paper: "#f5f2ea",
             darkish: "#15161a",
-            whitish: "#ffffff",
           };
           var theme = "dark";
           var raw = localStorage.getItem("hippocodex.appearance.v1");
           if (raw) {
             var saved = JSON.parse(raw);
-            if (saved && colors[saved.theme]) theme = saved.theme;
+            if (saved && saved.theme === "whitish") theme = "light";
+            else if (saved && saved.theme === "amoled") theme = "matte-lavish";
+            else if (saved && colors[saved.theme]) theme = saved.theme;
             if (saved && saved.reduceEffects === true) {
               document.documentElement.dataset.reduceEffects = "true";
             }

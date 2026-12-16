@@ -21,6 +21,11 @@ describe("normalizeThemeId", () => {
 	it("accepts known themes and falls back to the default", () => {
 		expect(normalizeThemeId("paper")).toBe("paper");
 		expect(normalizeThemeId("pure-black")).toBe("pure-black");
+		expect(normalizeThemeId("matte-lavish")).toBe("matte-lavish");
+		expect(normalizeThemeId("light")).toBe("light");
+		// Legacy ids from before the renames migrate, not reset.
+		expect(normalizeThemeId("whitish")).toBe("light");
+		expect(normalizeThemeId("amoled")).toBe("matte-lavish");
 		expect(normalizeThemeId("bogus")).toBe("dark");
 		expect(normalizeThemeId(undefined)).toBe("dark");
 	});

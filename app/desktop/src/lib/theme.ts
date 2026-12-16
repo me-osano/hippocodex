@@ -1,16 +1,15 @@
 /**
- * Appearance state. The seven palettes live in styles/app.css; this module keeps the
+ * Appearance state. The six palettes live in styles/app.css; this module keeps the
  * IDs, storage key and pre-paint behaviour in sync with the reference build.
  */
 
 export type ThemeId =
   | "light"
   | "dark"
-  | "amoled"
+  | "matte-lavish"
   | "pure-black"
   | "paper"
-  | "darkish"
-  | "whitish";
+  | "darkish";
 
 export const APPEARANCE_STORAGE_KEY = "hippocodex.appearance.v1";
 
@@ -34,9 +33,9 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
   {
     id: "light",
     label: "Light",
-    description: "Clean and minimal.",
+    description: "Bright neutral surfaces with an ink highlight.",
     color: "#ffffff",
-    swatch: { bg: "#ffffff", surface: "#f7f7f7", ink: "#141414", accent: "#262626" },
+    swatch: { bg: "#ffffff", surface: "#f8f8f9", ink: "#18181b", accent: "#18181b" },
   },
   {
     id: "dark",
@@ -46,9 +45,9 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
     swatch: { bg: "#16171b", surface: "#121316", ink: "#dcdfe5", accent: "#dcdfe5" },
   },
   {
-    id: "amoled",
-    label: "AMOLED black",
-    description: "True black with a void violet highlight.",
+    id: "matte-lavish",
+    label: "Matte lavish",
+    description: "Matte true black with a lavish violet highlight.",
     color: "#000000",
     swatch: { bg: "#000000", surface: "#07050d", ink: "#f5f1ff", accent: "#b48cff" },
   },
@@ -72,13 +71,6 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
     description: "Easy on the eyes.",
     color: "#15161a",
     swatch: { bg: "#15161a", surface: "#1c1e24", ink: "#ececf1", accent: "#a9c7ff" },
-  },
-  {
-    id: "whitish",
-    label: "Whitish",
-    description: "Bright neutral surfaces with an ink highlight.",
-    color: "#ffffff",
-    swatch: { bg: "#ffffff", surface: "#f8f8f9", ink: "#18181b", accent: "#18181b" },
   },
 ];
 
@@ -233,7 +225,15 @@ export function isThemeId(value: unknown): value is ThemeId {
   return typeof value === "string" && THEME_OPTIONS.some((option) => option.id === value);
 }
 
+/** Stored prefs from before the theme renames (Whitish -> Light,
+ * AMOLED black -> Matte lavish) migrate instead of resetting. */
+const LEGACY_THEME_IDS: Record<string, ThemeId> = {
+  whitish: "light",
+  amoled: "matte-lavish",
+};
+
 export function normalizeThemeId(value: unknown): ThemeId {
+  if (typeof value === "string" && value in LEGACY_THEME_IDS) return LEGACY_THEME_IDS[value];
   return isThemeId(value) ? value : DEFAULT_APPEARANCE.theme;
 }
 

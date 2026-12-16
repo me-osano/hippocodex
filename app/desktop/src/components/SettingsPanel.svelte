@@ -37,7 +37,7 @@
 			id: "appearance",
 			label: "Appearance",
 			icon: "settings",
-			keywords: "theme light dark amoled pure black matte lavish paper effects blur motion text scale tabs containers borders close"
+			keywords: "theme light dark matte lavish pure black paper effects blur motion text scale tabs containers borders close"
 		},
 		{
 			id: "account",
@@ -1591,7 +1591,9 @@
 		gap: 4px;
 		padding: 20px 14px;
 		border-right: 1px solid var(--line);
-		background: var(--surface);
+		/* Follows the main window sidebar palette (--sidebar-bg),
+		   which sits darker than the content panel in every theme. */
+		background: var(--sidebar-bg);
 		overflow-y: auto;
 	}
 
