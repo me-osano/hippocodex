@@ -96,6 +96,7 @@
 		},
 		{ id: "squiggly", label: "Squiggly", color: MARK_KIND_DEFAULTS.squiggly.color },
 		{ id: "sticky_note", label: "Note", color: MARK_KIND_DEFAULTS.sticky_note.color },
+		{ id: "drawing", label: "Draw", color: MARK_KIND_DEFAULTS.drawing.color },
 	] as const;
 	type MarkKind = (typeof MARK_KINDS)[number]["id"];
 	const MARK_LABELS: Record<string, string> = {
@@ -473,6 +474,7 @@
 		colorOverride?: string,
 		opacityOverride?: number,
 		quadsOverride?: import("../lib/api").NormalizedQuad[],
+		strokesOverride?: import("../lib/api").NormalizedPoint[],
 	) {
 		const now = Math.floor(Date.now() / 1000);
 		const kind = (MARK_KINDS.find((k) => k.id === kindOverride)?.id ?? markKind) as Annotation["kind"];
@@ -503,6 +505,7 @@
 					y4: rect.y + rect.height,
 				},
 			],
+			strokes: strokesOverride ?? [],
 			created_at: now,
 			updated_at: now,
 		};

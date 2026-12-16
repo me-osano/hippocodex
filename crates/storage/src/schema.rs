@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     text    TEXT,
     note    TEXT,
     group_id TEXT,
+    strokes TEXT NOT NULL DEFAULT '[]',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -158,9 +159,10 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// rather than silently re-stamped.
 /// v9 adds `ocr_lines` for persisted OCR selection boxes; v10 adds
 /// annotation `opacity` + `note` (mark popup contents); v11 adds
-/// `annotation_quads` (per-line quad geometry for marks); v12 (current)
-/// adds `notes.deleted_at_unix` (soft-delete stamp for note Trash).
-pub(crate) const SCHEMA_VERSION: i64 = 12;
+/// `annotation_quads` (per-line quad geometry for marks); v12 adds
+/// `notes.deleted_at_unix` (soft-delete stamp for note Trash); v13
+/// (current) adds `annotations.strokes` (freehand Drawing marks).
+pub(crate) const SCHEMA_VERSION: i64 = 13;
 
 pub(crate) fn has_column(
     conn: &rusqlite::Connection,
@@ -193,6 +195,13 @@ pub(crate) fn ensure_annotation_columns(conn: &rusqlite::Connection) -> CoreResu
     if !has_column(conn, "annotations", "note")? {
         conn.execute("ALTER TABLE annotations ADD COLUMN note TEXT", [])
             .map_err(db_err)?;
+    }
+    if !has_column(conn, "annotations", "strokes")? {
+        conn.execute(
+            "ALTER TABLE annotations ADD COLUMN strokes TEXT NOT NULL DEFAULT '[]'",
+            [],
+        )
+        .map_err(db_err)?;
     }
     Ok(())
 }
@@ -233,6 +242,7 @@ fn add_column_if_missing(
 /// - →v10: annotation `opacity` + `note` (via
 ///   [`ensure_annotation_columns`]).
 /// - →v12: `notes.deleted_at_unix` (NULL = live; notes Trash).
+/// - →v13: `annotations.strokes` (freehand Drawing points, JSON).
 pub(crate) fn migrate(conn: &rusqlite::Connection, from_version: i64) -> CoreResult<()> {
     if from_version < 3 {
         add_column_if_missing(conn, "documents", "kind", "kind TEXT NOT NULL DEFAULT ''")?;
@@ -286,6 +296,14 @@ pub(crate) fn migrate(conn: &rusqlite::Connection, from_version: i64) -> CoreRes
         // Soft-delete timestamp for notes (Trash): NULL = live.
         add_column_if_missing(conn, "notes", "deleted_at_unix", "deleted_at_unix INTEGER")?;
     }
+    if from_version < 13 {
+        add_column_if_missing(
+            conn,
+            "annotations",
+            "strokes",
+            "strokes TEXT NOT NULL DEFAULT '[]'",
+        )?;
+    }
     Ok(())
 }
 /// Parser/extractor version recorded with every indexed page text
@@ -305,6 +323,9 @@ pub const XLSX_PARSER_VERSION: &str = "xlsx-v1";
 pub const PPTX_PARSER_VERSION: &str = "pptx-v2";
 pub const EPUB_PARSER_VERSION: &str = "epub-v1";
 pub const HTML_PARSER_VERSION: &str = "html-v1";
+/// Parser version for OCR text extracted from standalone image
+/// documents (stored as a single page-0 text for FTS).
+pub const IMAGE_OCR_PARSER_VERSION: &str = "image-ocr-v1";
 /// Default trash retention: soft-deleted documents older than this are
 /// purged permanently at startup.
 pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;

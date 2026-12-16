@@ -15,6 +15,7 @@ export const MARK_KIND_DEFAULTS: Record<string, { color: string; opacity: number
 	squiggly: { color: "#F2994A", opacity: 1 },
 	sticky_note: { color: "#FFD966", opacity: 1 },
 	note: { color: "#FFD966", opacity: 1 },
+	drawing: { color: "#FF8A80", opacity: 1 },
 };
 
 /** CSS color with the annotation's opacity applied (for inline styles).

@@ -1072,6 +1072,7 @@ mod tests {
             note: None,
             group_id: None,
             quads: Vec::new(),
+            strokes: Vec::new(),
             created_at: 1,
             updated_at: 1,
         })

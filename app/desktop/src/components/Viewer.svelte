@@ -41,6 +41,7 @@
       color?: string,
       opacity?: number,
       quads?: import("../lib/api").NormalizedQuad[],
+      strokes?: import("../lib/api").NormalizedPoint[],
     ) => void;
     /** Current annotate-mode kind (for sticky-note click placement). */
     annotateKind?: string;
@@ -954,8 +955,18 @@
           {epoch}
           textLines={linesCache[page] ?? []}
           {highlightQuery}
-          onCreateAnnotation={(rect, text, color, opacity) =>
-            onCreateAnnotation(page, rect, text, undefined, undefined, color, opacity)}
+          onCreateAnnotation={(rect, text, color, opacity, strokes) =>
+            onCreateAnnotation(
+              page,
+              rect,
+              text,
+              undefined,
+              undefined,
+              color,
+              opacity,
+              undefined,
+              strokes,
+            )}
           {annotateKind}
           {selectedMarks}
           {draftMarkDefaults}

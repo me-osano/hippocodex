@@ -34,9 +34,9 @@ pub use bundle::{
 };
 pub use notes::{MAX_NOTE_BODY_BYTES, derive_note_title};
 pub use schema::{
-    CSV_PARSER_VERSION, EPUB_PARSER_VERSION, HTML_PARSER_VERSION, OCR_PARSER_VERSION,
-    PARSER_VERSION, PPTX_PARSER_VERSION, TRASH_RETENTION_SECS, WORD_PARSER_VERSION,
-    XLSX_PARSER_VERSION,
+    CSV_PARSER_VERSION, EPUB_PARSER_VERSION, HTML_PARSER_VERSION, IMAGE_OCR_PARSER_VERSION,
+    OCR_PARSER_VERSION, PARSER_VERSION, PPTX_PARSER_VERSION, TRASH_RETENTION_SECS,
+    WORD_PARSER_VERSION, XLSX_PARSER_VERSION,
 };
 pub use texts::{extraction_quality, extraction_quality_of};
 pub use vault::VaultKeyEnvelope;
@@ -334,6 +334,10 @@ mod tests {
                 width: 0.45,
                 height: 0.025,
             })],
+            strokes: vec![
+                NormalizedPoint { x: 0.2, y: 0.33 },
+                NormalizedPoint { x: 0.5, y: 0.35 },
+            ],
             created_at: 1,
             updated_at: 1,
         };
@@ -345,6 +349,8 @@ mod tests {
         assert_eq!(listed[0].note.as_deref(), Some("check this"));
         assert_eq!(listed[0].quads.len(), 1);
         assert_eq!(listed[0].quads[0].x2, 0.6);
+        assert_eq!(listed[0].strokes.len(), 2);
+        assert_eq!(listed[0].strokes[1].x, 0.5);
         assert!(db.list_annotations(&id, Some(3)).unwrap().is_empty());
         // Restyle: colour/opacity/note update, geometry untouched.
         db.update_annotation(&Annotation {
@@ -411,6 +417,7 @@ mod tests {
             note: None,
             group_id: None,
             quads: Vec::new(),
+            strokes: Vec::new(),
             created_at: 1,
             updated_at: 1,
         };

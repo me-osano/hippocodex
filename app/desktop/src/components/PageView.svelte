@@ -2,6 +2,7 @@
   import {
     pageUrl,
     type Annotation,
+    type NormalizedPoint,
     type NormalizedRect,
     type TextChar,
     type TextLine,
@@ -32,6 +33,7 @@
       text: string | null,
       color?: string,
       opacity?: number,
+      strokes?: NormalizedPoint[],
     ) => void;
     /** Group rows selected for the mark popover (all pages); rendered
      *  only on the page of its first row. */
@@ -289,6 +291,10 @@
   let noteText = $state("");
   let showEditor = $state(false);
   let dragStart: { x: number; y: number } | null = null;
+  // Freehand ink: points captured live, then the drag-draft editor
+  // (colour/opacity/note) confirms it as a Drawing mark.
+  let inkPoints = $state<NormalizedPoint[] | null>(null);
+  let pendingInk = $state<NormalizedPoint[] | null>(null);
 
   function toNormalized(e: PointerEvent, el: HTMLElement): { x: number; y: number } {
     const rect = el.getBoundingClientRect();
@@ -318,6 +324,16 @@
     if (!annotateMode || e.button !== 0) return;
     const el = e.currentTarget as HTMLElement;
     const pos = toNormalized(e, el);
+    // Freehand drawing: capture the stroke live, confirm on release.
+    if (annotateKind === "drawing") {
+      draftColor = draftMarkDefaults?.color ?? "#FF8A80";
+      draftOpacity = draftMarkDefaults?.opacity ?? 1;
+      inkPoints = [pos];
+      pendingInk = null;
+      showEditor = false;
+      el.setPointerCapture(e.pointerId);
+      return;
+    }
     // Sticky notes place by click: fixed 18px box, editor opens at once.
     if (annotateKind === "sticky_note" || annotateKind === "note") {
       const rect = el.getBoundingClientRect();
@@ -355,6 +371,15 @@
   }
 
   function onPointerMove(e: PointerEvent) {
+    if (inkPoints) {
+      const el = e.currentTarget as HTMLElement;
+      const pos = toNormalized(e, el);
+      const last = inkPoints[inkPoints.length - 1];
+      if (Math.hypot(pos.x - last.x, pos.y - last.y) > 0.0012) {
+        inkPoints = [...inkPoints, pos];
+      }
+      return;
+    }
     if (!dragStart || !draft) return;
     const el = e.currentTarget as HTMLElement;
     const pos = toNormalized(e, el);
@@ -367,6 +392,25 @@
   }
 
   function onPointerUp(e: PointerEvent) {
+    if (inkPoints) {
+      const pts = inkPoints.length === 1 ? [inkPoints[0], inkPoints[0]] : inkPoints;
+      inkPoints = null;
+      pendingInk = pts;
+      const pad = 0.003;
+      const xs = pts.map((p) => p.x);
+      const ys = pts.map((p) => p.y);
+      const x0 = Math.max(0, Math.min(...xs) - pad);
+      const y0 = Math.max(0, Math.min(...ys) - pad);
+      draft = {
+        x: x0,
+        y: y0,
+        width: Math.min(1 - x0, Math.max(...xs) + pad - x0),
+        height: Math.min(1 - y0, Math.max(...ys) + pad - y0),
+      };
+      noteText = "";
+      showEditor = true;
+      return;
+    }
     if (!annotateMode) {
       const down = downPos;
       downPos = null;
@@ -392,12 +436,22 @@
       noteText.trim() ? noteText.trim() : null,
       draftColor,
       draftOpacity,
+      pendingInk ?? undefined,
     );
     draft = null;
+    pendingInk = null;
     showEditor = false;
   }
 
   function cancelDraft() {
+    draft = null;
+    pendingInk = null;
+    showEditor = false;
+  }
+
+  function cancelInk() {
+    inkPoints = null;
+    pendingInk = null;
     draft = null;
     showEditor = false;
   }
@@ -465,6 +519,7 @@
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
   onpointerup={onPointerUp}
+  onpointercancel={cancelInk}
 >
   {#if error}
     <div class="page-error">Could not render page {page + 1}: {error}</div>
@@ -528,9 +583,23 @@
   {/each}
 
   {#each annotations as ann (ann.id)}
+    {#if ann.kind === "drawing" && (ann.strokes?.length ?? 0) > 0}
+      <svg class="ann-ink" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+        <polyline
+          points={ann.strokes!.map((p) => `${p.x},${p.y}`).join(" ")}
+          fill="none"
+          stroke={markColorWithOpacity(ann.color, ann.opacity ?? 1)}
+          stroke-width="2"
+          vector-effect="non-scaling-stroke"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    {/if}
     {#each annBoxes(ann) as box, bi (bi)}
       <div
         class="ann"
+        class:kind-drawing={ann.kind === "drawing"}
         class:kind-underline={ann.kind === "underline"}
         class:kind-strikethrough={ann.kind === "strikethrough"}
         class:kind-squiggly={ann.kind === "squiggly"}
@@ -618,7 +687,21 @@
     </div>
   {/if}
 
-  {#if draft}
+  {#if inkPoints && inkPoints.length > 0}
+    <svg class="ann-ink" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+      <polyline
+        points={inkPoints.map((p) => `${p.x},${p.y}`).join(" ")}
+        fill="none"
+        stroke={markColorWithOpacity(draftColor, draftOpacity)}
+        stroke-width="2"
+        vector-effect="non-scaling-stroke"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+  {/if}
+
+  {#if draft && annotateKind !== "drawing"}
     <div
       class="ann draft"
       style="left: {pct(draft.x)}; top: {pct(draft.y)}; width: {pct(

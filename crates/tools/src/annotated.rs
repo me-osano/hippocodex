@@ -41,7 +41,7 @@ pub fn export_annotated_pdf(
 // into page content streams with ExtGState alpha and adds no
 // annotations. Returns the number of marks written.
 
-fn parse_hex_color(s: &str) -> (f64, f64, f64) {
+pub(crate) fn parse_hex_color(s: &str) -> (f64, f64, f64) {
     let h = s.trim_start_matches('#');
     if h.len() == 6
         && let Ok(v) = u32::from_str_radix(h, 16)
@@ -55,7 +55,7 @@ fn parse_hex_color(s: &str) -> (f64, f64, f64) {
     (0.5, 0.5, 0.5)
 }
 
-fn pdf_string(s: &str) -> lopdf::Object {
+pub(crate) fn pdf_string(s: &str) -> lopdf::Object {
     if s.is_ascii() {
         lopdf::Object::String(s.as_bytes().to_vec(), lopdf::StringFormat::Literal)
     } else {
@@ -105,7 +105,10 @@ fn dict_box(dict: &lopdf::Dictionary, key: &[u8]) -> Option<(f64, f64, f64, f64)
 
 /// Effective page box (CropBox preferred, else MediaBox), walking the
 /// Parent chain for inherited entries. Returns (x0, y0, w, h) points.
-fn export_page_box(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> (f64, f64, f64, f64) {
+pub(crate) fn export_page_box(
+    doc: &lopdf::Document,
+    page_id: lopdf::ObjectId,
+) -> (f64, f64, f64, f64) {
     let mut cur = Some(page_id);
     let (mut media, mut crop) = (None, None);
     for _ in 0..12 {
@@ -210,7 +213,7 @@ fn write_live_annotations(
         let first = rows[0];
         let b = export_page_box(doc, page_id);
         let kind = first.kind;
-        if kind == AnnotationKind::Drawing {
+        if kind == AnnotationKind::Drawing && rows.iter().all(|r| r.strokes.is_empty()) {
             continue;
         }
         let mut dict = lopdf::Dictionary::new();
@@ -220,6 +223,7 @@ fn write_live_annotations(
             AnnotationKind::Underline => b"Underline",
             AnnotationKind::Strikethrough => b"StrikeOut",
             AnnotationKind::Squiggly => b"Squiggly",
+            AnnotationKind::Drawing => b"Ink",
             _ => b"Text",
         };
         dict.set("Subtype", lopdf::Object::Name(subtype.to_vec()));
@@ -264,6 +268,25 @@ fn write_live_annotations(
             }
             dict.set("QuadPoints", lopdf::Object::Array(points));
         }
+        if kind == AnnotationKind::Drawing {
+            let mut flat: Vec<lopdf::Object> = Vec::new();
+            for r in rows {
+                for p in &r.strokes {
+                    let (x, y) = norm_to_pdf(p.x as f64, p.y as f64, b);
+                    flat.push(pdf_num(x));
+                    flat.push(pdf_num(y));
+                }
+            }
+            if !flat.is_empty() {
+                dict.set(
+                    "InkList",
+                    lopdf::Object::Array(vec![lopdf::Object::Array(flat)]),
+                );
+                let mut bs = lopdf::Dictionary::new();
+                bs.set("W", pdf_num(1.5));
+                dict.set("BS", lopdf::Object::Dictionary(bs));
+            }
+        }
         let (cr, cg, cb) = parse_hex_color(&first.color);
         dict.set(
             "C",
@@ -294,7 +317,7 @@ fn write_live_annotations(
     Ok(written)
 }
 
-fn fmt_pt(v: f64) -> String {
+pub(crate) fn fmt_pt(v: f64) -> String {
     format!("{v:.2}")
 }
 
@@ -385,7 +408,27 @@ fn flatten_ops_for(ann: &Annotation, b: PdfBox, gs_name: &str) -> String {
                 fmt_pt((y1 - y0).abs())
             ));
         }
-        AnnotationKind::Drawing => {}
+        AnnotationKind::Drawing => {
+            ops.push_str("RG 1.50 w 1 J 1 j ");
+            let mut points: Vec<(f64, f64)> = ann
+                .strokes
+                .iter()
+                .map(|p| norm_to_pdf(p.x as f64, p.y as f64, b))
+                .collect();
+            if points.len() == 1 {
+                let (x, y) = points[0];
+                points.push((x + 1.0, y));
+            }
+            for (i, (x, y)) in points.iter().enumerate() {
+                ops.push_str(&format!(
+                    "{} {} {} ",
+                    fmt_pt(*x),
+                    fmt_pt(*y),
+                    if i == 0 { "m" } else { "l" }
+                ));
+            }
+            ops.push_str("S ");
+        }
     }
     ops.push_str("Q\n");
     ops
@@ -399,7 +442,7 @@ fn flatten_annotations(
     use std::collections::BTreeMap;
     let mut by_page: BTreeMap<u32, Vec<&Annotation>> = BTreeMap::new();
     for ann in anns {
-        if ann.kind == AnnotationKind::Drawing {
+        if ann.kind == AnnotationKind::Drawing && ann.strokes.is_empty() {
             continue;
         }
         by_page.entry(ann.page).or_default().push(ann);
@@ -569,9 +612,24 @@ mod tests {
             note: Some("check".into()),
             group_id: Some("g1".into()),
             quads: vec![NormalizedQuad::from_rect(&rect)],
+            strokes: Vec::new(),
             created_at: 1_700_000_000,
             updated_at: 1_700_000_100,
         }
+    }
+
+    fn drawing_ann() -> Annotation {
+        let mut ann = export_test_ann();
+        ann.id = "draw-1".into();
+        ann.kind = AnnotationKind::Drawing;
+        ann.group_id = None;
+        ann.quads = Vec::new();
+        ann.strokes = vec![
+            hippo_core::NormalizedPoint { x: 0.1, y: 0.2 },
+            hippo_core::NormalizedPoint { x: 0.4, y: 0.25 },
+            hippo_core::NormalizedPoint { x: 0.3, y: 0.4 },
+        ];
+        ann
     }
 
     #[test]
@@ -616,6 +674,45 @@ mod tests {
             "missing paint ops: {text}"
         );
         // Flattened marks are content, not annotations.
+        assert!(reloaded.get_page_annotations(page_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn drawing_exports_as_live_ink() {
+        let mut doc = export_test_doc();
+        let pages = doc.get_pages();
+        let written = write_live_annotations(&mut doc, &pages, &[drawing_ann()]).unwrap();
+        assert_eq!(written, 1);
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        let reloaded = lopdf::Document::load_mem(&buf).unwrap();
+        let page_id = *reloaded.get_pages().get(&1).unwrap();
+        let annots = reloaded.get_page_annotations(page_id).unwrap();
+        assert_eq!(annots.len(), 1);
+        assert_eq!(
+            annots[0].get(b"Subtype").unwrap().as_name().unwrap(),
+            b"Ink"
+        );
+        let ink_list = annots[0].get(b"InkList").unwrap().as_array().unwrap();
+        assert_eq!(ink_list.len(), 1);
+        assert_eq!(ink_list[0].as_array().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn drawing_flattens_to_stroked_path() {
+        let mut doc = export_test_doc();
+        let pages = doc.get_pages();
+        let written = flatten_annotations(&mut doc, &pages, &[drawing_ann()]).unwrap();
+        assert_eq!(written, 1);
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        let reloaded = lopdf::Document::load_mem(&buf).unwrap();
+        let page_id = *reloaded.get_pages().get(&1).unwrap();
+        let content =
+            String::from_utf8_lossy(&reloaded.get_page_content(page_id).unwrap()).into_owned();
+        assert!(content.contains(" m "), "{content}");
+        assert!(content.contains(" l "), "{content}");
+        assert!(content.contains("S "), "{content}");
         assert!(reloaded.get_page_annotations(page_id).unwrap().is_empty());
     }
 

@@ -147,6 +147,20 @@
 	background: color-mix(in srgb, var(--highlight) 55%, transparent);
 	border-color: var(--highlight-strong);
 }
+.ann-ink {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 2;
+	pointer-events: none;
+	overflow: visible;
+}
+.kind-drawing {
+	border-color: transparent !important;
+	background: transparent !important;
+}
 .kind-underline {
 	border-bottom: 3px solid;
 	background: transparent !important;

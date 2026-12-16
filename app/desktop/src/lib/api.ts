@@ -246,6 +246,12 @@ export interface NormalizedQuad {
   y4: number;
 }
 
+/** One point of a freehand stroke, normalized page coordinates. */
+export interface NormalizedPoint {
+  x: number;
+  y: number;
+}
+
 export interface Annotation {
   id: string;
   document_id: string;
@@ -262,6 +268,8 @@ export interface Annotation {
   group_id?: string | null;
   /** Per-line quad geometry; empty = derive from rect. */
   quads?: NormalizedQuad[];
+  /** Freehand stroke points for Drawing marks; empty otherwise. */
+  strokes?: NormalizedPoint[];
   created_at: number;
   updated_at: number;
 }
@@ -460,8 +468,71 @@ export function toolRotate(
   return invoke<ToolReport>("tool_rotate", { source, quarterTurns, dest });
 }
 
-export function toolCompress(source: ToolSource, dest: string): Promise<ToolReport> {
-  return invoke<ToolReport>("tool_compress", { source, dest });
+export type CompressLevel = "lossless" | "quality" | "balanced" | "smallest";
+
+export interface ToolProgress {
+  run_id: string;
+  done: number;
+  total: number;
+}
+
+export function toolCompress(
+  source: ToolSource,
+  dest: string,
+  level: CompressLevel = "lossless",
+  grayscale = false,
+  runId?: string,
+): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_compress", {
+    source,
+    dest,
+    level,
+    grayscale,
+    runId: runId ?? null,
+  });
+}
+
+/** Cancel an in-flight tool run (compression) by run id. */
+export function toolCancel(runId: string): Promise<void> {
+  return invoke<void>("tool_cancel", { runId });
+}
+
+export function toolWatermark(
+  source: ToolSource,
+  dest: string,
+  text: string,
+  opacity: number,
+  diagonal: boolean,
+): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_watermark", { source, dest, text, opacity, diagonal });
+}
+
+export function toolPageNumbers(
+  source: ToolSource,
+  dest: string,
+  align: string,
+  atTop: boolean,
+  showTotal: boolean,
+): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_page_numbers", {
+    source,
+    dest,
+    align,
+    atTop,
+    showTotal,
+  });
+}
+
+/** Small rendered thumbnails (data URLs, null per failed page) for the
+ *  first `maxPages` pages — used by the organize editor. */
+export function toolPdfThumbnails(
+  source: ToolSource,
+  maxPages?: number,
+): Promise<(string | null)[]> {
+  return invoke<(string | null)[]>("tool_pdf_thumbnails", {
+    source,
+    maxPages: maxPages ?? null,
+  });
 }
 
 export function toolPdfToText(source: ToolSource, dest: string): Promise<ToolReport> {
@@ -884,6 +955,28 @@ export function rebuildSearchIndex(): Promise<number> {
   return invoke<number>("rebuild_search_index");
 }
 
+/** Storage-health report: blob integrity verification, missing /
+ *  corrupt sample ids (first 20), orphaned blobs, and usage sizes. */
+export interface StorageHealth {
+  documents: number;
+  referenced_bytes: number;
+  checked: number;
+  ok: number;
+  missing_count: number;
+  corrupt_count: number;
+  missing: string[];
+  corrupt: string[];
+  orphan_blobs: number;
+  orphan_bytes: number;
+  blobs_bytes: number;
+  cache_bytes: number;
+  db_bytes: number;
+}
+
+export function verifyLibraryStorage(): Promise<StorageHealth> {
+  return invoke<StorageHealth>("verify_library_storage");
+}
+
 export function listLibrary(): Promise<LibraryDocument[]> {
   return invoke<LibraryDocument[]>("list_library");
 }
@@ -986,6 +1079,24 @@ export function renameTag(id: string, name: string): Promise<void> {
 
 export function searchLibrary(query: string): Promise<LibrarySearchHit[]> {
   return invoke<LibrarySearchHit[]>("search_library", { query });
+}
+
+export interface FacetCount {
+  name: string;
+  count: number;
+}
+
+/** Facet counts over the documents/notes matching a text search. */
+export interface SearchFacets {
+  documents: number;
+  notes: number;
+  kinds: FacetCount[];
+  collections: FacetCount[];
+  tags: FacetCount[];
+}
+
+export function searchFacets(query: string): Promise<SearchFacets> {
+  return invoke<SearchFacets>("search_facets", { query });
 }
 
 export function exportBundle(

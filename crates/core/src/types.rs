@@ -471,6 +471,25 @@ pub struct LibrarySearchHit {
     pub char_end: Option<u32>,
 }
 
+/// One named facet bucket (kind / collection / tag) with its count of
+/// distinct documents among the current text matches.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FacetCount {
+    pub name: String,
+    pub count: u64,
+}
+
+/// Facet counts over the distinct documents matching a library
+/// search (top matches, mirroring `search_library`'s result set).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SearchFacets {
+    pub documents: u64,
+    pub notes: u64,
+    pub kinds: Vec<FacetCount>,
+    pub collections: Vec<FacetCount>,
+    pub tags: Vec<FacetCount>,
+}
+
 /// A created Markdown note: a first-class text record owned by the
 /// library (not a document blob). Every save that changes the body
 /// appends a revision; `revision` is the optimistic-concurrency token
@@ -548,8 +567,20 @@ pub struct Annotation {
     /// rows; renderers/exporters fall back to a quad from the rect.
     #[serde(default)]
     pub quads: Vec<NormalizedQuad>,
+    /// Freehand stroke points (normalized display space) for
+    /// `Drawing` marks; empty for every other kind.
+    #[serde(default)]
+    pub strokes: Vec<NormalizedPoint>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// One point of a freehand stroke, normalized display-space
+/// coordinates (0..1 across the page, origin top-left).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NormalizedPoint {
+    pub x: f32,
+    pub y: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

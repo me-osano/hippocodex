@@ -4,17 +4,33 @@ use super::{Storage, db_err};
 use hippo_core::*;
 use rusqlite::params;
 
+/// Bounded freehand points: finite, clamped to the page, capped so a
+/// single drawing cannot grow the row without limit.
+fn sanitize_strokes(points: &[NormalizedPoint]) -> Vec<NormalizedPoint> {
+    points
+        .iter()
+        .filter(|p| p.x.is_finite() && p.y.is_finite())
+        .take(10_000)
+        .map(|p| NormalizedPoint {
+            x: p.x.clamp(0.0, 1.0),
+            y: p.y.clamp(0.0, 1.0),
+        })
+        .collect()
+}
+
 impl Storage {
     pub fn create_annotation(&mut self, ann: &Annotation) -> CoreResult<()> {
+        let strokes_json =
+            serde_json::to_string(&sanitize_strokes(&ann.strokes)).unwrap_or_else(|_| "[]".into());
         let tx = self.conn.transaction().map_err(db_err)?;
         tx.execute(
-            "INSERT INTO annotations (id, document_id, page, kind, x, y, width, height, color, opacity, text, note, group_id, created_at, updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+            "INSERT INTO annotations (id, document_id, page, kind, x, y, width, height, color, opacity, text, note, group_id, strokes, created_at, updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
             params![
                 ann.id, ann.document_id, ann.page as i64, kind_str(ann.kind),
                 ann.rect.x, ann.rect.y, ann.rect.width, ann.rect.height,
                 ann.color, ann.opacity.clamp(0.0, 1.0), ann.text, ann.note,
-                ann.group_id, ann.created_at, ann.updated_at
+                ann.group_id, strokes_json, ann.created_at, ann.updated_at
             ],
         )
         .map_err(db_err)?;
@@ -66,7 +82,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, document_id, page, kind, x, y, width, height, color, opacity, text, note, group_id, created_at, updated_at
+                "SELECT id, document_id, page, kind, x, y, width, height, color, opacity, text, note, group_id, created_at, updated_at, strokes
                  FROM annotations WHERE document_id=?1 AND (?2 IS NULL OR page=?2) ORDER BY page, created_at",
             )
             .map_err(db_err)?;
@@ -89,6 +105,11 @@ impl Storage {
                     note: r.get(11)?,
                     group_id: r.get(12)?,
                     quads: Vec::new(),
+                    strokes: {
+                        let raw: Option<String> = r.get(15).ok().flatten();
+                        raw.and_then(|s| serde_json::from_str(&s).ok())
+                            .unwrap_or_default()
+                    },
                     created_at: r.get(13)?,
                     updated_at: r.get(14)?,
                 })

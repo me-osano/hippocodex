@@ -13,10 +13,10 @@ pub use error::{CoreError, CoreResult};
 pub use search::{InMemorySearcher, PageText};
 pub use types::{
     Annotation, AnnotationKind, Bookmark, ChartModel, ChartSeries, DocumentId, DocumentInfo,
-    DocumentKind, EmbeddedAnnotation, Fill, GradientStop, IndexJob, LibraryDocument,
-    LibrarySearchHit, LineStyle, NormalizedQuad, NormalizedRect, Note, NoteSummary, OcrLine,
-    OcrWord, OutlineItem, PageIndex, PageSize, PresentationModel, PresentationSlide,
-    ReadingPosition, SearchHit, Shadow, SlideElement, TILE_SIZE_PX, TableCell, TableData, TableRow,
-    TableSheet, TextBody, TextChar, TextLine, TextPara, TextRun, WordBlock, WordBlockKind,
-    kind_for_path,
+    DocumentKind, EmbeddedAnnotation, FacetCount, Fill, GradientStop, IndexJob, LibraryDocument,
+    LibrarySearchHit, LineStyle, NormalizedPoint, NormalizedQuad, NormalizedRect, Note,
+    NoteSummary, OcrLine, OcrWord, OutlineItem, PageIndex, PageSize, PresentationModel,
+    PresentationSlide, ReadingPosition, SearchFacets, SearchHit, Shadow, SlideElement,
+    TILE_SIZE_PX, TableCell, TableData, TableRow, TableSheet, TextBody, TextChar, TextLine,
+    TextPara, TextRun, WordBlock, WordBlockKind, kind_for_path,
 };
