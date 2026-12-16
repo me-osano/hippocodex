@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::State;
+use tauri::{Emitter, State};
 
 #[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -319,10 +319,48 @@ pub async fn tool_rotate(
     .map_err(|e| e.to_string())?
 }
 
+/// Cancellation flags for long-running tools (currently compression),
+/// keyed by the frontend-generated run id. Progress is emitted as
+/// `tool-progress` events carrying the same id.
+static CANCEL_FLAGS: Mutex<
+    Option<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+> = Mutex::new(None);
+
+fn cancel_flag(run_id: &str) -> Arc<std::sync::atomic::AtomicBool> {
+    let mut guard = CANCEL_FLAGS.lock().unwrap();
+    guard
+        .get_or_insert_with(std::collections::HashMap::new)
+        .entry(run_id.to_string())
+        .or_insert_with(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
+        .clone()
+}
+
+fn unregister_cancel_flag(run_id: &str) {
+    if let Some(map) = CANCEL_FLAGS.lock().unwrap().as_mut() {
+        map.remove(run_id);
+    }
+}
+
+#[tauri::command]
+pub fn tool_cancel(run_id: String) {
+    cancel_flag(&run_id).store(true, AtomicOrdering::Relaxed);
+}
+
+#[derive(Clone, Serialize)]
+pub struct ToolProgress {
+    pub run_id: String,
+    pub done: u32,
+    pub total: u32,
+}
+
 #[tauri::command]
 pub async fn tool_compress(
     source: ToolSource,
     dest: String,
+    level: Option<String>,
+    grayscale: Option<bool>,
+    run_id: Option<String>,
+    app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<ToolReport, String> {
     let state: Arc<AppState> = (*state).clone();
@@ -333,18 +371,122 @@ pub async fn tool_compress(
             Path::new(&dest),
             std::slice::from_ref(&resolved.guard_path),
         )?;
+        let level = hippo_tools::CompressLevel::from_name(level.as_deref().unwrap_or("lossless"))?;
+        let options = hippo_tools::CompressOptions {
+            level,
+            grayscale: grayscale.unwrap_or(false),
+        };
+        let flag = run_id.as_deref().map(cancel_flag);
+        let progress_run_id = run_id.clone().unwrap_or_default();
+        let progress = move |done: u32, total: u32| -> bool {
+            if flag
+                .as_ref()
+                .is_some_and(|f| f.load(AtomicOrdering::Relaxed))
+            {
+                return false;
+            }
+            if !progress_run_id.is_empty() {
+                let _ = app.emit(
+                    "tool-progress",
+                    ToolProgress {
+                        run_id: progress_run_id.clone(),
+                        done,
+                        total,
+                    },
+                );
+            }
+            true
+        };
         let before = resolved.bytes.len();
-        let pdf = hippo_tools::compress_pdf(&resolved.bytes)?;
+        let result = hippo_tools::compress_pdf_options(&resolved.bytes, &options, &progress);
+        if let Some(id) = &run_id {
+            unregister_cancel_flag(id);
+        }
+        let pdf = match result {
+            Ok(pdf) => pdf,
+            Err(e) if e == "cancelled" => {
+                return Err("Compression cancelled — no file was written".to_string());
+            }
+            Err(e) => return Err(e),
+        };
         let after = pdf.len();
         write_output(&dest, &pdf)?;
+        let level_label = match level {
+            hippo_tools::CompressLevel::Lossless => "lossless",
+            hippo_tools::CompressLevel::Quality => "high quality",
+            hippo_tools::CompressLevel::Balanced => "balanced",
+            hippo_tools::CompressLevel::Smallest => "smallest",
+        };
         let message = if after < before {
-            format!("Compressed {before} → {after} bytes")
-        } else {
+            if options.grayscale {
+                format!("Compressed {before} → {after} bytes ({level_label}, grayscale)")
+            } else {
+                format!("Compressed {before} → {after} bytes ({level_label})")
+            }
+        } else if level == hippo_tools::CompressLevel::Lossless {
             format!("Already compressed ({after} bytes)")
+        } else {
+            format!("No smaller result at {level_label} — original kept ({after} bytes)")
         };
         Ok(ToolReport {
             outputs: 1,
             message,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn tool_watermark(
+    source: ToolSource,
+    dest: String,
+    text: String,
+    opacity: f32,
+    diagonal: bool,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ToolReport, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = single_input!(&state, &source);
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
+        let pdf = hippo_tools::watermark_pdf(&resolved.bytes, &text, opacity, diagonal)?;
+        write_output(&dest, &pdf)?;
+        Ok(ToolReport {
+            outputs: 1,
+            message: "Watermarked PDF saved".to_string(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn tool_page_numbers(
+    source: ToolSource,
+    dest: String,
+    align: String,
+    at_top: bool,
+    show_total: bool,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ToolReport, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = single_input!(&state, &source);
+        let dest = guard_dest(
+            &state,
+            Path::new(&dest),
+            std::slice::from_ref(&resolved.guard_path),
+        )?;
+        let pdf = hippo_tools::add_page_numbers_pdf(&resolved.bytes, &align, at_top, show_total)?;
+        write_output(&dest, &pdf)?;
+        Ok(ToolReport {
+            outputs: 1,
+            message: "Page numbers stamped".to_string(),
         })
     })
     .await
@@ -870,6 +1012,114 @@ pub async fn tool_pdf_page_count(
     .map_err(|e| e.to_string())?
 }
 
+/// Best-effort restore of the document that was open before a tool
+/// borrowed the single PDFium worker (PDF→JPG export, thumbnails).
+fn restore_prev_document(
+    state: &Arc<AppState>,
+    prev_ui_id: &Option<String>,
+    prev_external_path: &Option<PathBuf>,
+) {
+    if let Some(prev_id) = prev_ui_id {
+        if prev_id.starts_with("external:") {
+            if let Some(path) = prev_external_path {
+                let _ = open_document_blocking(state, path, None, false);
+            }
+        } else {
+            let blob = blob_path(&blobs_dir_of(state), prev_id);
+            let _ = open_document_blocking(state, &blob, None, true);
+        }
+    }
+}
+
+/// Render small page thumbnails (data URLs, null per failed page) for
+/// the organize editor, through the single PDFium worker. Renders at
+/// most `max_pages` pages from the start; the previously open document
+/// is reopened afterwards, like PDF→JPG.
+#[tauri::command]
+pub async fn tool_pdf_thumbnails(
+    source: ToolSource,
+    max_pages: Option<u32>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<Option<String>>, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = single_input!(&state, &source);
+        let cap = max_pages.unwrap_or(120).clamp(1, 200) as usize;
+        let prev_info = state.info.lock().unwrap().clone();
+        let prev_ui_id = prev_info.as_ref().map(|info| info.id.clone());
+        let prev_external_path = prev_info.as_ref().and_then(|info| info.source_path.clone());
+
+        let run =
+            |state: &Arc<AppState>| -> Result<Vec<Option<String>>, String> {
+                let millis = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let tmp_dir = state.cache_pages_dir.join("tool-input");
+                std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+                let tmp = tmp_dir.join(format!("thumbs-{millis}.pdf"));
+                std::fs::write(&tmp, &resolved.bytes).map_err(|e| e.to_string())?;
+                let finish = |state: &Arc<AppState>| {
+                    let rx = state.worker.submit_close();
+                    let _ = rx.recv();
+                    let _ = std::fs::remove_file(&tmp);
+                };
+                let rx = state.worker.submit_open(tmp.clone(), None);
+                let outcome = match rx.recv() {
+                    Ok(Ok(outcome)) => outcome,
+                    Ok(Err(e)) => {
+                        let _ = std::fs::remove_file(&tmp);
+                        return Err(e);
+                    }
+                    Err(_) => {
+                        let _ = std::fs::remove_file(&tmp);
+                        return Err("render worker unavailable".to_string());
+                    }
+                };
+                let page_count = outcome.info.page_count as usize;
+                let count = page_count.min(cap);
+                let epoch = state.epoch.load(AtomicOrdering::Relaxed);
+                let doc_hash = engine::doc_hash_of(&outcome.info.id);
+                let mut thumbs: Vec<Option<String>> = Vec::with_capacity(count);
+                for page in 0..count {
+                    let size = outcome.info.page_sizes.get(page).copied().unwrap_or(
+                        hippo_core::PageSize {
+                            width: 612.0,
+                            height: 792.0,
+                        },
+                    );
+                    let max_dim = size.width.max(size.height).max(1.0);
+                    let scale = (200.0 / max_dim).clamp(0.05, 1.0);
+                    let key = engine::CacheKey::new(
+                        &doc_hash,
+                        page as u32,
+                        hippo_document::bucket_scale(scale),
+                        0,
+                    );
+                    let rx = state.worker.submit_render(key, epoch, 2);
+                    match rx.recv() {
+                        Ok(Ok(bytes)) => {
+                            use base64::Engine as _;
+                            thumbs.push(Some(format!(
+                                "data:image/png;base64,{}",
+                                base64::engine::general_purpose::STANDARD.encode(&*bytes)
+                            )));
+                        }
+                        _ => thumbs.push(None),
+                    }
+                }
+                finish(state);
+                Ok(thumbs)
+            };
+
+        let result = run(&state);
+        restore_prev_document(&state, &prev_ui_id, &prev_external_path);
+        result
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// PDF → JPEG renders through the single PDFium worker (the only safe
 /// owner of a document handle). The previously open document is reopened
 /// afterwards so the reader is undisturbed.
@@ -986,16 +1236,7 @@ pub async fn tool_pdf_to_jpg(
 
         let result = run(&state);
         // Restore whatever was open before the tool ran (best-effort).
-        if let Some(prev_id) = &prev_ui_id {
-            if prev_id.starts_with("external:") {
-                if let Some(path) = &prev_external_path {
-                    let _ = open_document_blocking(&state, path, None, false);
-                }
-            } else {
-                let blob = blob_path(&blobs_dir_of(&state), prev_id);
-                let _ = open_document_blocking(&state, &blob, None, true);
-            }
-        }
+        restore_prev_document(&state, &prev_ui_id, &prev_external_path);
         let written = result?;
         Ok(ToolReport {
             outputs: written,

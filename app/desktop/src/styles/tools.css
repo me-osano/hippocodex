@@ -287,6 +287,30 @@
   color: var(--ink);
 }
 
+.tools-page-thumb {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 44px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.tools-progress {
+  width: 180px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.tools-progress > div {
+  height: 100%;
+  background: var(--accent, #3b82c4);
+  transition: width 0.2s ease;
+}
+
 .tools-page-rot {
   flex: 0 0 auto;
   color: var(--ink-faint);

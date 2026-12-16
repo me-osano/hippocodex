@@ -1,23 +1,30 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
 	import FileTypeIcon from "./FileTypeIcon.svelte";
+	import { listen } from "@tauri-apps/api/event";
 	import {
 		exportDocumentDialog,
 		openDocumentsDialog,
 		pickDirectoryDialog,
+		toolCancel,
 		toolCompress,
 		toolImagesToPdf,
 		toolMarkdownToPdf,
 		toolMerge,
 		toolOrganize,
+		toolPageNumbers,
 		toolPdfPageCount,
+		toolPdfThumbnails,
 		toolPdfToJpg,
 		toolPdfToMarkdown,
 		toolPdfToText,
 		toolRotate,
 		toolSplit,
+		toolWatermark,
 		libreofficeInfo,
+		type CompressLevel,
 		type LibreOfficeInfo,
+		type ToolProgress,
 		toolPptxToPdf,
 		toolWordToPdf,
 		toolXlsxToPdf,
@@ -38,6 +45,8 @@
 		| "split"
 		| "rotate"
 		| "compress"
+		| "watermark"
+		| "page-numbers"
 		| "images-pdf"
 		| "pdf-jpg"
 		| "word-pdf"
@@ -52,7 +61,17 @@
 		title: string;
 		category: string;
 		description: string;
-		icon: "copy" | "list-ordered" | "grid" | "rotate" | "fit" | "image" | "doc" | "pencil";
+		icon:
+			| "copy"
+			| "list-ordered"
+			| "grid"
+			| "rotate"
+			| "fit"
+			| "image"
+			| "doc"
+			| "pencil"
+			| "hash"
+			| "text-color";
 		multi: boolean;
 		dest: "file" | "dir";
 		defaultName: (stem: string) => string;
@@ -118,11 +137,34 @@
 			id: "compress",
 			title: "Compress PDF",
 			category: "PDF",
-			description: "Recompress streams and drop unused objects. Lossless; gains vary by file.",
+			description:
+				"Lossless stream recompression, or downscale embedded images (lossy) at a chosen level. Text and vectors stay sharp.",
 			icon: "fit",
 			multi: false,
 			dest: "file",
 			defaultName: (stem) => `${stem}-compressed.pdf`,
+			accepts: isPdf,
+		},
+		{
+			id: "watermark",
+			title: "Watermark PDF",
+			category: "PDF",
+			description: "Stamp text diagonally (or centred) on every page of a copy.",
+			icon: "text-color",
+			multi: false,
+			dest: "file",
+			defaultName: (stem) => `${stem}-watermarked.pdf`,
+			accepts: isPdf,
+		},
+		{
+			id: "page-numbers",
+			title: "Add page numbers",
+			category: "PDF",
+			description: "Stamp a page number on every page, upright even on rotated pages.",
+			icon: "hash",
+			multi: false,
+			dest: "file",
+			defaultName: (stem) => `${stem}-numbered.pdf`,
 			accepts: isPdf,
 		},
 		{
@@ -257,9 +299,21 @@
 	let splitSpec = $state("1-3, 5");
 	let rotateQuarter = $state(1);
 	let jpgScale = $state(1.5);
+	let compressLevel = $state<CompressLevel>("lossless");
+	let compressGrayscale = $state(false);
+	let compressProgress = $state<{ done: number; total: number } | null>(null);
+	let compressRunId = $state<string | null>(null);
+	let watermarkText = $state("DRAFT");
+	let watermarkOpacity = $state(25);
+	let watermarkDiagonal = $state(true);
+	let pnAlign = $state("center");
+	let pnAtTop = $state(false);
+	let pnShowTotal = $state(true);
 
 	let orgOrder = $state<number[] | null>(null);
 	let orgRotations = $state<Record<number, number>>({});
+	let orgThumbs = $state<Record<number, string>>({});
+	let orgDragIndex = $state<number | null>(null);
 
 	const tool = $derived(TOOL_DEFS.find((d) => d.id === toolId) ?? TOOL_DEFS[0]);
 	const toolAvailable = (id: ToolId) =>
@@ -302,6 +356,9 @@
 		void toolId;
 		orgOrder = null;
 		orgRotations = {};
+		orgThumbs = {};
+		orgDragIndex = null;
+		compressProgress = null;
 	});
 
 	function pickLibrary(doc: LibraryDocument) {
@@ -342,11 +399,35 @@
 			const count = await toolPdfPageCount(source);
 			orgOrder = Array.from({ length: count }, (_, i) => i + 1);
 			orgRotations = {};
+			orgThumbs = {};
+			// Best-effort thumbnails for the first pages (the worker is
+			// borrowed briefly and the reader restored afterwards).
+			try {
+				const thumbs = await toolPdfThumbnails(source, Math.min(count, 120));
+				const record: Record<number, string> = {};
+				thumbs.forEach((url, i) => {
+					if (url) record[i + 1] = url;
+				});
+				orgThumbs = record;
+			} catch {
+				// Numbered rows still work without thumbnails.
+			}
 		} catch (cause) {
 			onToast(String(cause), "error");
 		} finally {
 			busy = false;
 		}
+	}
+
+	function dropPage(targetIndex: number) {
+		if (!orgOrder || orgDragIndex === null) return;
+		const from = orgDragIndex;
+		orgDragIndex = null;
+		if (from === targetIndex) return;
+		const next = [...orgOrder];
+		const [moved] = next.splice(from, 1);
+		next.splice(targetIndex, 0, moved);
+		orgOrder = next;
 	}
 
 	function movePage(index: number, delta: number) {
@@ -377,7 +458,24 @@
 			return;
 		}
 		busy = true;
+		let unlistenProgress: (() => void) | undefined;
 		try {
+			if (toolId === "compress" && compressLevel !== "lossless") {
+				compressRunId = crypto.randomUUID();
+				compressProgress = { done: 0, total: 0 };
+				try {
+					unlistenProgress = await listen<ToolProgress>("tool-progress", (event) => {
+						if (event.payload.run_id === compressRunId) {
+							compressProgress = {
+								done: event.payload.done,
+								total: event.payload.total,
+							};
+						}
+					});
+				} catch {
+					// Progress is best-effort; the run still completes.
+				}
+			}
 			let report;
 			if (tool.dest === "dir") {
 				const dir = await pickDirectoryDialog();
@@ -407,7 +505,31 @@
 						report = await toolRotate(sources[0], rotateQuarter, dest);
 						break;
 					case "compress":
-						report = await toolCompress(sources[0], dest);
+						report = await toolCompress(
+							sources[0],
+							dest,
+							compressLevel,
+							compressGrayscale,
+							compressRunId ?? undefined,
+						);
+						break;
+					case "watermark":
+						report = await toolWatermark(
+							sources[0],
+							dest,
+							watermarkText,
+							watermarkOpacity / 100,
+							watermarkDiagonal,
+						);
+						break;
+					case "page-numbers":
+						report = await toolPageNumbers(
+							sources[0],
+							dest,
+							pnAlign,
+							pnAtTop,
+							pnShowTotal,
+						);
 						break;
 					case "pdf-text":
 						report = await toolPdfToText(sources[0], dest);
@@ -438,6 +560,13 @@
 		} catch (cause) {
 			onToast(String(cause), "error");
 		} finally {
+			try {
+				unlistenProgress?.();
+			} catch {
+				// already removed
+			}
+			compressRunId = null;
+			compressProgress = null;
 			busy = false;
 		}
 	}
@@ -632,6 +761,84 @@
 				</div>
 				<p class="tools-field-hint">Each page becomes one JPG in the folder you choose.</p>
 			</div>
+		{:else if toolId === "compress"}
+			<div class="tools-section">
+				<h2>Compression</h2>
+				<div class="tools-field">
+					<label for="tools-compress-level">Level</label>
+					<select
+						id="tools-compress-level"
+						bind:value={compressLevel}
+						aria-label="Compression level"
+					>
+						<option value="lossless">Lossless (streams only)</option>
+						<option value="quality">High quality — 200 dpi (lossy)</option>
+						<option value="balanced">Balanced — 150 dpi (lossy)</option>
+						<option value="smallest">Smallest — 120 dpi (lossy)</option>
+					</select>
+				</div>
+				<div class="tools-field" style="margin-top:8px">
+					<label>
+						<input type="checkbox" bind:checked={compressGrayscale} /> Grayscale images
+						(scan mode)
+					</label>
+				</div>
+				<p class="tools-field-hint">
+					Lossy levels downscale embedded photos to the target DPI; text and vector artwork
+					are kept. If nothing gets smaller, the original is kept.
+				</p>
+			</div>
+		{:else if toolId === "watermark"}
+			<div class="tools-section">
+				<h2>Watermark</h2>
+				<div class="tools-field">
+					<label for="tools-watermark-text">Text</label>
+					<input
+						id="tools-watermark-text"
+						type="text"
+						bind:value={watermarkText}
+						maxlength={80}
+						placeholder="DRAFT"
+					/>
+				</div>
+				<div class="tools-field" style="margin-top:8px">
+					<label for="tools-watermark-opacity">Opacity ({watermarkOpacity}%)</label>
+					<input
+						id="tools-watermark-opacity"
+						type="range"
+						min="5"
+						max="100"
+						bind:value={watermarkOpacity}
+					/>
+				</div>
+				<div class="tools-field" style="margin-top:8px">
+					<label><input type="checkbox" bind:checked={watermarkDiagonal} /> Diagonal</label>
+				</div>
+				<p class="tools-field-hint">Latin-1 text only (built-in fonts cannot shape other scripts).</p>
+			</div>
+		{:else if toolId === "page-numbers"}
+			<div class="tools-section">
+				<h2>Page numbers</h2>
+				<div class="tools-field">
+					<label for="tools-pn-align">Position</label>
+					<select id="tools-pn-align" bind:value={pnAlign} aria-label="Page number alignment">
+						<option value="left">Bottom left</option>
+						<option value="center">Bottom centre</option>
+						<option value="right">Bottom right</option>
+					</select>
+					<select
+						value={pnAtTop ? "top" : "bottom"}
+						aria-label="Page number edge"
+						onchange={(e) => (pnAtTop = e.currentTarget.value === "top")}
+					>
+						<option value="bottom">Bottom edge</option>
+						<option value="top">Top edge</option>
+					</select>
+				</div>
+				<div class="tools-field" style="margin-top:8px">
+					<label><input type="checkbox" bind:checked={pnShowTotal} /> Show total (“2 / 9”)</label>
+				</div>
+			</div>
 		{:else if toolId === "organize"}
 			<div class="tools-section">
 				<h2>Pages</h2>
@@ -647,7 +854,20 @@
 				{:else}
 					<div class="tools-page-list">
 						{#each orgOrder as page, index (page)}
-							<div class="tools-page-row">
+							<!-- svelte-ignore a11y_no_static_element_interactions -->
+							<div
+								class="tools-page-row"
+								draggable="true"
+								ondragstart={() => (orgDragIndex = index)}
+								ondragover={(e) => e.preventDefault()}
+								ondrop={(e) => {
+									e.preventDefault();
+									dropPage(index);
+								}}
+							>
+								{#if orgThumbs[page]}
+									<img class="tools-page-thumb" src={orgThumbs[page]} alt="Page {page}" />
+								{/if}
 								<span class="tools-page-num">Page {page}</span>
 								{#if (orgRotations[page] ?? 0) > 0}
 									<span class="tools-page-rot">↻ {(orgRotations[page] ?? 0) * 90}°</span>
@@ -727,6 +947,32 @@
 				<Icon name="tools" size={15} />
 				{busy ? "Working…" : tool.title}
 			</button>
+			{#if busy && toolId === "compress" && compressRunId}
+				<button
+					type="button"
+					class="library-action"
+					onclick={() => void toolCancel(compressRunId!)}
+				>
+					Cancel
+				</button>
+			{/if}
+			{#if compressProgress && compressProgress.total > 0}
+				<div
+					class="tools-progress"
+					role="progressbar"
+					aria-label="Compression progress"
+					aria-valuemin={0}
+					aria-valuemax={compressProgress.total}
+					aria-valuenow={compressProgress.done}
+				>
+					<div
+						style={`width: ${Math.round((compressProgress.done / compressProgress.total) * 100)}%`}
+					></div>
+				</div>
+				<p class="tools-field-hint">
+					Compressing page {compressProgress.done} of {compressProgress.total}…
+				</p>
+			{/if}
 			<p class="tools-safety-note">
 				Outputs are always written where you choose — never over a source file or inside the
 				library storage. Encrypted PDFs are rejected.

@@ -1852,6 +1852,7 @@ dependencies = [
  "hippo-document",
  "hippo-storage",
  "hippo-tools",
+ "image",
  "kamadak-exif",
  "lopdf",
  "serde",

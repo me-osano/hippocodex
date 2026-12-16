@@ -20,7 +20,7 @@ Ctrl+K command palette's "Go to Tools" entry). The catalog has a search box
 | 2 | Organize pages | 1 PDF → 1 PDF (reordered/trimmed/rotated) | PDF surgery |
 | 3 | Split PDF | 1 PDF + ranges → many PDFs (folder) | PDF surgery |
 | 4 | Rotate pages | 1 PDF, 90°/180°/270° → 1 PDF | PDF surgery |
-| 5 | Compress PDF | 1 PDF → 1 PDF (recompressed, lossless) | PDF surgery |
+| 5 | Compress PDF | 1 PDF → 1 PDF (lossless, or lossy image downscale by level) | PDF surgery |
 | 6 | PDF → JPG | 1 PDF → 1 JPG per page (folder) | Rendered conversion |
 | 7 | Images → PDF | many images → 1 PDF (1 image/page) | Conversion |
 | 8 | Word → PDF | 1 `.docx` → 1 PDF | Conversion |
@@ -29,6 +29,8 @@ Ctrl+K command palette's "Go to Tools" entry). The catalog has a search box
 | 11 | PDF → Markdown | 1 PDF → `.md` (heuristic) | Extraction |
 | 12 | PowerPoint → PDF | 1 `.pptx` → 1 PDF | Conversion (LibreOffice) |
 | 13 | Excel → PDF | 1 `.xlsx` → 1 PDF | Conversion (LibreOffice) |
+| 14 | Watermark PDF | 1 PDF + text → 1 stamped PDF | PDF surgery |
+| 15 | Add page numbers | 1 PDF → 1 numbered PDF | PDF surgery |
 
 Default output names (overridable in the save dialog): `merged.pdf`,
 `images.pdf`, `<stem>-organized.pdf`, `<stem>-rotated.pdf`,
@@ -144,11 +146,15 @@ Organize takes the kept pages as an explicit sequence of original 1-based
 page numbers plus per-page clockwise quarter-turn deltas; duplicates,
 out-of-range pages, and rotations referring to removed pages are rejected.
 Rotation adds to the page's existing `/Rotate` (mod 360). The UI is a
-numeric page list: *Load pages* (via `tool_pdf_page_count`), then per-page
+page list: *Load pages* (via `tool_pdf_page_count`), then per-page
 move up/down, rotate-cycle (↻), and remove — removed pages are simply
-excluded from the output copy; the source is untouched. **Rotate pages**
+excluded from the output copy; the source is untouched. Loading also
+renders thumbnails for the first 120 pages through the PDFium worker
+(`tool_pdf_thumbnails`; the previously open document is restored
+afterwards, like PDF→JPG) and rows can be drag-reordered as well as
+button-reordered. **Rotate pages**
 is the same engine with identity order and one delta for all pages
-(90°/180°/270° select). There are no thumbnails in v1 (§10).
+(90°/180°/270° select).
 
 ### 5.3 Split PDF (`split_pdf`)
 
@@ -157,15 +163,23 @@ validated, 1–500 ranges), then each range is built as its own document by
 the same page-copier as merge. Outputs `<stem>-part-<n>.pdf` in the chosen
 folder. Overlapping ranges are allowed (pages may repeat across parts).
 
-### 5.4 Compress PDF (`compress_pdf`)
+### 5.4 Compress PDF (`compress_pdf` / `compress_pdf_options`)
 
-Lossless only: lopdf's `compress()` recompresses streams and
-`prune_objects()` drops unreferenced objects. It does **not** downsample
-or re-encode images, strip metadata, or linearize — gains depend entirely
-on how the source producer stored its streams, and the result can be the
-same size or (rarely) larger; the report says so honestly
-(`Compressed X → Y bytes` vs `Already compressed (Y bytes)`). The output
-is still written either way.
+Four levels: **Lossless** (lopdf `compress()` + `prune_objects()` only),
+and three lossy image-aware levels — *High quality* (200 dpi, JPEG q82),
+*Balanced* (150 dpi, q72), *Smallest* (120 dpi, q58) — which downscale
+embedded raster images to the level DPI relative to each page box and
+re-encode them as JPEG, keeping text/vectors untouched. Only
+DCTDecode/FlateDecode 8-bit RGB/Gray images are recompressed; masked
+(SMask), CMYK and exotic filters are skipped, as are images past a
+cumulative 120 MP decoded-pixel budget. An optional **grayscale (scan
+mode)** switch converts recompressed images to grayscale. Per-image,
+a re-encode that is not smaller than the stored stream is skipped;
+overall, if the result is not smaller than the input the original
+bytes are kept. The run reports per-page progress (`tool-progress`
+events with a run id) and can be cancelled (`tool_cancel`); cancelling
+writes nothing. The report says outcomes honestly (`Compressed X → Y
+bytes (balanced)` vs `No smaller result … original kept`).
 
 ### 5.5 PDF → Text (`pdf_to_text`)
 
@@ -176,13 +190,20 @@ expecting output.
 
 ### 5.6 PDF → Markdown (`pdf_to_markdown` / `text_to_markdown`)
 
-Heuristic structure recovery over extracted page texts: lines become
-paragraphs (joined with spaces, blank lines flush), bullets (`-`, `*`,
-`•`, `·`) normalize to `- `, and short lines (3–90 chars, not ending in
-`.,;:`) are promoted to headings when >70% of letters are uppercase
-(`#`) or ≥80% of words are capitalized (`##`). This is a reading aid, not
-a faithful export: multi-column layouts, tables and code blocks degrade
-to running text.
+Structure-first recovery from the content stream (lopdf operations):
+glyphs are grouped into lines by position, headings are classified by
+font-size ratio to the weighted body size, minority bold/italic/mono
+spans keep inline markers, mono-dominant runs become fenced code,
+bullets/numbered items keep list form, aligned cell gaps become
+Markdown tables, two-column pages are ordered left-column then right
+(gutter detection), and running headers/footers repeated across pages
+plus standalone page numbers are stripped. Pages where structured
+extraction yields far less text than the lopdf plain-text path (rotated
+text, CID fonts) fall back per-page to the older line heuristic
+(`text_to_markdown`: uppercase/Title-Case heading guesses over extracted
+lines). Still a reading aid, not a faithful export — but columns,
+tables and code now survive in the common cases. Scanned pages yield
+nothing here (no OCR in tools; see `docs/OCR.md` for the indexed path).
 
 ### 5.7 Markdown → PDF (`markdown_to_pdf`)
 
@@ -260,6 +281,17 @@ BMP (not SVG/HEIC/TIFF).
 
 ### 5.10 PDF → JPG (`png_to_jpeg` + worker) — see §6.
 
+### 5.11 Watermark (`watermark_pdf`) and page numbers (`add_page_numbers_pdf`)
+
+Both append a content stream per page into a copy (lopdf; the shared
+resource-merging in `pdf.rs` preserves inherited page resources):
+watermark text is stamped centred/diagonal at clamped opacity with a
+base-14 Helvetica-Bold font — Latin-1 only, since those fonts cannot
+shape other scripts (the tool errors rather than substituting `?`).
+Page numbers are stamped upright in display space (rotation-aware
+matrix mapping), at a chosen bottom/top alignment, optionally with
+the page total (`2 / 9`).
+
 ## 6. PDF → JPG rendering path
 
 This is the only tool that needs PDFium, and PDFium handles may only be
@@ -336,16 +368,19 @@ readable in the viewer (see LIBRARY.md §4.4).
   rebuild a fresh catalog; outlines, Info metadata, forms, JavaScript and
   attachments in sources do not carry over. Page content, resources and
   annotations reachable from pages are copied.
-- **Compress is stream-only** (§5.4): already-optimized files won't shrink;
-  image-heavy files need an image-aware recompressor (not proposed as a
-  shell-out — see §10).
-- **Text extraction is lopdf-only:** complex encodings, ligature-heavy or
-  multi-column PDFs can extract out of order or not at all; no OCR exists
-  anywhere in the app (scanned PDFs yield empty text/JPGs still render).
-- **Organize is numeric** (no thumbnails/preview), and merge duplicates
-  shared resources per source (§5.1).
-- **No progress/cancellation** for long conversions (single busy state);
-  batch/watch-folder operation and "add output to library" don't exist yet.
+- **Compress levels skip image types** they cannot safely decode
+  (masked, CMYK, CCITT/JBIG2/JPX) and images past the pixel budget
+  (§5.4); gains on already-optimized files are accordingly limited.
+- **Text extraction is lopdf-only in tools** (the viewer's PDFium path
+  is separate): complex encodings and CID fonts without usable maps
+  fall back to the plain-text heuristic or extract poorly; no OCR in
+  tools (scanned PDFs yield empty text; JPGs still render).
+- **Organize thumbnails cover the first 120 pages** (worker-rendered);
+  longer documents still reorder numerically beyond that, and merge
+  duplicates shared resources per source (§5.1).
+- **Progress/cancellation exists only for compression** (§5.4); other
+  long conversions are single busy-state with no progress. Batch/
+  watch-folder operation and "add output to library" don't exist yet.
 - **PDF→JPG side effects:** temp file in the cache dir during the run,
   previously open document reopened afterwards (§6), partial outputs on
   mid-run failure.
@@ -353,15 +388,12 @@ readable in the viewer (see LIBRARY.md §4.4).
 
 ## 10. Proposed features (not yet implemented)
 
-- **Organize with thumbnails** and drag-to-reorder; duplicate-page support
-  in organize (today: each page at most once).
 - **Preserve document-level features** in surgery where feasible (Info
   dictionary, outlines) and a *metadata editor* tool (title/author/subject
   written into the PDF Info dict) — pure lopdf, no new dependencies.
-- **Image-aware compression** as a pure-Rust option (decode + re-encode
-  DCTDecode images at bounded quality) — explicitly *not* a Ghostscript
-  shell-out, to keep the no-external-binaries rule; gated behind the same
-  caps and labelled lossy in the UI.
+  (Shipped since this list was written: thumbnail organize with drag
+  reorder, duplicate-page support is still pending; image-aware
+  compression levels, watermark and page-number stamps — §5.2/§5.4/§5.11.)
 - **PDF→PNG** alongside JPG (choice of format + JPEG quality), and
   page-range selection for JPG export (today: all pages, ≤500).
 - **Richer layout engine:** embedded subset fonts / proper Unicode
