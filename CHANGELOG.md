@@ -9,6 +9,49 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [0.2.3] - 2026-12-16
+
+### Changed
+
+- **Light theme**: Whitish is renamed to Light (stylesheet block and
+  stored id `whitish` → `light`; the previous Light palette is
+  removed). Stored Whitish preferences migrate automatically.
+- **Matte lavish theme**: AMOLED black is renamed to Matte lavish
+  (id `amoled` → `matte-lavish`, matte true black with a lavish
+  violet highlight); the separate deep-purple Matte lavish palette
+  is removed. Stored AMOLED preferences migrate automatically.
+- **Settings sidebar**: the settings navigation now follows the main
+  window sidebar palette (`--sidebar-bg`) — darker than the settings
+  content panel in every theme.
+
+### Added
+
+- **Structured PDF → Markdown**: the tools converter now rebuilds
+  lines from content-stream geometry — size-ratio headings, inline
+  styles, mono code blocks, detected tables, two-column ordering, and
+  running header/footer stripping — with the previous line heuristic
+  as a per-page fallback.
+- **Compress levels**: lossy image-aware compression (200/150/120 dpi
+  at bounded JPEG quality, optional grayscale scan mode) beside the
+  lossless mode, with per-page progress events and cancellation; a
+  result that is not smaller keeps the original bytes.
+- **Watermark and page-number tools**: stamp text on every page
+  (diagonal optional, Latin-1) or rotation-aware page numbers.
+- **Thumbnail organize editor**: page thumbnails (first 120 pages)
+  with drag-to-reorder alongside the existing move/rotate/remove
+  controls.
+- **Freehand drawing marks**: draw on a PDF page with the new Draw
+  tool; strokes persist (schema v13) and export as live Ink
+  annotations or flattened paths.
+- **Search facets**: kind/collection/tag counts over the current text
+  matches in the Library, with one-click filters.
+- **Image OCR indexing**: standalone image documents are OCR'd in the
+  background (OCR builds with tessdata) into searchable page-0 rows.
+- **Storage verification**: Settings → About → Library storage →
+  Verify re-hashes every blob against its document id and reports
+  missing/corrupt/orphaned files plus database/blob/cache usage.
+
+
 ## [0.2.2] - 2026-12-16
 
 ### Changed
