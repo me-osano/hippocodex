@@ -80,7 +80,6 @@
 			aria-label={`Magnification ${percent} percent. Choose a zoom preset or fit mode.`}
 		>
 			{percent}%
-			<span class="mag-pill-chev" class:is-open={open}><Icon name="chevron-down" size={11} /></span>
 		</button>
 	</Tooltip>
 	<span class="mag-pill-sep" aria-hidden="true"></span>
@@ -191,17 +190,6 @@
 	.mag-pill.is-open .mag-pill-center {
 		background: color-mix(in srgb, var(--accent) 18%, transparent);
 		color: var(--ink);
-	}
-	.mag-pill-chev {
-		display: inline-flex;
-		opacity: 0.55;
-		transition:
-			transform 0.15s ease,
-			opacity 0.15s ease;
-	}
-	.mag-pill-chev.is-open {
-		transform: rotate(180deg);
-		opacity: 1;
 	}
 	.mag-pill-btn:focus-visible {
 		outline: 2px solid var(--accent);
