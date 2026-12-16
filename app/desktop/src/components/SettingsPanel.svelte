@@ -36,7 +36,7 @@
 			id: "appearance",
 			label: "Appearance",
 			icon: "settings",
-			keywords: "theme light dark amoled paper effects blur motion text scale tabs containers borders close"
+			keywords: "theme light dark amoled pure black paper effects blur motion text scale tabs containers borders close"
 		},
 		{
 			id: "account",

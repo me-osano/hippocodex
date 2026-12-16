@@ -20,6 +20,7 @@ function stubStorage(initial: Record<string, string> = {}) {
 describe("normalizeThemeId", () => {
 	it("accepts known themes and falls back to the default", () => {
 		expect(normalizeThemeId("paper")).toBe("paper");
+		expect(normalizeThemeId("pure-black")).toBe("pure-black");
 		expect(normalizeThemeId("bogus")).toBe("dark");
 		expect(normalizeThemeId(undefined)).toBe("dark");
 	});

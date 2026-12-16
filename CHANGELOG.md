@@ -20,6 +20,13 @@ into the release description.
   `hippocodex-mark.svg` composition, which is removed. The titlebar
   already used it.
 
+### Added
+
+- **Pure black theme**: a neutral true-black palette (pure #000
+  surfaces, monochrome white highlight) alongside AMOLED black's
+  violet-tinted variant; selectable in Settings → Appearance and
+  included in the theme cycle, with pre-paint support.
+
 ## [0.2.1] - 2026-12-16
 
 Patch release fixing the v0.2.0 CI/release pipeline. No user-facing

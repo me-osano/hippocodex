@@ -1,9 +1,16 @@
 /**
- * Appearance state. The six palettes live in styles/app.css; this module keeps the
+ * Appearance state. The seven palettes live in styles/app.css; this module keeps the
  * IDs, storage key and pre-paint behaviour in sync with the reference build.
  */
 
-export type ThemeId = "light" | "dark" | "amoled" | "paper" | "darkish" | "whitish";
+export type ThemeId =
+  | "light"
+  | "dark"
+  | "amoled"
+  | "pure-black"
+  | "paper"
+  | "darkish"
+  | "whitish";
 
 export const APPEARANCE_STORAGE_KEY = "hippocodex.appearance.v1";
 
@@ -44,6 +51,13 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
     description: "True black with a void violet highlight.",
     color: "#000000",
     swatch: { bg: "#000000", surface: "#07050d", ink: "#f5f1ff", accent: "#b48cff" },
+  },
+  {
+    id: "pure-black",
+    label: "Pure black",
+    description: "True black, neutral monochrome.",
+    color: "#000000",
+    swatch: { bg: "#000000", surface: "#050505", ink: "#f5f5f5", accent: "#f5f5f5" },
   },
   {
     id: "paper",

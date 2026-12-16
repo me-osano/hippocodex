@@ -1,6 +1,7 @@
 /* ---------------------------------------------------------------------------
    Hippocodex viewer
-   Six restrained, local palettes: Light, Dark, AMOLED black, Paper, Darkish
+   Seven restrained, local palettes: Light, Dark, AMOLED black, Pure black,
+   Paper, Darkish
    and Whitish. Ported from the reference build so the new shell and the old
    surfaces share one token vocabulary.
 --------------------------------------------------------------------------- */
@@ -298,6 +299,52 @@
   --syntax-title: #8ec5ff;
   --syntax-variable: #d6b3ff;
   --syntax-meta: #f0b7ff;
+
+  color-scheme: dark;
+}
+
+/* Pure black: neutral true black, monochrome white highlight. */
+:root[data-theme="pure-black"] {
+  --bg: #000000;
+  --bg-elevated: #050505;
+  --surface: #000000;
+  --sidebar-bg: #000000;
+  --ink: #f5f5f5;
+  --ink-soft: #c8c8c8;
+  --ink-faint: #9a9a9a;
+  --line: #1c1c1c;
+  --line-strong: #333333;
+  --accent: #f5f5f5;
+  --accent-strong: #ffffff;
+  --accent-soft: #161616;
+  --on-accent: #000000;
+  --warm: #e0b184;
+  --danger: #ff9e93;
+  --danger-soft: #2b1512;
+  --highlight: #55503a;
+  --highlight-strong: #e8d98a;
+  --pdf-bg: #000000;
+  --code-block-background: #0a0a0a;
+  --table-header-background: #3d3d3d;
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 65%), 0 8px 28px rgb(0 0 0 / 55%);
+  --shadow-float: 0 10px 40px rgb(0 0 0 / 75%);
+
+  --kind-pdf: #e99a89;
+  --kind-markdown: #9fbfe8;
+  --kind-text: #babcc8;
+  --kind-code: #c7ace8;
+  --kind-image: #8fd0b6;
+  --kind-csv: #bfd294;
+  --kind-spreadsheet: #8fd0b6;
+  --kind-docx: #a8b9e8;
+
+  --syntax-comment: #7a7a7a;
+  --syntax-keyword: #c792ea;
+  --syntax-string: #7fdb9a;
+  --syntax-number: #f2d38a;
+  --syntax-title: #82aaff;
+  --syntax-variable: #d6b3ff;
+  --syntax-meta: #f0a6c8;
 
   color-scheme: dark;
 }
