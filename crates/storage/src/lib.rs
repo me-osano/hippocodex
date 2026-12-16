@@ -461,8 +461,14 @@ mod tests {
                 width REAL NOT NULL, height REAL NOT NULL, color TEXT NOT NULL,
                 text TEXT, group_id TEXT,
                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+             CREATE TABLE notes (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                document_id TEXT, tags TEXT NOT NULL DEFAULT '[]');
              INSERT INTO documents VALUES ('{hash}', '{hash}', 'Paper', NULL, 'paper.pdf', 3, 10, 0, 'pdf', NULL, 1, 1);
-             INSERT INTO annotations VALUES ('ann1', '{hash}', 0, 'highlight', 0.1, 0.2, 0.3, 0.02, '#7FD3FF', 'quote', NULL, 1, 1);"
+             INSERT INTO annotations VALUES ('ann1', '{hash}', 0, 'highlight', 0.1, 0.2, 0.3, 0.02, '#7FD3FF', 'quote', NULL, 1, 1);
+             INSERT INTO notes VALUES ('note1', 'N', 'body', 1, 1, 1, NULL, '[]');"
         );
         let path = write_fixture_db("hippo-migrate-v9-test", &ddl, 9);
         let db = Storage::open(&path).unwrap();
@@ -486,6 +492,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(quads, 1);
+        // v12: notes gain the soft-delete stamp; existing notes stay live.
+        assert!(schema::has_column(&db.conn, "notes", "deleted_at_unix").unwrap());
+        let notes = db.list_notes().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].id, "note1");
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

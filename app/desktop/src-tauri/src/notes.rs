@@ -132,6 +132,19 @@ pub fn save_note(
 }
 
 #[tauri::command]
+/// Remove attachment files referenced only by a permanently deleted
+/// note body (shared by delete_note and empty-trash purging).
+pub(crate) fn gc_note_attachments(state: &Arc<AppState>, body: &str) {
+    let referenced = referenced_attachments(state);
+    let dir = attachments_dir_of(state);
+    for name in attachment_refs_in_body(body) {
+        if !referenced.contains(&name) {
+            let _ = std::fs::remove_file(dir.join(&name));
+        }
+    }
+}
+
+#[tauri::command]
 pub fn delete_note(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     let body = {
         let storage = state.storage.lock().unwrap();
@@ -142,15 +155,42 @@ pub fn delete_note(id: String, state: State<'_, Arc<AppState>>) -> Result<(), St
         storage.delete_note(&id).map_err(err_string)?;
     }
     if let Some(body) = body {
-        let referenced = referenced_attachments(&state);
-        let dir = attachments_dir_of(&state);
-        for name in attachment_refs_in_body(&body) {
-            if !referenced.contains(&name) {
-                let _ = std::fs::remove_file(dir.join(&name));
-            }
-        }
+        gc_note_attachments(&state, &body);
     }
     Ok(())
+}
+
+/// Move a note to Trash (soft delete: restorable, attachments kept).
+#[tauri::command]
+pub fn trash_note(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .trash_note(&id)
+        .map_err(err_string)
+}
+
+/// Restore a trashed note.
+#[tauri::command]
+pub fn restore_note(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .restore_trashed_note(&id)
+        .map_err(err_string)
+}
+
+/// Trashed notes for the Trash view, most recently trashed first.
+#[tauri::command]
+pub fn list_trashed_notes(state: State<'_, Arc<AppState>>) -> Result<Vec<NoteSummary>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .list_trashed_notes()
+        .map_err(err_string)
 }
 /// Write a note's current Markdown body to a user-chosen destination
 /// (the destination comes from the native save dialog in the frontend;

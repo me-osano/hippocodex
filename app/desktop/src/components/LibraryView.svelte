@@ -5,7 +5,7 @@
 	import MenuSelect from "./MenuSelect.svelte";
 	import ConfirmDialog from "./ConfirmDialog.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
-	import type { IndexJob, LibraryDocument, LibrarySearchHit } from "../lib/api";
+	import type { IndexJob, LibraryDocument, LibrarySearchHit, NoteSummary } from "../lib/api";
 	import { formatBytes, formatRelativeDate, libraryDisplayName } from "../lib/format";
 
 	import "../styles/library.css";
@@ -32,6 +32,9 @@
 		onImportFile: () => void;
 		onHippobundle: () => void;
 		onTrashDocument: (id: string) => void;
+		trashedNotes?: NoteSummary[];
+		onRestoreNote?: (id: string) => void;
+		onDeleteNoteForever?: (id: string) => void;
 		onRestoreDocument: (id: string) => void;
 		onDeleteForever: (id: string) => void;
 		onEmptyTrash: () => void;
@@ -74,6 +77,9 @@
 		onImportFile,
 		onHippobundle,
 		onTrashDocument,
+		trashedNotes = [],
+		onRestoreNote,
+		onDeleteNoteForever,
 		onRestoreDocument,
 		onDeleteForever,
 		onEmptyTrash,
@@ -128,7 +134,8 @@
 	type ConfirmState =
 		| { kind: "trash"; ids: string[] }
 		| { kind: "delete"; ids: string[] }
-		| { kind: "emptyTrash"; count: number };
+		| { kind: "emptyTrash"; count: number }
+		| { kind: "deleteNoteForever"; id: string; title: string };
 	let confirmDialog = $state<ConfirmState | null>(null);
 
 	function requestTrash(ids: string[]) {
@@ -146,6 +153,8 @@
 			else onBulkTrash(pending.ids);
 			checkedIds = new Set([...checkedIds].filter((id) => !pending.ids.includes(id)));
 			if (pending.ids.includes(selectedId ?? "")) selectedId = null;
+		} else if (pending.kind === "deleteNoteForever") {
+			onDeleteNoteForever?.(pending.id);
 		} else if (pending.kind === "delete") {
 			if (pending.ids.length === 1) onDeleteForever(pending.ids[0]);
 			else onBulkDeleteForever(pending.ids);
@@ -183,6 +192,15 @@
 				body: one
 					? "This cannot be undone. The record and any stored copy no longer used by this workspace will be removed."
 					: "This cannot be undone. The records and any stored copies no longer used by this workspace will be removed.",
+				confirmLabel: "Delete permanently",
+				danger: true,
+			};
+		}
+		if (c.kind === "deleteNoteForever") {
+			return {
+				eyebrow: "Delete permanently",
+				title: `Delete “${c.title || "note"}” permanently?`,
+				body: "This cannot be undone. The note, its version history, and attachments no longer used by any note will be removed.",
 				confirmLabel: "Delete permanently",
 				danger: true,
 			};
@@ -611,8 +629,8 @@
 				<button
 					type="button"
 					class="btn-danger"
-					disabled={busy || scoped.length === 0}
-					onclick={() => (confirmDialog = { kind: "emptyTrash", count: scoped.length })}
+					disabled={busy || (scoped.length === 0 && trashedNotes.length === 0)}
+					onclick={() => (confirmDialog = { kind: "emptyTrash", count: scoped.length + trashedNotes.length })}
 				>
 					<Icon name="trash" size={15} /> Empty trash
 				</button>
@@ -663,6 +681,40 @@
 			</ul>
 		{:else}
 			<p class="library-overview-empty">No records in this section yet.</p>
+		{/if}
+
+		{#if view === "trash" && trashedNotes.length > 0}
+			<h3 class="library-filter-heading">Trashed notes</h3>
+			<ul class="library-label-list">
+				{#each trashedNotes as note (note.id)}
+					<li class="library-label-row">
+						<span class="library-note-trash-title">{note.title || "Untitled note"}</span>
+						<button
+							type="button"
+							class="library-label-icon-button"
+							aria-label={`Restore note ${note.title || ""}`}
+							title="Restore note"
+							onclick={() => onRestoreNote?.(note.id)}
+						>
+							<Icon name="restore" size={13} />
+						</button>
+						<button
+							type="button"
+							class="library-label-icon-button is-danger"
+							aria-label={`Delete note ${note.title || ""} permanently`}
+							title="Delete permanently"
+							onclick={() =>
+								(confirmDialog = {
+									kind: "deleteNoteForever",
+									id: note.id,
+									title: note.title,
+								})}
+						>
+							<Icon name="trash" size={13} />
+						</button>
+					</li>
+				{/each}
+			</ul>
 		{/if}
 
 		<button

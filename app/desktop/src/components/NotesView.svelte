@@ -75,6 +75,7 @@
 	import {
 		createNote,
 		deleteNote,
+		trashNote,
 		exportDocumentDialog,
 		exportNote,
 		getNote,
@@ -807,6 +808,29 @@
 			await refreshList();
 			if (wasSelected && notes[0]) await loadSelected(notes[0].id);
 			onToast(`Note deleted.`);
+		} catch (cause) {
+			toastError(cause);
+		}
+	}
+
+	async function trashNoteById(id: string) {
+		const wasSelected = id === selectedId;
+		try {
+			await trashNote(id);
+			rowConfirmDeleteId = null;
+			rowMenuId = null;
+			if (wasSelected) {
+				selectedId = null;
+				draft = "";
+				savedBody = "";
+				revision = 0;
+				selectedCreatedAt = null;
+				selectedTags = [];
+				confirmDelete = false;
+			}
+			await refreshList();
+			if (wasSelected && notes[0]) await loadSelected(notes[0].id);
+			onToast(`Note moved to trash.`);
 		} catch (cause) {
 			toastError(cause);
 		}
@@ -2572,10 +2596,10 @@
 											type="button"
 											role="menuitem"
 											class="is-danger"
-											onclick={() => void deleteNoteById(note.id)}
+											onclick={() => void trashNoteById(note.id)}
 										>
 											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Confirm delete</span></span>
+											<span class="notes-menu-action-copy"><span>Confirm move to trash</span></span>
 										</button>
 										<button
 											type="button"
@@ -2586,7 +2610,7 @@
 											}}
 										>
 											<span class="notes-menu-action-icon"><Icon name="close" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Cancel delete</span></span>
+											<span class="notes-menu-action-copy"><span>Cancel</span></span>
 										</button>
 									{:else}
 										<button
@@ -2596,7 +2620,7 @@
 											onclick={() => (rowConfirmDeleteId = note.id)}
 										>
 											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Delete note</span></span>
+											<span class="notes-menu-action-copy"><span>Move to trash</span></span>
 										</button>
 									{/if}
 								</div>

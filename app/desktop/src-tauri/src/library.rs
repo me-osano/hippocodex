@@ -999,8 +999,31 @@ pub fn empty_trash(state: State<'_, Arc<AppState>>) -> Result<u64, String> {
             .empty_trash_ids()
             .map_err(err_string)?
     };
-    let count = ids.len() as u64;
+    let mut count = ids.len() as u64;
     remove_blob_files(&blobs_dir_of(&state), &blob_keys_with_thumbs(&ids));
+    // Trashed notes purge permanently too (attachments GC'd like a
+    // permanent note delete).
+    let trashed_notes = {
+        let storage = state.storage.lock().unwrap();
+        storage.list_trashed_notes().map_err(err_string)?
+    };
+    for note in &trashed_notes {
+        let body = {
+            let storage = state.storage.lock().unwrap();
+            storage
+                .get_note(&note.id)
+                .map_err(err_string)?
+                .map(|n| n.body)
+        };
+        {
+            let mut storage = state.storage.lock().unwrap();
+            storage.delete_note(&note.id).map_err(err_string)?;
+        }
+        if let Some(body) = body {
+            crate::notes::gc_note_attachments(&state, &body);
+        }
+        count += 1;
+    }
     Ok(count)
 }
 

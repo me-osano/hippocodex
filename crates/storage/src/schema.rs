@@ -107,7 +107,8 @@ CREATE TABLE IF NOT EXISTS notes (
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL,
     document_id TEXT,
-    tags        TEXT NOT NULL DEFAULT '[]'
+    tags        TEXT NOT NULL DEFAULT '[]',
+    deleted_at_unix INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_document_id
     ON notes(document_id) WHERE document_id IS NOT NULL;
@@ -156,9 +157,10 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// stamped newer than this is refused at open (downgrade protection)
 /// rather than silently re-stamped.
 /// v9 adds `ocr_lines` for persisted OCR selection boxes; v10 adds
-/// annotation `opacity` + `note` (mark popup contents); v11 (current)
-/// adds `annotation_quads` (per-line quad geometry for marks).
-pub(crate) const SCHEMA_VERSION: i64 = 11;
+/// annotation `opacity` + `note` (mark popup contents); v11 adds
+/// `annotation_quads` (per-line quad geometry for marks); v12 (current)
+/// adds `notes.deleted_at_unix` (soft-delete stamp for note Trash).
+pub(crate) const SCHEMA_VERSION: i64 = 12;
 
 pub(crate) fn has_column(
     conn: &rusqlite::Connection,
@@ -230,6 +232,7 @@ fn add_column_if_missing(
 /// - →v8: `annotations.group_id`.
 /// - →v10: annotation `opacity` + `note` (via
 ///   [`ensure_annotation_columns`]).
+/// - →v12: `notes.deleted_at_unix` (NULL = live; notes Trash).
 pub(crate) fn migrate(conn: &rusqlite::Connection, from_version: i64) -> CoreResult<()> {
     if from_version < 3 {
         add_column_if_missing(conn, "documents", "kind", "kind TEXT NOT NULL DEFAULT ''")?;
@@ -278,6 +281,10 @@ pub(crate) fn migrate(conn: &rusqlite::Connection, from_version: i64) -> CoreRes
     }
     if from_version < 10 {
         ensure_annotation_columns(conn)?;
+    }
+    if from_version < 12 {
+        // Soft-delete timestamp for notes (Trash): NULL = live.
+        add_column_if_missing(conn, "notes", "deleted_at_unix", "deleted_at_unix INTEGER")?;
     }
     Ok(())
 }

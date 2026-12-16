@@ -254,6 +254,11 @@ with collection/tag names and mean extraction quality attached):
   blob. Restore clears the marker; delete-forever (per document, bulk, or
   Empty trash) removes the row and cascades children. Trash older than
   **30 days is purged permanently at startup** (and on workspace switch).
+  Trashed **notes** share the Trash view (sidebar section): the note-list
+  menu's "Move to trash" stamps `notes.deleted_at_unix` (schema v12) and
+  drops the note's FTS rows; restore re-indexes it. Notes have no
+  automatic retention purge — they leave Trash only via per-note
+  delete-forever or Empty trash (which also GCs their attachments).
 
 Permanent delete (per-document, Empty trash, 30-day purge at startup /
 workspace switch) also reclaims the blob file: storage returns the

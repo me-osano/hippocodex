@@ -226,7 +226,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, title, revision, updated_at, document_id, tags FROM notes ORDER BY updated_at DESC, id",
+                "SELECT id, title, revision, updated_at, document_id, tags FROM notes WHERE deleted_at_unix IS NULL ORDER BY updated_at DESC, id",
             )
             .map_err(db_err)?;
         let rows = stmt
@@ -266,7 +266,9 @@ impl Storage {
         let tx = self.conn.transaction().map_err(db_err)?;
         let current = {
             let mut stmt = tx
-                .prepare(&format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id=?1"))
+                .prepare(&format!(
+                    "SELECT {NOTE_COLUMNS} FROM notes WHERE id=?1 AND deleted_at_unix IS NULL"
+                ))
                 .map_err(db_err)?;
             stmt.query_row(params![id], row_to_note)
                 .optional()
@@ -430,6 +432,79 @@ impl Storage {
         Ok(normalized)
     }
 
+    /// Move a note to Trash: stamps `deleted_at_unix` and removes its
+    /// FTS rows (search must not surface trashed notes). Body,
+    /// versions and attachments are kept for restore.
+    pub fn trash_note(&mut self, id: &str) -> CoreResult<()> {
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let changed = tx
+            .execute(
+                "UPDATE notes SET deleted_at_unix=?1 WHERE id=?2 AND deleted_at_unix IS NULL",
+                params![now_secs(), id],
+            )
+            .map_err(db_err)?;
+        if changed == 0 {
+            return Err(CoreError::Io("note not found".to_string()));
+        }
+        super::search_index::delete_note_rows(&tx, id)?;
+        tx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Restore a trashed note and re-add its FTS rows.
+    pub fn restore_trashed_note(&mut self, id: &str) -> CoreResult<()> {
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let changed = tx
+            .execute(
+                "UPDATE notes SET deleted_at_unix=NULL WHERE id=?1 AND deleted_at_unix IS NOT NULL",
+                params![id],
+            )
+            .map_err(db_err)?;
+        if changed == 0 {
+            return Err(CoreError::Io("note not found in trash".to_string()));
+        }
+        let note = tx
+            .query_row(
+                "SELECT title, body FROM notes WHERE id=?1",
+                params![id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(db_err)?;
+        if let Some((title, body)) = note {
+            super::search_index::replace_note_row(&tx, id, &title, &body)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Trashed notes, most recently trashed first (Trash view rows).
+    pub fn list_trashed_notes(&self) -> CoreResult<Vec<NoteSummary>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, title, revision, updated_at, document_id, tags FROM notes WHERE deleted_at_unix IS NOT NULL ORDER BY deleted_at_unix DESC, id",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(NoteSummary {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    revision: r.get::<_, i64>(2)? as u32,
+                    updated_at: r.get(3)?,
+                    document_id: r.get(4)?,
+                    tags: parse_tags(&r.get::<_, String>(5)?),
+                })
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+
     /// Permanently delete a note, its version history and FTS rows.
     pub fn delete_note(&mut self, id: &str) -> CoreResult<()> {
         let tx = self.conn.transaction().map_err(db_err)?;
@@ -567,5 +642,45 @@ mod tests {
         assert!(db.create_note("big", &too_big).is_err());
         assert!(db.create_note("", "body").is_err());
         assert!(db.save_note("missing", "body", 1, 0).is_err());
+    }
+}
+
+#[cfg(test)]
+mod trash_tests {
+    use super::*;
+
+    #[test]
+    fn trash_and_restore_round_trip() {
+        let mut db = Storage::in_memory().unwrap();
+        db.create_note("n1", "# Keep me\n\nbody\n").unwrap();
+        db.create_note("n2", "# Trash me\n\nbody\n").unwrap();
+
+        db.trash_note("n2").unwrap();
+        let live: Vec<String> = db.list_notes().unwrap().into_iter().map(|n| n.id).collect();
+        assert_eq!(
+            live,
+            vec!["n1".to_string()],
+            "trashed note leaves the live list"
+        );
+        let trashed = db.list_trashed_notes().unwrap();
+        assert_eq!(trashed.len(), 1);
+        assert_eq!(trashed[0].id, "n2");
+        assert_eq!(trashed[0].title, "Trash me");
+
+        // Saving a trashed note is rejected (no live editor path), and
+        // trashing/restoring unknown ids error instead of no-oping.
+        assert!(db.save_note("n2", "# Trash me\n\nedited\n", 1, 0).is_err());
+        assert!(db.trash_note("n2").is_err());
+        assert!(db.restore_trashed_note("n1").is_err());
+
+        db.restore_trashed_note("n2").unwrap();
+        assert!(db.list_trashed_notes().unwrap().is_empty());
+        let live: Vec<String> = db.list_notes().unwrap().into_iter().map(|n| n.id).collect();
+        assert!(live.contains(&"n2".to_string()));
+        // Body survives the round trip untouched.
+        assert_eq!(
+            db.get_note("n2").unwrap().unwrap().body,
+            "# Trash me\n\nbody\n"
+        );
     }
 }

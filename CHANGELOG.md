@@ -26,6 +26,12 @@ into the release description.
   surfaces, monochrome white highlight) alongside AMOLED black's
   violet-tinted variant; selectable in Settings → Appearance and
   included in the theme cycle, with pre-paint support.
+- **Notes trash**: the note-list ⋮ menu now offers "Move to trash"
+  instead of permanent delete. Trashed notes (schema v12
+  `deleted_at_unix`) leave search and the notes list but keep their
+  body, versions and attachments; they appear in the Trash view's
+  notes section with Restore / Delete forever, and Empty trash purges
+  them too.
 
 ## [0.2.1] - 2026-12-16
 

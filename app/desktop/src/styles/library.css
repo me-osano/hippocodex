@@ -217,6 +217,19 @@
   white-space: nowrap;
 }
 
+.library-note-trash-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.library-label-icon-button.is-danger:hover {
+	color: var(--danger);
+	border-color: var(--danger);
+}
+
 .library-label-icon-button {
   display: grid;
   flex: 0 0 auto;

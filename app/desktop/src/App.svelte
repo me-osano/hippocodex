@@ -46,7 +46,10 @@
 		searchLibrary,
 		ocrStatus,
 		setOcrLanguage,
+		deleteNote,
 		listNotes,
+		listTrashedNotes,
+		restoreNote,
 		createNote,
 		ensureDocumentNoteId,
 		loadAvatar,
@@ -527,6 +530,7 @@
 	let externalRecents = $state<ExternalRecent[]>(loadExternalRecents());
 
 	let libraryDocs = $state<LibraryDocument[]>([]);
+	let trashedNotes = $state<NoteSummary[]>([]);
 	// Library document id → collection names (notes list filter).
 	const noteDocumentCollections = $derived.by(() => {
 		const map: Record<string, string[]> = {};
@@ -1117,6 +1121,11 @@
 				listTags(),
 			]);
 			libraryDocs = docs;
+			try {
+				trashedNotes = await listTrashedNotes();
+			} catch {
+				/* keep previous snapshot */
+			}
 			collectionsList = cols.map(([id, name]) => ({ id, name }));
 			tagsList = tgs.map(([id, name]) => ({ id, name }));
 		} catch {
@@ -1135,6 +1144,13 @@
 		} finally {
 			libraryBusy = false;
 		}
+	}
+
+	function restoreTrashedNote(id: string) {
+		void runLibraryMutation(() => restoreNote(id), "Note restored.");
+	}
+	function deleteForeverNote(id: string) {
+		void runLibraryMutation(() => deleteNote(id), "Note deleted permanently.");
 	}
 
 	function trashLibraryDocument(id: string) {
@@ -2857,6 +2873,9 @@
 					onTrashDocument={trashLibraryDocument}
 					onRestoreDocument={restoreLibraryDocument}
 					onDeleteForever={deleteForeverDocument}
+					trashedNotes={trashedNotes}
+					onRestoreNote={restoreTrashedNote}
+					onDeleteNoteForever={deleteForeverNote}
 					onEmptyTrash={emptyTrashDocuments}
 					onBulkTrash={bulkTrashDocuments}
 					onBulkAddLabel={bulkAddLabel}

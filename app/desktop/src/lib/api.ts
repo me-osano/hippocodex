@@ -672,6 +672,18 @@ export function deleteNote(id: string): Promise<void> {
   return invoke<void>("delete_note", { id });
 }
 
+export function trashNote(id: string): Promise<void> {
+  return invoke<void>("trash_note", { id });
+}
+
+export function restoreNote(id: string): Promise<void> {
+  return invoke<void>("restore_note", { id });
+}
+
+export function listTrashedNotes(): Promise<NoteSummary[]> {
+  return invoke<NoteSummary[]>("list_trashed_notes");
+}
+
 export function exportNote(id: string, dest: string): Promise<void> {
   return invoke<void>("export_note", { id, dest });
 }

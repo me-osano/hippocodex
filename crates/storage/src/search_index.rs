@@ -234,7 +234,7 @@ impl Storage {
                     .map_err(db_err)?;
                 let notes: Vec<(String, String, String)> = {
                     let mut stmt = tx
-                        .prepare("SELECT id, title, body FROM notes")
+                        .prepare("SELECT id, title, body FROM notes WHERE deleted_at_unix IS NULL")
                         .map_err(db_err)?;
                     let rows = stmt
                         .query_map([], |r| {
@@ -259,7 +259,7 @@ impl Storage {
             Some(id) => {
                 let note = tx
                     .query_row(
-                        "SELECT title, body FROM notes WHERE id=?1",
+                        "SELECT title, body FROM notes WHERE id=?1 AND deleted_at_unix IS NULL",
                         params![id],
                         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
                     )
