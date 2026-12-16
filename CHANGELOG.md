@@ -9,7 +9,7 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
-## [Unreleased]
+## [0.2.2] - 2026-12-16
 
 ### Changed
 
@@ -32,6 +32,13 @@ into the release description.
   body, versions and attachments; they appear in the Trash view's
   notes section with Restore / Delete forever, and Empty trash purges
   them too.
+
+### Fixed
+
+- **Magnification pill**: removed the dropdown chevron beside the
+  percentage in the shared `[- | % | +]` pill (PDF, image, and
+  presentation viewers); the centre section still opens the
+  fit/preset menu.
 
 ## [0.2.1] - 2026-12-16
 
