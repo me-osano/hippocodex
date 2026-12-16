@@ -287,6 +287,124 @@ impl Storage {
         Ok(hits)
     }
 
+    /// Facet counts (kinds / collections / tags) over the distinct
+    /// documents and notes matching `query` — the same result set
+    /// `search_library` surfaces (including its typo fallback), so
+    /// counts always correspond to the displayed matches.
+    pub fn search_facets(&self, query: &str) -> CoreResult<SearchFacets> {
+        use rusqlite::types::Value;
+        use std::collections::{BTreeMap, HashSet};
+        let hits = self.search_library(query)?;
+        let mut doc_ids: Vec<String> = Vec::new();
+        let mut note_ids: HashSet<String> = HashSet::new();
+        for hit in &hits {
+            if hit.kind == "note" {
+                note_ids.insert(hit.document_id.clone());
+            } else if !doc_ids.contains(&hit.document_id) {
+                doc_ids.push(hit.document_id.clone());
+            }
+        }
+        let mut facets = SearchFacets {
+            documents: doc_ids.len() as u64,
+            notes: note_ids.len() as u64,
+            ..Default::default()
+        };
+        if doc_ids.is_empty() {
+            return Ok(facets);
+        }
+        let placeholders = doc_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let params: Vec<Value> = doc_ids.iter().map(|id| Value::Text(id.clone())).collect();
+
+        // Kinds (legacy empty kinds derive from the original name).
+        let mut kind_counts: BTreeMap<String, u64> = BTreeMap::new();
+        {
+            let sql = format!(
+                "SELECT kind, original_name, page_count FROM documents WHERE id IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare(&sql).map_err(db_err)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(params.iter().cloned()), |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                })
+                .map_err(db_err)?;
+            for row in rows {
+                let (kind, original_name, page_count) = row.map_err(db_err)?;
+                let parsed = match kind.as_str() {
+                    "pdf" => DocumentKind::Pdf,
+                    "markdown" => DocumentKind::Markdown,
+                    "text" => DocumentKind::Text,
+                    "code" => DocumentKind::Code,
+                    "image" => DocumentKind::Image,
+                    "word" => DocumentKind::Word,
+                    "csv" => DocumentKind::Csv,
+                    "xlsx" => DocumentKind::Xlsx,
+                    "pptx" => DocumentKind::Pptx,
+                    "epub" => DocumentKind::Epub,
+                    "html" => DocumentKind::Html,
+                    _ => {
+                        if page_count > 1 {
+                            DocumentKind::Pdf
+                        } else {
+                            kind_for_path(std::path::Path::new(&original_name))
+                        }
+                    }
+                };
+                let name = match parsed {
+                    DocumentKind::Pdf => "pdf",
+                    DocumentKind::Markdown => "markdown",
+                    DocumentKind::Text => "text",
+                    DocumentKind::Code => "code",
+                    DocumentKind::Image => "image",
+                    DocumentKind::Word => "word",
+                    DocumentKind::Csv => "csv",
+                    DocumentKind::Xlsx => "xlsx",
+                    DocumentKind::Pptx => "pptx",
+                    DocumentKind::Epub => "epub",
+                    DocumentKind::Html => "html",
+                };
+                *kind_counts.entry(name.to_string()).or_default() += 1;
+            }
+        }
+        facets.kinds = kind_counts
+            .into_iter()
+            .map(|(name, count)| FacetCount { name, count })
+            .collect();
+
+        let grouped = |sql: String| -> CoreResult<Vec<FacetCount>> {
+            let mut stmt = self.conn.prepare(&sql).map_err(db_err)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(params.iter().cloned()), |r| {
+                    Ok(FacetCount {
+                        name: r.get(0)?,
+                        count: r.get::<_, i64>(1)? as u64,
+                    })
+                })
+                .map_err(db_err)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(db_err)?);
+            }
+            Ok(out)
+        };
+        facets.collections = grouped(format!(
+            "SELECT c.name, COUNT(DISTINCT dc.document_id) FROM document_collections dc \
+             JOIN collections c ON c.id = dc.collection_id \
+             WHERE dc.document_id IN ({placeholders}) \
+             GROUP BY c.name ORDER BY 2 DESC, c.name"
+        ))?;
+        facets.tags = grouped(format!(
+            "SELECT t.name, COUNT(DISTINCT dt.document_id) FROM document_tags dt \
+             JOIN tags t ON t.id = dt.tag_id \
+             WHERE dt.document_id IN ({placeholders}) \
+             GROUP BY t.name ORDER BY 2 DESC, t.name"
+        ))?;
+        Ok(facets)
+    }
+
     fn search_library_translated(
         &self,
         translated: &super::search_query::TranslatedQuery,

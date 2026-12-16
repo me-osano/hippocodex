@@ -834,6 +834,54 @@ mod tests {
     }
 
     #[test]
+    fn search_facets_count_distinct_matches() {
+        let mut db = Storage::in_memory().unwrap();
+        let id1 = upsert_sample(&mut db);
+        db.save_page_texts(&id1, &[(0, "Levels of consciousness vary.".into())], &[])
+            .unwrap();
+        let mut info2 = sample_info();
+        info2.kind = DocumentKind::Word;
+        info2.title = Some("Notes on consciousness".into());
+        let id2 = db
+            .upsert_document(&info2, &"b".repeat(64), "notes.docx", Some(9))
+            .unwrap();
+        db.save_page_texts_versioned(
+            &id2,
+            &[(0, "conscious levels in prose".into())],
+            &[(0, 1.0)],
+            WORD_PARSER_VERSION,
+        )
+        .unwrap();
+        db.create_collection("c1", "Study").unwrap();
+        db.add_document_to_collection(&id1, "c1").unwrap();
+        db.add_document_to_collection(&id2, "c1").unwrap();
+        db.create_tag("t1", "exam").unwrap();
+        db.add_tag_to_document(&id1, "t1").unwrap();
+
+        let facets = db.search_facets("conscious").unwrap();
+        assert_eq!(facets.documents, 2);
+        assert_eq!(facets.notes, 0);
+        assert_eq!(facets.kinds.len(), 2);
+        assert!(facets.kinds.iter().any(|k| k.name == "pdf" && k.count == 1));
+        assert!(
+            facets
+                .kinds
+                .iter()
+                .any(|k| k.name == "word" && k.count == 1)
+        );
+        assert_eq!(facets.collections.len(), 1);
+        assert_eq!(facets.collections[0].name, "Study");
+        assert_eq!(facets.collections[0].count, 2);
+        assert_eq!(facets.tags.len(), 1);
+        assert_eq!(facets.tags[0].name, "exam");
+        assert_eq!(facets.tags[0].count, 1);
+
+        let empty = db.search_facets("zzzznomatch").unwrap();
+        assert_eq!(empty.documents, 0);
+        assert!(empty.kinds.is_empty());
+    }
+
+    #[test]
     fn blob_open_upsert_preserves_name_and_kind() {
         // Regression: opening a managed PDF goes through its blob path
         // ("<hash>.bin"); that upsert must not overwrite the stored

@@ -5,7 +5,13 @@
 	import MenuSelect from "./MenuSelect.svelte";
 	import ConfirmDialog from "./ConfirmDialog.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
-	import type { IndexJob, LibraryDocument, LibrarySearchHit, NoteSummary } from "../lib/api";
+	import type {
+		IndexJob,
+		LibraryDocument,
+		LibrarySearchHit,
+		NoteSummary,
+		SearchFacets,
+	} from "../lib/api";
 	import { formatBytes, formatRelativeDate, libraryDisplayName } from "../lib/format";
 
 	import "../styles/library.css";
@@ -54,6 +60,7 @@
 		onToggleDocumentCollection: (documentId: string, collectionId: string, add: boolean) => void;
 		onToggleDocumentTag: (documentId: string, tagId: string, add: boolean) => void;
 		onSearchText: (query: string) => Promise<LibrarySearchHit[]>;
+		onSearchFacets?: (query: string) => Promise<SearchFacets>;
 		onOpenNote: (noteId: string) => void;
 		/** Toolbar scope group: Library shows all documents; Notes is a
 		 *  filter over this list (documents with a linked note), not a
@@ -99,6 +106,7 @@
 		onToggleDocumentCollection,
 		onToggleDocumentTag,
 		onSearchText,
+		onSearchFacets,
 		onOpenNote,
 		onGoLibrary,
 		onNewNote,
@@ -116,6 +124,8 @@
 	let layout = $state<"list" | "grid">("list");
 	let collectionFilter = $state<string | null>(null);
 	let tagFilter = $state<string | null>(null);
+	let kindFilter = $state<string | null>(null);
+	let facets = $state<SearchFacets | null>(null);
 	// Toolbar Notes scope: filter this list to documents that carry a
 	// linked editable note (Markdown documents), in place.
 	let notesOnly = $state(false);
@@ -298,6 +308,7 @@
 		const needle = query.trim().toLowerCase();
 		let result = scoped.filter((doc) => {
 			if (notesOnly && doc.has_linked_note !== true) return false;
+			if (kindFilter && doc.kind !== kindFilter) return false;
 			if (collectionFilter && !doc.collections.includes(collectionFilter)) return false;
 			if (tagFilter && !doc.tags.includes(tagFilter)) return false;
 			if (!needle) return true;
@@ -393,6 +404,7 @@
 		clearTimeout(searchTimer);
 		if (!value) {
 			textHits = [];
+			facets = null;
 			textSearching = false;
 			return;
 		}
@@ -408,6 +420,13 @@
 				.catch(() => {
 					textSearching = false;
 				});
+			if (onSearchFacets) {
+				void onSearchFacets(value)
+					.then((result) => {
+						if (query.trim() === value) facets = result;
+					})
+					.catch(() => {});
+			}
 		}, 150);
 		return () => clearTimeout(searchTimer);
 	});
@@ -1104,6 +1123,54 @@
 					<h2 class="library-result-heading">
 						Text matches{textSearching ? "…" : ` (${textHits.length})`}
 					</h2>
+					{#if facets && (facets.kinds.length > 0 || facets.collections.length > 0 || facets.tags.length > 0 || facets.notes > 0)}
+						<div class="library-facets" role="group" aria-label="Filter text matches">
+							{#each facets.kinds as facet (facet.name)}
+								<button
+									type="button"
+									class={`library-facet-chip ${kindFilter === facet.name ? "is-active" : ""}`}
+									aria-pressed={kindFilter === facet.name}
+									onclick={() => (kindFilter = kindFilter === facet.name ? null : facet.name)}
+								>
+									{facet.name} · {facet.count}
+								</button>
+							{/each}
+							{#each facets.collections as facet (facet.name)}
+								<button
+									type="button"
+									class={`library-facet-chip ${collectionFilter === facet.name ? "is-active" : ""}`}
+									aria-pressed={collectionFilter === facet.name}
+									onclick={() =>
+										(collectionFilter =
+											collectionFilter === facet.name ? null : facet.name)}
+								>
+									{facet.name} · {facet.count}
+								</button>
+							{/each}
+							{#each facets.tags as facet (facet.name)}
+								<button
+									type="button"
+									class={`library-facet-chip ${tagFilter === facet.name ? "is-active" : ""}`}
+									aria-pressed={tagFilter === facet.name}
+									onclick={() => (tagFilter = tagFilter === facet.name ? null : facet.name)}
+								>
+									#{facet.name} · {facet.count}
+								</button>
+							{/each}
+							{#if facets.notes > 0}
+								<span class="library-facet-note">{facets.notes} note{facets.notes === 1 ? "" : "s"}</span>
+							{/if}
+							{#if kindFilter}
+								<button
+									type="button"
+									class="library-facet-chip"
+									onclick={() => (kindFilter = null)}
+								>
+									All kinds ✕
+								</button>
+							{/if}
+						</div>
+					{/if}
 					{#each textHits as hit, index (`${hit.document_id}-${hit.page}-${index}`)}
 						<button type="button" class="library-hit" onclick={() => openHit(hit)}>
 							<span class="library-hit-top">

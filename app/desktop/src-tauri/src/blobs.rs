@@ -56,6 +56,79 @@ pub fn ensure_blob(blobs_dir: &Path, source: &Path) -> Option<String> {
     Some(hash)
 }
 
+/// SHA-256 hex of in-memory bytes (verifier + bundle paths).
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex_lower(&Sha256::digest(bytes))
+}
+
+/// Total size of regular files under `dir` (recursive, symlinks not
+/// followed). Missing/unreadable entries count as zero.
+pub(crate) fn dir_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if file_type.is_file()
+                && let Ok(meta) = entry.metadata()
+            {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// Blob files (`<64-hex>.bin`) under `blobs_dir` whose hash is not a
+/// known document id (orphans left by interrupted deletes).
+pub(crate) fn scan_orphan_blobs(
+    blobs_dir: &Path,
+    known: &std::collections::HashSet<String>,
+) -> (usize, u64) {
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    let mut stack: Vec<PathBuf> = vec![blobs_dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if file_type.is_file() {
+                let path = entry.path();
+                let is_blob = path.extension().is_some_and(|ext| ext == "bin")
+                    && path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|stem| {
+                            stem.len() == 64
+                                && stem.bytes().all(|b| b.is_ascii_hexdigit())
+                                && !known.contains(stem)
+                        });
+                if is_blob {
+                    count += 1;
+                    if let Ok(meta) = entry.metadata() {
+                        bytes = bytes.saturating_add(meta.len());
+                    }
+                }
+            }
+        }
+    }
+    (count, bytes)
+}
+
 /// `blobs_dir/{hash[0..2]}/{hash}.bin` for a 64-char hex hash. The
 /// extension is content-agnostic: blobs may hold any document kind, and
 /// the kind is recovered by magic-byte sniffing at open time.
@@ -275,4 +348,28 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
         out.push_str(&format!("{byte:02x}"));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dir_bytes_and_orphan_scan() {
+        let dir = std::env::temp_dir().join("hippo-blob-scan-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let shard = dir.join("ab");
+        std::fs::create_dir_all(&shard).unwrap();
+        let known_blob = "ab".to_string() + &"1".repeat(62);
+        let orphan_blob = "cd".to_string() + &"2".repeat(62);
+        std::fs::write(shard.join(format!("{known_blob}.bin")), b"12345").unwrap();
+        std::fs::write(dir.join(format!("{orphan_blob}.bin")), b"123").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"12").unwrap();
+        assert_eq!(dir_bytes(&dir), 10);
+        let known: std::collections::HashSet<String> = [known_blob].into_iter().collect();
+        let (count, bytes) = scan_orphan_blobs(&dir, &known);
+        assert_eq!(count, 1);
+        assert_eq!(bytes, 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

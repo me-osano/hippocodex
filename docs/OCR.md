@@ -15,6 +15,16 @@ selection layer. Born-digital text always wins — OCR is a fallback
 purely for pages where PDFium yields no characters, and the two
 provenances stay distinguishable in storage.
 
+Standalone image documents (photos of pages, slides, whiteboards) are
+indexed the same way: the background indexer decodes the library
+image (bounded to a 2600 px long edge), recognizes it on the PDFium
+worker thread (`Job::OcrRaster` — the recognizer stays single-owner),
+and stores one page-0 text row stamped `image-ocr-v1` plus the OCR
+line boxes, so image documents become full-text searchable. Images
+that cannot be decoded (SVG, HEIC, …) store a single empty row so the
+startup scan does not retry them forever. Without an OCR build or
+tessdata, image documents are simply not queued.
+
 ## Engine choice: native Tesseract via `tesseract-ocr-static`
 
 - `tesseract-ocr-static` 0.1.2: statically-built, ergonomic Rust API

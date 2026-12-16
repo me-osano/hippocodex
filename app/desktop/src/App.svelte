@@ -43,6 +43,7 @@
 		renameDocument,
 		renameTag,
 		restoreDocument,
+		searchFacets,
 		searchLibrary,
 		ocrStatus,
 		setOcrLanguage,
@@ -55,6 +56,7 @@
 		loadAvatar,
 		pickAvatarDialog,
 		rebuildSearchIndex,
+		verifyLibraryStorage,
 		switchWorkspace as switchWorkspaceCmd,
 		changeVaultPassphrase as changeVaultPassphraseCmd,
 		encryptCurrentWorkspace as encryptCurrentWorkspaceCmd,
@@ -2891,6 +2893,7 @@
 					onToggleDocumentCollection={toggleDocumentCollection}
 					onToggleDocumentTag={toggleDocumentTag}
 					onSearchText={(query) => searchLibrary(query)}
+					onSearchFacets={(query) => searchFacets(query)}
 					onOpenNote={openNoteById}
 					onGoLibrary={() => (view = "library")}
 					onNewNote={() => void handleNewNoteFromLibrary()}
@@ -2991,6 +2994,7 @@
 		onChoosePicture={chooseAvatar}
 		onClearPicture={clearAvatar}
 		onRebuildSearchIndex={async () => rebuildSearchIndex()}
+		onVerifyStorage={async () => verifyLibraryStorage()}
 		onAddWorkspaceRequest={() => (addWorkspaceOpen = true)}
 		onWorkspaceRename={async (id, name) => {
 			renameWorkspace(id, name);

@@ -434,10 +434,16 @@ Full design and gates: [SEARCH.md](SEARCH.md).
 
 ### 11.2 Storage hygiene: integrity checks and blob garbage collection
 - ✅ Blob reclamation on permanent delete shipped (see §6).
-- A verifier that re-hashes every blob against its row id, reports
-  missing/corrupt/orphaned files, and can repair from bundles (§7);
-  currently a missing blob surfaces only as an error at open/export time.
-- A storage-usage view per workspace (documents vs blobs vs cache).
+- ✅ Verifier shipped: Settings → About → *Library storage → Verify*
+  (`verify_library_storage`) re-hashes every blob (vault-aware, via
+  decrypted reads) against its row id and reports checked/OK counts,
+  missing and corrupt ids (first 20 sampled), orphaned `<hash>.bin`
+  files not referenced by any row, and per-workspace usage
+  (database incl. WAL/SHM, blobs, render cache) in bytes. Repair path
+  for a missing/corrupt blob is re-importing a Hippobundle (§7), whose
+  blob phase re-copies missing content deduplicated by hash.
+- ✅ Storage-usage view shipped with the verifier report above
+  (documents referenced bytes vs on-disk blobs/cache/database).
 
 ### 11.3 Library-scale indexing (Phase 6, §6.1)
 Background indexing of unopened documents **shipped** (see §8: deduped

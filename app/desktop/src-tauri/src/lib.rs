@@ -472,6 +472,10 @@ pub fn run() {
             tools::tool_organize,
             tools::tool_rotate,
             tools::tool_compress,
+            tools::tool_cancel,
+            tools::tool_watermark,
+            tools::tool_page_numbers,
+            tools::tool_pdf_thumbnails,
             tools::tool_pdf_to_text,
             tools::tool_pdf_to_markdown,
             tools::tool_markdown_to_pdf,
@@ -537,8 +541,10 @@ pub fn run() {
             library::rename_collection,
             library::rename_tag,
             library::search_library,
+            library::search_facets,
             library::load_avatar,
             library::rebuild_search_index,
+            library::verify_library_storage,
             library::export_bundle,
             library::import_bundle,
             library::create_collection,
@@ -606,20 +612,23 @@ mod tests {
     #[test]
     fn needs_indexing_logic() {
         use DocumentKind::*;
-        assert!(needs_indexing(Pdf, false, 10, 0));
-        assert!(needs_indexing(Pdf, false, 10, 4));
-        assert!(!needs_indexing(Pdf, false, 10, 10));
-        assert!(!needs_indexing(Pdf, true, 10, 0)); // password-protected
-        assert!(!needs_indexing(Pdf, false, 0, 0)); // unknown page count
-        assert!(!needs_indexing(Text, false, 1, 0));
-        assert!(needs_indexing(Word, false, 1, 0)); // corpus backfill when import stored none
-        assert!(!needs_indexing(Word, false, 1, 1));
-        assert!(needs_indexing(Csv, false, 1, 0));
-        assert!(needs_indexing(Xlsx, false, 1, 0));
-        assert!(needs_indexing(Pptx, false, 10, 0)); // per-slide rows, like PDF pages
-        assert!(!needs_indexing(Pptx, false, 10, 10));
-        assert!(needs_indexing(Epub, false, 1, 0));
-        assert!(needs_indexing(Html, false, 1, 0));
+        assert!(needs_indexing(Pdf, false, 10, 0, true));
+        assert!(needs_indexing(Pdf, false, 10, 4, true));
+        assert!(!needs_indexing(Pdf, false, 10, 10, true));
+        assert!(!needs_indexing(Pdf, true, 10, 0, true)); // password-protected
+        assert!(!needs_indexing(Pdf, false, 0, 0, true)); // unknown page count
+        assert!(!needs_indexing(Text, false, 1, 0, true));
+        assert!(needs_indexing(Word, false, 1, 0, true)); // corpus backfill when import stored none
+        assert!(!needs_indexing(Word, false, 1, 1, true));
+        assert!(needs_indexing(Csv, false, 1, 0, true));
+        assert!(needs_indexing(Xlsx, false, 1, 0, true));
+        assert!(needs_indexing(Pptx, false, 10, 0, true)); // per-slide rows, like PDF pages
+        assert!(!needs_indexing(Pptx, false, 10, 10, true));
+        assert!(needs_indexing(Image, false, 1, 0, true)); // OCR indexing when available
+        assert!(!needs_indexing(Image, false, 1, 0, false)); // no OCR build/tessdata: never queued
+        assert!(!needs_indexing(Image, false, 1, 1, true));
+        assert!(needs_indexing(Epub, false, 1, 0, true));
+        assert!(needs_indexing(Html, false, 1, 0, true));
     }
 
     #[test]

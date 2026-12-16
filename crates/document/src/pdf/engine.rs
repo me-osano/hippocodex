@@ -188,6 +188,36 @@ impl PdfEngine {
         Ok(bitmap.as_image())
     }
 
+    /// Recognize an arbitrary RGB raster (feature `ocr`): standalone
+    /// image documents, OCR'd by the background indexer through the
+    /// worker. Same lazy recognizer as scanned-PDF OCR.
+    #[cfg(feature = "ocr")]
+    pub fn recognize_raster(
+        &self,
+        width: u32,
+        height: u32,
+        rgb: &[u8],
+    ) -> CoreResult<Vec<hippo_core::OcrLine>> {
+        use hippo_core::OcrEngine;
+        let dir = self
+            .tessdata_dir
+            .clone()
+            .ok_or_else(|| CoreError::EngineUnavailable("OCR tessdata not configured".into()))?;
+        let language = self.ocr_language.lock().unwrap().clone();
+        let mut guard = self.ocr_recognizer.lock().unwrap();
+        if guard.as_ref().map(|(lang, _)| lang.as_str()) != Some(language.as_str()) {
+            *guard = Some((
+                language.clone(),
+                crate::ocr::TesseractOcr::new(&dir, &language)?,
+            ));
+        }
+        guard
+            .as_mut()
+            .expect("just initialized")
+            .1
+            .recognize(width, height, rgb)
+    }
+
     /// OCR one scanned page (feature `ocr`): render at 300 dpi
     /// (pixel-budget capped) and recognize. Results are cached per
     /// page for the session; the recognizer is created lazily once.

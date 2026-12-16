@@ -11,10 +11,17 @@ use hippo_core::*;
 use std::path::Path;
 use std::sync::Arc;
 
+/// Whether OCR is usable this session (compiled in + tessdata
+/// resolved); image indexing is skipped entirely without it.
+pub(crate) fn ocr_available(state: &AppState) -> bool {
+    cfg!(feature = "ocr") && state.tessdata_dir.is_some()
+}
+
 /// Whether a document still needs background text indexing: a PDF with
 /// a known page count, not password-protected, whose stored page texts
 /// do not yet cover every page — or a corpus-format document (Word,
-/// CSV, Excel, EPUB, HTML) with no stored corpus row yet.
+/// CSV, Excel, EPUB, HTML) with no stored corpus row yet — or a
+/// standalone image with no OCR row yet (OCR builds only).
 /// Corpus formats index at import; this backfills rows that arrived
 /// without one (bundles) instead of assuming.
 pub(crate) fn needs_indexing(
@@ -22,6 +29,7 @@ pub(crate) fn needs_indexing(
     needs_password: bool,
     page_count: u32,
     stored_texts: usize,
+    ocr_available: bool,
 ) -> bool {
     if needs_password {
         return false;
@@ -38,6 +46,7 @@ pub(crate) fn needs_indexing(
         | DocumentKind::Xlsx
         | DocumentKind::Epub
         | DocumentKind::Html => stored_texts == 0,
+        DocumentKind::Image => ocr_available && stored_texts == 0,
         _ => false,
     }
 }
@@ -87,8 +96,13 @@ pub(crate) fn scan_unindexed(state: &Arc<AppState>) {
                     return false;
                 }
                 let stored = storage.count_page_texts(&d.id).unwrap_or(0);
-                needs_indexing(d.kind, d.needs_password, d.page_count, stored)
-                    || pptx_version_stale(&storage, &d.id, d.kind, stored)
+                needs_indexing(
+                    d.kind,
+                    d.needs_password,
+                    d.page_count,
+                    stored,
+                    ocr_available(state),
+                ) || pptx_version_stale(&storage, &d.id, d.kind, stored)
             })
             .map(|d| d.id)
             .collect()
@@ -155,6 +169,70 @@ pub(crate) fn extract_pdf_texts(
     Ok((pages, qualities))
 }
 
+/// OCR a standalone image document into a page-0 text row (plus
+/// persisted line boxes) so photographs of pages/slides become
+/// full-text searchable. Undecodable images (SVG, HEIC, …) store one
+/// empty row so the startup scan does not retry them forever.
+/// Recognition runs on the PDFium worker (single Tesseract owner).
+pub(crate) fn index_image_ocr(state: &Arc<AppState>, id: &str) -> Result<(), String> {
+    let save_empty = |state: &Arc<AppState>| -> Result<(), String> {
+        let mut storage = state.storage.lock().unwrap();
+        storage
+            .save_page_texts_versioned(
+                id,
+                &[(0, String::new())],
+                &[(0, 0.0)],
+                hippo_storage::IMAGE_OCR_PARSER_VERSION,
+            )
+            .map_err(|e| e.to_string())
+    };
+    let bytes = read_blob_bytes_capped(state, id, MAX_IMAGE_BYTES)?;
+    let decoded = match image::load_from_memory(&bytes) {
+        Ok(img) => img,
+        Err(_) => return save_empty(state),
+    };
+    // Bound the raster fed to Tesseract (phone photos can be huge).
+    let img = if decoded.width().max(decoded.height()) > 2600 {
+        let ratio = 2600.0 / decoded.width().max(decoded.height()) as f32;
+        decoded.resize(
+            ((decoded.width() as f32 * ratio).round() as u32).max(1),
+            ((decoded.height() as f32 * ratio).round() as u32).max(1),
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        decoded
+    };
+    let rgb = img.to_rgb8();
+    let rx = state
+        .worker
+        .submit_ocr_raster(rgb.width(), rgb.height(), rgb.as_raw().to_vec());
+    let lines = match rx.recv() {
+        Ok(Ok(lines)) => lines,
+        Ok(Err(e)) => return Err(e),
+        Err(_) => return Err("render worker unavailable".to_string()),
+    };
+    let text = lines
+        .iter()
+        .map(|l| l.text.trim())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let quality = hippo_storage::extraction_quality_of(&text, 612.0, 792.0);
+    {
+        let mut storage = state.storage.lock().unwrap();
+        storage
+            .save_page_texts_versioned(
+                id,
+                &[(0, text)],
+                &[(0, quality)],
+                hippo_storage::IMAGE_OCR_PARSER_VERSION,
+            )
+            .map_err(|e| e.to_string())?;
+        let _ = storage.save_ocr_lines(id, 0, &lines);
+    }
+    Ok(())
+}
+
 /// Index one document if it still needs it; tracks a `jobs` row like
 /// open-time indexing so the library detail pane shows progress.
 pub(crate) fn index_document_blocking(state: &Arc<AppState>, id: &str) {
@@ -167,8 +245,13 @@ pub(crate) fn index_document_blocking(state: &Arc<AppState>, id: &str) {
             return;
         };
         let stored_count = storage.get_page_texts(id).map(|t| t.len()).unwrap_or(0);
-        if !needs_indexing(doc.kind, doc.needs_password, doc.page_count, stored_count)
-            && !pptx_version_stale(&storage, id, doc.kind, stored_count)
+        if !needs_indexing(
+            doc.kind,
+            doc.needs_password,
+            doc.page_count,
+            stored_count,
+            ocr_available(state),
+        ) && !pptx_version_stale(&storage, id, doc.kind, stored_count)
         {
             return;
         }
@@ -260,6 +343,13 @@ pub(crate) fn index_document_blocking(state: &Arc<AppState>, id: &str) {
                     Err(e) => finish("error", Some(&e.to_string())),
                 }
             }
+            Err(e) => finish("error", Some(&e)),
+        }
+        return;
+    }
+    if kind == DocumentKind::Image {
+        match index_image_ocr(state, id) {
+            Ok(()) => finish("done", None),
             Err(e) => finish("error", Some(&e)),
         }
         return;

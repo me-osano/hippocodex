@@ -103,6 +103,14 @@ enum Job {
         language: String,
         reply: mpsc::Sender<()>,
     },
+    /// OCR an arbitrary raster (standalone image indexing); runs on
+    /// this thread so the Tesseract recognizer stays single-owner.
+    OcrRaster {
+        width: u32,
+        height: u32,
+        rgb: Vec<u8>,
+        reply: mpsc::Sender<Result<Vec<OcrLine>, String>>,
+    },
     StartIndex {
         total_pages: u32,
         tx: mpsc::Sender<IndexMsg>,
@@ -237,6 +245,27 @@ impl WorkerHandle {
     ) -> mpsc::Receiver<Result<Vec<EmbeddedAnnotation>, String>> {
         let (tx, rx) = mpsc::channel();
         self.push(2, Job::EmbeddedAnnotations { reply: tx });
+        rx
+    }
+
+    /// Queue OCR of an arbitrary RGB raster (image indexing).
+    /// Priority 3: yields to renders, runs ahead of index chunks.
+    pub fn submit_ocr_raster(
+        &self,
+        width: u32,
+        height: u32,
+        rgb: Vec<u8>,
+    ) -> mpsc::Receiver<Result<Vec<OcrLine>, String>> {
+        let (tx, rx) = mpsc::channel();
+        self.push(
+            3,
+            Job::OcrRaster {
+                width,
+                height,
+                rgb,
+                reply: tx,
+            },
+        );
         rx
     }
 
@@ -503,6 +532,21 @@ fn worker_loop(
                 #[cfg(all(feature = "ocr", feature = "pdfium"))]
                 engine.set_ocr_language(&language);
                 let _ = reply.send(());
+            }
+            Job::OcrRaster {
+                width,
+                height,
+                rgb,
+                reply,
+            } => {
+                #[cfg(feature = "ocr")]
+                let result = engine.recognize_raster(width, height, &rgb);
+                #[cfg(not(feature = "ocr"))]
+                let result: Result<Vec<OcrLine>, CoreError> = Err(CoreError::EngineUnavailable(
+                    "OCR is not compiled into this build".into(),
+                ));
+                let _ = (width, height, &rgb);
+                let _ = reply.send(result.map_err(err_string));
             }
         }
     }

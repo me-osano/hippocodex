@@ -17,7 +17,8 @@
 	import "../styles/shortcuts.css";
 	import type { Appearance, NotesSettings } from "../lib/theme";
 	import type { LocalIdentity, Workspace } from "../lib/identity";
-	import type { VaultStatus } from "../lib/api";
+	import type { StorageHealth, VaultStatus } from "../lib/api";
+	import { formatBytes } from "../lib/format";
 
 	const modKey =
 		typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "")
@@ -36,7 +37,7 @@
 			id: "appearance",
 			label: "Appearance",
 			icon: "settings",
-			keywords: "theme light dark amoled pure black paper effects blur motion text scale tabs containers borders close"
+			keywords: "theme light dark amoled pure black matte lavish paper effects blur motion text scale tabs containers borders close"
 		},
 		{
 			id: "account",
@@ -176,6 +177,7 @@
 		onWorkspaceDelete: (id: string) => Promise<void>;
 		onWorkspaceActivate: (id: string) => Promise<void>;
 		onRebuildSearchIndex?: () => Promise<number>;
+		onVerifyStorage?: () => Promise<StorageHealth>;
 		vaultStatus?: VaultStatus | null;
 		onLockVault?: () => Promise<void>;
 		onEncryptWorkspace?: (passphrase: string) => Promise<void>;
@@ -211,6 +213,7 @@
 		onWorkspaceDelete,
 		onWorkspaceActivate,
 		onRebuildSearchIndex,
+		onVerifyStorage,
 		vaultStatus = null,
 		onLockVault,
 		onEncryptWorkspace,
@@ -234,6 +237,7 @@
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let rebuildResult = $state<string | null>(null);
+	let storageHealth = $state<StorageHealth | null>(null);
 
 	// App updates (Settings → App). Manual check always available;
 	// startup check only when appearance.autoUpdateCheck is on.
@@ -1380,6 +1384,52 @@
 										}}
 									>
 										{busy ? "Rebuilding…" : "Rebuild"}
+									</button>
+								</div>
+							{/if}
+
+							{#if onVerifyStorage}
+								<div class="settings-row">
+									<div>
+										<span class="settings-row-label">Library storage</span>
+										<p class="settings-help">
+											Re-hashes every stored blob against its document id and reports
+											missing or corrupt copies, orphaned files, and disk usage for
+											this workspace.
+											{#if storageHealth}
+												<br />
+												Checked {storageHealth.checked} documents: {storageHealth.ok} OK
+												{#if storageHealth.missing_count > 0}
+													· {storageHealth.missing_count} missing ({storageHealth.missing
+														.map((id) => id.slice(0, 8))
+														.join(", ")})
+												{/if}
+												{#if storageHealth.corrupt_count > 0}
+													· {storageHealth.corrupt_count} corrupt ({storageHealth.corrupt
+														.map((id) => id.slice(0, 8))
+														.join(", ")})
+												{/if}
+												{#if storageHealth.orphan_blobs > 0}
+													· {storageHealth.orphan_blobs} orphaned file(s)
+												{/if}
+												<br />
+												Database {formatBytes(storageHealth.db_bytes)} · blobs {formatBytes(
+													storageHealth.blobs_bytes,
+												)} · cache {formatBytes(storageHealth.cache_bytes)}
+											{/if}
+										</p>
+									</div>
+									<button
+										type="button"
+										class="tool-button"
+										disabled={busy}
+										onclick={async () => {
+											await run(async () => {
+												storageHealth = await onVerifyStorage();
+											});
+										}}
+									>
+										{busy ? "Verifying…" : "Verify"}
 									</button>
 								</div>
 							{/if}

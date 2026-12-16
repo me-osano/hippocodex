@@ -188,6 +188,11 @@ pub async fn import_document(
         {
             eprintln!("[notes] could not register document {hash} as a note: {e}");
         }
+        // Standalone images get an OCR text row from the background
+        // indexer (no-op without an OCR build/tessdata).
+        if result.kind == DocumentKind::Image {
+            enqueue_index(&state, [hash.clone()]);
+        }
         // Point the image protocol at the owned copy and report managed.
         if result.kind == DocumentKind::Image {
             let blob = resolve_readable_blob_path(&state, &hash)
@@ -840,6 +845,99 @@ pub fn load_avatar(path: String) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
 }
 
+/// Storage-health report for the active workspace: integrity
+/// verification (re-hash every blob against its document id),
+/// missing/corrupt counts with sample ids, orphaned blob files, and
+/// on-disk usage (database / blobs / render cache).
+#[derive(Serialize)]
+pub struct StorageHealth {
+    pub documents: usize,
+    pub referenced_bytes: u64,
+    pub checked: usize,
+    pub ok: usize,
+    pub missing_count: usize,
+    pub corrupt_count: usize,
+    pub missing: Vec<String>,
+    pub corrupt: Vec<String>,
+    pub orphan_blobs: usize,
+    pub orphan_bytes: u64,
+    pub blobs_bytes: u64,
+    pub cache_bytes: u64,
+    pub db_bytes: u64,
+}
+
+#[tauri::command]
+pub async fn verify_library_storage(
+    state: State<'_, Arc<AppState>>,
+) -> Result<StorageHealth, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if crate::vault::vault_is_locked(&state) {
+            return Err("unlock the vault first to verify its storage".to_string());
+        }
+        let docs = {
+            let storage = state.storage.lock().unwrap();
+            storage.list_library().map_err(err_string)?
+        };
+        let blobs_dir = blobs_dir_of(&state);
+        let known: std::collections::HashSet<String> = docs.iter().map(|d| d.id.clone()).collect();
+        let referenced_bytes: u64 = docs
+            .iter()
+            .map(|d| d.file_size.unwrap_or(0).max(0) as u64)
+            .sum();
+        let mut health = StorageHealth {
+            documents: docs.len(),
+            referenced_bytes,
+            checked: 0,
+            ok: 0,
+            missing_count: 0,
+            corrupt_count: 0,
+            missing: Vec::new(),
+            corrupt: Vec::new(),
+            orphan_blobs: 0,
+            orphan_bytes: 0,
+            blobs_bytes: 0,
+            cache_bytes: 0,
+            db_bytes: 0,
+        };
+        for doc in &docs {
+            health.checked += 1;
+            let path = blob_path(&blobs_dir, &doc.id);
+            if !path.exists() {
+                health.missing_count += 1;
+                if health.missing.len() < 20 {
+                    health.missing.push(doc.id.clone());
+                }
+                continue;
+            }
+            match read_blob_bytes(&state, &doc.id) {
+                Ok(bytes) if sha256_hex(&bytes) == doc.id => health.ok += 1,
+                _ => {
+                    health.corrupt_count += 1;
+                    if health.corrupt.len() < 20 {
+                        health.corrupt.push(doc.id.clone());
+                    }
+                }
+            }
+        }
+        let (orphans, orphan_bytes) = scan_orphan_blobs(&blobs_dir, &known);
+        health.orphan_blobs = orphans;
+        health.orphan_bytes = orphan_bytes;
+        health.blobs_bytes = dir_bytes(&blobs_dir);
+        health.cache_bytes = dir_bytes(&state.cache_pages_dir);
+        if let Some(root) = blobs_dir.parent() {
+            for name in ["hippocodex.db", "hippocodex.db-wal", "hippocodex.db-shm"] {
+                if let Ok(meta) = std::fs::metadata(root.join(name)) {
+                    health.db_bytes = health.db_bytes.saturating_add(meta.len());
+                }
+            }
+        }
+        Ok(health)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Rebuild the disposable FTS5 search index from canonical rows
 /// (documents/page_texts + notes). Returns rows written.
 #[tauri::command]
@@ -1061,6 +1159,21 @@ pub fn search_library(
         .lock()
         .unwrap()
         .search_library(&query)
+        .map_err(err_string)
+}
+
+/// Facet counts (kinds/collections/tags) over the documents and notes
+/// matching `query`, mirroring `search_library`'s result set.
+#[tauri::command]
+pub fn search_facets(
+    query: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<hippo_core::SearchFacets, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .search_facets(&query)
         .map_err(err_string)
 }
 
