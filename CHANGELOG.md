@@ -9,6 +9,17 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [Unreleased]
+
+### Changed
+
+- **Brand icon**: `assets/logo/hippocodex-icon.svg` is now the single
+  logo used across Hippocodex. The tray icon, app/window icon set
+  (regenerated PNG/ICO/ICNS — the ICNS is now a proper multi-size
+  container), and the favicon all use it instead of the cream-tiled
+  `hippocodex-mark.svg` composition, which is removed. The titlebar
+  already used it.
+
 ## [0.2.1] - 2026-12-16
 
 Patch release fixing the v0.2.0 CI/release pipeline. No user-facing

@@ -50,14 +50,17 @@ Desktop builds can update themselves via signed GitHub Releases
 
 ## App icon
 
-The master logo is the teal brain-over-codex mark: source vector at
-`assets/logo/hippocodex-icon.svg` (user-supplied; the cream-tiled
-app-icon composition is `hippocodex-mark.svg`, wordmark lockup in
-`hippocodex-wordmark.svg`; `hippocodex.png` is the provided brand
-sheet). Regenerate the Tauri icon set from the tiled master with 
-`rsvg-convert` (PNG sizes) + ImageMagick (ICO/ICNS)
-into `app/desktop/src-tauri/icons/`; the titlebar brand and favicon
-use the same source.
+The master logo is the teal brain-over-codex mark:
+`assets/logo/hippocodex-icon.svg` (user-supplied) is the single brand
+source used across Hippocodex — the titlebar brand, the favicon
+(`app/desktop/public/favicon.svg` is a copy of it), and the tray/app
+icon set are all derived from it, with no background tile (wordmark
+lockup in `hippocodex-wordmark.svg`; `hippocodex.png` is the provided
+brand sheet). Regenerate the Tauri icon set from it with
+`rsvg-convert` (PNG sizes) + ImageMagick (ICO; assemble ICNS from
+per-size PNG payloads) into `app/desktop/src-tauri/icons/`. The tray
+icon (`startup.rs` `ensure_tray`) uses Tauri's default window icon,
+so it follows the regenerated set automatically.
 
 ## Building the Linux AppImage
 
