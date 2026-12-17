@@ -35,6 +35,10 @@ jobs:
 
       - name: Install Tauri Linux dependencies + libclang (bindgen for OCR)
         run: |
+          # The runner image's Microsoft apt source has no Ubuntu 26.04
+          # (resolute) build: its InRelease 403s and aborts the update.
+          # Nothing here uses it, so drop it first.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
