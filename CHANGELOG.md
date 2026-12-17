@@ -30,6 +30,34 @@ into the release description.
   and a note trashed or deleted in another view closes its editor
   instead of lingering as a zombie whose saves can only fail.
 
+## [0.2.5] - 2026-12-17
+
+### Added
+
+- **Convention-aware Library titles**: notes linked to library documents
+  by the `note:<uuid>` convention now display their actual title in
+  the Library row instead of falling back to "Untitled".
+- **Hash/size/blob drift healing**: startup sweep (`resync_note_entry_hashes`)
+  and workspace-switch materialization compare `sha256_hex(note.body)` against
+  the stored `content_hash`; on drift, the blob and document row are rewritten.
+- **Notes navigation from Library**: opening a note from the Library list
+  now correctly selects that note; clicking other notes in the list
+  navigates smoothly without phantom dialogs or zombie focus.
+- **Duplicate-twin dedupe**: `dedupe_convention_twins()` sweep removes stale
+  twin notes minted before convention adoption existed, keeping the newer
+  note and adopting it as the entry's link.
+- **Frontend refactor**: note system modules extracted into dedicated files
+  (`notesTable.ts`, `notesCommands.ts`, `notesNodeViews.ts`, `notesSlash.ts`,
+  `markdownHtml.ts`, `NotesListPane.svelte`); `ensure_document_note_id` fast-path
+  avoids re-reading the blob on every open; `pendingNoteClose` latest-wins
+  and `pendingNoteFocus` cleared on cancel for reliable navigation guard.
+
+### Fixed
+
+- Table cell padding symmetry: first/last-child margins zeroed so text doesn't
+  have asymmetric top/bottom space inside table cells.
+- Table corner radius defaults to 4px via `var(--note-table-radius, 4px)`.
+
 ## [0.2.3] - 2026-12-16
 
 ### Changed
