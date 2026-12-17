@@ -91,12 +91,7 @@ impl Storage {
     }
     /// Update a document's stored content hash + size (note-entry
     /// blob write-through and startup healing).
-    pub fn set_document_content_hash(
-        &self,
-        id: &str,
-        hash: &str,
-        size: i64,
-    ) -> CoreResult<()> {
+    pub fn set_document_content_hash(&self, id: &str, hash: &str, size: i64) -> CoreResult<()> {
         self.conn
             .execute(
                 "UPDATE documents SET content_hash=?1, file_size=?2 WHERE id=?3",
