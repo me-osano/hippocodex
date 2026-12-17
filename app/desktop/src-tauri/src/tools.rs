@@ -1,7 +1,9 @@
 //! Document-tools commands: resolve inputs (library ids or picked files),
 //! guard destinations, run pure converters from `hippo-tools`, write
-//! outputs only where the user chose via native dialogs. Inputs are capped
-//! and destinations can never land inside library storage or on a source.
+//! outputs where the user chose via native dialogs — or, when every
+//! input is a library document, into a temp workspace for import back
+//! into the library as new documents. Inputs are capped and direct
+//! destinations can never land inside library storage or on a source.
 
 use crate::engine;
 use crate::{AppState, blob_path, blobs_dir_of, open_document_blocking};
@@ -1242,6 +1244,93 @@ pub async fn tool_pdf_to_jpg(
             outputs: written,
             message: format!("Exported {written} JPG page(s)"),
         })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Root for tool outputs destined for the library: tools write to a
+/// unique temp dir (direct destinations inside library storage are
+/// barred by `guard_dest`), then `import_tool_outputs` stores them as
+/// library documents and cleans up.
+fn tool_temp_root() -> PathBuf {
+    std::env::temp_dir().join("hippocodex-tools")
+}
+
+#[tauri::command]
+pub fn tool_temp_output_path(name: String) -> Result<String, String> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+    let dir = tool_temp_root().join(format!("{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create temp output dir: {e}"))?;
+    if name.trim().is_empty() {
+        return Ok(dir.to_string_lossy().into_owned());
+    }
+    let file_name = Path::new(&name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output");
+    Ok(dir.join(file_name).to_string_lossy().into_owned())
+}
+
+#[derive(Clone, Serialize)]
+pub struct ToolImportResult {
+    pub id: String,
+    pub name: String,
+    pub is_new: bool,
+}
+
+/// Store tool output file(s) written under the temp root as library
+/// documents (deduplicated by content hash like any import), enqueue
+/// indexing, and remove the temp outputs.
+#[tauri::command]
+pub async fn import_tool_outputs(
+    path: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<ToolImportResult>, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let canonical = PathBuf::from(&path)
+            .canonicalize()
+            .map_err(|e| format!("cannot access tool output: {e}"))?;
+        let root = tool_temp_root()
+            .canonicalize()
+            .map_err(|e| format!("cannot access tool temp dir: {e}"))?;
+        if !canonical.starts_with(&root) {
+            return Err("tool output is outside the temp workspace".to_string());
+        }
+        let mut files: Vec<PathBuf> = Vec::new();
+        if canonical.is_dir() {
+            let mut entries: Vec<PathBuf> = std::fs::read_dir(&canonical)
+                .map_err(|e| format!("cannot read tool output dir: {e}"))?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_file())
+                .collect();
+            entries.sort();
+            files.extend(entries);
+        } else {
+            files.push(canonical.clone());
+        }
+        let mut results = Vec::new();
+        for f in &files {
+            let (id, is_new) = crate::library::import_to_library(&state, f)?;
+            crate::indexer::enqueue_index(&state, [id.clone()]);
+            let name = f
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("document")
+                .to_string();
+            results.push(ToolImportResult { id, name, is_new });
+        }
+        for f in &files {
+            let _ = std::fs::remove_file(f);
+        }
+        if canonical.is_dir() {
+            let _ = std::fs::remove_dir(&canonical);
+        } else if let Some(parent) = canonical.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+        Ok(results)
     })
     .await
     .map_err(|e| e.to_string())?

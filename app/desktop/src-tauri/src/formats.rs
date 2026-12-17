@@ -466,6 +466,18 @@ pub(crate) fn backfill_document_notes(state: &Arc<AppState>) {
             eprintln!("[notes] could not register document {document_id} as a note: {e}");
         }
     }
+    // Heal duplicate twins minted before convention adoption existed
+    // (a standalone note and its backfilled explicit twin per entry).
+    {
+        let mut storage = state.storage.lock().unwrap();
+        match storage.dedupe_convention_twins() {
+            Ok(n) if n > 0 => {
+                eprintln!("[notes] removed {n} duplicate convention-twin notes");
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("[notes] twin dedupe failed: {e}"),
+        }
+    }
 }
 
 pub(crate) fn corpus_text_for_result(result: &OpenFileResult) -> Option<String> {

@@ -103,6 +103,48 @@ pub(crate) fn post_open_maintenance(storage: &mut Storage, blobs: &Path) {
         Ok(ids) => remove_blob_files(blobs, &ids),
         Err(e) => eprintln!("[workspace] trash purge failed: {e}"),
     }
+    match storage.purge_expired_trashed_notes(hippo_storage::TRASH_RETENTION_SECS) {
+        Ok(ids) if !ids.is_empty() => {
+            eprintln!("[workspace] purged {} expired trashed notes", ids.len());
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("[workspace] note trash purge failed: {e}"),
+    }
+    // Materialize blobs for note entries backfilled by the v14
+    // migration (attachment GC below still runs post-install).
+    if let Ok(docs) = storage.list_library() {
+        for doc in &docs {
+            if !doc.id.starts_with("note:") {
+                continue;
+            }
+            let path = blob_path(blobs, &doc.id);
+            if path.exists() {
+                continue;
+            }
+            let nid = doc.id.strip_prefix("note:").unwrap_or(&doc.id);
+            if let Ok(Some(note)) = storage.get_note(nid) {
+                let hash = crate::sha256_hex(note.body.as_bytes());
+                let stale = storage
+                    .document_content_hash(&doc.id)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    != Some(hash.as_str());
+                if stale || !path.exists() {
+                    if let Some(parent) = path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if std::fs::write(&path, note.body.as_bytes()).is_ok() && stale {
+                        let _ = storage.set_document_content_hash(
+                            &doc.id,
+                            &hash,
+                            note.body.len() as i64,
+                        );
+                    }
+                }
+            }
+        }
+    }
     // Attachment GC + indexer scan run after the caller installs the
     // storage and clears the locked flag (both guard on it).
 }

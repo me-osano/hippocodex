@@ -846,7 +846,7 @@ pub fn load_avatar(path: String) -> Result<String, String> {
 }
 
 /// Storage-health report for the active workspace: integrity
-/// verification (re-hash every blob against its document id),
+/// verification (re-hash every blob against its content hash),
 /// missing/corrupt counts with sample ids, orphaned blob files, and
 /// on-disk usage (database / blobs / render cache).
 #[derive(Serialize)]
@@ -910,8 +910,14 @@ pub async fn verify_library_storage(
                 }
                 continue;
             }
+            let expected = {
+                let storage = state.storage.lock().unwrap();
+                storage.document_content_hash(&doc.id).ok().flatten()
+            };
             match read_blob_bytes(&state, &doc.id) {
-                Ok(bytes) if sha256_hex(&bytes) == doc.id => health.ok += 1,
+                Ok(bytes) if expected.as_deref() == Some(sha256_hex(&bytes).as_str()) => {
+                    health.ok += 1
+                }
                 _ => {
                     health.corrupt_count += 1;
                     if health.corrupt.len() < 20 {
@@ -952,6 +958,21 @@ pub async fn rebuild_search_index(state: State<'_, Arc<AppState>>) -> Result<u64
 }
 #[tauri::command]
 pub fn delete_document(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    // Capture the linked note's body first: the storage delete cascades
+    // to it, and its attachments still need reclaiming afterwards.
+    let linked_body = {
+        let storage = state.storage.lock().unwrap();
+        storage
+            .get_note_by_document(&id)
+            .ok()
+            .flatten()
+            .map(|n| n.body)
+            .or_else(|| {
+                id.strip_prefix("note:")
+                    .and_then(|nid| storage.get_note(nid).ok().flatten())
+                    .map(|n| n.body)
+            })
+    };
     {
         state
             .storage
@@ -960,7 +981,18 @@ pub fn delete_document(id: String, state: State<'_, Arc<AppState>>) -> Result<()
             .delete_document(&id)
             .map_err(err_string)?;
     }
-    remove_blob_files(&blobs_dir_of(&state), &blob_keys_with_thumbs(&[id]));
+    remove_blob_files(&blobs_dir_of(&state), &blob_keys_with_thumbs(&[id.clone()]));
+    // Only reclaim attachments when the note actually went with the
+    // document (Markdown twins); companion notes of other kinds live on.
+    if let Some(body) = linked_body {
+        let note_gone = {
+            let storage = state.storage.lock().unwrap();
+            storage.get_note_by_document(&id).ok().flatten().is_none()
+        };
+        if note_gone {
+            crate::notes::gc_note_attachments(&state, &body);
+        }
+    }
     Ok(())
 }
 
@@ -1355,4 +1387,86 @@ pub fn list_document_tags(
         .unwrap()
         .list_document_tags(&document_id)
         .map_err(err_string)
+}
+
+/// Materialize blob files for note entries (`note:<uuid>` documents)
+/// that have none yet (e.g. rows backfilled by the v14 migration, or
+/// a missed write-through). No-op while a vault is locked.
+pub(crate) fn backfill_note_entry_blobs(state: &Arc<AppState>) {
+    if crate::vault::vault_is_locked(state) {
+        return;
+    }
+    let blobs_dir = blobs_dir_of(state);
+    let missing: Vec<(String, String)> = {
+        let storage = state.storage.lock().unwrap();
+        let Ok(docs) = storage.list_library() else {
+            return;
+        };
+        let mut out = Vec::new();
+        for doc in &docs {
+            if !doc.id.starts_with("note:") || blob_path(&blobs_dir, &doc.id).exists() {
+                continue;
+            }
+            let nid = doc.id.strip_prefix("note:").unwrap_or(&doc.id);
+            if let Ok(Some(note)) = storage.get_note(nid) {
+                out.push((doc.id.clone(), note.body));
+            }
+        }
+        out
+    };
+    for (id, body) in missing {
+        let path = blob_path(&blobs_dir, &id);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::write(&path, body.as_bytes()) {
+            eprintln!("[notes] entry blob backfill failed for {id}: {e}");
+        }
+    }
+}
+
+/// Resync note-entry hashes/sizes/blobs against current note bodies
+/// (heals rows written before write-through existed). Returns via
+/// the same best-effort posture as the blob materialization above.
+pub(crate) fn resync_note_entry_hashes(state: &Arc<AppState>) {
+    if crate::vault::vault_is_locked(state) {
+        return;
+    }
+    let blobs_dir = blobs_dir_of(state);
+    let entries: Vec<(String, String, String)> = {
+        let storage = state.storage.lock().unwrap();
+        let Ok(docs) = storage.list_library() else {
+            return;
+        };
+        let mut out = Vec::new();
+        for doc in &docs {
+            if !doc.id.starts_with("note:") {
+                continue;
+            }
+            let nid = doc.id.strip_prefix("note:").unwrap_or(&doc.id);
+            if let Ok(Some(note)) = storage.get_note(nid) {
+                let hash = sha256_hex(note.body.as_bytes());
+                let current = storage.document_content_hash(&doc.id).ok().flatten();
+                if current.as_deref() != Some(hash.as_str()) {
+                    out.push((doc.id.clone(), hash, note.body));
+                }
+            }
+        }
+        out
+    };
+    if entries.is_empty() {
+        return;
+    }
+    let storage = state.storage.lock().unwrap();
+    for (id, hash, body) in &entries {
+        let path = blob_path(&blobs_dir, id);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::write(&path, body.as_bytes()) {
+            eprintln!("[notes] entry blob resync failed for {id}: {e}");
+            continue;
+        }
+        let _ = storage.set_document_content_hash(id, hash, body.len() as i64);
+    }
 }

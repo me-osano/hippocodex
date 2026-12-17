@@ -1,7 +1,7 @@
 //! Notes commands: CRUD, versions, tags, and Markdown export. Bodies are
 //! addressed by note ID; storage is revision-checked in `hippo-storage`.
 
-use super::{AppState, err_string};
+use super::{AppState, blob_keys_with_thumbs, blobs_dir_of, err_string, remove_blob_files};
 use crate::attachments::*;
 use crate::formats::*;
 use hippo_core::*;
@@ -10,18 +10,50 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
 
+/// Write a note's body to its library entry's blob (standalone
+/// entries are `note:<uuid>`; Markdown twins keep the document blob
+/// in sync with the editable note). Best-effort: storage already
+/// updated the entry's content hash, and the startup sweep repairs
+/// any missed blob.
+fn sync_note_entry_blob(state: &Arc<AppState>, note: &Note) {
+    let entry_id = note
+        .document_id
+        .clone()
+        .or_else(|| Some(format!("note:{}", note.id)));
+    let Some(entry_id) = entry_id else { return };
+    let is_markdown = {
+        let storage = state.storage.lock().unwrap();
+        storage
+            .get_document_by_hash(&entry_id)
+            .ok()
+            .flatten()
+            .map(|d| d.kind == DocumentKind::Markdown)
+            .unwrap_or(false)
+    };
+    if !is_markdown {
+        return;
+    }
+    let path = crate::blob_path(&blobs_dir_of(state), &entry_id);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(e) = std::fs::write(&path, note.body.as_bytes()) {
+        eprintln!("[notes] failed to sync library blob for {entry_id}: {e}");
+    }
+}
+
 #[tauri::command]
 pub fn create_note(
     id: String,
     body: String,
     state: State<'_, Arc<AppState>>,
 ) -> Result<Note, String> {
-    state
-        .storage
-        .lock()
-        .unwrap()
-        .create_note(&id, &body)
-        .map_err(err_string)
+    let note = {
+        let mut storage = state.storage.lock().unwrap();
+        storage.create_note(&id, &body).map_err(err_string)?
+    };
+    sync_note_entry_blob(&state, &note);
+    Ok(note)
 }
 
 #[tauri::command]
@@ -83,6 +115,26 @@ pub fn ensure_document_note_id(
     document_id: String,
     state: State<'_, Arc<AppState>>,
 ) -> Result<Option<String>, String> {
+    // Fast path: the linked note already exists (the common case when
+    // opening from the library) — skip re-reading the whole blob.
+    {
+        let storage = state.storage.lock().unwrap();
+        if let Ok(Some(note)) = storage.get_note_by_document(&document_id) {
+            return Ok(Some(note.id));
+        }
+        // Convention-linked entry (`note:<uuid>`): adopt without a
+        // blob read (storage links the existing note; body unused).
+        if let Some(nid) = document_id.strip_prefix("note:") {
+            if let Ok(Some(_)) = storage.get_note(nid) {
+                drop(storage);
+                let mut storage = state.storage.lock().unwrap();
+                let note = storage
+                    .ensure_document_note(&document_id, "")
+                    .map_err(err_string)?;
+                return Ok(Some(note.id));
+            }
+        }
+    }
     register_document_note_from_blob(state.inner(), &document_id)?;
     let storage = state.storage.lock().unwrap();
     let note = storage
@@ -123,12 +175,14 @@ pub fn save_note(
     max_versions: u32,
     state: State<'_, Arc<AppState>>,
 ) -> Result<Note, String> {
-    state
-        .storage
-        .lock()
-        .unwrap()
-        .save_note(&id, &body, revision, max_versions)
-        .map_err(err_string)
+    let note = {
+        let mut storage = state.storage.lock().unwrap();
+        storage
+            .save_note(&id, &body, revision, max_versions)
+            .map_err(err_string)?
+    };
+    sync_note_entry_blob(&state, &note);
+    Ok(note)
 }
 
 #[tauri::command]
@@ -146,16 +200,36 @@ pub(crate) fn gc_note_attachments(state: &Arc<AppState>, body: &str) {
 
 #[tauri::command]
 pub fn delete_note(id: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    let body = {
+    let (body, document_id) = {
         let storage = state.storage.lock().unwrap();
-        storage.get_note(&id).map_err(err_string)?.map(|n| n.body)
+        match storage.get_note(&id).map_err(err_string)? {
+            Some(note) => (Some(note.body), note.document_id),
+            None => (None, None),
+        }
     };
     {
         let mut storage = state.storage.lock().unwrap();
+        // Storage cascades to the linked library document.
         storage.delete_note(&id).map_err(err_string)?;
     }
     if let Some(body) = body {
         gc_note_attachments(&state, &body);
+    }
+    let entry_id = document_id.or_else(|| Some(format!("note:{id}")));
+    if let Some(doc_id) = entry_id {
+        // Only reclaim the blob when the document actually went with
+        // the note (Markdown twins); companion docs of other kinds stay.
+        let doc_gone = {
+            let storage = state.storage.lock().unwrap();
+            storage
+                .get_document_by_hash(&doc_id)
+                .ok()
+                .flatten()
+                .is_none()
+        };
+        if doc_gone {
+            remove_blob_files(&blobs_dir_of(&state), &blob_keys_with_thumbs(&[doc_id]));
+        }
     }
     Ok(())
 }

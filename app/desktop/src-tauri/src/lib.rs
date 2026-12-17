@@ -33,6 +33,7 @@ pub(crate) use attachments::*;
 pub(crate) use blobs::*;
 pub(crate) use formats::*;
 pub(crate) use indexer::*;
+pub(crate) use library::{backfill_note_entry_blobs, resync_note_entry_hashes};
 pub(crate) use protocols::*;
 pub(crate) use startup::*;
 pub(crate) use vault::*;
@@ -258,6 +259,8 @@ pub fn run() {
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(750));
                     backfill_document_notes(&notes_state);
+                    backfill_note_entry_blobs(&notes_state);
+                    resync_note_entry_hashes(&notes_state);
                     startup_log("document-note backfill done");
                 });
             }
@@ -294,6 +297,40 @@ pub fn run() {
                             }
                         }
                         Err(e) => eprintln!("[startup] trash purge failed: {e}"),
+                    }
+                    // Same retention policy for trashed notes; reclaim
+                    // their attachment files (bodies captured pre-purge).
+                    let note_bodies: Vec<(String, String)> = {
+                        let storage = purge_state.storage.lock().unwrap();
+                        match storage.list_trashed_notes() {
+                            Ok(notes) => notes
+                                .iter()
+                                .filter_map(|n| {
+                                    storage
+                                        .get_note(&n.id)
+                                        .ok()
+                                        .flatten()
+                                        .map(|note| (note.id, note.body))
+                                })
+                                .collect(),
+                            Err(_) => Vec::new(),
+                        }
+                    };
+                    let purged_notes = {
+                        let mut storage = purge_state.storage.lock().unwrap();
+                        storage.purge_expired_trashed_notes(hippo_storage::TRASH_RETENTION_SECS)
+                    };
+                    match purged_notes {
+                        Ok(ids) if !ids.is_empty() => {
+                            eprintln!("[startup] purged {} expired trashed notes", ids.len());
+                            for (id, body) in &note_bodies {
+                                if ids.contains(id) {
+                                    crate::notes::gc_note_attachments(&purge_state, body);
+                                }
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => eprintln!("[startup] note trash purge failed: {e}"),
                     }
                     startup_log("trash purge done");
                 });
@@ -473,6 +510,8 @@ pub fn run() {
             tools::tool_rotate,
             tools::tool_compress,
             tools::tool_cancel,
+            tools::tool_temp_output_path,
+            tools::import_tool_outputs,
             tools::tool_watermark,
             tools::tool_page_numbers,
             tools::tool_pdf_thumbnails,
@@ -1027,7 +1066,7 @@ mod file_tests {
     }
 
     #[test]
-    fn markdown_import_registers_linked_note_and_backfills() {
+    fn markdown_import_registers_linked_note_and_delete_cascades() {
         let root = std::env::temp_dir().join(format!("hippo-mdnote-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -1048,15 +1087,19 @@ mod file_tests {
             note.id
         };
 
-        // Deleting the linked note is healed by backfill from the document.
+        // Standardized lifecycle: deleting the linked note deletes the
+        // pair (note and library document together), so there is no
+        // document left for backfill to heal from.
         {
             let mut storage = state.storage.lock().unwrap();
             storage.delete_note(&note_id).unwrap();
             assert!(storage.get_note_by_document(&id).unwrap().is_none());
+            assert!(storage.get_document_by_hash(&id).unwrap().is_none());
         }
         backfill_document_notes(&state);
         let storage = state.storage.lock().unwrap();
-        assert!(storage.get_note_by_document(&id).unwrap().is_some());
+        assert!(storage.get_note_by_document(&id).unwrap().is_none());
+        assert!(storage.get_document_by_hash(&id).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 
