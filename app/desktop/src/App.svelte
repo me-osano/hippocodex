@@ -533,6 +533,7 @@
 
 	let libraryDocs = $state<LibraryDocument[]>([]);
 	let trashedNotes = $state<NoteSummary[]>([]);
+	let notesSyncVersion = $state(0);
 	// Library document id → collection names (notes list filter).
 	const noteDocumentCollections = $derived.by(() => {
 		const map: Record<string, string[]> = {};
@@ -1135,6 +1136,23 @@
 		}
 	}
 
+	/** Notes changed in a NotesView (create/trash/delete/tags): bump the
+	 *  sync version so peer Notes instances refresh their lists, and
+	 *  refresh shell library state (trashed notes, split picker). */
+	function handleNotesChanged() {
+		notesSyncVersion += 1;
+		void refreshLibrary();
+		void listNotes()
+			.then((n) => (splitNotes = n))
+			.catch(() => {});
+	}
+
+	/** Library-side note mutations: library state is already refreshed
+	 *  by runLibraryMutation; just bump the version for Notes peers. */
+	function bumpNotesSync() {
+		notesSyncVersion += 1;
+	}
+
 	async function runLibraryMutation(action: () => Promise<void>, success?: string) {
 		libraryBusy = true;
 		try {
@@ -1149,10 +1167,14 @@
 	}
 
 	function restoreTrashedNote(id: string) {
-		void runLibraryMutation(() => restoreNote(id), "Note restored.");
+		void runLibraryMutation(() => restoreNote(id), "Note restored.").then(() =>
+			bumpNotesSync(),
+		);
 	}
 	function deleteForeverNote(id: string) {
-		void runLibraryMutation(() => deleteNote(id), "Note deleted permanently.");
+		void runLibraryMutation(() => deleteNote(id), "Note deleted permanently.").then(() =>
+			bumpNotesSync(),
+		);
 	}
 
 	function trashLibraryDocument(id: string) {
@@ -1189,7 +1211,7 @@
 		void runLibraryMutation(async () => {
 			const count = await emptyTrash();
 			showToast(count === 0 ? "Trash is already empty." : `Deleted ${count} forever.`);
-		});
+		}).then(() => bumpNotesSync());
 	}
 
 	function createNamedLabel(kind: "collection" | "tag", name: string) {
@@ -2822,6 +2844,8 @@
 										onOpenDocumentSplit={(id) => void openSplitFromLibrary(id)}
 										onOpenNoteInNewTab={(noteId, label) => openNoteInNewTab(noteId, label)}
 										onNoteTitleChange={onNoteTitleChange}
+										notesSyncVersion={notesSyncVersion}
+										onNotesChanged={handleNotesChanged}
 									/>{:else}<div class="view-loading">Loading…</div>{/if}
 								{/key}
 							{:else}
@@ -2850,12 +2874,19 @@
 					documentMeta={noteDocumentMeta}
 					onOpenDocumentSplit={(id) => void openSplitFromLibrary(id)}
 					onOpenNoteInNewTab={(noteId, label) => openNoteInNewTab(noteId, label)}
+					onNavigateNote={(id) => {
+						guardNoteClose(() => {
+							pendingNoteFocus = { id, nonce: Date.now() };
+						});
+					}}
 					onDirtyChange={(dirtyFlag, label) => {
 						notesDirty = dirtyFlag;
 						if (label) notesDirtyLabel = label;
 					}}
 					registerSaver={(saver) => (noteSaver = saver)}
 					onNoteTitleChange={onNoteTitleChange}
+					notesSyncVersion={notesSyncVersion}
+					onNotesChanged={handleNotesChanged}
 				/>{:else}<div class="view-loading">Loading…</div>{/if}
 			{:else if view === "library" || view === "trash"}
 				<LibraryView

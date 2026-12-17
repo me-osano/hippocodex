@@ -109,6 +109,18 @@
 		onOpenDocumentSplit?: (documentId: string) => void;
 		/** Open this note in its own titlebar tab. */
 		onOpenNoteInNewTab?: (noteId: string, label: string) => void;
+		/** Shell-owned navigation guard: when the current note is dirty,
+		 *  switching notes defers to the shell so the unsaved-changes
+		 *  dialog can appear; the shell resumes by re-focusing the note
+		 *  (via focusNote) once clean. Not used by embedded instances. */
+		onNavigateNote?: (id: string) => void;
+		/** Bumped by the shell whenever notes change anywhere (Library
+		 *  trash/restore/delete, peer Notes instances); this instance
+		 *  refreshes its list and drops a selection that vanished. */
+		notesSyncVersion?: number;
+		/** Report structural note changes made here (create/trash/
+		 *  delete/tags) so the shell can re-sync Library + peers. */
+		onNotesChanged?: () => void;
 		/** Report unsaved-changes state so the shell can guard navigation
 		 *  away from the Notes workspace (previous-build parity). */
 		onDirtyChange?: (dirty: boolean, label?: string) => void;
@@ -136,6 +148,9 @@
 		documentMeta = {},
 		onOpenDocumentSplit,
 		onOpenNoteInNewTab,
+		onNavigateNote,
+		notesSyncVersion = 0,
+		onNotesChanged,
 		onDirtyChange,
 		registerSaver,
 		embeddedNoteId = null,
@@ -636,6 +651,35 @@
 		notes = await listNotes();
 	}
 
+	/** Re-sync after a notes change elsewhere (Library or a peer pane):
+	 *  refresh summaries, and if the selected note was trashed/deleted
+	 *  there, drop the draft instead of editing a zombie. Embedded
+	 *  instances show the empty state; the main list moves on. */
+	async function syncFromExternal() {
+		try {
+			await refreshList();
+		} catch {
+			return;
+		}
+		if (!selectedId || notes.some((n) => n.id === selectedId)) return;
+		selectedId = null;
+		draft = "";
+		savedBody = "";
+		revision = 0;
+		selectedCreatedAt = null;
+		selectedTags = [];
+		confirmDelete = false;
+		syncEditorFromDraft();
+		if (!embeddedNoteId && notes[0]) await loadSelected(notes[0].id);
+	}
+
+	let seenSyncVersion = untrack(() => notesSyncVersion);
+	$effect(() => {
+		if (notesSyncVersion === seenSyncVersion) return;
+		seenSyncVersion = notesSyncVersion;
+		void syncFromExternal();
+	});
+
 	async function restoreVersion(version: number) {
 		if (!selectedId) return;
 		try {
@@ -656,6 +700,7 @@
 			const saved = await setNoteTags(selectedId, next);
 			selectedTags = saved;
 			notes = notes.map((n) => (n.id === selectedId ? { ...n, tags: saved } : n));
+			onNotesChanged?.();
 		} catch (cause) {
 			toastError(cause);
 			await loadSelected(selectedId);
@@ -761,6 +806,10 @@
 
 	async function selectNote(id: string) {
 		if (id === selectedId) return;
+		if (onNavigateNote && dirty) {
+			onNavigateNote(id);
+			return;
+		}
 		await closeCurrentNote(async () => {
 			if (saveTimer) clearTimeout(saveTimer);
 			saveTimer = null;
@@ -783,6 +832,7 @@
 				const note = await createNote(id, "# Untitled\n\n");
 				await refreshList();
 				await loadSelected(note.id);
+				onNotesChanged?.();
 				editing = notesSettings.defaultMode !== "reading";
 			} catch (cause) {
 				toastError(cause);
@@ -807,6 +857,7 @@
 			}
 			await refreshList();
 			if (wasSelected && notes[0]) await loadSelected(notes[0].id);
+			onNotesChanged?.();
 			onToast(`Note deleted.`);
 		} catch (cause) {
 			toastError(cause);
@@ -830,6 +881,7 @@
 			}
 			await refreshList();
 			if (wasSelected && notes[0]) await loadSelected(notes[0].id);
+			onNotesChanged?.();
 			onToast(`Note moved to trash.`);
 		} catch (cause) {
 			toastError(cause);
