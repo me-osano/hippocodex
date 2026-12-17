@@ -9,6 +9,7 @@
 use super::{Storage, db_err, now_secs};
 use hippo_core::*;
 use rusqlite::{OptionalExtension, params};
+use sha2::{Digest, Sha256};
 
 /// Native bound on a note body (bytes). Mirrors the bounded-text rule
 /// for library records; the editor refuses anything larger.
@@ -86,6 +87,50 @@ fn row_to_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     })
 }
 
+/// Lifecycle cascades from the note side apply only to Markdown twins
+/// (mirrors `document_is_markdown` in documents.rs): a note attached
+/// to a PDF is a companion and must not trash/delete the document.
+/// Query failures default to no cascade (the safe direction).
+/// The library entry a note belongs to: its linked document, or
+/// (standalone notes) the `note:<uuid>` entry row itself.
+fn entry_document_id(
+    tx: &rusqlite::Transaction<'_>,
+    note_id: &str,
+    document_id: &Option<String>,
+) -> CoreResult<Option<String>> {
+    if let Some(d) = document_id {
+        return Ok(Some(d.clone()));
+    }
+    let eid = format!("note:{note_id}");
+    let exists: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM documents WHERE id=?1)",
+            params![eid],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n != 0)
+        .map_err(db_err)?;
+    Ok(if exists { Some(eid) } else { None })
+}
+
+fn linked_doc_is_markdown(tx: &rusqlite::Transaction<'_>, doc_id: &str) -> bool {
+    let row = tx
+        .query_row(
+            "SELECT kind, original_name FROM documents WHERE id=?1",
+            params![doc_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional();
+    match row {
+        Ok(Some((kind, _))) if kind == "markdown" => true,
+        Ok(Some((kind, name))) if kind.is_empty() => {
+            let lower = name.to_lowercase();
+            lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".mkd")
+        }
+        _ => false,
+    }
+}
+
 const NOTE_COLUMNS: &str = "id, title, body, revision, created_at, updated_at, document_id, tags";
 
 impl Storage {
@@ -129,6 +174,27 @@ impl Storage {
             params![id, body, now],
         )
         .map_err(db_err)?;
+        // Standalone notes are library entries too: register the
+        // document row (surrogate `note:<uuid>` id) in the same tx.
+        // Its blob file is written by the desktop layer on create/save.
+        if document_id.is_none() {
+            let hash: String = Sha256::digest(body.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            tx.execute(
+                "INSERT INTO documents (id, content_hash, title, author, original_name, page_count, file_size, needs_password, kind, deleted_at_unix, created_at, last_opened_at)
+                 VALUES (?1, ?2, NULL, NULL, ?3, 1, ?4, 0, 'markdown', NULL, ?5, ?5)",
+                params![
+                    format!("note:{id}"),
+                    hash,
+                    format!("{}.md", title.replace('/', "-")),
+                    body.len() as i64,
+                    now,
+                ],
+            )
+            .map_err(db_err)?;
+        }
         super::search_index::replace_note_row(&tx, id, &title, body)?;
         tx.commit().map_err(db_err)?;
         Ok(Note {
@@ -192,6 +258,28 @@ impl Storage {
     pub fn ensure_document_note(&mut self, document_id: &str, body: &str) -> CoreResult<Note> {
         if let Some(note) = self.get_note_by_document(document_id)? {
             return Ok(note);
+        }
+        // Standalone-note entries (`note:<uuid>`) link by convention:
+        // adopt that note instead of minting a duplicate twin.
+        if let Some(nid) = document_id.strip_prefix("note:") {
+            if let Some(existing) = self.get_note(nid)? {
+                match existing.document_id.as_deref() {
+                    Some(d) if d == document_id => return Ok(existing),
+                    None => {
+                        let tx = self.conn.transaction().map_err(db_err)?;
+                        tx.execute(
+                            "UPDATE notes SET document_id=?1 WHERE id=?2",
+                            params![document_id, nid],
+                        )
+                        .map_err(db_err)?;
+                        tx.commit().map_err(db_err)?;
+                        return self.get_note(nid)?.ok_or_else(|| {
+                            CoreError::Io("note vanished during adoption".to_string())
+                        });
+                    }
+                    _ => {}
+                }
+            }
         }
         check_body(body)?;
         // "doc-" + 56 hex chars = 60 ≤ 64 (note id bound). The partial
@@ -307,6 +395,22 @@ impl Storage {
             .map_err(db_err)?;
         }
         super::search_index::replace_note_row(&tx, id, &title, body)?;
+        // Keep the linked Markdown document's hash/size in sync with
+        // the saved body (the desktop layer rewrites its blob to match).
+        let entry_doc_id = entry_document_id(&tx, id, &current.document_id)?;
+        if let Some(doc_id) = &entry_doc_id {
+            if linked_doc_is_markdown(&tx, doc_id) {
+                let hash: String = Sha256::digest(body.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                tx.execute(
+                    "UPDATE documents SET content_hash=?1, file_size=?2 WHERE id=?3",
+                    params![hash, body.len() as i64, doc_id],
+                )
+                .map_err(db_err)?;
+            }
+        }
         tx.commit().map_err(db_err)?;
         Ok(Note {
             id: id.to_string(),
@@ -437,6 +541,15 @@ impl Storage {
     /// versions and attachments are kept for restore.
     pub fn trash_note(&mut self, id: &str) -> CoreResult<()> {
         let tx = self.conn.transaction().map_err(db_err)?;
+        let document_id: Option<String> = tx
+            .query_row(
+                "SELECT document_id FROM notes WHERE id=?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)?
+            .flatten();
         let changed = tx
             .execute(
                 "UPDATE notes SET deleted_at_unix=?1 WHERE id=?2 AND deleted_at_unix IS NULL",
@@ -447,6 +560,19 @@ impl Storage {
             return Err(CoreError::Io("note not found".to_string()));
         }
         super::search_index::delete_note_rows(&tx, id)?;
+        // Same lifecycle in every view: a linked library document
+        // (e.g. the Markdown original) trashes with its note.
+        if let Some(doc_id) = entry_document_id(&tx, id, &document_id)
+            .ok()
+            .flatten()
+            .filter(|d| linked_doc_is_markdown(&tx, d))
+        {
+            tx.execute(
+                "UPDATE documents SET deleted_at_unix=?1 WHERE id=?2 AND deleted_at_unix IS NULL",
+                params![now_secs(), doc_id],
+            )
+            .map_err(db_err)?;
+        }
         tx.commit().map_err(db_err)?;
         Ok(())
     }
@@ -474,8 +600,121 @@ impl Storage {
         if let Some((title, body)) = note {
             super::search_index::replace_note_row(&tx, id, &title, &body)?;
         }
+        // Restore the linked library document with its note.
+        let document_id: Option<String> = tx
+            .query_row(
+                "SELECT document_id FROM notes WHERE id=?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)?
+            .flatten();
+        if let Some(doc_id) = entry_document_id(&tx, id, &document_id)
+            .ok()
+            .flatten()
+            .filter(|d| linked_doc_is_markdown(&tx, d))
+        {
+            tx.execute(
+                "UPDATE documents SET deleted_at_unix=NULL WHERE id=?1",
+                params![doc_id],
+            )
+            .map_err(db_err)?;
+        }
         tx.commit().map_err(db_err)?;
         Ok(())
+    }
+
+    /// Remove duplicate twins created before convention adoption:
+    /// pairs where a convention note (`id = X`, no document link) and
+    /// an explicit twin (`document_id = 'note:X'`) coexist for the
+    /// same entry. Keeps the newer (updated_at, revision) of the pair,
+    /// adopting it as the entry's note; raw-deletes the loser (no
+    /// document cascade). Returns how many notes were removed.
+    pub fn dedupe_convention_twins(&mut self) -> CoreResult<u64> {
+        let pairs: Vec<(String, String, i64, i64, i64, i64)> = {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT c.id, e.id, c.revision, e.revision, c.updated_at, e.updated_at
+                     FROM notes c
+                     JOIN notes e ON e.document_id = 'note:' || c.id
+                     WHERE c.document_id IS NULL",
+                )
+                .map_err(db_err)?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, i64>(5)?,
+                    ))
+                })
+                .map_err(db_err)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(db_err)?);
+            }
+            out
+        };
+        if pairs.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let mut removed = 0u64;
+        for (conv_id, expl_id, conv_rev, expl_rev, conv_upd, expl_upd) in &pairs {
+            let keep_conv = (conv_upd, conv_rev) > (expl_upd, expl_rev);
+            let (keep, drop) = if keep_conv {
+                (conv_id, expl_id)
+            } else {
+                (expl_id, conv_id)
+            };
+            let entry_id = format!("note:{conv_id}");
+            // Delete the loser first: document_id is unique, so the
+            // winner cannot be adopted while the loser still holds it.
+            super::search_index::delete_note_rows(&tx, drop)?;
+            tx.execute("DELETE FROM notes WHERE id=?1", params![drop])
+                .map_err(db_err)?;
+            tx.execute(
+                "UPDATE notes SET document_id=?1 WHERE id=?2",
+                params![entry_id, keep],
+            )
+            .map_err(db_err)?;
+            removed += 1;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(removed)
+    }
+
+    /// Permanently purge trashed notes older than the retention window
+    /// (same policy as documents). Returns the purged note ids so the
+    /// caller can reclaim attachment files.
+    pub fn purge_expired_trashed_notes(&mut self, retention_secs: i64) -> CoreResult<Vec<String>> {
+        let cutoff = now_secs() - retention_secs.max(0);
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let mut stmt = tx
+            .prepare(
+                "SELECT id FROM notes WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![cutoff], |r| r.get::<_, String>(0))
+            .map_err(db_err)?;
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(row.map_err(db_err)?);
+        }
+        drop(stmt);
+        for nid in &ids {
+            super::search_index::delete_note_rows(&tx, nid)?;
+            tx.execute("DELETE FROM notes WHERE id=?1", params![nid])
+                .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(ids)
     }
 
     /// Trashed notes, most recently trashed first (Trash view rows).
@@ -506,11 +745,40 @@ impl Storage {
     }
 
     /// Permanently delete a note, its version history and FTS rows.
+    /// A linked library document is deleted with it (same lifecycle in
+    /// every view); the caller reclaims the document's blob file.
     pub fn delete_note(&mut self, id: &str) -> CoreResult<()> {
         let tx = self.conn.transaction().map_err(db_err)?;
+        let document_id: Option<String> = tx
+            .query_row(
+                "SELECT document_id FROM notes WHERE id=?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)?
+            .flatten();
         tx.execute("DELETE FROM notes WHERE id=?1", params![id])
             .map_err(db_err)?;
         super::search_index::delete_note_rows(&tx, id)?;
+        if let Some(doc_id) = entry_document_id(&tx, id, &document_id)
+            .ok()
+            .flatten()
+            .filter(|d| linked_doc_is_markdown(&tx, d))
+        {
+            tx.execute(
+                "DELETE FROM search_fts WHERE document_id=?1",
+                params![doc_id],
+            )
+            .map_err(db_err)?;
+            tx.execute(
+                "DELETE FROM search_tri WHERE document_id=?1",
+                params![doc_id],
+            )
+            .map_err(db_err)?;
+            tx.execute("DELETE FROM documents WHERE id=?1", params![doc_id])
+                .map_err(db_err)?;
+        }
         tx.commit().map_err(db_err)?;
         Ok(())
     }
@@ -682,5 +950,227 @@ mod trash_tests {
             db.get_note("n2").unwrap().unwrap().body,
             "# Trash me\n\nbody\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod cascade_tests {
+    use super::*;
+
+    fn markdown_pair(db: &mut Storage, hash: &str) -> Note {
+        let info = DocumentInfo {
+            id: hash.to_string(),
+            title: None,
+            author: None,
+            page_count: 1,
+            page_sizes: vec![],
+            needs_password: false,
+            source_path: None,
+            kind: DocumentKind::Markdown,
+        };
+        db.upsert_document(&info, hash, "doc.md", Some(12)).unwrap();
+        db.ensure_document_note(hash, "# Title\n\nquixotic body\n")
+            .unwrap()
+    }
+
+    fn doc_deleted_at(db: &Storage, hash: &str) -> Option<i64> {
+        db.get_document_by_hash(hash)
+            .unwrap()
+            .expect("document row")
+            .deleted_at_unix
+    }
+
+    #[test]
+    fn document_and_linked_note_share_lifecycle() {
+        let mut db = Storage::in_memory().unwrap();
+        let hash = "c".repeat(64);
+        let note = markdown_pair(&mut db, &hash);
+        assert_eq!(db.list_notes().unwrap().len(), 1);
+        assert!(doc_deleted_at(&db, &hash).is_none());
+        assert!(!db.search_library("quixotic").unwrap().is_empty());
+
+        // Trash from the document side trashes the note too.
+        db.trash_document(&hash).unwrap();
+        assert!(db.list_notes().unwrap().is_empty());
+        assert_eq!(db.list_trashed_notes().unwrap().len(), 1);
+        assert!(doc_deleted_at(&db, &hash).is_some());
+        assert!(db.search_library("quixotic").unwrap().is_empty());
+
+        // Restore from the document side restores the note (and its FTS).
+        db.restore_document(&hash).unwrap();
+        assert_eq!(db.list_notes().unwrap().len(), 1);
+        assert!(doc_deleted_at(&db, &hash).is_none());
+        assert!(!db.search_library("quixotic").unwrap().is_empty());
+
+        // Trash from the note side trashes the document too.
+        db.trash_note(&note.id.clone()).unwrap();
+        assert!(doc_deleted_at(&db, &hash).is_some());
+
+        // Restore from the note side restores the document.
+        db.restore_trashed_note(&note.id.clone()).unwrap();
+        assert!(doc_deleted_at(&db, &hash).is_none());
+        assert_eq!(db.list_notes().unwrap().len(), 1);
+
+        // Permanent delete from the document side removes the note.
+        db.delete_document(&hash).unwrap();
+        assert!(db.get_note(&note.id.clone()).unwrap().is_none());
+        assert!(db.get_document_by_hash(&hash).unwrap().is_none());
+    }
+
+    #[test]
+    fn delete_note_removes_linked_document_and_purge_expires() {
+        let mut db = Storage::in_memory().unwrap();
+        let hash = "d".repeat(64);
+        let note = markdown_pair(&mut db, &hash);
+        db.delete_note(&note.id.clone()).unwrap();
+        assert!(db.get_document_by_hash(&hash).unwrap().is_none());
+
+        // Standalone trashed notes expire on the same retention policy
+        // as documents.
+        db.create_note("solo", "# Solo\n").unwrap();
+        db.trash_note("solo").unwrap();
+        db.conn
+            .execute(
+                "UPDATE notes SET deleted_at_unix=?1 WHERE id='solo'",
+                params![now_secs() - 100],
+            )
+            .unwrap();
+        let purged = db.purge_expired_trashed_notes(60).unwrap();
+        assert_eq!(purged, vec!["solo".to_string()]);
+        assert!(db.get_note("solo").unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod companion_tests {
+    use super::*;
+
+    #[test]
+    fn pdf_companion_note_does_not_cascade() {
+        let mut db = Storage::in_memory().unwrap();
+        let hash = "e".repeat(64);
+        let info = DocumentInfo {
+            id: hash.to_string(),
+            title: None,
+            author: None,
+            page_count: 3,
+            page_sizes: vec![],
+            needs_password: false,
+            source_path: None,
+            kind: DocumentKind::Pdf,
+        };
+        db.upsert_document(&info, &hash, "paper.pdf", Some(100))
+            .unwrap();
+        let note = db.ensure_document_note(&hash, "my marginalia").unwrap();
+
+        // Trashing/deleting the companion note leaves the PDF alone,
+        // and trashing the PDF leaves the note alone.
+        db.trash_note(&note.id.clone()).unwrap();
+        assert!(
+            db.get_document_by_hash(&hash)
+                .unwrap()
+                .unwrap()
+                .deleted_at_unix
+                .is_none()
+        );
+        db.restore_trashed_note(&note.id.clone()).unwrap();
+        db.trash_document(&hash).unwrap();
+        assert_eq!(db.list_notes().unwrap().len(), 1);
+        db.delete_note(&note.id.clone()).unwrap();
+        assert!(db.get_document_by_hash(&hash).unwrap().is_some());
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+
+    #[test]
+    fn standalone_note_gets_library_entry_and_save_syncs_hash() {
+        let mut db = Storage::in_memory().unwrap();
+        let note = db.create_note("n1", "# Hello\n\nfirst body\n").unwrap();
+        let entry_id = format!("note:{}", note.id);
+        let all_ids: Vec<String> = db
+            .list_library()
+            .unwrap()
+            .into_iter()
+            .map(|d| d.id)
+            .collect();
+        let doc = db
+            .get_document_by_hash(&entry_id)
+            .unwrap()
+            .unwrap_or_else(|| panic!("note entry document missing; library ids: {all_ids:?}"));
+        assert_eq!(doc.kind, DocumentKind::Markdown);
+        assert!(doc.deleted_at_unix.is_none());
+        let hash1 = db.document_content_hash(&entry_id).unwrap().unwrap();
+        assert_eq!(doc.file_size, Some("# Hello\n\nfirst body\n".len() as i64));
+
+        db.save_note("n1", "# Hello\n\nsecond body, longer\n", 1, 0)
+            .unwrap();
+        let hash2 = db.document_content_hash(&entry_id).unwrap().unwrap();
+        assert_ne!(hash1, hash2);
+        let doc2 = db.get_document_by_hash(&entry_id).unwrap().unwrap();
+        assert_eq!(
+            doc2.file_size,
+            Some("# Hello\n\nsecond body, longer\n".len() as i64)
+        );
+
+        // The entry and the note trash together from either side.
+        db.trash_document(&entry_id).unwrap();
+        assert!(db.list_notes().unwrap().is_empty());
+        assert_eq!(db.list_trashed_notes().unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod twin_tests {
+    use super::*;
+
+    #[test]
+    fn ensure_adopts_convention_note_instead_of_duplicating() {
+        let mut db = Storage::in_memory().unwrap();
+        let note = db.create_note("n1", "# Hello\n\nbody\n").unwrap();
+        let ensured = db
+            .ensure_document_note("note:n1", "ignored replacement body")
+            .unwrap();
+        assert_eq!(ensured.id, note.id);
+        assert_eq!(ensured.document_id.as_deref(), Some("note:n1"));
+        assert_eq!(db.list_notes().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn dedupe_convention_twins_keeps_newer() {
+        // Convention note edited after the explicit twin was minted:
+        // convention wins and is adopted; explicit is removed.
+        let mut db = Storage::in_memory().unwrap();
+        db.create_note("c1", "# T\n\norig\n").unwrap();
+        let explicit = db
+            .create_note_inner("e1", "# T\n\norig\n", Some("note:c1"))
+            .unwrap();
+        db.save_note("c1", "# T\n\norig edited\n", 1, 0).unwrap();
+        assert_eq!(db.dedupe_convention_twins().unwrap(), 1);
+        let notes = db.list_notes().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].id, "c1");
+        assert_eq!(notes[0].document_id.as_deref(), Some("note:c1"));
+        assert!(db.get_note(&explicit.id).unwrap().is_none());
+        // Entry document survived the dedupe (raw delete, no cascade).
+        assert!(db.get_document_by_hash("note:c1").unwrap().is_some());
+        // Idempotent second run.
+        assert_eq!(db.dedupe_convention_twins().unwrap(), 0);
+
+        // Explicit twin newer: it wins, convention note is removed.
+        let mut db = Storage::in_memory().unwrap();
+        db.create_note("c1", "# T\n\norig\n").unwrap();
+        let explicit = db
+            .create_note_inner("e1", "# T\n\norig\n", Some("note:c1"))
+            .unwrap();
+        db.save_note(&explicit.id.clone(), "# T\n\ntwin edited\n", 1, 0)
+            .unwrap();
+        assert_eq!(db.dedupe_convention_twins().unwrap(), 1);
+        let notes = db.list_notes().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].id, explicit.id);
+        assert!(db.get_note("c1").unwrap().is_none());
     }
 }

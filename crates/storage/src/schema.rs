@@ -2,11 +2,12 @@
 
 use super::db_err;
 use hippo_core::CoreResult;
+use sha2::{Digest, Sha256};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS documents (
     id            TEXT PRIMARY KEY,
-    content_hash  TEXT NOT NULL UNIQUE,
+    content_hash  TEXT NOT NULL,
     title         TEXT,
     author        TEXT,
     original_name TEXT NOT NULL DEFAULT '',
@@ -150,6 +151,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_tri USING fts5(
     tokenize='trigram'
 );
 CREATE INDEX IF NOT EXISTS idx_documents_last_opened ON documents(last_opened_at DESC);
+CREATE INDEX IF NOT EXISTS idx_documents_content_hash ON documents(content_hash);
 CREATE INDEX IF NOT EXISTS idx_annotations_doc_page ON annotations(document_id, page);
 CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DESC);
 ";
@@ -162,7 +164,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// `annotation_quads` (per-line quad geometry for marks); v12 adds
 /// `notes.deleted_at_unix` (soft-delete stamp for note Trash); v13
 /// (current) adds `annotations.strokes` (freehand Drawing marks).
-pub(crate) const SCHEMA_VERSION: i64 = 13;
+pub(crate) const SCHEMA_VERSION: i64 = 14;
 
 pub(crate) fn has_column(
     conn: &rusqlite::Connection,
@@ -303,6 +305,82 @@ pub(crate) fn migrate(conn: &rusqlite::Connection, from_version: i64) -> CoreRes
             "strokes",
             "strokes TEXT NOT NULL DEFAULT '[]'",
         )?;
+    }
+    if from_version < 14 {
+        // Documents become the single library registry: entries get
+        // surrogate ids (imported files keep id == content_hash; note
+        // entries are `note:<uuid>`), so content_hash drops its
+        // UNIQUE constraint. Rebuild the table (FKs off during the swap).
+        conn.execute_batch(
+            "PRAGMA foreign_keys=OFF;
+             DROP TABLE IF EXISTS documents_new;
+             CREATE TABLE documents_new (
+                 id            TEXT PRIMARY KEY,
+                 content_hash  TEXT NOT NULL,
+                 title         TEXT,
+                 author        TEXT,
+                 original_name TEXT NOT NULL DEFAULT '',
+                 page_count    INTEGER NOT NULL,
+                 file_size     INTEGER,
+                 needs_password INTEGER NOT NULL DEFAULT 0,
+                 kind          TEXT NOT NULL DEFAULT '',
+                 deleted_at_unix INTEGER,
+                 created_at    INTEGER NOT NULL,
+                 last_opened_at INTEGER NOT NULL
+             );
+             INSERT INTO documents_new (id, content_hash, title, author, original_name, page_count, file_size, needs_password, kind, deleted_at_unix, created_at, last_opened_at)
+               SELECT id, content_hash, title, author, original_name, page_count, file_size, needs_password, kind, deleted_at_unix, created_at, last_opened_at FROM documents;
+             DROP TABLE documents;
+             ALTER TABLE documents_new RENAME TO documents;
+             PRAGMA foreign_keys=ON;",
+        )
+        .map_err(db_err)?;
+        // Backfill entry rows for standalone notes (their blob files
+        // are materialized by the desktop layer at startup).
+        let rows: Vec<(String, String, String, i64, i64, Option<i64>)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, title, body, created_at, updated_at, deleted_at_unix FROM notes WHERE document_id IS NULL",
+                )
+                .map_err(db_err)?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, Option<i64>>(5)?,
+                    ))
+                })
+                .map_err(db_err)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(db_err)?);
+            }
+            out
+        };
+        for (nid, title, body, created, updated, deleted) in rows {
+            let hash: String = Sha256::digest(body.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            conn.execute(
+                "INSERT INTO documents (id, content_hash, title, author, original_name, page_count, file_size, needs_password, kind, deleted_at_unix, created_at, last_opened_at)
+                 VALUES (?1, ?2, NULL, NULL, ?3, 1, ?4, 0, 'markdown', ?5, ?6, ?7)",
+                rusqlite::params![
+                    format!("note:{nid}"),
+                    hash,
+                    format!("{}.md", title.replace('/', "-")),
+                    body.len() as i64,
+                    deleted,
+                    created,
+                    updated,
+                ],
+            )
+            .map_err(db_err)?;
+        }
     }
     Ok(())
 }

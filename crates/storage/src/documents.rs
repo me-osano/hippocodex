@@ -65,7 +65,7 @@ impl Storage {
             .execute(
                 "INSERT INTO documents (id, content_hash, title, author, original_name, page_count, file_size, needs_password, kind, created_at, last_opened_at)
                  VALUES (?1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)
-                 ON CONFLICT(content_hash) DO UPDATE SET
+                 ON CONFLICT(id) DO UPDATE SET
                    title=COALESCE(documents.title, excluded.title),
                    author=excluded.author,
                    original_name=excluded.original_name,
@@ -89,6 +89,38 @@ impl Storage {
         super::search_index::refresh_metadata_row(&self.conn, content_hash)?;
         Ok(content_hash.to_string())
     }
+    /// Update a document's stored content hash + size (note-entry
+    /// blob write-through and startup healing).
+    pub fn set_document_content_hash(
+        &self,
+        id: &str,
+        hash: &str,
+        size: i64,
+    ) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "UPDATE documents SET content_hash=?1, file_size=?2 WHERE id=?3",
+                params![hash, size, id],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Current content hash for a document id (surrogate entries such
+    /// as notes have id != content_hash; used by storage verification).
+    pub fn document_content_hash(&self, id: &str) -> CoreResult<Option<String>> {
+        let row = self.conn.query_row(
+            "SELECT content_hash FROM documents WHERE id=?1",
+            rusqlite::params![id],
+            |r| r.get::<_, String>(0),
+        );
+        match row {
+            Ok(h) => Ok(Some(h)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(db_err(e)),
+        }
+    }
+
     pub fn touch_last_opened(&mut self, document_id: &str) -> CoreResult<()> {
         self.conn
             .execute(
@@ -188,7 +220,7 @@ impl Storage {
                     "SELECT id, original_name, title, author, page_count, file_size,
                             needs_password, created_at, last_opened_at, deleted_at_unix,
                             (SELECT AVG(quality) FROM page_texts WHERE document_id = documents.id), kind
-                     FROM documents WHERE content_hash=?1",
+                     FROM documents WHERE id=?1 OR content_hash=?1 ORDER BY (id=?1) DESC LIMIT 1",
                 )
                 .map_err(db_err)?;
             stmt.query_row(params![content_hash], |r| {
@@ -292,8 +324,28 @@ impl Storage {
 
     pub fn delete_document(&mut self, id: &str) -> CoreResult<()> {
         // FTS5 rows do not cascade with the FK; delete them in the
-        // same transaction (SEARCH.md §5).
+        // same transaction (SEARCH.md §5). A linked note (Markdown
+        // documents open as notes) is deleted with its document so
+        // the pair never splits across views.
         let tx = self.conn.transaction().map_err(db_err)?;
+        if document_is_markdown(&tx, id)? {
+            // Linked either by document_id (imported twins) or by the
+            // `note:<uuid>` entry convention (standalone notes).
+            let stripped = id.strip_prefix("note:").unwrap_or(id);
+            let note_ids = collect_ids(
+                &tx,
+                "SELECT id FROM notes WHERE document_id=?1 OR id=?2",
+                params![id, stripped],
+            )?;
+            for nid in &note_ids {
+                super::search_index::delete_note_rows(&tx, nid)?;
+            }
+            tx.execute(
+                "DELETE FROM notes WHERE document_id=?1 OR id=?2",
+                params![id, stripped],
+            )
+            .map_err(db_err)?;
+        }
         tx.execute("DELETE FROM search_fts WHERE document_id=?1", params![id])
             .map_err(db_err)?;
         tx.execute("DELETE FROM documents WHERE id=?1", params![id])
@@ -382,17 +434,22 @@ impl Storage {
             {
                 let mut stmt = self
                     .conn
-                    .prepare(
-                        "SELECT document_id, title FROM notes
-                         WHERE document_id IS NOT NULL",
-                    )
+                    .prepare("SELECT id, document_id, title FROM notes")
                     .map_err(db_err)?;
                 let rows = stmt
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })
                     .map_err(db_err)?;
                 for row in rows {
-                    let (document_id, title) = row.map_err(db_err)?;
-                    note_titles.insert(document_id, title);
+                    let (note_id, document_id, title) = row.map_err(db_err)?;
+                    // Standalone notes link to their entry by convention.
+                    let entry_id = document_id.unwrap_or_else(|| format!("note:{note_id}"));
+                    note_titles.insert(entry_id, title);
                 }
             }
             for doc in &mut docs {
@@ -429,22 +486,70 @@ impl Storage {
         Ok(docs)
     }
     /// Soft-delete: move to trash. Row, labels and blob stay intact.
+    /// A linked note is trashed with its document (same lifecycle in
+    /// every view) and loses its FTS rows; restore brings both back.
     pub fn trash_document(&mut self, id: &str) -> CoreResult<()> {
-        self.conn
-            .execute(
-                "UPDATE documents SET deleted_at_unix=?1 WHERE id=?2 AND deleted_at_unix IS NULL",
-                params![now_secs(), id],
+        let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute(
+            "UPDATE documents SET deleted_at_unix=?1 WHERE id=?2 AND deleted_at_unix IS NULL",
+            params![now_secs(), id],
+        )
+        .map_err(db_err)?;
+        if document_is_markdown(&tx, id)? {
+            let stripped = id.strip_prefix("note:").unwrap_or(id);
+            let note_ids = collect_ids(
+                &tx,
+                "SELECT id FROM notes WHERE (document_id=?1 OR id=?2) AND deleted_at_unix IS NULL",
+                params![id, stripped],
+            )?;
+            tx.execute(
+                "UPDATE notes SET deleted_at_unix=?1 WHERE (document_id=?2 OR id=?3) AND deleted_at_unix IS NULL",
+                params![now_secs(), id, stripped],
             )
             .map_err(db_err)?;
+            for nid in &note_ids {
+                super::search_index::delete_note_rows(&tx, nid)?;
+            }
+        }
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
     pub fn restore_document(&mut self, id: &str) -> CoreResult<()> {
-        self.conn
-            .execute(
-                "UPDATE documents SET deleted_at_unix=NULL WHERE id=?1",
-                params![id],
-            )
-            .map_err(db_err)?;
+        let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute(
+            "UPDATE documents SET deleted_at_unix=NULL WHERE id=?1",
+            params![id],
+        )
+        .map_err(db_err)?;
+        if !document_is_markdown(&tx, id)? {
+            tx.commit().map_err(db_err)?;
+            return Ok(());
+        }
+        let stripped = id.strip_prefix("note:").unwrap_or(id);
+        let trashed: Vec<String> = collect_ids(
+            &tx,
+            "SELECT id FROM notes WHERE (document_id=?1 OR id=?2) AND deleted_at_unix IS NOT NULL",
+            params![id, stripped],
+        )?;
+        tx.execute(
+            "UPDATE notes SET deleted_at_unix=NULL WHERE (document_id=?1 OR id=?2) AND deleted_at_unix IS NOT NULL",
+            params![id, stripped],
+        )
+        .map_err(db_err)?;
+        for nid in &trashed {
+            let row = tx
+                .query_row(
+                    "SELECT title, body FROM notes WHERE id=?1",
+                    params![nid],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(db_err)?;
+            if let Some((title, body)) = row {
+                super::search_index::replace_note_row(&tx, &nid, &title, &body)?;
+            }
+        }
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
     /// Permanently delete every trashed document. Returns the count.
@@ -460,6 +565,24 @@ impl Storage {
             "SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL",
             [],
         )?;
+        // Linked notes purge with their documents.
+        let note_ids = collect_ids(
+            &tx,
+            "SELECT id FROM notes WHERE document_id IN
+             (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL AND kind='markdown')
+             OR id IN (SELECT substr(id, 6) FROM documents WHERE deleted_at_unix IS NOT NULL AND kind='markdown' AND id LIKE 'note:%')",
+            [],
+        )?;
+        for nid in &note_ids {
+            super::search_index::delete_note_rows(&tx, nid)?;
+        }
+        tx.execute(
+            "DELETE FROM notes WHERE document_id IN
+             (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL AND kind='markdown')
+             OR id IN (SELECT substr(id, 6) FROM documents WHERE deleted_at_unix IS NOT NULL AND kind='markdown' AND id LIKE 'note:%')",
+            [],
+        )
+        .map_err(db_err)?;
         tx.execute(
             "DELETE FROM search_fts WHERE document_id IN
              (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL)",
@@ -489,6 +612,24 @@ impl Storage {
             "SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1",
             params![cutoff],
         )?;
+        // Linked notes purge with their expired documents.
+        let note_ids = collect_ids(
+            &tx,
+            "SELECT id FROM notes WHERE document_id IN
+             (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1 AND kind='markdown')
+             OR id IN (SELECT substr(id, 6) FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1 AND kind='markdown' AND id LIKE 'note:%')",
+            params![cutoff],
+        )?;
+        for nid in &note_ids {
+            super::search_index::delete_note_rows(&tx, nid)?;
+        }
+        tx.execute(
+            "DELETE FROM notes WHERE document_id IN
+             (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1 AND kind='markdown')
+             OR id IN (SELECT substr(id, 6) FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1 AND kind='markdown' AND id LIKE 'note:%')",
+            params![cutoff],
+        )
+        .map_err(db_err)?;
         tx.execute(
             "DELETE FROM search_fts WHERE document_id IN
              (SELECT id FROM documents WHERE deleted_at_unix IS NOT NULL AND deleted_at_unix < ?1)",
@@ -503,6 +644,24 @@ impl Storage {
         tx.commit().map_err(db_err)?;
         Ok(ids)
     }
+}
+
+/// True when the document is a Markdown twin of its linked note.
+/// Lifecycle cascades (trash/restore/delete) apply only to those
+/// pairs; a note attached to a PDF is a companion, not a twin.
+fn document_is_markdown(tx: &rusqlite::Transaction<'_>, id: &str) -> CoreResult<bool> {
+    let row = tx
+        .query_row(
+            "SELECT kind, original_name FROM documents WHERE id=?1",
+            params![id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(db_err)?;
+    Ok(match row {
+        Some((kind, name)) => kind_of(&kind, &name) == DocumentKind::Markdown,
+        None => false,
+    })
 }
 
 fn collect_ids(
