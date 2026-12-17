@@ -139,6 +139,8 @@ export interface NotesSettings {
   fontFamily: NoteFontFamily;
   fontSize: number;
   lineHeight: number;
+  tableLineHeight: number;
+  tableCornerRadius: number;
   defaultMode: NoteDefaultMode;
   tabSize: number;
   readingWidth: ReadingWidth;
@@ -156,6 +158,8 @@ export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
   fontFamily: "system",
   fontSize: 13,
   lineHeight: 1.6,
+  tableLineHeight: 1.6,
+  tableCornerRadius: 8,
   defaultMode: "editing",
   tabSize: 2,
   readingWidth: "comfortable",
@@ -196,6 +200,15 @@ export function readNotesSettings(): NotesSettings {
         : DEFAULT_NOTES_SETTINGS.fontFamily,
       fontSize: clampNumber(value.fontSize, DEFAULT_NOTES_SETTINGS.fontSize, 10, 24),
       lineHeight: clampNumber(value.lineHeight, DEFAULT_NOTES_SETTINGS.lineHeight, 1, 2.5),
+      tableLineHeight: clampNumber(
+        value.tableLineHeight,
+        DEFAULT_NOTES_SETTINGS.tableLineHeight,
+        1.1,
+        2.2,
+      ),
+      tableCornerRadius: Math.round(
+        clampNumber(value.tableCornerRadius, DEFAULT_NOTES_SETTINGS.tableCornerRadius, 0, 20),
+      ),
       defaultMode: modes.includes(value.defaultMode as NoteDefaultMode)
         ? (value.defaultMode as NoteDefaultMode)
         : DEFAULT_NOTES_SETTINGS.defaultMode,

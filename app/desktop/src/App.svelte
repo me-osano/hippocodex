@@ -616,7 +616,7 @@
 	/** True when the action must wait for the unsaved-changes dialog. */
 	function deferForUnsaved(action: () => void): boolean {
 		if (view === "notes" && notesDirty && noteSaver) {
-			if (!pendingNoteClose) pendingNoteClose = action;
+			pendingNoteClose = action; // latest navigation wins
 			return true;
 		}
 		return false;
@@ -1125,7 +1125,19 @@
 			]);
 			libraryDocs = docs;
 			try {
-				trashedNotes = await listTrashedNotes();
+				const all = await listTrashedNotes();
+				// Sidebar section keeps only notes without a library entry
+				// of their own (companions); entries list in Trash proper.
+				trashedNotes = all.filter((n) => {
+					const entryId = n.document_id ?? `note:${n.id}`;
+					const d = libraryDocs.find((x) => x.id === entryId);
+					return !d || d.kind !== "markdown";
+				});
+			} catch {
+				/* keep previous snapshot */
+			}
+			try {
+				splitNotes = await listNotes();
 			} catch {
 				/* keep previous snapshot */
 			}
@@ -1178,33 +1190,39 @@
 	}
 
 	function trashLibraryDocument(id: string) {
-		void runLibraryMutation(() => trashDocument(id), "Moved to trash.");
+		void runLibraryMutation(() => trashDocument(id), "Moved to trash.").then(() =>
+			bumpNotesSync(),
+		);
 	}
 
 	function restoreLibraryDocument(id: string) {
-		void runLibraryMutation(() => restoreDocument(id), "Restored to library.");
+		void runLibraryMutation(() => restoreDocument(id), "Restored to library.").then(() =>
+			bumpNotesSync(),
+		);
 	}
 
 	function deleteForeverDocument(id: string) {
-		void runLibraryMutation(() => deleteDocument(id), "Deleted forever.");
+		void runLibraryMutation(() => deleteDocument(id), "Deleted forever.").then(() =>
+			bumpNotesSync(),
+		);
 	}
 
 	function bulkTrashDocuments(ids: string[]) {
 		void runLibraryMutation(async () => {
 			for (const id of ids) await trashDocument(id);
-		}, `Moved ${ids.length} to trash.`);
+		}, `Moved ${ids.length} to trash.`).then(() => bumpNotesSync());
 	}
 
 	function bulkRestoreDocuments(ids: string[]) {
 		void runLibraryMutation(async () => {
 			for (const id of ids) await restoreDocument(id);
-		}, `Restored ${ids.length}.`);
+		}, `Restored ${ids.length}.`).then(() => bumpNotesSync());
 	}
 
 	function bulkDeleteForeverDocuments(ids: string[]) {
 		void runLibraryMutation(async () => {
 			for (const id of ids) await deleteDocument(id);
-		}, `Deleted ${ids.length} forever.`);
+		}, `Deleted ${ids.length} forever.`).then(() => bumpNotesSync());
 	}
 
 	function emptyTrashDocuments() {
@@ -1327,6 +1345,18 @@
 	/** Open (or re-activate) a library document in its own tab. */
 	async function openLibraryDocumentNewTab(id: string) {
 		ensureTabsEnabled();
+		const mdDoc = libraryDocs.find((d) => d.id === id);
+		if (mdDoc?.kind === "markdown") {
+			try {
+				const noteId = await ensureDocumentNoteId(id);
+				if (noteId) {
+					openNoteInNewTab(noteId, mdDoc.title || mdDoc.original_name);
+					return;
+				}
+			} catch {
+				/* fall through to the document viewer */
+			}
+		}
 		try {
 			const result = await openLibraryDocumentCmd(id);
 			if (result.kind === "pdf" && result.pdf) await adopt(result.pdf, { newTab: true });
@@ -2169,6 +2199,18 @@
 
 	async function openSplitFromLibrary(id: string) {
 		if (!canSplitOpen()) return;
+		const mdDoc = libraryDocs.find((d) => d.id === id);
+		if (mdDoc?.kind === "markdown") {
+			try {
+				const noteId = await ensureDocumentNoteId(id);
+				if (noteId) {
+					setSplitNote(noteId, mdDoc.title || mdDoc.original_name);
+					return;
+				}
+			} catch {
+				/* fall through to the document viewer */
+			}
+		}
 		try {
 			adoptSplit(await openLibraryDocumentCmd(id));
 		} catch (cause) {
@@ -2251,6 +2293,22 @@
 	}
 
 	async function openLibraryById(id: string, password?: string) {
+		// Library Markdown always opens in the Notes view as its linked
+		// editable note; external Markdown files keep the Markdown
+		// viewer (openPath path). Falls through when no note can be
+		// ensured (e.g. document too large for a note).
+		const mdDoc = libraryDocs.find((d) => d.id === id);
+		if (mdDoc?.kind === "markdown" && !password) {
+			try {
+				const noteId = await ensureDocumentNoteId(id);
+				if (noteId) {
+					openNoteById(noteId);
+					return;
+				}
+			} catch {
+				/* fall through to the document viewer */
+			}
+		}
 		busy = true;
 		try {
 			const result = await openLibraryDocumentCmd(id, password);
@@ -2852,7 +2910,7 @@
 								<SplitPicker
 									documents={libraryDocs}
 									notes={splitNotes}
-									onPickDocument={(id) => void openSplitFromLibrary(id)}
+													onPickDocument={(id) => void openSplitFromLibrary(id)}
 									onPickNote={(note) =>
 										setSplitNote(note.id, note.title || "Untitled note")}
 								/>
@@ -2987,7 +3045,10 @@
 		busy={noteSaveBusy}
 		onSave={() => void savePendingNoteClose()}
 		onDiscard={discardPendingNoteClose}
-		onCancel={() => (pendingNoteClose = null)}
+		onCancel={() => {
+							pendingNoteClose = null;
+							pendingNoteFocus = null;
+						}}
 	/>
 
 	<AddWorkspaceDialog

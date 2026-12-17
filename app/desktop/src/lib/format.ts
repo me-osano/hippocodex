@@ -104,3 +104,20 @@ export function displayPath(path: string | undefined): string | undefined {
   if (parts.length <= 3) return normalized;
   return `…/${parts.slice(-2).join("/")}`;
 }
+
+export function formatDateOnly(unixSecs: number): string {
+	return new Date(unixSecs * 1000).toLocaleDateString(undefined, {
+		month: "short",
+		day: "numeric",
+		year: "numeric",
+	});
+}
+
+export function formatWhen(unixSecs: number): string {
+	return new Date(unixSecs * 1000).toLocaleDateString(undefined, {
+		month: "short",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}

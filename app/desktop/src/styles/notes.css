@@ -1060,13 +1060,18 @@
 .notes-rich .tableWrapper {
 	position: relative;
 	overflow-x: auto;
+	/* Room for the collapsed outer border: with border-collapse the
+	   table's outer edge paints half outside its box, and the scroll
+	   container would clip it (the invisible first-cell left border). */
+	padding-left: 1px;
+	padding-right: 1px;
 }
 
 .md-table-controls {
 	display: flex;
-	gap: 6px;
+	gap: 2px;
 	justify-content: flex-end;
-	padding: 4px 2px 2px;
+	padding: 6px 2px 2px;
 	opacity: 0;
 	pointer-events: none;
 	transition: opacity 100ms ease;
@@ -1085,19 +1090,19 @@
 	justify-content: center;
 	min-width: 28px;
 	height: 26px;
-	padding: 0 9px;
-	border: 1px solid var(--line);
+	padding: 0 8px;
+	border: 0;
 	border-radius: 6px;
-	background: var(--surface);
-	color: var(--ink-soft);
+	background: transparent;
+	color: var(--ink-faint);
 	font-size: 11.5px;
-	font-weight: 600;
+	font-weight: 550;
 	cursor: pointer;
 }
 
 .md-table-control-button:hover {
 	background: var(--accent-soft);
-	color: var(--accent-strong);
+	color: var(--ink);
 }
 
 .md-table-options-menu {
@@ -1814,27 +1819,53 @@
 }
 
 /* Tables span the full reading width; column widths come from the
-   colgroup (equal by default, adjusted by drag-resizing below). */
+   colgroup (equal by default, adjusted by drag-resizing below).
+   Nowted-style frame: the table carries the outer border + radius and
+   cells draw only their top/left edges (separate model), so gridlines
+   stay single-width and corners round cleanly. */
 .notes-rich .ProseMirror table {
-	border-collapse: collapse;
+	border-collapse: separate;
+	border-spacing: 0;
 	table-layout: fixed;
 	width: 100%;
-	margin: 0 0 1em;
+	margin: 0;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--note-table-radius, 4px);
+	overflow: hidden;
 }
 
 .notes-rich .ProseMirror th,
 .notes-rich .ProseMirror td {
-	border: 1px solid var(--line);
-	padding: 4px 8px;
+	line-height: var(--note-table-line-height, 1.6);
+	border: 0;
+	border-top: 1px solid var(--line);
+	border-left: 1px solid var(--line);
+	padding: 6px 12px;
 	min-width: 2.2em;
 	position: relative;
 }
 
-/* Make sure the table's outer left edge (first cell's left border) is
-   visible even with border-collapse: collapse. */
-.notes-rich .ProseMirror table > tbody > tr > td:first-child,
-.notes-rich .ProseMirror table > tbody > tr > th:first-child {
-	border-left: 1px solid var(--line);
+/* Symmetric cell padding: block margins (e.g. paragraph margin-bottom)
+   must not add space below the cell's last block or above its first. */
+.notes-rich .ProseMirror td > *:first-child,
+.notes-rich .ProseMirror th > *:first-child {
+	margin-top: 0;
+}
+
+.notes-rich .ProseMirror td > *:last-child,
+.notes-rich .ProseMirror th > *:last-child {
+	margin-bottom: 0;
+}
+
+/* Outer edges come from the table border, not the corner cells. */
+.notes-rich .ProseMirror table tr:first-child > td,
+.notes-rich .ProseMirror table tr:first-child > th {
+	border-top: 0;
+}
+
+.notes-rich .ProseMirror table tr > td:first-child,
+.notes-rich .ProseMirror table tr > th:first-child {
+	border-left: 0;
 }
 
 /* Column resize handles (prosemirror-tables): absolutely positioned
@@ -1850,8 +1881,14 @@
 	pointer-events: none;
 }
 
+/* Handles only exist for the hovered boundary (active handle), so
+   this is effectively the hover state: make it clearly visible. */
+.notes-rich .ProseMirror .column-resize-handle {
+	border-radius: 2px;
+}
+
 .notes-rich .tableWrapper:hover .ProseMirror .column-resize-handle {
-	background: color-mix(in srgb, var(--accent) 45%, transparent);
+	background: color-mix(in srgb, var(--accent) 65%, transparent);
 }
 
 .notes-rich .ProseMirror.resize-cursor {
@@ -1860,9 +1897,19 @@
 }
 
 .notes-rich .ProseMirror th {
-	background: var(--surface);
+	background: color-mix(in srgb, var(--ink) 10%, var(--bg-elevated));
+	color: var(--ink);
 	font-weight: 650;
 	text-align: left;
+	/* Vertical separators in the tinted header band need the strong
+	   line color or they vanish against it. */
+	border-left-color: var(--line-strong);
+}
+
+/* Header/body boundary reads as strong as the frame. */
+.notes-rich .ProseMirror table tr:first-child + tr > td,
+.notes-rich .ProseMirror table tr:first-child + tr > th {
+	border-top-color: var(--line-strong);
 }
 
 .notes-rich .ProseMirror td.selectedCell,

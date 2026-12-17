@@ -48,6 +48,8 @@
 		deleteTable,
 		goToNextCell,
 		isInTable,
+		selectedRect,
+		selectionCell,
 		TableMap,
 		TableView,
 	} from "prosemirror-tables";
@@ -68,6 +70,7 @@
 	} from "./NotePropertiesDialog.svelte";
 	import NoteVersionsDialog from "./NoteVersionsDialog.svelte";
 	import UnsavedChangesDialog from "./UnsavedChangesDialog.svelte";
+	import ConfirmDialog from "./ConfirmDialog.svelte";
 	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import Icon, { type IconName } from "./Icons.svelte";
@@ -90,6 +93,24 @@
 		type NoteSummary,
 	} from "../lib/api";
 	import { READING_WIDTHS, type NotesSettings } from "../lib/theme";
+	import { notesNodeViews } from "../lib/notesNodeViews";
+	import NotesListPane from "./NotesListPane.svelte";
+	import { formatDateOnly, formatWhen } from "../lib/format";
+	import * as notesCommands from "../lib/notesCommands";
+	import {
+		filteredSlashItems,
+		slashHighlight,
+		slashMenuPlugin,
+		type SlashItem,
+		type SlashMenuState,
+	} from "../lib/notesSlash";
+	import {
+		NotesTableView,
+		arrowDownOutOfTable,
+		insertTableSized,
+		tableActivePlugin,
+		tabThroughTable,
+	} from "../lib/notesTable";
 
 	import "../styles/notes.css";
 
@@ -207,45 +228,10 @@
 	let sort = $state<"newest" | "oldest" | "title">("newest");
 	const ALL_COLLECTIONS = "__all__";
 	let selectedCollection = $state(ALL_COLLECTIONS);
-	let collectionMenuOpen = $state(false);
 	let selectedCreatedAt = $state<number | null>(null);
 	let selectedTags = $state<string[]>([]);
 	let newTag = $state("");
 	let savingTags = $state(false);
-	let rowMenuId = $state<string | null>(null);
-	let rowMenuPos = $state<{ x: number; y: number } | null>(null);
-
-	// Row menus portal to <body>: fixed positioning alone still loses
-	// to any transformed/clipping ancestor (the list's own scrollport
-	// clipped the menu's lower half).
-	function portal(node: HTMLElement) {
-		document.body.appendChild(node);
-		return {
-			destroy() {
-				node.remove();
-			},
-		};
-	}
-
-	function toggleRowMenu(id: string, event: MouseEvent) {
-		if (rowMenuId === id) {
-			rowMenuId = null;
-			rowMenuPos = null;
-			return;
-		}
-		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-		const menuW = 210;
-		const menuH = 240;
-		rowMenuPos = {
-			x: Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8)),
-			y:
-				rect.bottom + menuH > window.innerHeight
-					? Math.max(8, rect.top - menuH)
-					: rect.bottom + 2,
-		};
-		rowMenuId = id;
-	}
-	let rowConfirmDeleteId = $state<string | null>(null);
 	let propertiesNote = $state<import("../lib/api").Note | null>(null);
 	let versionsDialogOpen = $state(false);
 
@@ -343,14 +329,6 @@
 	// period with no further selection changes).
 	let bubblePointerDown = $state(false);
 	let bubbleSettleTimer: ReturnType<typeof setTimeout> | null = null;
-	interface SlashMenuState {
-		query: string;
-		from: number;
-		to: number;
-		active: number;
-		x: number;
-		y: number;
-	}
 	let slashMenu = $state<SlashMenuState | null>(null);
 
 	// /math + Insert-menu popup: write LaTeX in a small floating editor
@@ -394,11 +372,6 @@
 		return !!editorView && redoDepth(editorView.state) > 0;
 	});
 
-	const SORT_OPTIONS: MenuSelectOption<string>[] = [
-		{ value: "newest", label: "Newest first" },
-		{ value: "oldest", label: "Oldest first" },
-		{ value: "title", label: "Name A–Z" },
-	];
 
 	const READING_WIDTH_OPTIONS: MenuSelectOption<string>[] = [
 		{ value: "comfortable", label: "Comfortable", description: "Centred readable column ≈ 896px" },
@@ -449,46 +422,6 @@
 		tablePickerOpen = false;
 		toolbarMenu = toolbarMenu === menu ? null : menu;
 	}
-
-	$effect(() => {
-		if (!rowMenuId) return;
-		const onPointerDown = (event: PointerEvent) => {
-			if (!((event.target as Element).closest(".notes-row-menu-wrap"))) {
-				rowMenuId = null;
-				rowConfirmDeleteId = null;
-			}
-		};
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") {
-				rowMenuId = null;
-				rowMenuPos = null;
-				rowConfirmDeleteId = null;
-			}
-		};
-		const onScroll = () => {
-			rowMenuId = null;
-			rowMenuPos = null;
-		};
-		window.addEventListener("pointerdown", onPointerDown, true);
-		window.addEventListener("keydown", onKeyDown, true);
-		window.addEventListener("scroll", onScroll, true);
-		return () => {
-			window.removeEventListener("pointerdown", onPointerDown, true);
-			window.removeEventListener("keydown", onKeyDown, true);
-			window.removeEventListener("scroll", onScroll, true);
-		};
-	});
-
-	$effect(() => {
-		if (!collectionMenuOpen) return;
-		const onPointerDown = (event: PointerEvent) => {
-			if (!((event.target as Element).closest(".notes-collection-wrap"))) {
-				collectionMenuOpen = false;
-			}
-		};
-		window.addEventListener("pointerdown", onPointerDown, true);
-		return () => window.removeEventListener("pointerdown", onPointerDown, true);
-	});
 
 	$effect(() => {
 		if (!toolbarMenu) return;
@@ -544,7 +477,7 @@
 		"google-sans": '"Google Sans", ui-sans-serif, system-ui, sans-serif',
 	};
 	const editorStyle = $derived(
-		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}`,
+		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}; --note-table-line-height: ${notesSettings.tableLineHeight}; --note-table-radius: ${notesSettings.tableCornerRadius}px`,
 	);
 
 	const dirty = $derived(selectedId !== null && draft !== savedBody);
@@ -844,8 +777,6 @@
 		const wasSelected = id === selectedId;
 		try {
 			await deleteNote(id);
-			rowConfirmDeleteId = null;
-			rowMenuId = null;
 			if (wasSelected) {
 				selectedId = null;
 				draft = "";
@@ -864,12 +795,12 @@
 		}
 	}
 
+	let trashConfirmNote = $state<NoteSummary | null>(null);
+
 	async function trashNoteById(id: string) {
 		const wasSelected = id === selectedId;
 		try {
 			await trashNote(id);
-			rowConfirmDeleteId = null;
-			rowMenuId = null;
 			if (wasSelected) {
 				selectedId = null;
 				draft = "";
@@ -909,23 +840,6 @@
 		if (selectedId) await exportNoteById(selectedId);
 	}
 
-	function formatDateOnly(unixSecs: number): string {
-		return new Date(unixSecs * 1000).toLocaleDateString(undefined, {
-			month: "short",
-			day: "numeric",
-			year: "numeric",
-		});
-	}
-
-	function formatWhen(unixSecs: number): string {
-		return new Date(unixSecs * 1000).toLocaleDateString(undefined, {
-			month: "short",
-			day: "numeric",
-			hour: "2-digit",
-			minute: "2-digit",
-		});
-	}
-
 	function markRule(
 		regexp: RegExp,
 		mark: import("prosemirror-model").MarkType,
@@ -943,16 +857,6 @@
 		});
 	}
 
-	interface SlashItem {
-		id: string;
-		label: string;
-		hint: string;
-		icon: IconName;
-		/** Render a separator before this item (group boundary). */
-		divider?: boolean;
-		apply: (view: EditorView) => void;
-	}
-
 	const SLASH_ITEMS: SlashItem[] = [
 		{ id: "h1", label: "Heading 1", hint: "#", icon: "hash", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 1 })(v.state, v.dispatch.bind(v)) },
 		{ id: "h2", label: "Heading 2", hint: "##", icon: "hash", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 2 })(v.state, v.dispatch.bind(v)) },
@@ -960,7 +864,7 @@
 		{ id: "bullet", label: "Bullet list", hint: "•", icon: "list", divider: true, apply: () => toggleList("bullet") },
 		{ id: "ordered", label: "Numbered list", hint: "1.", icon: "list-ordered", apply: () => toggleList("ordered") },
 		{ id: "task", label: "Task list", hint: "☑", icon: "list-check", apply: () => toggleTaskList() },
-		{ id: "table", label: "Table", hint: "3×2", icon: "table", divider: true, apply: () => insertTableSized(3, 2) },
+		{ id: "table", label: "Table", hint: "3×2", icon: "table", divider: true, apply: () => insertTableSized(3, 2, editorView) },
 		{ id: "table-row-below", label: "Table row below", hint: "", icon: "chevron-down", apply: (v) => runCommand((st, di) => addRowAfter(st, di)) },
 		{ id: "table-col-right", label: "Table column right", hint: "", icon: "arrow-right", apply: (v) => runCommand((st, di) => addColumnAfter(st, di)) },
 		{ id: "table-delete-row", label: "Delete table row", hint: "", icon: "trash", apply: (v) => runCommand((st, di) => deleteRow(st, di)) },
@@ -986,24 +890,10 @@
 		{ id: "image", label: "Image", hint: "img", icon: "image", apply: () => void insertImageFromPicker() },
 	];
 
-	function slashHighlight(label: string, query: string): [string, string, string] | null {
-		const q = query.trim().toLowerCase();
-		if (!q) return null;
-		const idx = label.toLowerCase().indexOf(q);
-		if (idx < 0) return null;
-		return [label.slice(0, idx), label.slice(idx, idx + q.length), label.slice(idx + q.length)];
-	}
-
 	let slashOptionRefs = $state<(HTMLButtonElement | null)[]>([]);
 	$effect(() => {
 		if (slashMenu) slashOptionRefs[slashMenu.active]?.scrollIntoView({ block: "nearest" });
 	});
-
-	function filteredSlashItems(query: string): SlashItem[] {
-		const q = query.toLowerCase();
-		if (!q) return SLASH_ITEMS;
-		return SLASH_ITEMS.filter((item) => item.label.toLowerCase().includes(q));
-	}
 
 	function applySlashItem(item: SlashItem) {
 		const view = editorView;
@@ -1058,448 +948,6 @@
 			e.preventDefault();
 			cancelMathPopup();
 		}
-	}
-
-	const slashKey = new PluginKey("hippo-slash");
-	type SlashField = { query: string; from: number; to: number; dismissed: boolean } | null;
-
-	function computeSlash(state: EditorState): SlashField {
-		if (!editing) return null;
-		const sel = state.selection;
-		if (!sel.empty) return null;
-		const parent = sel.$from.parent;
-		if (parent.type.name !== "paragraph") return null;
-		const before = parent.textBetween(0, sel.$from.parentOffset);
-		const m = /(?:^|\s)\/([A-Za-z]*)$/.exec(before);
-		if (!m) return null;
-		return { query: m[1], from: sel.from - (m[1].length + 1), to: sel.from, dismissed: false };
-	}
-
-	function slashMenuPlugin(): Plugin<SlashField> {
-		return new Plugin<SlashField>({
-			key: slashKey,
-			state: {
-				init: () => null,
-				apply(tr, value, _oldState, newState) {
-					const current = computeSlash(newState);
-					if (tr.getMeta(slashKey) === "dismiss" && current) {
-						return { ...current, dismissed: true };
-					}
-					if (
-						value?.dismissed &&
-						current &&
-						current.from === value.from &&
-						current.query === value.query
-					) {
-						return value;
-					}
-					return current;
-				},
-			},
-			props: {
-				handleKeyDown(view, event) {
-					const menu = slashMenu;
-					if (!menu) return false;
-					// Leave modified keys to the keymaps below (word jumps,
-					// Shift+Enter hard breaks, …).
-					if (event.ctrlKey || event.metaKey || event.altKey) return false;
-					const items = filteredSlashItems(menu.query);
-					if (event.key === "ArrowDown" && items.length) {
-						event.preventDefault();
-						slashMenu = { ...menu, active: (menu.active + 1) % items.length };
-						return true;
-					}
-					if (event.key === "ArrowUp" && items.length) {
-						event.preventDefault();
-						slashMenu = {
-							...menu,
-							active: (menu.active - 1 + items.length) % items.length,
-						};
-						return true;
-					}
-					if (event.key === "Enter" && !event.shiftKey && items.length) {
-						event.preventDefault();
-						applySlashItem(items[Math.min(menu.active, items.length - 1)]);
-						return true;
-					}
-					if (event.key === "Escape") {
-						event.preventDefault();
-						view.dispatch(view.state.tr.setMeta(slashKey, "dismiss"));
-						return true;
-					}
-					return false;
-				},
-			},
-			view(editorView) {
-				return {
-					update(view) {
-						const field = slashKey.getState(view.state);
-						if (!field || field.dismissed) {
-							if (slashMenu) slashMenu = null;
-							return;
-						}
-						const items = filteredSlashItems(field.query);
-						if (items.length === 0) {
-							if (slashMenu) slashMenu = null;
-							return;
-						}
-						const coords = view.coordsAtPos(field.from);
-						const next: SlashMenuState = {
-							query: field.query,
-							from: field.from,
-							to: field.to,
-							active: slashMenu && slashMenu.from === field.from && slashMenu.query === field.query
-								? Math.min(slashMenu.active, items.length - 1)
-								: 0,
-							// Keep the menu inside the viewport (previous-build clamping).
-							x: Math.max(8, Math.min(coords.left, window.innerWidth - 248)),
-							y: Math.max(8, Math.min(coords.bottom, window.innerHeight - 340)),
-						};
-						if (
-							!slashMenu ||
-							slashMenu.query !== next.query ||
-							slashMenu.from !== next.from ||
-							slashMenu.x !== next.x ||
-							slashMenu.y !== next.y ||
-							slashMenu.active !== next.active
-						) {
-							slashMenu = next;
-						}
-					},
-				};
-			},
-		});
-	}
-
-	// Previous-build table node view: TableView plus floating append
-	// controls (+ Row / + Column at the table end) and a ⋯ options menu
-	// (insert/delete row/column/table). Registered via
-	// columnResizing({ View }) — its factory uses `new`, unlike a direct
-	// nodeViews entry (which PM calls as a plain function). Controls
-	// only appear while the caret is inside the table (is-active class,
-	// maintained by tableActivePlugin below).
-	const liveTableViews = new Set<NotesTableView>();
-
-	class NotesTableView extends TableView {
-		private viewRef: EditorView | null;
-		private menu: HTMLDivElement;
-		private menuButton: HTMLButtonElement;
-		private controlsEl: HTMLDivElement;
-		private onDocPointerDown: ((event: PointerEvent) => void) | null = null;
-
-		constructor(node: ProseMirrorNode, defaultCellMinWidth: number, view?: EditorView) {
-			super(node, defaultCellMinWidth);
-			liveTableViews.add(this);
-			this.viewRef = view ?? null;
-			const controls = document.createElement("div");
-			controls.className = "md-table-controls";
-			this.controlsEl = controls;
-			controls.append(
-				this.controlButton("+ Row", "Add row at the end of the table", () =>
-					this.appendRow(),
-				),
-				this.controlButton("+ Column", "Add column at the end of the table", () =>
-					this.appendColumn(),
-				),
-			);
-			this.menuButton = this.controlButton("⋯", "Table options", () =>
-				this.toggleMenu(),
-			);
-			this.menuButton.setAttribute("aria-label", "Table options");
-			this.menuButton.setAttribute("aria-haspopup", "menu");
-			this.menuButton.setAttribute("aria-expanded", "false");
-			controls.append(this.menuButton);
-			this.menu = this.buildMenu();
-			this.dom.append(controls, this.menu);
-			this.dom.addEventListener("contextmenu", this.onTableContextMenu);
-		}
-
-		private controlButton(
-			label: string,
-			title: string,
-			run: () => void,
-		): HTMLButtonElement {
-			const b = document.createElement("button");
-			b.type = "button";
-			b.className = "md-table-control-button";
-			b.textContent = label;
-			b.title = title;
-			b.setAttribute("aria-label", title);
-			b.addEventListener("mousedown", (e) => e.preventDefault());
-			b.addEventListener("click", (e) => {
-				e.preventDefault();
-				run();
-			});
-			return b;
-		}
-
-		private buildMenu(): HTMLDivElement {
-			const menu = document.createElement("div");
-			menu.className = "md-table-options-menu";
-			menu.setAttribute("role", "menu");
-			menu.setAttribute("aria-label", "Table options");
-			menu.hidden = true;
-			const groups: Array<Array<[string, Command, boolean, string]>> = [
-				[
-					["Insert row above", addRowBefore, false, "plus"],
-					["Insert row below", addRowAfter, false, "plus"],
-					["Delete row", deleteRow, true, "minus"],
-				],
-				[
-					["Insert column left", addColumnBefore, false, "plus"],
-					["Insert column right", addColumnAfter, false, "plus"],
-					["Delete column", deleteColumn, true, "minus"],
-				],
-				[["Delete table", deleteTable, true, "trash"]],
-			];
-			groups.forEach((group, gi) => {
-				if (gi > 0) {
-					const sep = document.createElement("div");
-					sep.className = "md-table-options-separator";
-					menu.append(sep);
-				}
-				for (const [label, command, danger, icon] of group) {
-					const b = document.createElement("button");
-					b.type = "button";
-					b.setAttribute("role", "menuitem");
-					b.appendChild(this.iconSpan(icon));
-					b.appendChild(document.createTextNode(label));
-					if (danger) b.className = "is-danger";
-					b.addEventListener("mousedown", (e) => e.preventDefault());
-					b.addEventListener("click", (e) => {
-						e.preventDefault();
-						this.run(command);
-					});
-					menu.append(b);
-				}
-			});
-			return menu;
-		}
-
-		/** Build a small inline SVG icon span for a table menu item. */
-		private iconSpan(name: string): HTMLSpanElement {
-			const span = document.createElement("span");
-			span.className = "md-table-menu-icon";
-			const paths: Record<string, string> = {
-				plus: "M12 5v14M5 12h14",
-				minus: "M5 12h14",
-				trash: "M3 7v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-1-1H5l-1 1Z",
-			};
-			const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-			svg.setAttribute("width", "14");
-			svg.setAttribute("height", "14");
-			svg.setAttribute("viewBox", "0 0 24 24");
-			svg.setAttribute("fill", "none");
-			svg.setAttribute("stroke", "currentColor");
-			svg.setAttribute("stroke-width", "1.7");
-			svg.setAttribute("stroke-linecap", "round");
-			svg.setAttribute("stroke-linejoin", "round");
-			svg.setAttribute("aria-hidden", "true");
-			const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-			path.setAttribute("d", paths[name] ?? paths.minus);
-			svg.appendChild(path);
-			span.appendChild(svg);
-			return span;
-		}
-
-		// Our controls/menu live inside the editor DOM; PM's mutation
-		// observer must not treat their attribute changes as structural
-		// damage (that would destroy + recreate this view, losing the
-		// open menu). TableView.ignoreMutation only covers the table.
-		override ignoreMutation(
-			mutation: Parameters<TableView["ignoreMutation"]>[0],
-		): boolean {
-			const target = mutation.target as Node;
-			if (this.controlsEl.contains(target) || this.menu.contains(target)) {
-				return true;
-			}
-			// Our own is-active/is-menu-open class toggles on the wrapper.
-			if (
-				target === this.dom &&
-				(mutation as MutationRecord).attributeName === "class"
-			) {
-				return true;
-			}
-			return super.ignoreMutation(mutation);
-		}
-
-		private toggleMenu() {
-			const opening = this.menu.hidden;
-			this.resetMenuPosition();
-			if (opening) this.openMenu();
-			else this.closeMenu();
-		}
-
-		/** Open the table options menu at the given viewport coordinates,
-		 *  clamped so it stays fully on-screen near the click site. */
-		private openMenuAt(x: number, y: number) {
-			this.resetMenuPosition();
-			const menu = this.menu;
-			menu.style.position = "fixed";
-			menu.style.zIndex = "1000";
-			// Temporarily reveal off-screen to measure the real box size.
-			menu.hidden = false;
-			menu.style.left = "-9999px";
-			menu.style.top = "-9999px";
-			const { width: mw, height: mh } = menu.getBoundingClientRect();
-			const vw = window.innerWidth;
-			const vh = window.innerHeight;
-			let left = Math.max(8, Math.min(x, vw - mw - 8));
-			let top = Math.max(8, Math.min(y, vh - mh - 8));
-			menu.style.left = `${left}px`;
-			menu.style.top = `${top}px`;
-			this.openMenu();
-		}
-
-		private openMenu() {
-			this.menu.hidden = false;
-			this.dom.classList.add("is-menu-open");
-			this.menuButton.setAttribute("aria-expanded", "true");
-			this.installCloseListener();
-		}
-
-		private closeMenu() {
-			this.resetMenuPosition();
-			this.menu.hidden = true;
-			this.dom.classList.remove("is-menu-open");
-			this.menuButton.setAttribute("aria-expanded", "false");
-			this.removeCloseListener();
-		}
-
-		private resetMenuPosition() {
-			const menu = this.menu;
-			menu.style.position = "";
-			menu.style.left = "";
-			menu.style.top = "";
-			menu.style.zIndex = "";
-		}
-
-		private installCloseListener() {
-			if (this.onDocPointerDown) return;
-			this.onDocPointerDown = (event: PointerEvent) => {
-				if (!this.dom.contains(event.target as Node)) this.closeMenu();
-			};
-			document.addEventListener("pointerdown", this.onDocPointerDown, true);
-		}
-
-		private removeCloseListener() {
-			if (!this.onDocPointerDown) return;
-			document.removeEventListener("pointerdown", this.onDocPointerDown, true);
-			this.onDocPointerDown = null;
-		}
-
-		private onTableContextMenu = (event: MouseEvent) => {
-			event.preventDefault();
-			this.openMenuAt(event.clientX, event.clientY);
-		};
-
-		destroy() {
-			this.closeMenu();
-			liveTableViews.delete(this);
-		}
-
-		isSelectionInside(view: EditorView): boolean {
-			const pos = this.tablePos();
-			if (pos === null) return false;
-			const { from, to } = view.state.selection;
-			return from >= pos && to <= pos + this.node.nodeSize;
-		}
-
-		private tablePos(): number | null {
-			const view = this.viewRef;
-			if (!view) return null;
-			let found: number | null = null;
-			view.state.doc.descendants((n, pos) => {
-				if (n === this.node) {
-					found = pos;
-					return false;
-				}
-				return true;
-			});
-			return found;
-		}
-
-		private ensureSelectionInTable() {
-			const view = this.viewRef;
-			const pos = this.tablePos();
-			if (!view || pos === null) return;
-			const fromPos = view.state.selection.$from;
-			for (let d = fromPos.depth; d > 0; d--) {
-				if (fromPos.node(d) === this.node) return;
-			}
-			const cellPos = view.state.doc.resolve(pos + 1);
-			view.dispatch(view.state.tr.setSelection(TextSelection.near(cellPos)));
-		}
-
-		private run(command: Command) {
-			const view = this.viewRef;
-			if (!view || !view.editable) return;
-			this.closeMenu();
-			this.ensureSelectionInTable();
-			if (command(view.state, (tr) => view.dispatch(tr), view)) {
-				view.focus();
-			}
-		}
-
-		private runAtLastCell(command: Command, advance: boolean) {
-			const view = this.viewRef;
-			const pos = this.tablePos();
-			if (!view || pos === null || !view.editable) return;
-			const last = TableMap.get(this.node).map.at(-1);
-			if (last === undefined) return;
-			const cellPos = view.state.doc.resolve(pos + 1 + last);
-			view.dispatch(
-				view.state.tr.setSelection(TextSelection.near(cellPos)).scrollIntoView(),
-			);
-			if (!command(view.state, (tr) => view.dispatch(tr), view)) return;
-			if (advance) {
-				goToNextCell(1)(view.state, (tr) => view.dispatch(tr), view);
-			}
-			view.focus();
-		}
-
-		private appendRow() {
-			this.runAtLastCell(addRowAfter, true);
-		}
-
-		private appendColumn() {
-			this.runAtLastCell(addColumnAfter, true);
-		}
-	}
-
-	function tabThroughTable(
-		state: EditorState,
-		dispatch?: (tr: Transaction) => void,
-		view?: EditorView,
-	): boolean {
-		if (!isInTable(state)) return false;
-		const nextCell = goToNextCell(1);
-		if (nextCell(state)) return nextCell(state, dispatch);
-		if (!addRowAfter(state, dispatch)) return false;
-		if (!dispatch) return true;
-		if (view) nextCell(view.state, dispatch);
-		return true;
-	}
-
-	const tableActiveKey = new PluginKey("hippo-table-active");
-
-	// Toggles .is-active on each table wrapper while the selection is
-	// inside it — CSS shows the append controls only then (old parity).
-	function tableActivePlugin(): Plugin {
-		return new Plugin({
-			key: tableActiveKey,
-			view(editorView) {
-				const apply = () => {
-					for (const tv of liveTableViews) {
-						tv.dom.classList.toggle("is-active", tv.isSelectionInside(editorView));
-					}
-				};
-				apply();
-				return {
-					update: apply,
-				};
-			},
-		});
 	}
 
 	function createEditorState(): EditorState {
@@ -1585,10 +1033,17 @@
 				// Slash menu before the Enter keymaps: ProseMirror tries
 				// handleKeyDown props in plugin order, so the keymaps
 				// below would otherwise consume Enter (newline) first.
-				slashMenuPlugin(),
+				slashMenuPlugin({
+					items: SLASH_ITEMS,
+					getMenu: () => slashMenu,
+					setMenu: (m) => (slashMenu = m),
+					onPick: (_view, item) => applySlashItem(item),
+					isActive: () => editing,
+				}),
 				codeBlockKeymap(),
 				keymap({
 					Enter: chainCommands(splitListItem(schema.nodes.list_item), splitBlock),
+					ArrowDown: arrowDownOutOfTable,
 					Tab: chainCommands(tabThroughTable, sinkListItem(schema.nodes.list_item)),
 					"Shift-Tab": liftListItem(schema.nodes.list_item),
 				}),
@@ -1644,365 +1099,7 @@
 		editorView?.destroy();
 		editorView = new EditorView(host, {
 			state: createEditorState(),
-			nodeViews: {
-				// Live checkbox for task items (the schema toDOM spec
-				// cannot contain it next to the content hole). Clicks
-				// are handled by taskCheckboxPlugin (mousedown).
-				task_item(node, _view, _getPos) {
-					const li = document.createElement("li");
-					li.className = "task-item";
-					li.dataset.checked = String(node.attrs.checked);
-					const box = document.createElement("input");
-					box.type = "checkbox";
-					box.className = "task-checkbox";
-					box.checked = !!node.attrs.checked;
-					const content = document.createElement("div");
-					content.className = "task-item-content";
-					li.append(box, content);
-					let current = node;
-					return {
-						dom: li,
-						contentDOM: content,
-						update(updated) {
-							if (updated.type !== current.type) return false;
-							current = updated;
-							box.checked = !!updated.attrs.checked;
-							li.dataset.checked = String(updated.attrs.checked);
-							return true;
-						},
-						ignoreMutation(mutation) {
-							const t = mutation.target as Node;
-							return (
-								t === box ||
-								(t === li &&
-									mutation.type === "attributes" &&
-									mutation.attributeName === "data-checked")
-							);
-						},
-					};
-				},
-				// Image wrapper with format toggles (alignment + width
-				// presets) overlaid top-right on hover/selection. The
-				// wrapper caps the image at the reading column width.
-				image(node, view, getPos) {
-					const wrap = document.createElement("div");
-					wrap.className = "note-img-wrap";
-					const img = document.createElement("img");
-					img.draggable = false;
-					const tools = document.createElement("div");
-					tools.className = "note-img-tools";
-					tools.setAttribute("role", "toolbar");
-					tools.setAttribute("aria-label", "Image formatting");
-					tools.addEventListener("mousedown", (e) => e.preventDefault());
-					let current = node;
-					const applyAttrs = (patch: Record<string, unknown>) => {
-						const pos = getPos();
-						if (pos == null) return;
-						view.dispatch(
-							view.state.tr.setNodeMarkup(pos, undefined, {
-								...current.attrs,
-								...patch,
-							}),
-						);
-					};
-					const svgBtn = (
-						path: string,
-						title: string,
-						onClick: () => void,
-					): HTMLButtonElement => {
-						const b = document.createElement("button");
-						b.type = "button";
-						b.title = title;
-						b.setAttribute("aria-label", title);
-						const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-						svg.setAttribute("viewBox", "0 0 24 24");
-						svg.setAttribute("width", "14");
-						svg.setAttribute("height", "14");
-						svg.setAttribute("fill", "none");
-						svg.setAttribute("stroke", "currentColor");
-						svg.setAttribute("stroke-width", "2");
-						svg.setAttribute("stroke-linecap", "round");
-						svg.setAttribute("aria-hidden", "true");
-						const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-						p.setAttribute("d", path);
-						svg.appendChild(p);
-						b.appendChild(svg);
-						b.addEventListener("click", onClick);
-						return b;
-					};
-					const textBtn = (text: string, onClick: () => void) => {
-						const b = document.createElement("button");
-						b.type = "button";
-						b.textContent = text;
-						b.setAttribute("aria-label", `Image width ${text}`);
-						b.title = `Width ${text}`;
-						b.addEventListener("click", onClick);
-						return b;
-					};
-					tools.append(
-						svgBtn("M4 6h16M4 10h10M4 14h16M4 18h10", "Align left", () =>
-							applyAttrs({ align: "left" }),
-						),
-						svgBtn("M4 6h16M7 10h10M4 14h16M7 18h10", "Align center", () =>
-							applyAttrs({ align: "center" }),
-						),
-						svgBtn("M4 6h16M14 10h6M4 14h16M14 18h6", "Align right", () =>
-							applyAttrs({ align: "right" }),
-						),
-						textBtn("25%", () => applyAttrs({ widthPct: 25 })),
-						textBtn("50%", () => applyAttrs({ widthPct: 50 })),
-						textBtn("75%", () => applyAttrs({ widthPct: 75 })),
-						textBtn("100%", () => applyAttrs({ widthPct: null })),
-						svgBtn(
-							"M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6",
-							"Delete image",
-							() => {
-								const pos = getPos();
-								if (pos != null) {
-									view.dispatch(view.state.tr.delete(pos, pos + current.nodeSize));
-								}
-							},
-						),
-					);
-					const sync = () => {
-						img.src = String(current.attrs.src ?? "");
-						img.alt = String(current.attrs.alt ?? "");
-						const align = String(current.attrs.align ?? "center");
-						wrap.dataset.align = align;
-						const w = current.attrs.widthPct;
-						wrap.style.width =
-							typeof w === "number" && w !== 100 ? `${w}%` : "";
-					};
-					sync();
-					wrap.append(img, tools);
-					return {
-						dom: wrap,
-						update(updated) {
-							if (updated.type !== current.type) return false;
-							current = updated;
-							sync();
-							return true;
-						},
-						ignoreMutation: () => true,
-						selectNode() {
-							wrap.classList.add("is-selected");
-						},
-						deselectNode() {
-							wrap.classList.remove("is-selected");
-						},
-					};
-				},
-				// Math block: rendered preview, double-click to edit LaTeX.
-				math_block(node, view, getPos) {
-					const dom = document.createElement("div");
-					dom.className = "math-block";
-					const renderEl = document.createElement("div");
-					renderEl.className = "math-render";
-					renderEl.innerHTML = renderMath(String(node.attrs.latex ?? ""));
-					const ta = document.createElement("textarea");
-					ta.className = "math-edit";
-					ta.value = String(node.attrs.latex ?? "");
-					ta.rows = 1;
-					ta.spellcheck = false;
-					ta.placeholder = "LaTeX, e.g. \\frac{a}{b} + x^2";
-					ta.style.display = "none";
-					dom.append(renderEl, ta);
-					let current = node;
-					const save = () => {
-						if (ta.style.display === "none") return;
-						clickStage = 0;
-						const v = ta.value;
-						ta.style.display = "none";
-						renderEl.innerHTML = renderMath(v);
-						const pos = getPos();
-						if (pos != null && v !== current.attrs.latex) {
-							view.dispatch(
-								view.state.tr.setNodeMarkup(pos, undefined, { latex: v }),
-							);
-						}
-						view.focus();
-					};
-					const exitBlock = (dir: 1 | -1) => {
-						clickStage = 0;
-						const pos = getPos();
-						const v = ta.value;
-						ta.style.display = "none";
-						renderEl.innerHTML = renderMath(v);
-						if (pos != null && v !== current.attrs.latex) {
-							view.dispatch(
-								view.state.tr.setNodeMarkup(pos, undefined, { latex: v }),
-							);
-						}
-						const doc = view.state.doc;
-						const target =
-							dir < 0 ? (pos ?? 0) : (pos ?? 0) + current.nodeSize;
-						const clamped = Math.max(0, Math.min(target, doc.content.size));
-						const sel = Selection.findFrom(doc.resolve(clamped), dir);
-						if (sel) view.dispatch(view.state.tr.setSelection(sel));
-						view.focus();
-					};
-					ta.addEventListener("keydown", (e) => {
-						e.stopPropagation();
-						if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-							e.preventDefault();
-							exitBlock(1);
-						} else if (e.key === "ArrowUp") {
-							e.preventDefault();
-							exitBlock(-1);
-						} else if (e.key === "ArrowDown") {
-							e.preventDefault();
-							exitBlock(1);
-						} else if (e.key === "Escape") {
-							clickStage = 0;
-							ta.value = String(current.attrs.latex ?? "");
-							ta.style.display = "none";
-						}
-						// Plain Enter falls through: newline in the LaTeX source.
-					});
-					ta.addEventListener("blur", save);
-					// Click flow: 1st click selects the math node, 2nd click
-					// opens the editor with the cursor at the end (no
-					// toggling); a double-click opens with all selected.
-					// Tracked explicitly because ProseMirror preselects the
-					// atom on mousedown, so is-selected can't tell 1st from
-					// 2nd click.
-					let clickStage = 0;
-					const openEditor = (selectAll: boolean) => {
-						if (ta.style.display === "none") {
-							ta.value = String(current.attrs.latex ?? "");
-						}
-						ta.style.display = "block";
-						ta.focus();
-						if (selectAll) ta.select();
-						else ta.setSelectionRange(ta.value.length, ta.value.length);
-					};
-					renderEl.addEventListener("click", () => {
-						if (ta.style.display !== "none") {
-							ta.focus();
-							ta.setSelectionRange(ta.value.length, ta.value.length);
-							return;
-						}
-						if (clickStage === 0) {
-							clickStage = 1;
-							const pos = getPos();
-							if (pos != null) {
-								view.dispatch(
-									view.state.tr.setSelection(
-										NodeSelection.create(view.state.doc, pos),
-									),
-								);
-							}
-						} else {
-							clickStage = 2;
-							openEditor(false);
-						}
-					});
-					renderEl.addEventListener("dblclick", (e) => {
-						e.stopPropagation();
-						clickStage = 2;
-						openEditor(true);
-					});
-					if (!node.attrs.latex) {
-						requestAnimationFrame(() => {
-							ta.style.display = "block";
-							ta.focus();
-						});
-					}
-					return {
-						dom,
-						stopEvent(event) {
-							return ta.contains(event.target as Node);
-						},
-						update(updated) {
-							if (updated.type !== current.type) return false;
-							current = updated;
-							if (ta.style.display === "none") {
-								renderEl.innerHTML = renderMath(String(updated.attrs.latex ?? ""));
-								ta.value = String(updated.attrs.latex ?? "");
-							}
-							return true;
-						},
-						ignoreMutation: () => true,
-						selectNode() {
-							dom.classList.add("is-selected");
-						},
-						deselectNode() {
-							dom.classList.remove("is-selected");
-							clickStage = 0;
-						},
-					};
-				},
-				// Inline math: rendered span, double-click to edit.
-				math_inline(node, view, getPos) {
-					const dom = document.createElement("span");
-					dom.className = "math-inline-wrap";
-					const renderEl = document.createElement("span");
-					renderEl.className = "math-render";
-					renderEl.innerHTML = renderMath(String(node.attrs.latex ?? ""));
-					const input = document.createElement("input");
-					input.type = "text";
-					input.className = "math-inline-edit";
-					input.value = String(node.attrs.latex ?? "");
-					input.spellcheck = false;
-					input.placeholder = "LaTeX";
-					input.style.display = "none";
-					dom.append(renderEl, input);
-					let current = node;
-					const save = () => {
-						if (input.style.display === "none") return;
-						const v = input.value;
-						input.style.display = "none";
-						renderEl.innerHTML = renderMath(v);
-						const pos = getPos();
-						if (pos != null && v !== current.attrs.latex) {
-							view.dispatch(
-								view.state.tr.setNodeMarkup(pos, undefined, { latex: v }),
-							);
-						}
-						view.focus();
-					};
-					input.addEventListener("keydown", (e) => {
-						e.stopPropagation();
-						if (e.key === "Enter") {
-							e.preventDefault();
-							save();
-						} else if (e.key === "Escape") {
-							input.value = String(current.attrs.latex ?? "");
-							input.style.display = "none";
-						}
-					});
-					input.addEventListener("blur", save);
-					renderEl.addEventListener("dblclick", (e) => {
-						e.stopPropagation();
-						input.value = String(current.attrs.latex ?? "");
-						input.style.display = "inline-block";
-						input.focus();
-						input.setSelectionRange(input.value.length, input.value.length);
-					});
-					return {
-						dom,
-						stopEvent(event) {
-							return input.contains(event.target as Node);
-						},
-						update(updated) {
-							if (updated.type !== current.type) return false;
-							current = updated;
-							if (input.style.display === "none") {
-								renderEl.innerHTML = renderMath(String(updated.attrs.latex ?? ""));
-								input.value = String(updated.attrs.latex ?? "");
-							}
-							return true;
-						},
-						ignoreMutation: () => true,
-						selectNode() {
-							dom.classList.add("is-selected");
-						},
-						deselectNode() {
-							dom.classList.remove("is-selected");
-						},
-					};
-				},
-			},
+			nodeViews: notesNodeViews,
 			editable: () => editing,
 			handlePaste(view, event) {
 				const files = [...(event.clipboardData?.files ?? [])].filter((f) =>
@@ -2083,31 +1180,17 @@
 		);
 	});
 
-	function runCommand(
-		cmd: (
-			state: EditorState,
-			dispatch: EditorView["dispatch"],
-			view: EditorView,
-		) => boolean,
-	) {
-		if (!editorView) return;
-		cmd(editorView.state, editorView.dispatch.bind(editorView), editorView);
-		editorView.focus();
-	}
+	const runCommand = (
+		cmd: Parameters<typeof notesCommands.runCommand>[1],
+	) => notesCommands.runCommand(editorView, cmd);
 
 	let textColorChoice = $state("default");
 	let highlightChoice = $state("yellow");
 
-	function markColorAtCaret(markName: string): string | null {
+	const markColorAtCaret = (markName: string) => {
 		void editorTick;
-		const state = editorView?.state;
-		if (!state) return null;
-		const mark = state.selection.$from
-			.marks()
-			.find((m) => m.type.name === markName);
-		const value = mark?.attrs.color;
-		return typeof value === "string" ? value : null;
-	}
+		return notesCommands.markColorAtCaret(editorView, markName);
+	};
 
 	// Keep the pending split-button choices synced with the caret.
 	$effect(() => {
@@ -2117,269 +1200,48 @@
 		if (hl) highlightChoice = hl;
 	});
 
-	function applyTextColor(choice: string) {
+	const applyTextColor = (choice: string) => {
 		textColorChoice = choice;
-		if (choice === "default") {
-			if (markColorAtCaret("textColor")) {
-				runCommand((st, di) => toggleMark(editorSchema.marks.textColor)(st, di));
-			}
-			return;
-		}
-		runCommand((st, di) =>
-			toggleMark(editorSchema.marks.textColor, { color: choice })(st, di),
-		);
-	}
-
-	function applyHighlight(choice: string) {
+		notesCommands.applyTextColor(editorView, choice);
+	};
+	const applyHighlight = (choice: string) => {
 		highlightChoice = choice;
-		runCommand((st, di) =>
-			toggleMark(editorSchema.marks.highlight, { color: choice })(st, di),
-		);
-	}
-
-	function markActive(name: string): boolean {
+		notesCommands.applyHighlight(editorView, choice);
+	};
+	const markActive = (name: string) => {
 		void editorTick;
-		const state = editorView?.state;
-		if (!state) return false;
-		const { from, to, $from: fromNode } = state.selection;
-		if (from === to) return fromNode.marks().some((m) => m.type.name === name);
-		let active = false;
-		state.doc.nodesBetween(from, to, (node) => {
-			if (node.isText && node.marks.some((m) => m.type.name === name)) active = true;
-		});
-		return active;
-	}
-
-	function blockActive(typeName: string, attrs?: Record<string, unknown>): boolean {
+		return notesCommands.markActive(editorView, name);
+	};
+	const blockActive = (typeName: string, attrs?: Record<string, unknown>) => {
 		void editorTick;
-		const state = editorView?.state;
-		if (!state) return false;
-		const parent = state.selection.$from.parent;
-		if (parent.type.name !== typeName) return false;
-		if (!attrs) return true;
-		return Object.entries(attrs).every(([k, v]) => parent.attrs[k] === v);
-	}
-
-	function inList(): boolean {
-		const state = editorView?.state;
-		if (!state) return false;
-		let depth = state.selection.$from.depth;
-		while (depth > 0) {
-			const name = state.selection.$from.node(depth).type.name;
-			if (name === "bullet_list" || name === "ordered_list") return true;
-			depth -= 1;
-		}
-		return false;
-	}
-
-	function inTableNow(): boolean {
+		return notesCommands.blockActive(editorView, typeName, attrs);
+	};
+	const inList = () => notesCommands.inList(editorView);
+	const inTableNow = () => {
 		void editorTick;
-		const state = editorView?.state;
-		if (!state) return false;
-		let depth = state.selection.$from.depth;
-		while (depth > 0) {
-			if (state.selection.$from.node(depth).type.name === "table") return true;
-			depth -= 1;
-		}
-		return false;
-	}
-
-	function listKindActive(kind: "bullet" | "ordered" | "task"): boolean {
+		return notesCommands.inTableNow(editorView);
+	};
+	const listKindActive = (kind: "bullet" | "ordered" | "task") => {
 		void editorTick;
-		const state = editorView?.state;
-		if (!state) return false;
-		const wanted =
-			kind === "bullet" ? "bullet_list" : kind === "ordered" ? "ordered_list" : "task_list";
-		let depth = state.selection.$from.depth;
-		while (depth > 0) {
-			if (state.selection.$from.node(depth).type.name === wanted) return true;
-			depth -= 1;
-		}
-		return false;
-	}
-
-	function currentStyle(): string {
-		if (blockActive("heading", { level: 1 })) return "heading1";
-		if (blockActive("heading", { level: 2 })) return "heading2";
-		if (blockActive("heading", { level: 3 })) return "heading3";
-		if (blockActive("blockquote")) return "quote";
-		if (blockActive("code_block")) return "code";
-		return "normal";
-	}
-
-	function applyStyle(choice: string) {
-		switch (choice) {
-			case "heading1":
-				runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 1 })(st, di));
-				break;
-			case "heading2":
-				runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 2 })(st, di));
-				break;
-			case "heading3":
-				runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 3 })(st, di));
-				break;
-			case "quote":
-				toggleBlockquote();
-				break;
-			case "code":
-				runCommand((st, di) => setBlockType(editorSchema.nodes.code_block)(st, di));
-				break;
-			default:
-				runCommand((st, di) => setBlockType(editorSchema.nodes.paragraph)(st, di));
-		}
-	}
-
-	function toggleList(kind: "bullet" | "ordered") {
-		const view = editorView;
-		if (!view) return;
-		const schema = editorSchema;
-		if (inList()) {
-			runCommand((state, dispatch) => liftListItem(schema.nodes.list_item)(state, dispatch));
-		} else {
-			const node =
-				kind === "bullet" ? schema.nodes.bullet_list : schema.nodes.ordered_list;
-			runCommand((state, dispatch) => wrapInList(node)(state, dispatch));
-		}
-	}
-
-	function toggleBlockquote() {
-		const view = editorView;
-		if (!view) return;
-		const schema = editorSchema;
-		runCommand((state, dispatch) => {
-			if (blockActive("blockquote")) return lift(state, dispatch);
-			return wrapIn(schema.nodes.blockquote)(state, dispatch);
-		});
-	}
-
-	function toggleLink() {
-		const view = editorView;
-		if (!view) return;
-		const schema = editorSchema;
-		if (markActive("link")) {
-			runCommand((state, dispatch) => toggleMark(schema.marks.link)(state, dispatch));
-			return;
-		}
-		const href = window.prompt("Link URL:");
-		if (!href) return;
-		runCommand((state, dispatch) =>
-			toggleMark(schema.marks.link, { href })(state, dispatch),
-		);
-	}
-
-	function toggleTaskList() {
-		const view = editorView;
-		if (!view) return;
-		runCommand((state, dispatch) => {
-			const schema = editorSchema;
-			const fromPos = state.selection.$from;
-			for (let depth = fromPos.depth; depth > 0; depth--) {
-				const node = fromPos.node(depth);
-				const name = node.type.name;
-				if (name === "task_list" || name === "bullet_list") {
-					const toTask = name === "bullet_list";
-					const items: import("prosemirror-model").Node[] = [];
-					node.forEach((child) => {
-						items.push(
-							toTask
-								? schema.nodes.task_item.create({ checked: false }, child.content)
-								: schema.nodes.list_item.create(null, child.content),
-						);
-					});
-					dispatch(
-						state.tr.replaceWith(
-							fromPos.before(depth),
-							fromPos.after(depth),
-							(toTask ? schema.nodes.task_list : schema.nodes.bullet_list).create(
-								null,
-								items,
-							),
-						),
-					);
-					return true;
-				}
-			}
-			return wrapInList(schema.nodes.task_list)(state, dispatch);
-		});
-	}
-
-	function insertImageNode(view: EditorView, filename: string, alt: string, pos: number): number {
-		const node = editorSchema.nodes.image.create({
-			src: `hippo-attach://localhost/${filename}`,
-			alt,
-		});
-		view.dispatch(view.state.tr.insert(pos, node));
-		return pos + node.nodeSize;
-	}
-
-	function arrayBufferToBase64(buf: ArrayBuffer): string {
-		const bytes = new Uint8Array(buf);
-		let bin = "";
-		const CHUNK = 0x8000;
-		for (let i = 0; i < bytes.length; i += CHUNK) {
-			bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-		}
-		return btoa(bin);
-	}
-
-	async function insertImageFiles(files: File[], atPos?: number) {
-		const view = editorView;
-		if (!view) return;
-		let pos = atPos ?? view.state.selection.from;
-		for (const file of files) {
-			try {
-				const filename = await saveAttachment(
-					crypto.randomUUID(),
-					arrayBufferToBase64(await file.arrayBuffer()),
-				);
-				pos = insertImageNode(view, filename, file.name.replace(/\.[^.]*$/, ""), pos);
-			} catch (cause) {
-				toastError(cause);
-			}
-		}
-		view.focus();
-	}
-
-	async function insertImageFromPicker() {
-		const view = editorView;
-		if (!view) return;
-		try {
-			const path = await pickImageFileDialog();
-			if (!path) return;
-			const filename = await importAttachmentFile(crypto.randomUUID(), path);
-			const alt = path.split("/").pop()?.replace(/\.[^.]*$/, "") ?? "image";
-			insertImageNode(view, filename, alt, view.state.selection.from);
-			view.focus();
-		} catch (cause) {
-			toastError(cause);
-		}
-	}
+		return notesCommands.listKindActive(editorView, kind);
+	};
+	const currentStyle = () => {
+		void editorTick;
+		return notesCommands.currentStyle(editorView);
+	};
+	const applyStyle = (choice: string) => notesCommands.applyStyle(editorView, choice);
+	const toggleList = (kind: "bullet" | "ordered") =>
+		notesCommands.toggleList(editorView, kind);
+	const toggleBlockquote = () => notesCommands.toggleBlockquote(editorView);
+	const toggleLink = () => notesCommands.toggleLink(editorView);
+	const toggleTaskList = () => notesCommands.toggleTaskList(editorView);
+	const insertImageFiles = (files: File[], atPos?: number) =>
+		notesCommands.insertImageFiles(editorView, files, atPos, toastError);
+	const insertImageFromPicker = () =>
+		notesCommands.insertImageFromPicker(editorView, toastError);
 
 	// Slash-command tables insert a fixed 3×2 (no size prompt); the
 	// toolbar Insert menu's grid picker calls insertTableSized directly.
-	function insertTableSized(rows: number, cols: number) {
-		const view = editorView;
-		if (!view) return;
-		const schema = editorSchema;
-		const cell = (header: boolean) =>
-			(header ? schema.nodes.table_header : schema.nodes.table_cell).create(
-				null,
-				schema.nodes.paragraph.create(),
-			);
-		const table = schema.nodes.table.create(
-			null,
-			Array.from({ length: rows }, (_, r) =>
-				schema.nodes.table_row.create(
-					null,
-					Array.from({ length: cols }, () => cell(r === 0)),
-				),
-			),
-		);
-		runCommand((state, dispatch) => {
-			dispatch(state.tr.replaceSelectionWith(table));
-			return true;
-		});
-	}
 
 	onMount(() => {
 		const inEditor = (event: PointerEvent) => {
@@ -2463,6 +1325,9 @@
 				await refreshList();
 				if (embeddedNoteId) await loadSelected(embeddedNoteId);
 				else if (notes[0]) await loadSelected(notes[0].id);
+				// After loading notes, select the focusNote if it's in the list
+				// (e.g. when opening a note from the Library).
+				else if (focusNote?.id && notes.some((n) => n.id === focusNote.id)) await loadSelected(focusNote.id);
 			} catch (cause) {
 				toastError(cause);
 			}
@@ -2487,9 +1352,7 @@
 	});
 </script>
 
-{#snippet sortIcon()}
-	<Icon name="sort" size={16} />
-{/snippet}
+
 
 {#snippet colorGlyph(option: MenuSelectOption<string>)}
 	<span class="notes-letter-glyph" style="color: {option.swatch}">A</span>
@@ -2518,244 +1381,31 @@
 	style={`--notes-list-width: ${listWidth}px`}
 >
 	{#if !embeddedNoteId}
-	<aside class="notes-list-pane" aria-label="Notes">
-		<div class="notes-list-header">
-			<div class="notes-menu-wrap notes-collection-wrap">
-				<button
-					type="button"
-					class="notes-collection-toggle"
-					onclick={() => (collectionMenuOpen = !collectionMenuOpen)}
-					aria-label={`Collection: ${displayCollection(selectedCollection)}`}
-					aria-expanded={collectionMenuOpen}
-					aria-haspopup="menu"
-				>
-					<span class="notes-collection-name">
-						{displayCollection(selectedCollection)}
-						<span class="notes-collection-count">({collectionNoteCount})</span>
-					</span>
-					<Icon name="chevron-down" size={12} />
-				</button>
-				{#if collectionMenuOpen}
-					<div class="notes-menu notes-collection-menu" role="menu" aria-label="Collections">
-						{#each [ALL_COLLECTIONS, ...collectionNames] as name (name)}
-							<button
-								type="button"
-								role="menuitemradio"
-								aria-checked={selectedCollection === name}
-								onclick={() => {
-									selectedCollection = name;
-									collectionMenuOpen = false;
-								}}
-							>
-								<span class="notes-menu-check" aria-hidden="true">
-									{#if selectedCollection === name}
-										<Icon name="check" size={12} />
-									{/if}
-								</span>
-								{displayCollection(name)}
-							</button>
-						{/each}
-					</div>
-				{/if}
-			</div>
-			<div class="notes-header-actions">
-				<TooltipButton
-					class="notes-icon-button notes-new-note-button"
-					onclick={() => void createNew()}
-					aria-label="Create a new note"
-					label="New note"
-				>
-					<Icon name="plus" size={17} />
-				</TooltipButton>
-				<MenuSelect
-					value={sort}
-					options={SORT_OPTIONS}
-					onChange={(v) => (sort = v as typeof sort)}
-					label="Sort notes"
-					buttonClass="notes-icon-button"
-					hideChevron
-					align="right"
-					renderValue={sortIcon}
-				/>
-				<TooltipButton
-					class="notes-icon-button notes-flush-icon"
-					onclick={() => (listVisible = false)}
-					aria-label="Hide note list"
-					label="Hide note list"
-				>
-					<Icon name="chevron-left" size={16} />
-				</TooltipButton>
-			</div>
-		</div>
-		<label class="notes-search">
-			<Icon name="search" size={14} />
-			<input
-				type="search"
-				placeholder="Search notes"
-				aria-label="Search notes"
-				bind:value={search}
-			/>
-		</label>
-		<div class="notes-list">
-			{#if visibleNotes.length === 0}
-				<p class="notes-empty">
-					{notes.length === 0
-						? "No notes yet. Use + to create one."
-						: search.trim()
-							? "No notes match your search."
-							: `No notes in "${displayCollection(selectedCollection)}".`}
-				</p>
-			{:else}
-				{#each visibleNotes as note (note.id)}
-					<div class={`notes-row-wrap ${note.id === selectedId ? "is-active" : ""}`}>
-						<button
-							type="button"
-							class={`notes-row ${note.id === selectedId ? "is-active" : ""}`}
-							onclick={() => void selectNote(note.id)}
-						>
-							<span class="notes-row-copy">
-								<span class="notes-row-title">{note.title}</span>
-								<span class="notes-row-meta">
-									{#if noteBodyHits[note.id] && !note.title.toLowerCase().includes(search.trim().toLowerCase())}
-										<SearchSnippet text={noteBodyHits[note.id]} />
-									{:else}
-										{formatWhen(note.updated_at)}
-									{/if}
-								</span>
-							</span>
-						</button>
-						<div class="notes-row-menu-wrap">
-							<TooltipButton
-								class="notes-row-menu-button"
-								onclick={(event) => toggleRowMenu(note.id, event)}
-								aria-label={`Actions for ${note.title}`}
-								aria-expanded={rowMenuId === note.id}
-								aria-haspopup="menu"
-								label="Note actions"
-							>
-								<Icon name="more-horizontal" size={16} />
-							</TooltipButton>
-							{#if rowMenuId === note.id && rowMenuPos}
-								<div
-									use:portal
-									class="notes-menu notes-row-menu notes-row-menu-fixed"
-									role="menu"
-									aria-label="Note actions"
-									style={`left: ${rowMenuPos.x}px; top: ${rowMenuPos.y}px`}
-								>
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => {
-											rowMenuId = null;
-											void selectNote(note.id);
-										}}
-									>
-										<span class="notes-menu-action-icon"><Icon name="open" size={13} /></span>
-										<span class="notes-menu-action-copy"><span>Open note</span></span>
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => {
-											rowMenuId = null;
-											if (onOpenNoteInNewTab) {
-												onOpenNoteInNewTab(note.id, note.title || "Untitled note");
-											} else {
-												void selectNote(note.id).then(() => editorView?.focus());
-											}
-										}}
-									>
-										<span class="notes-menu-action-icon"><Icon name="plus" size={13} /></span>
-										<span class="notes-menu-action-copy"><span>Open in new tab</span></span>
-									</button>
-									{#if note.document_id && onOpenDocumentSplit}
-										<button
-											type="button"
-											role="menuitem"
-											onclick={() => {
-												rowMenuId = null;
-												onOpenDocumentSplit?.(note.document_id as string);
-											}}
-										>
-											<span class="notes-menu-action-icon"><Icon name="grid" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Open in split view</span></span>
-										</button>
-									{/if}
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => {
-											rowMenuId = null;
-											void openPropertiesFor(note.id);
-										}}
-									>
-										<span class="notes-menu-action-icon"><Icon name="eye" size={13} /></span>
-										<span class="notes-menu-action-copy"><span>Properties</span></span>
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => {
-											rowMenuId = null;
-											void openVersionsFor(note.id);
-										}}
-									>
-										<span class="notes-menu-action-icon"><Icon name="restore" size={13} /></span>
-										<span class="notes-menu-action-copy"><span>Version history</span></span>
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => {
-											rowMenuId = null;
-											void exportNoteById(note.id);
-										}}
-									>
-										<span class="notes-menu-action-icon"><Icon name="open" size={13} /></span>
-										<span class="notes-menu-action-copy"><span>Export…</span></span>
-									</button>
-									<div class="notes-menu-divider"></div>
-									{#if rowConfirmDeleteId === note.id}
-										<button
-											type="button"
-											role="menuitem"
-											class="is-danger"
-											onclick={() => void trashNoteById(note.id)}
-										>
-											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Confirm move to trash</span></span>
-										</button>
-										<button
-											type="button"
-											role="menuitem"
-											onclick={() => {
-												rowConfirmDeleteId = null;
-												rowMenuId = null;
-											}}
-										>
-											<span class="notes-menu-action-icon"><Icon name="close" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Cancel</span></span>
-										</button>
-									{:else}
-										<button
-											type="button"
-											role="menuitem"
-											class="is-danger"
-											onclick={() => (rowConfirmDeleteId = note.id)}
-										>
-											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Move to trash</span></span>
-										</button>
-									{/if}
-								</div>
-							{/if}
-						</div>
-					</div>
-				{/each}
-			{/if}
-		</div>
-	</aside>
+	<NotesListPane
+		notes={visibleNotes}
+		totalCount={notes.length}
+		selectedId={selectedId}
+		bind:search
+		bind:sort
+		bind:selectedCollection
+		{collectionNames}
+		collectionCount={collectionNoteCount}
+		allCollections={ALL_COLLECTIONS}
+		{displayCollection}
+		bodyHits={noteBodyHits}
+		onSelect={(id) => void selectNote(id)}
+		onCreate={() => void createNew()}
+		onHideList={() => (listVisible = false)}
+		onOpenNewTab={(note) =>
+			onOpenNoteInNewTab
+				? onOpenNoteInNewTab(note.id, note.title || "Untitled note")
+				: void selectNote(note.id).then(() => editorView?.focus())}
+		{onOpenDocumentSplit}
+		onProperties={(id) => void openPropertiesFor(id)}
+		onVersions={(id) => void openVersionsFor(id)}
+		onExport={(id) => void exportNoteById(id)}
+		onTrash={(note) => (trashConfirmNote = note)}
+	/>
 	{/if}
 
 	{#if listVisible && !embeddedNoteId}
@@ -2878,7 +1528,7 @@
 																		title={`${columns} columns by ${rows} rows`}
 																		onmouseenter={() => (tablePickerSelection = { rows, columns })}
 																		onfocus={() => (tablePickerSelection = { rows, columns })}
-																		onclick={() => { closeToolbarMenus(); insertTableSized(rows, columns); }}
+																		onclick={() => { closeToolbarMenus(); insertTableSized(rows, columns, editorView); }}
 																	>
 																		<span aria-hidden="true"></span>
 																	</button>
@@ -3350,7 +2000,7 @@
 				aria-label="Insert block"
 				onmousedown={(e) => e.preventDefault()}
 			>
-				{#each filteredSlashItems(slashMenu.query) as item, i (item.id)}
+				{#each filteredSlashItems(SLASH_ITEMS, slashMenu.query) as item, i (item.id)}
 					{#if item.divider && i > 0}
 						<div class="slash-divider" aria-hidden="true"></div>
 					{/if}
@@ -3394,6 +2044,23 @@
 		{/if}
 	</section>
 </div>
+
+<ConfirmDialog
+	open={trashConfirmNote !== null}
+	eyebrow="Move to trash"
+	title={`Move \u201c${trashConfirmNote?.title || "Untitled note"}\u201d to trash?`}
+	body={trashConfirmNote && trashConfirmNote.id === selectedId && dirty
+		? "This note has unsaved changes, which will be discarded. The note can be restored from Library \u2192 Trash."
+		: "The note leaves the notes list and search, but nothing is deleted yet. You can restore it from Library \u2192 Trash."}
+	confirmLabel="Move to trash"
+	danger
+	onConfirm={() => {
+		const note = trashConfirmNote;
+		trashConfirmNote = null;
+		if (note) void trashNoteById(note.id);
+	}}
+	onCancel={() => (trashConfirmNote = null)}
+/>
 
 <UnsavedChangesDialog
 	open={pendingNoteNav !== null}

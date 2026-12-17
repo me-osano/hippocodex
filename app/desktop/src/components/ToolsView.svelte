@@ -7,6 +7,8 @@
 		openDocumentsDialog,
 		pickDirectoryDialog,
 		toolCancel,
+		importToolOutputs,
+		toolTempOutputPath,
 		toolCompress,
 		toolImagesToPdf,
 		toolMarkdownToPdf,
@@ -293,8 +295,6 @@
 				loProbed = true;
 			});
 	});
-	const setToolSetting = (patch: Partial<LibrarySettings>) =>
-		onToolSettingsChange?.({ ...toolSettings, ...patch });
 
 	let splitSpec = $state("1-3, 5");
 	let rotateQuarter = $state(1);
@@ -338,6 +338,11 @@
 		...selectedLibIds.map((id) => ({ kind: "library" as const, id })),
 		...externalPaths.map((path) => ({ kind: "file" as const, path })),
 	]);
+	// Destination follows origin: library-only inputs save results back
+	// into the library; anything external keeps the save dialog.
+	const allLibrary = $derived(
+		sources.length > 0 && sources.every((src) => src.kind === "library"),
+	);
 	const firstSourceName = $derived.by(() => {
 		const first = sources[0];
 		if (!first) return "document";
@@ -477,16 +482,36 @@
 				}
 			}
 			let report;
+			let libraryToast: string | null = null;
 			if (tool.dest === "dir") {
-				const dir = await pickDirectoryDialog();
-				if (!dir) return;
-				report =
-					toolId === "split"
-						? await toolSplit(sources[0], splitSpec, dir)
-						: await toolPdfToJpg(sources[0], dir, jpgScale);
+				if (allLibrary) {
+					const dir = await toolTempOutputPath("");
+					report =
+						toolId === "split"
+							? await toolSplit(sources[0], splitSpec, dir)
+							: await toolPdfToJpg(sources[0], dir, jpgScale);
+					const imported = await importToolOutputs(dir);
+					libraryToast =
+						imported.length === 1
+							? `Saved to library as \u201c${imported[0].name}\u201d.`
+							: `Saved ${imported.length} files to your library.`;
+				} else {
+					const dir = await pickDirectoryDialog();
+					if (!dir) return;
+					report =
+						toolId === "split"
+							? await toolSplit(sources[0], splitSpec, dir)
+							: await toolPdfToJpg(sources[0], dir, jpgScale);
+				}
 			} else {
-				const dest = await exportDocumentDialog(tool.defaultName(firstStem));
-				if (!dest) return;
+				let dest: string;
+				if (allLibrary) {
+					dest = await toolTempOutputPath(tool.defaultName(firstStem));
+				} else {
+					const picked = await exportDocumentDialog(tool.defaultName(firstStem));
+					if (!picked) return;
+					dest = picked;
+				}
 				switch (toolId) {
 					case "merge":
 						report = await toolMerge(sources, dest);
@@ -555,8 +580,14 @@
 					default:
 						return;
 				}
+				if (allLibrary) {
+					const [imported] = await importToolOutputs(dest);
+					libraryToast = imported.is_new
+						? `Saved to library as \u201c${imported.name}\u201d.`
+						: `Identical result already in library as \u201c${imported.name}\u201d.`;
+				}
 			}
-			onToast(report.message);
+			onToast(libraryToast ?? report.message);
 		} catch (cause) {
 			onToast(String(cause), "error");
 		} finally {
@@ -599,49 +630,7 @@
 					Not detected — PowerPoint/Excel tools unavailable; Word uses simple layout.
 				{/if}
 			</p>
-			<div class="tools-switch-row">
-				<span>PowerPoint → PDF</span>
-				<button
-					type="button"
-					role="switch"
-					aria-checked={toolSettings.pptxToolEnabled}
-					aria-label="PowerPoint to PDF tool"
-					class={`tools-switch ${toolSettings.pptxToolEnabled ? "is-on" : ""}`}
-					onclick={() => setToolSetting({ pptxToolEnabled: !toolSettings.pptxToolEnabled })}
-				>
-					<span class="tools-switch-thumb"></span>
-				</button>
-			</div>
-			<div class="tools-switch-row">
-				<span>Excel → PDF</span>
-				<button
-					type="button"
-					role="switch"
-					aria-checked={toolSettings.xlsxToolEnabled}
-					aria-label="Excel to PDF tool"
-					class={`tools-switch ${toolSettings.xlsxToolEnabled ? "is-on" : ""}`}
-					onclick={() => setToolSetting({ xlsxToolEnabled: !toolSettings.xlsxToolEnabled })}
-				>
-					<span class="tools-switch-thumb"></span>
-				</button>
-			</div>
-			<div class="tools-switch-row">
-				<span>Word via LibreOffice</span>
-				<button
-					type="button"
-					role="switch"
-					aria-checked={toolSettings.wordLibreOfficePreferred}
-					aria-label="Prefer LibreOffice for Word to PDF"
-					class={`tools-switch ${toolSettings.wordLibreOfficePreferred ? "is-on" : ""}`}
-					onclick={() =>
-						setToolSetting({
-							wordLibreOfficePreferred: !toolSettings.wordLibreOfficePreferred,
-						})}
-				>
-					<span class="tools-switch-thumb"></span>
-				</button>
-			</div>
-			<p class="tools-lo-note">Import conversion: Settings → Tools.</p>
+			<p class="tools-lo-note">Enable or disable conversions in Settings → Tools.</p>
 		</div>
 
 		{#each CATEGORIES as category (category)}
@@ -973,9 +962,12 @@
 					Compressing page {compressProgress.done} of {compressProgress.total}…
 				</p>
 			{/if}
+			{#if allLibrary}
+				<p class="tools-field-hint">Sources are library documents — results save back into your library.</p>
+			{/if}
 			<p class="tools-safety-note">
-				Outputs are always written where you choose — never over a source file or inside the
-				library storage. Encrypted PDFs are rejected.
+				Library documents save results back into the library as new documents. External files
+				save where you choose — never over a source file. Encrypted PDFs are rejected.
 			</p>
 		</div>
 	</section>

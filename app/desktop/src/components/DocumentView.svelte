@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { marked } from "marked";
 	import DOMPurify from "dompurify";
 	import hljs from "highlight.js/lib/common";
 	import FocusModeButton from "./FocusModeButton.svelte";
@@ -10,6 +9,7 @@
 	import MenuSelect, { type MenuSelectOption } from "./MenuSelect.svelte";
 	import { docFileUrl, type OpenFileResult } from "../lib/api";
 	import { formatBytes } from "../lib/format";
+	import { renderMarkdownHtml } from "../lib/markdownHtml";
 	import {
 		READING_WIDTHS,
 		type DocumentSurfaceTheme,
@@ -18,14 +18,6 @@
 
 	import "../styles/document.css";
 
-	// External links in rendered Markdown open in the system browser with
-	// rel protection, never in a new app window.
-	DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-		if (node.tagName === "A") {
-			node.setAttribute("target", "_blank");
-			node.setAttribute("rel", "noopener noreferrer");
-		}
-	});
 
 	interface DocumentViewProps {
 		result: OpenFileResult;
@@ -134,12 +126,10 @@
 		tableRowLimit = 250;
 	});
 
-	// Sanitised Markdown HTML. marked renders; DOMPurify is the security
-	// boundary between untrusted documents and the webview.
+	// Sanitised Markdown HTML (lib/markdownHtml: marked + DOMPurify).
 	const markdownHtml = $derived.by(() => {
 		if (result.kind !== "markdown" || result.text === null) return "";
-		const rendered = marked.parse(result.text, { async: false }) as string;
-		return DOMPurify.sanitize(rendered);
+		return renderMarkdownHtml(result.text);
 	});
 
 	// Highlighted code HTML (hljs escapes the source; DOMPurify is a second
@@ -331,7 +321,7 @@
 					renderValue={readingWidthIcon}
 					onChange={(v) => (readingWidth = v as ReadingWidth)}
 				/>
-				{#if isBlockKind}
+				{#if isBlockKind || result.kind === "markdown"}
 					<MenuSelect
 						value={String(docFontSize)}
 						options={DOC_FONT_OPTIONS}
@@ -453,7 +443,7 @@
 		<div class="doc-scroll">
 			<article
 				class="doc-markdown"
-				style={`--doc-reading-width: ${READING_WIDTHS[readingWidth]}`}
+				style={`--doc-reading-width: ${READING_WIDTHS[readingWidth]}; font-size: ${docFontSize}px`}
 			>
 				{@html markdownHtml}
 			</article>

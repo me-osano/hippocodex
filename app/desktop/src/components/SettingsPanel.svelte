@@ -25,7 +25,7 @@
 			? "⌘"
 			: "Ctrl";
 
-	type SettingsTab = "appearance" | "editor" | "reading" | "workspaces" | "account" | "app" | "tools" | "shortcuts" | "about";
+	type SettingsTab = "appearance" | "notes" | "reading" | "workspaces" | "account" | "app" | "tools" | "shortcuts" | "about";
 
 	const TABS: Array<{
 		id: SettingsTab;
@@ -46,10 +46,10 @@
 			keywords: "username profile avatar picture"
 		},
 		{
-			id: "editor",
-			label: "Editor",
+			id: "notes",
+			label: "Notes",
 			icon: "pencil",
-			keywords: "notes autosave versions notelist note list font family size default mode line height formatting menu line numbers wrap tab size"
+			keywords: "notes autosave versions notelist note list font family size default mode line height table line spacing corner radius formatting menu line numbers wrap tab size"
 		},
 		{
 			id: "reading",
@@ -125,6 +125,15 @@
 		{ value: "1.7", label: "1.7" },
 		{ value: "1.8", label: "1.8" },
 		{ value: "custom", label: "Custom" }
+	] as const;
+
+	const TABLE_LINE_HEIGHT_OPTIONS = [
+		{ value: "1.2", label: "1.2" },
+		{ value: "1.4", label: "1.4" },
+		{ value: "1.5", label: "1.5" },
+		{ value: "1.6", label: "1.6" },
+		{ value: "1.8", label: "1.8" },
+		{ value: "2", label: "2.0" },
 	] as const;
 
 	const NOTE_MODE_OPTIONS = [
@@ -613,10 +622,10 @@
 								</div>
 							</div>
 						</section>
-					{:else if tab === "editor"}
-						<section class="settings-section" aria-labelledby="settings-editor-heading">
-							<h2 id="settings-editor-heading">Editor</h2>
-							<p class="settings-lede">Local note and editor defaults. Changes apply to note editors in this app.</p>
+					{:else if tab === "notes"}
+						<section class="settings-section" aria-labelledby="settings-notes-heading">
+							<h2 id="settings-notes-heading">Notes</h2>
+							<p class="settings-lede">Note defaults and table styling. Changes apply to note editors in this app.</p>
 
 							<div class="settings-toggle-row">
 								<div class="settings-toggle-copy">
@@ -735,6 +744,36 @@
 									onChange={(value) => onNotesSettingsChange({ ...notesSettings, lineHeight: value === "custom" ? 1.5 : Number(value) })}
 									label="Line height"
 									align="right"
+								/>
+							</div>
+
+							<div class="settings-row">
+								<div>
+									<span class="settings-row-label">Table line spacing</span>
+									<p class="settings-help">Line height inside table cells in note editors.</p>
+								</div>
+								<MenuSelect
+									value={String(notesSettings.tableLineHeight)}
+									options={TABLE_LINE_HEIGHT_OPTIONS}
+									onChange={(value) => onNotesSettingsChange({ ...notesSettings, tableLineHeight: Number(value) })}
+									label="Table line spacing"
+									align="right"
+								/>
+							</div>
+
+							<div class="settings-row">
+								<div>
+									<span class="settings-row-label">Table corner radius</span>
+									<p class="settings-help">Corner rounding of note tables (px).</p>
+								</div>
+								<input
+									type="number"
+									min="0"
+									max="20"
+									value={notesSettings.tableCornerRadius}
+									onchange={(e) => onNotesSettingsChange({ ...notesSettings, tableCornerRadius: Number((e.target as HTMLInputElement).value) })}
+									class="settings-number-input"
+									aria-label="Table corner radius in pixels"
 								/>
 							</div>
 
@@ -1287,6 +1326,78 @@
 										{/if}
 									</div>
 									<span class="lo-status-dot" class:is-on={loInfo != null} aria-hidden="true"></span>
+								</div>
+
+								<div class="settings-group">
+									<h3 class="settings-group-title">Conversion tools</h3>
+
+									<div class="settings-toggle-row">
+										<div class="settings-toggle-copy">
+											<label id="settings-pptx-tool-label" class="settings-row-label" for="settings-pptx-tool">PowerPoint → PDF tool</label>
+											<p class="settings-help">Show the PowerPoint → PDF conversion in Tools (requires LibreOffice).</p>
+										</div>
+										<button
+											id="settings-pptx-tool"
+											type="button"
+											role="switch"
+											aria-checked={librarySettings.pptxToolEnabled}
+											aria-labelledby="settings-pptx-tool-label"
+											class={`settings-switch ${librarySettings.pptxToolEnabled ? "is-on" : ""}`}
+											onclick={() =>
+												onLibraryChange({
+													...librarySettings,
+													pptxToolEnabled: !librarySettings.pptxToolEnabled,
+												})}
+											>
+											<span class="settings-switch-thumb"></span>
+										</button>
+									</div>
+
+									<div class="settings-toggle-row">
+										<div class="settings-toggle-copy">
+											<label id="settings-xlsx-tool-label" class="settings-row-label" for="settings-xlsx-tool">Excel → PDF tool</label>
+											<p class="settings-help">Show the Excel → PDF conversion in Tools (requires LibreOffice).</p>
+										</div>
+										<button
+											id="settings-xlsx-tool"
+											type="button"
+											role="switch"
+											aria-checked={librarySettings.xlsxToolEnabled}
+											aria-labelledby="settings-xlsx-tool-label"
+											class={`settings-switch ${librarySettings.xlsxToolEnabled ? "is-on" : ""}`}
+											onclick={() =>
+												onLibraryChange({
+													...librarySettings,
+													xlsxToolEnabled: !librarySettings.xlsxToolEnabled,
+												})}
+											>
+											<span class="settings-switch-thumb"></span>
+										</button>
+									</div>
+
+									<div class="settings-toggle-row">
+										<div class="settings-toggle-copy">
+											<label id="settings-word-lo-label" class="settings-row-label" for="settings-word-lo">Prefer LibreOffice for Word → PDF</label>
+											<p class="settings-help">Convert Word documents with LibreOffice when available; otherwise the simple laid-out converter is used.</p>
+										</div>
+										<button
+											id="settings-word-lo"
+											type="button"
+											role="switch"
+											aria-checked={librarySettings.wordLibreOfficePreferred}
+											aria-labelledby="settings-word-lo-label"
+											class={`settings-switch ${librarySettings.wordLibreOfficePreferred ? "is-on" : ""}`}
+											onclick={() =>
+												onLibraryChange({
+													...librarySettings,
+													wordLibreOfficePreferred: !librarySettings.wordLibreOfficePreferred,
+												})}
+											>
+											<span class="settings-switch-thumb"></span>
+										</button>
+									</div>
+
+
 								</div>
 
 								<div class="settings-group">

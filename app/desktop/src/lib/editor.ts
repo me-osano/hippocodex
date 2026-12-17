@@ -132,7 +132,7 @@ const nodes = baseNodes
 	.append(
 		tableNodes({
 			tableGroup: "block",
-			cellContent: "block*",
+			cellContent: "block+",
 			cellAttributes: {},
 		}),
 	);

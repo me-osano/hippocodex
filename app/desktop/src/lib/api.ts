@@ -434,6 +434,24 @@ export interface ToolReport {
   message: string;
 }
 
+export interface ToolImportResult {
+  id: string;
+  name: string;
+  is_new: boolean;
+}
+
+/** Unique temp output path for a tool run whose result will be
+ *  imported into the library (empty name = the temp directory). */
+export function toolTempOutputPath(name: string): Promise<string> {
+  return invoke<string>("tool_temp_output_path", { name });
+}
+
+/** Store tool output file(s) under the temp workspace as library
+ *  documents and clean the temp files up. */
+export function importToolOutputs(path: string): Promise<ToolImportResult[]> {
+  return invoke<ToolImportResult[]>("import_tool_outputs", { path });
+}
+
 export async function pickDirectoryDialog(): Promise<string | null> {
   const selected = await open({ multiple: false, directory: true });
   return typeof selected === "string" ? selected : null;
