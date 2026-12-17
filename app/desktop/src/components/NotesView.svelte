@@ -1159,6 +1159,7 @@
 			controls.append(this.menuButton);
 			this.menu = this.buildMenu();
 			this.dom.append(controls, this.menu);
+			this.dom.addEventListener("contextmenu", this.onTableContextMenu);
 		}
 
 		private controlButton(
@@ -1186,18 +1187,18 @@
 			menu.setAttribute("role", "menu");
 			menu.setAttribute("aria-label", "Table options");
 			menu.hidden = true;
-			const groups: Array<Array<[string, Command, boolean]>> = [
+			const groups: Array<Array<[string, Command, boolean, string]>> = [
 				[
-					["Insert row above", addRowBefore, false],
-					["Insert row below", addRowAfter, false],
-					["Delete row", deleteRow, true],
+					["Insert row above", addRowBefore, false, "plus"],
+					["Insert row below", addRowAfter, false, "plus"],
+					["Delete row", deleteRow, true, "minus"],
 				],
 				[
-					["Insert column left", addColumnBefore, false],
-					["Insert column right", addColumnAfter, false],
-					["Delete column", deleteColumn, true],
+					["Insert column left", addColumnBefore, false, "plus"],
+					["Insert column right", addColumnAfter, false, "plus"],
+					["Delete column", deleteColumn, true, "minus"],
 				],
-				[["Delete table", deleteTable, true]],
+				[["Delete table", deleteTable, true, "trash"]],
 			];
 			groups.forEach((group, gi) => {
 				if (gi > 0) {
@@ -1205,11 +1206,12 @@
 					sep.className = "md-table-options-separator";
 					menu.append(sep);
 				}
-				for (const [label, command, danger] of group) {
+				for (const [label, command, danger, icon] of group) {
 					const b = document.createElement("button");
 					b.type = "button";
 					b.setAttribute("role", "menuitem");
-					b.textContent = label;
+					b.appendChild(this.iconSpan(icon));
+					b.appendChild(document.createTextNode(label));
 					if (danger) b.className = "is-danger";
 					b.addEventListener("mousedown", (e) => e.preventDefault());
 					b.addEventListener("click", (e) => {
@@ -1220,6 +1222,32 @@
 				}
 			});
 			return menu;
+		}
+
+		/** Build a small inline SVG icon span for a table menu item. */
+		private iconSpan(name: string): HTMLSpanElement {
+			const span = document.createElement("span");
+			span.className = "md-table-menu-icon";
+			const paths: Record<string, string> = {
+				plus: "M12 5v14M5 12h14",
+				minus: "M5 12h14",
+				trash: "M3 7v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-1-1H5l-1 1Z",
+			};
+			const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+			svg.setAttribute("width", "14");
+			svg.setAttribute("height", "14");
+			svg.setAttribute("viewBox", "0 0 24 24");
+			svg.setAttribute("fill", "none");
+			svg.setAttribute("stroke", "currentColor");
+			svg.setAttribute("stroke-width", "1.7");
+			svg.setAttribute("stroke-linecap", "round");
+			svg.setAttribute("stroke-linejoin", "round");
+			svg.setAttribute("aria-hidden", "true");
+			const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+			path.setAttribute("d", paths[name] ?? paths.minus);
+			svg.appendChild(path);
+			span.appendChild(svg);
+			return span;
 		}
 
 		// Our controls/menu live inside the editor DOM; PM's mutation
@@ -1245,28 +1273,73 @@
 
 		private toggleMenu() {
 			const opening = this.menu.hidden;
-			this.menu.hidden = !opening;
-			this.dom.classList.toggle("is-menu-open", opening);
-			this.menuButton.setAttribute("aria-expanded", String(opening));
-			if (opening) {
-				this.onDocPointerDown = (event) => {
-					if (!this.dom.contains(event.target as Node)) this.closeMenu();
-				};
-				document.addEventListener("pointerdown", this.onDocPointerDown, true);
-			} else {
-				this.closeMenu();
-			}
+			this.resetMenuPosition();
+			if (opening) this.openMenu();
+			else this.closeMenu();
+		}
+
+		/** Open the table options menu at the given viewport coordinates,
+		 *  clamped so it stays fully on-screen near the click site. */
+		private openMenuAt(x: number, y: number) {
+			this.resetMenuPosition();
+			const menu = this.menu;
+			menu.style.position = "fixed";
+			menu.style.zIndex = "1000";
+			// Temporarily reveal off-screen to measure the real box size.
+			menu.hidden = false;
+			menu.style.left = "-9999px";
+			menu.style.top = "-9999px";
+			const { width: mw, height: mh } = menu.getBoundingClientRect();
+			const vw = window.innerWidth;
+			const vh = window.innerHeight;
+			let left = Math.max(8, Math.min(x, vw - mw - 8));
+			let top = Math.max(8, Math.min(y, vh - mh - 8));
+			menu.style.left = `${left}px`;
+			menu.style.top = `${top}px`;
+			this.openMenu();
+		}
+
+		private openMenu() {
+			this.menu.hidden = false;
+			this.dom.classList.add("is-menu-open");
+			this.menuButton.setAttribute("aria-expanded", "true");
+			this.installCloseListener();
 		}
 
 		private closeMenu() {
+			this.resetMenuPosition();
 			this.menu.hidden = true;
 			this.dom.classList.remove("is-menu-open");
 			this.menuButton.setAttribute("aria-expanded", "false");
-			if (this.onDocPointerDown) {
-				document.removeEventListener("pointerdown", this.onDocPointerDown, true);
-				this.onDocPointerDown = null;
-			}
+			this.removeCloseListener();
 		}
+
+		private resetMenuPosition() {
+			const menu = this.menu;
+			menu.style.position = "";
+			menu.style.left = "";
+			menu.style.top = "";
+			menu.style.zIndex = "";
+		}
+
+		private installCloseListener() {
+			if (this.onDocPointerDown) return;
+			this.onDocPointerDown = (event: PointerEvent) => {
+				if (!this.dom.contains(event.target as Node)) this.closeMenu();
+			};
+			document.addEventListener("pointerdown", this.onDocPointerDown, true);
+		}
+
+		private removeCloseListener() {
+			if (!this.onDocPointerDown) return;
+			document.removeEventListener("pointerdown", this.onDocPointerDown, true);
+			this.onDocPointerDown = null;
+		}
+
+		private onTableContextMenu = (event: MouseEvent) => {
+			event.preventDefault();
+			this.openMenuAt(event.clientX, event.clientY);
+		};
 
 		destroy() {
 			this.closeMenu();
