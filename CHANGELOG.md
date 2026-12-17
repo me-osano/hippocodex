@@ -9,6 +9,27 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [0.2.4] - 2026-12-17
+
+### Added
+
+- **Table options menu**: right-clicking a table in a note opens its
+  options menu at the cursor (position measured and clamped
+  on-screen), with plus/minus/trash item icons, a danger-tinted
+  hover, and the first column's left border visible under
+  `border-collapse: collapse`.
+
+### Fixed
+
+- **Note navigation and cross-view sync**: clicking a note in the
+  list with unsaved changes now goes through the shell's
+  unsaved-changes dialog (the internal dialog could appear dead, so
+  the click seemed to do nothing). Notes created, trashed, deleted,
+  or retagged in one view now refresh everywhere — Library
+  trashed-notes/search state and peer Notes panes stay accurate,
+  and a note trashed or deleted in another view closes its editor
+  instead of lingering as a zombie whose saves can only fail.
+
 ## [0.2.3] - 2026-12-16
 
 ### Changed
