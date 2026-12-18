@@ -599,31 +599,31 @@
 							<div class="settings-group">
 								<h3 class="settings-group-title">Tabs</h3>
 
-								<div class="settings-field">
-									<span id="settings-doc-tabs">Document tabs</span>
-									<div class="settings-toggle-row">
-										<div class="settings-toggle-copy">
-											<label id="settings-document-tabs-label" class="settings-row-label" for="settings-document-tabs">
-												Show document tabs
-											</label>
-											<p class="settings-help">Tabs appear in the titlebar when more than one document is open.</p>
-										</div>
-										<button
-											id="settings-document-tabs"
-											type="button"
-											role="switch"
-											aria-checked={appearance.showTabs}
-											aria-labelledby="settings-document-tabs-label"
-											class={`settings-switch ${appearance.showTabs ? "is-on" : ""}`}
-											onclick={() => onDocumentTabsChange(!appearance.showTabs)}
-										>
-											<span class="settings-switch-thumb"></span>
-										</button>
+								<div class="settings-toggle-row">
+									<div class="settings-toggle-copy">
+										<label id="settings-document-tabs-label" class="settings-row-label" for="settings-document-tabs">
+											Show document tabs
+										</label>
+										<p class="settings-help">Tabs appear in the titlebar when more than one document is open.</p>
 									</div>
+									<button
+										id="settings-document-tabs"
+										type="button"
+										role="switch"
+										aria-checked={appearance.showTabs}
+										aria-labelledby="settings-document-tabs-label"
+										class={`settings-switch ${appearance.showTabs ? "is-on" : ""}`}
+										onclick={() => onDocumentTabsChange(!appearance.showTabs)}
+									>
+										<span class="settings-switch-thumb"></span>
+									</button>
 								</div>
 
-								<div class="settings-field">
-									<span id="settings-tab-session">Tab session</span>
+								<div class="settings-row">
+									<div>
+										<span class="settings-row-label">Tab session</span>
+										<p class="settings-help">Whether tabs are cleared or restored when the app restarts.</p>
+									</div>
 									<MenuSelect
 										value={appearance.tabSession}
 										options={TAB_SESSION_OPTIONS}
@@ -633,8 +633,11 @@
 									/>
 								</div>
 
-								<div class="settings-field">
-									<span id="settings-tab-container">Tab container</span>
+								<div class="settings-row">
+									<div>
+										<span class="settings-row-label">Tab container</span>
+										<p class="settings-help">Each tab in its own outlined container, or all tabs in one shared container.</p>
+									</div>
 									<MenuSelect
 										value={appearance.tabContainers}
 										options={TAB_CONTAINER_OPTIONS}
@@ -644,8 +647,11 @@
 									/>
 								</div>
 
-								<div class="settings-field">
-									<span id="settings-tab-border">Tab border</span>
+								<div class="settings-row">
+									<div>
+										<span class="settings-row-label">Tab border</span>
+										<p class="settings-help">Outline only the active tab, or every tab.</p>
+									</div>
 									<MenuSelect
 										value={appearance.tabBorders}
 										options={TAB_BORDER_OPTIONS}
@@ -1927,6 +1933,7 @@
 	   separators between direct section/group rows. */
 	.settings-section > .settings-row,
 	.settings-section > .settings-toggle-row,
+	.settings-group > .settings-row,
 	.settings-group > .settings-toggle-row {
 		padding: 15px 2px;
 		border-bottom: 1px solid var(--line);
@@ -1935,8 +1942,14 @@
 
 	.settings-section > .settings-row:last-child,
 	.settings-section > .settings-toggle-row:last-child,
+	.settings-group > .settings-row:last-child,
 	.settings-group > .settings-toggle-row:last-child {
 		border-bottom: 0;
+	}
+
+	.settings-row.is-disabled .settings-row-label,
+	.settings-row.is-disabled .settings-help {
+		opacity: 0.55;
 	}
 
 	.lo-status-card {

@@ -4,6 +4,7 @@
 	import logoIcon from "../../../../assets/logo/hippocodex-icon.svg";
 	import type { DocumentInfo } from "../lib/api";
 	import type { AppNotification } from "../lib/notifications";
+	import type { TabBorderMode, TabContainerMode } from "../lib/theme";
 
 	type TabKind = "home" | "document" | "note" | "section";
 
@@ -20,6 +21,9 @@
 		tabs: AppTab[];
 		activeTabId: string | null;
 		showTabs: boolean;
+		/** Tab strip chrome (Settings → Appearance → Tabs). */
+		tabContainers?: TabContainerMode;
+		tabBorders?: TabBorderMode;
 		sidebarOpen: boolean;
 		windowMaximized: boolean;
 		notifications: AppNotification[];
@@ -43,6 +47,8 @@
 		tabs,
 		activeTabId,
 		showTabs,
+		tabContainers = "individual",
+		tabBorders = "focused",
 		sidebarOpen,
 		windowMaximized,
 		notifications,
@@ -184,8 +190,8 @@
 				class="tab-strip"
 				role="tablist"
 				aria-label="Open tabs"
-				data-tab-containers="individual"
-				data-tab-borders="focused"
+				data-tab-containers={tabContainers}
+				data-tab-borders={tabBorders}
 			>
 				{#each tabs as tab}
 					<div

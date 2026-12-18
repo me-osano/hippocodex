@@ -2768,6 +2768,8 @@
 		{tabs}
 		{activeTabId}
 		showTabs={appearance.showTabs}
+		tabContainers={appearance.tabContainers}
+		tabBorders={appearance.tabBorders}
 		{sidebarOpen}
 		{windowMaximized}
 		onTabClick={handleTabClick}
