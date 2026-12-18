@@ -4,8 +4,16 @@ import {
 	type Node as PMNode,
 	type NodeSpec,
 	type NodeType,
+	type ResolvedPos,
 } from "prosemirror-model";
-import { Plugin, Selection, TextSelection, type EditorState } from "prosemirror-state";
+import {
+	Plugin,
+	Selection,
+	TextSelection,
+	type Command,
+	type EditorState,
+	type Transaction,
+} from "prosemirror-state";
 import { keymap } from "prosemirror-keymap";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import hljs from "highlight.js/lib/common";
@@ -853,16 +861,163 @@ export function codeHighlightPlugin(): Plugin {
 	});
 }
 
+/// Nearest ancestor (by depth) whose node type name is in `types`,
+/// or null. Depth 0 is the document itself and is never matched.
+function findAncestorDepth($from: ResolvedPos, types: readonly string[]): number | null {
+	for (let d = $from.depth; d >= 1; d--) {
+		if (types.includes($from.node(d).type.name)) return d;
+	}
+	return null;
+}
+
+/// Enter on an entirely empty styled line unstyles it instead of
+/// continuing the style: an empty heading becomes a paragraph, an
+/// empty paragraph inside a blockquote steps out of the quote into a
+/// fresh paragraph after it, and an empty top-level list/task item
+/// exits the list the same way. (Nested lists keep the stock
+/// behaviour — one Enter per nesting level.) Returns false for
+/// non-empty blocks so the normal Enter chain handles them.
+export const exitEmptyStyledLine: Command = (state, dispatch) => {
+	const sel = state.selection;
+	if (!sel.empty) return false;
+	const $from = sel.$from;
+	const parent = $from.parent;
+	if (parent.content.size !== 0) return false;
+	const schema = state.schema;
+
+	if (parent.type.name === "heading") {
+		if (!dispatch) return true;
+		const pos = $from.before($from.depth);
+		const tr = state.tr.replaceWith(
+			pos,
+			$from.after($from.depth),
+			schema.nodes.paragraph.create(),
+		);
+		tr.setSelection(TextSelection.create(tr.doc, pos + 1));
+		dispatch(tr.scrollIntoView());
+		return true;
+	}
+
+	const quoteDepth = findAncestorDepth($from, ["blockquote"]);
+	if (quoteDepth != null) {
+		if (!dispatch) return true;
+		const quotePos = $from.before(quoteDepth);
+		const quoteAfter = $from.after(quoteDepth);
+		const tr = state.tr;
+		let selPos: number;
+		if ($from.node(quoteDepth).childCount === 1) {
+			tr.replaceWith(quotePos, quoteAfter, schema.nodes.paragraph.create());
+			selPos = quotePos + 1;
+		} else {
+			const paraPos = $from.before($from.depth);
+			const paraAfter = $from.after($from.depth);
+			tr.delete(paraPos, paraAfter);
+			selPos = quoteAfter - (paraAfter - paraPos);
+			tr.insert(selPos, schema.nodes.paragraph.create());
+			selPos += 1;
+		}
+		tr.setSelection(TextSelection.create(tr.doc, selPos));
+		dispatch(tr.scrollIntoView());
+		return true;
+	}
+
+	const itemDepth = findAncestorDepth($from, ["list_item", "task_item"]);
+	if (
+		itemDepth != null &&
+		$from.depth === itemDepth + 1 &&
+		parent.type.name === "paragraph" &&
+		$from.node(itemDepth).childCount === 1
+	) {
+		const listDepth = itemDepth - 1;
+		if (listDepth !== 1) return false;
+		if (!dispatch) return true;
+		const listPos = $from.before(listDepth);
+		const listAfter = $from.after(listDepth);
+		const itemPos = $from.before(itemDepth);
+		const itemAfter = $from.after(itemDepth);
+		const tr = state.tr;
+		let selPos: number;
+		if ($from.node(listDepth).childCount === 1) {
+			tr.replaceWith(listPos, listAfter, schema.nodes.paragraph.create());
+			selPos = listPos + 1;
+		} else {
+			tr.delete(itemPos, itemAfter);
+			selPos = listAfter - (itemAfter - itemPos);
+			tr.insert(selPos, schema.nodes.paragraph.create());
+			selPos += 1;
+		}
+		tr.setSelection(TextSelection.create(tr.doc, selPos));
+		dispatch(tr.scrollIntoView());
+		return true;
+	}
+
+	return false;
+};
+
+/// Enter inside a task item splits it into a new, unchecked task
+/// item (prosemirror-schema-list's splitListItem only knows
+/// list_item, so stock Enter merely adds a second paragraph inside
+/// the same task item). Empty items never reach here — the Enter
+/// chain tries exitEmptyStyledLine first.
+export const splitTaskItem: Command = (state, dispatch) => {
+	const sel = state.selection;
+	const $from = sel.$from;
+	const itemDepth = findAncestorDepth($from, ["task_item"]);
+	if (itemDepth == null || $from.depth !== itemDepth + 1) return false;
+	if (!dispatch) return true;
+	const tr: Transaction = state.tr;
+	if (!sel.empty && sel instanceof TextSelection) tr.deleteSelection();
+	tr.split(tr.selection.from, 2);
+	const $new = tr.selection.$from;
+	const newDepth = findAncestorDepth($new, ["task_item"]);
+	if (newDepth != null) {
+		const pos = $new.before(newDepth);
+		tr.setNodeMarkup(pos, undefined, {
+			...$new.node(newDepth).attrs,
+			checked: false,
+		});
+	}
+	dispatch(tr.scrollIntoView());
+	return true;
+};
+
 /// Code-block caret behaviour: Enter inserts a newline inside the
-/// block (instead of splitting into a second block); ArrowDown on the
-/// block's last line exits into the following line (creating a
-/// paragraph after the block when it is the document's last node).
+/// block (instead of splitting into a second block), except on an
+/// empty trailing line, where it exits to a fresh paragraph after
+/// the block; ArrowDown on the block's last line likewise exits
+/// into the following line (creating a paragraph after the block
+/// when it is the document's last node).
 export function codeBlockKeymap(): Plugin {
 	return keymap({
 		Enter: (state, dispatch) => {
 			const sel = state.selection;
 			if (!sel.empty || sel.$from.parent.type.name !== "code_block") return false;
 			if (!dispatch) return true;
+			const parent = sel.$from.parent;
+			const before = parent.textContent.slice(0, sel.$from.parentOffset);
+			const after = parent.textContent.slice(sel.$from.parentOffset);
+			const lineEmpty =
+				(sel.$from.parentOffset === 0 || before.endsWith("\n")) &&
+				(after === "" || after.startsWith("\n"));
+			if (lineEmpty && !after.includes("\n")) {
+				const schema = state.schema;
+				const blockPos = sel.$from.before(sel.$from.depth);
+				const blockAfter = sel.$from.after(sel.$from.depth);
+				const tr = state.tr;
+				let selPos: number;
+				if (parent.content.size === 0) {
+					tr.replaceWith(blockPos, blockAfter, schema.nodes.paragraph.create());
+					selPos = blockPos + 1;
+				} else {
+					tr.delete(sel.from - 1, sel.from);
+					selPos = blockAfter - 1;
+					tr.insert(selPos, schema.nodes.paragraph.create());
+					selPos += 1;
+				}
+				tr.setSelection(TextSelection.create(tr.doc, selPos));
+				dispatch(tr.scrollIntoView());
+				return true;
+			}
 			dispatch(state.tr.insertText("\n", sel.from));
 			return true;
 		},

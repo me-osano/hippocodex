@@ -59,8 +59,10 @@
 		codeBlockKeymap,
 		codeHighlightPlugin,
 		emptyLinePlaceholderPlugin,
+		exitEmptyStyledLine,
 		parseMarkdown,
 		serializeMarkdown,
+		splitTaskItem,
 		taskCheckboxPlugin,
 	} from "../lib/editor";
 	import { renderMath } from "../lib/math";
@@ -1042,7 +1044,12 @@
 				}),
 				codeBlockKeymap(),
 				keymap({
-					Enter: chainCommands(splitListItem(schema.nodes.list_item), splitBlock),
+					Enter: chainCommands(
+						exitEmptyStyledLine,
+						splitTaskItem,
+						splitListItem(schema.nodes.list_item),
+						splitBlock,
+					),
 					ArrowDown: arrowDownOutOfTable,
 					Tab: chainCommands(tabThroughTable, sinkListItem(schema.nodes.list_item)),
 					"Shift-Tab": liftListItem(schema.nodes.list_item),
