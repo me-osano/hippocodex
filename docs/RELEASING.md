@@ -1,9 +1,10 @@
 # Releasing Hippocodex
 
-> Current version: **0.2.4** (Cargo workspace crates, `tauri.conf.json`,
-> and `app/desktop/package.json` all carry it; keep them in sync when
-> bumping). Databases are created fresh at the current schema and
-> older ones migrate in place on open (see `LIBRARY.md` §3).
+> Current version: **0.3.0** (Cargo workspace crates, `tauri.conf.json`,
+> `app/desktop/package.json`, and the fuzz manifest all carry it; keep
+> them in sync when bumping). Databases are created fresh at the
+> current schema and older ones migrate in place on open (see
+> `LIBRARY.md` §3).
 
 ## Updates
 
@@ -111,7 +112,7 @@ previous build finds it.
 
 ## Versioning policy (pre-1.0)
 
-- Version = `MAJOR.MINOR.PATCH` in the three places above; tags are
+- Version = `MAJOR.MINOR.PATCH` in those places; tags are
   `vX.Y.Z`. Minor = feature round, patch = fixes.
 - Schema bumps ship with a migration step appended to
   `schema::migrate` (`crates/storage/src/schema.rs`): older databases

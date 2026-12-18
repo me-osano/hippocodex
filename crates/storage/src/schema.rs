@@ -163,7 +163,8 @@ CREATE INDEX IF NOT EXISTS idx_jobs_document ON jobs(document_id, created_at DES
 /// annotation `opacity` + `note` (mark popup contents); v11 adds
 /// `annotation_quads` (per-line quad geometry for marks); v12 adds
 /// `notes.deleted_at_unix` (soft-delete stamp for note Trash); v13
-/// (current) adds `annotations.strokes` (freehand Drawing marks).
+/// adds `annotations.strokes` (freehand Drawing marks); v14 (current)
+/// makes documents the single library registry.
 pub(crate) const SCHEMA_VERSION: i64 = 14;
 
 pub(crate) fn has_column(
@@ -245,6 +246,8 @@ fn add_column_if_missing(
 ///   [`ensure_annotation_columns`]).
 /// - →v12: `notes.deleted_at_unix` (NULL = live; notes Trash).
 /// - →v13: `annotations.strokes` (freehand Drawing points, JSON).
+/// - →v14: documents become the single library registry (entry ids;
+///   `content_hash` no longer unique; standalone notes backfilled).
 pub(crate) fn migrate(conn: &rusqlite::Connection, from_version: i64) -> CoreResult<()> {
     if from_version < 3 {
         add_column_if_missing(conn, "documents", "kind", "kind TEXT NOT NULL DEFAULT ''")?;

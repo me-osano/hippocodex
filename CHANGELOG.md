@@ -9,6 +9,59 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [0.3.0] - 2026-12-19
+
+### Added
+
+- **Notes editing fixes**: Enter on an empty heading turns it into a
+  paragraph; Enter on an empty blockquote, list, or task item exits
+  that block (nested lists step out one level per Enter); Enter inside
+  a task item starts a new unchecked task; Enter on a code block's
+  trailing empty line exits to a following paragraph.
+- **Reliable note deep links**: focus commands are consumed once per
+  mount (nonce-guarded), so opening a note from the Library no longer
+  traps the note list on that note, and overlapping note loads can no
+  longer resurrect a superseded selection.
+- **Checklist behavior**: checkboxes stay synced with the document (no
+  more tick/strikethrough 3-state desync) and toggle with keyboard or
+  Space; checked items render struck-through and dimmed without
+  writing `~~` into the Markdown.
+- **Responsive notes toolbar**: the toolbar stays on one line and
+  progressively hides lower-value controls at narrow pane widths
+  (reading width, font size, style/lists, highlight/redo, color,
+  history), with aligned toolbar controls.
+- **Built-in avatars**: eight preset avatars (Star, Heart, Leaf, Sun,
+  Moon, Wave, Mountain, Book), rasterized to PNG and stored through
+  the same avatar pipeline as uploaded pictures.
+- **Library rename**: rename documents from the row menu or F2 via a
+  dialog (replacing the inline detail-panel field). Note-backed
+  entries (standalone notes and Markdown twins) are excluded so the
+  linked note remains authoritative. The detail pane is hidden at
+  ≤900px instead of overlaying the list.
+- **Tab settings**: Appearance → Tabs container/border choices now
+  drive the titlebar tab strip.
+
+### Changed
+
+- **Notes settings**: autosave delay is configurable (100–10000 ms,
+  default 1000), and a unified line-spacing setting also applies
+  inside tables; the separate table line-spacing option was removed.
+  The default line spacing is 1.5 (existing stored values are kept).
+- **Matte lavish**: elevated surface brightened from near-black to
+  `#16171b` for better panel separation.
+- **Interface text scale**: the control is right-aligned in its row.
+
+### Fixed
+
+- Note list no longer snaps back to a deep-linked note after every
+  selection; rapid switches can't be overwritten by stale responses.
+- Checklist toggling no longer cycles through an
+  unchecked/unchecked/checked desync, and keyboard activation works.
+- Library content titles no longer use trashed notes (they can no
+  longer mark a Markdown document as having a linked note or supply
+  its title).
+- Table column resize handles are clearly visible on hover/drag.
+
 ## [0.2.4] - 2026-12-17
 
 ### Added
