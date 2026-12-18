@@ -112,6 +112,7 @@
 		type Appearance,
 		type NotesSettings,
 	} from "./lib/theme";
+	import { rasterizeDefaultAvatar, type DefaultAvatar } from "./lib/avatars";
 	import { basename, clamp, libraryDisplayName, stripExtension } from "./lib/format";
 	import { WELCOME_MARKDOWN, WELCOME_NOTE_ID } from "./lib/welcome";
 	import {
@@ -1686,6 +1687,17 @@
 		persistIdentity(identity);
 	}
 
+	async function selectDefaultAvatar(preset: DefaultAvatar) {
+		try {
+			const avatarDataUrl = await rasterizeDefaultAvatar(preset);
+			identity = { ...identity, account: { ...identity.account, avatarDataUrl } };
+			persistIdentity(identity);
+			showToast("Profile picture updated.");
+		} catch (cause) {
+			showToast(String(cause), "error");
+		}
+	}
+
 	function renameUser(name: string) {
 		identity = { ...identity, account: { ...identity.account, username: name } };
 		persistIdentity(identity);
@@ -3088,6 +3100,7 @@
 		onUsernameSave={async (name) => renameUser(name)}
 		onChoosePicture={chooseAvatar}
 		onClearPicture={clearAvatar}
+		onSelectDefaultAvatar={selectDefaultAvatar}
 		onRebuildSearchIndex={async () => rebuildSearchIndex()}
 		onVerifyStorage={async () => verifyLibraryStorage()}
 		onAddWorkspaceRequest={() => (addWorkspaceOpen = true)}

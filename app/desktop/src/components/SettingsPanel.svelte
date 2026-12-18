@@ -14,6 +14,11 @@
 	import { libreofficeInfo, type LibreOfficeInfo } from "../lib/api";
 	import { shortcutGroups } from "../lib/shortcuts";
 	import {
+		DEFAULT_AVATARS,
+		defaultAvatarSvgDataUrl,
+		rasterizeDefaultAvatar,
+		type DefaultAvatar,
+	} from "../lib/avatars";
 
 	import "../styles/shortcuts.css";
 	import type { Appearance, NotesSettings } from "../lib/theme";
@@ -173,6 +178,8 @@
 		canChoosePicture?: boolean;
 		onChoosePicture: () => Promise<void>;
 		onClearPicture: () => Promise<void>;
+		/** Pick a built-in default avatar (rasterized by the shell). */
+		onSelectDefaultAvatar?: (preset: DefaultAvatar) => Promise<void>;
 		onAddWorkspaceRequest?: () => void;
 		onWorkspaceRename: (id: string, name: string) => Promise<void>;
 		onWorkspaceDelete: (id: string) => Promise<void>;
@@ -209,6 +216,7 @@
 		canChoosePicture = true,
 		onChoosePicture,
 		onClearPicture,
+		onSelectDefaultAvatar,
 		onAddWorkspaceRequest,
 		onWorkspaceRename,
 		onWorkspaceDelete,
@@ -234,6 +242,40 @@
 				loProbed = true;
 			});
 	});
+	// Built-in avatar presets: rasterized PNGs are generated once so
+	// the currently selected preset can be recognised (exact data-URL
+	// match with what the shell persists) and ringed in the chooser.
+	// Until a preset's PNG is ready its thumbnail uses the inline SVG.
+	let presetDataUrls = $state<Record<string, string>>({});
+	let choosingPresetId = $state<string | null>(null);
+	onMount(() => {
+		void (async () => {
+			for (const preset of DEFAULT_AVATARS) {
+				try {
+					const url = await rasterizeDefaultAvatar(preset);
+					presetDataUrls = { ...presetDataUrls, [preset.id]: url };
+				} catch {
+					/* thumbnail falls back to the inline SVG */
+				}
+			}
+		})();
+	});
+
+	function isPresetSelected(id: string): boolean {
+		const url = presetDataUrls[id];
+		return !!url && identity.account.avatarDataUrl === url;
+	}
+
+	async function chooseDefaultAvatar(preset: DefaultAvatar) {
+		if (!onSelectDefaultAvatar || choosingPresetId) return;
+		choosingPresetId = preset.id;
+		try {
+			await onSelectDefaultAvatar(preset);
+		} finally {
+			choosingPresetId = null;
+		}
+	}
+
 	let settingsSearch = $state("");
 	let error = $state<string | null>(null);
 	let busy = $state(false);
@@ -1159,35 +1201,62 @@
 							</div>
 
 							<div class="settings-field">
-								<label for="settings-avatar">Avatar</label>
-								<div class="avatar-preview">
-									{#if identity.account.avatarDataUrl}
-										<img src={identity.account.avatarDataUrl} alt="" />
-									{:else}
-										<div class="avatar-placeholder"><Icon name="user" size={24} /></div>
-									{/if}
-								</div>
-								<div class="avatar-actions">
-									{#if canChoosePicture}
-										<button
-											type="button"
-											class="tool-button"
-											onclick={onChoosePicture}
-											disabled={busy}
-										>
-											{identity.account.avatarDataUrl ? "Change" : "Choose"} picture
-										</button>
+								<span id="settings-avatar-label">Avatar</span>
+								<div class="avatar-row">
+									<div class="avatar-preview" role="img" aria-label="Current avatar">
 										{#if identity.account.avatarDataUrl}
-											<button
-												type="button"
-												class="tool-button is-danger"
-												onclick={onClearPicture}
-												disabled={busy}
-											>
-												Remove
-											</button>
+											<img src={identity.account.avatarDataUrl} alt="" />
+										{:else}
+											<div class="avatar-placeholder"><Icon name="user" size={24} /></div>
 										{/if}
-									{/if}
+									</div>
+									<div class="avatar-main">
+										<div class="avatar-actions">
+											{#if canChoosePicture}
+												<button
+													type="button"
+													class="tool-button"
+													onclick={onChoosePicture}
+													disabled={busy}
+												>
+													{identity.account.avatarDataUrl ? "Change" : "Choose"} picture
+												</button>
+												{#if identity.account.avatarDataUrl}
+													<button
+														type="button"
+														class="tool-button is-danger"
+														onclick={onClearPicture}
+														disabled={busy}
+													>
+														Remove
+													</button>
+												{/if}
+											{/if}
+										</div>
+										{#if onSelectDefaultAvatar}
+											<p class="settings-help avatar-choices-label" id="settings-avatar-presets-label">
+												Or pick a built-in avatar:
+											</p>
+											<div class="avatar-choices" role="group" aria-labelledby="settings-avatar-presets-label">
+												{#each DEFAULT_AVATARS as preset (preset.id)}
+													<button
+														type="button"
+														class={`avatar-choice ${isPresetSelected(preset.id) ? "is-selected" : ""}`}
+														disabled={busy || choosingPresetId !== null}
+														aria-pressed={isPresetSelected(preset.id)}
+														aria-label={`Use ${preset.label} avatar`}
+														title={preset.label}
+														onclick={() => void chooseDefaultAvatar(preset)}
+													>
+														<img
+															src={presetDataUrls[preset.id] ?? defaultAvatarSvgDataUrl(preset)}
+															alt=""
+														/>
+													</button>
+												{/each}
+											</div>
+										{/if}
+									</div>
 								</div>
 							</div>
 						</section>
@@ -2074,9 +2143,16 @@
 		box-shadow: 0 0 0 3px var(--accent-alpha);
 	}
 
+	/* flex:0 0 auto + aspect-ratio keep the preview a true circle:
+	   the surrounding .settings-field gives direct div children
+	   flex:1, whose 0% basis otherwise overrides the height and
+	   stretches the "circle" into an oval. */
 	.avatar-preview {
+		flex: 0 0 auto;
 		width: 64px;
 		height: 64px;
+		aspect-ratio: 1 / 1;
+		box-sizing: border-box;
 		border-radius: 50%;
 		overflow: hidden;
 		background: var(--surface);
@@ -2084,6 +2160,17 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
+	}
+
+	.avatar-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 16px;
+	}
+
+	.avatar-main {
+		flex: 1;
+		min-width: 0;
 	}
 
 	.avatar-preview img {
@@ -2098,8 +2185,52 @@
 
 	.avatar-actions {
 		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	.avatar-choices-label {
+		margin-top: 12px;
+	}
+
+	.avatar-choices {
+		display: flex;
+		flex-wrap: wrap;
 		gap: 8px;
 		margin-top: 8px;
+	}
+
+	.avatar-choice {
+		flex: 0 0 auto;
+		width: 40px;
+		height: 40px;
+		padding: 0;
+		border: 2px solid transparent;
+		border-radius: 50%;
+		overflow: hidden;
+		background: var(--surface);
+		cursor: pointer;
+	}
+
+	.avatar-choice img {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.avatar-choice:hover:not(:disabled) {
+		border-color: var(--line-strong);
+	}
+
+	.avatar-choice.is-selected {
+		border-color: var(--accent);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
+	}
+
+	.avatar-choice:disabled {
+		opacity: 0.55;
+		cursor: default;
 	}
 
 	.workspace-list {
