@@ -896,7 +896,7 @@
 		{ id: "h3", label: "Heading 3", hint: "###", icon: "hash", apply: (v) => setBlockType(editorSchema.nodes.heading, { level: 3 })(v.state, v.dispatch.bind(v)) },
 		{ id: "bullet", label: "Bullet list", hint: "•", icon: "list", divider: true, apply: () => toggleList("bullet") },
 		{ id: "ordered", label: "Numbered list", hint: "1.", icon: "list-ordered", apply: () => toggleList("ordered") },
-		{ id: "task", label: "Task list", hint: "☑", icon: "list-check", apply: () => toggleTaskList() },
+		{ id: "task", label: "Checklist", hint: "☑", icon: "list-check", apply: () => toggleTaskList() },
 		{ id: "table", label: "Table", hint: "3×2", icon: "table", divider: true, apply: () => insertTableSized(3, 2, editorView) },
 		{ id: "table-row-below", label: "Table row below", hint: "", icon: "chevron-down", apply: (v) => runCommand((st, di) => addRowAfter(st, di)) },
 		{ id: "table-col-right", label: "Table column right", hint: "", icon: "arrow-right", apply: (v) => runCommand((st, di) => addColumnAfter(st, di)) },

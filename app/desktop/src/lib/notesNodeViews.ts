@@ -12,7 +12,7 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 	// Live checkbox for task items (the schema toDOM spec
 	// cannot contain it next to the content hole). Clicks
 	// are handled by taskCheckboxPlugin (mousedown).
-	task_item(node, _view, _getPos) {
+	task_item(node, view) {
 		const li = document.createElement("li");
 		li.className = "task-item";
 		li.dataset.checked = String(node.attrs.checked);
@@ -20,6 +20,35 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 		box.type = "checkbox";
 		box.className = "task-checkbox";
 		box.checked = !!node.attrs.checked;
+		// The mousedown plugin flips the document and update() syncs
+		// this input from it — but the native click activation would
+		// then toggle the DOM checkbox back, desyncing tick (DOM) from
+		// strikethrough (data-checked) into a 3-state cycle. Cancel
+		// the activation and re-sync from the document instead.
+		// Keyboard-activated clicks (detail === 0) never go through
+		// mousedown, so they need the document flip here or Space
+		// would appear to do nothing.
+		box.addEventListener("click", (event) => {
+			if (event.detail === 0) {
+				const pos = view.posAtDOM(box, 0);
+				const $pos = view.state.doc.resolve(pos);
+				for (let depth = $pos.depth; depth > 0; depth--) {
+					const node = $pos.node(depth);
+					if (node.type.name === "task_item") {
+						view.dispatch(
+							view.state.tr.setNodeMarkup($pos.before(depth), undefined, {
+								...node.attrs,
+								checked: !node.attrs.checked,
+							}),
+						);
+						return;
+					}
+				}
+				return;
+			}
+			event.preventDefault();
+			box.checked = !!current.attrs.checked;
+		});
 		const content = document.createElement("div");
 		content.className = "task-item-content";
 		li.append(box, content);
