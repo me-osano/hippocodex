@@ -1243,15 +1243,12 @@
     flex-basis: 190px;
   }
 
+  /* Hide the detail pane at ≤900px: it used to render as a 320px
+     fixed drawer overlaying the list, and the window cannot shrink
+     below 760px (tauri.conf.json minWidth), so at the smallest
+     windows it always covered/crowded the list. The rail returns
+     above 900px. */
   .library-detail {
-    position: fixed;
-    z-index: 30;
-    top: 48px;
-    right: 0;
-    bottom: 0;
-    width: 320px;
-    max-width: 88vw;
-    border-radius: 11px 0 0 11px;
-    box-shadow: var(--shadow-float);
+    display: none;
   }
 }
