@@ -429,7 +429,9 @@ impl Storage {
             {
                 let mut stmt = self
                     .conn
-                    .prepare("SELECT id, document_id, title FROM notes")
+                    .prepare(
+                        "SELECT id, document_id, title FROM notes WHERE deleted_at_unix IS NULL",
+                    )
                     .map_err(db_err)?;
                 let rows = stmt
                     .query_map([], |r| {
