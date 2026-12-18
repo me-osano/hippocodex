@@ -320,11 +320,16 @@
 	padding: 16px 12px;
 }
 
+/* Inline-size container so the toolbar's progressive collapse (below)
+   responds to the *pane's* available width — window width alone is
+   wrong here: the sidebar, note list (resizable/hideable), and split
+   pane all shrink the editor pane without the window changing. */
 .notes-editor-pane {
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
 	min-width: 0;
+	container-type: inline-size;
 }
 
 .notes-editor-title {
@@ -374,15 +379,19 @@
 /* Notes toolbar — replicated from the previous build's viewer-toolbar
    notes toolbar: grouped controls, borderless chrome, dropdown menus. */
 .notes-toolbar {
+	/* Single shared control height: every button/select/title in the
+	   toolbar uses this so the row reads level edge-to-edge. */
+	--notes-toolbar-control-height: 33px;
 	position: relative;
 	z-index: 20;
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	gap: 8px;
 	padding: 6px 12px;
 	border-bottom: 0;
 	background: var(--bg-elevated);
+	opacity: 0.85;
 	overflow: visible;
 }
 
@@ -410,15 +419,75 @@
 .notes-workspace.is-embedded .notes-editor-title,
 .notes-workspace.is-embedded .notes-hide-embedded,
 .notes-workspace.is-embedded .notes-toolbar-right .menu-select,
-.notes-workspace.is-embedded .notes-toolbar-right [aria-label$="focus mode"] {
+.notes-workspace.is-embedded .notes-toolbar-right [aria-label$="focus mode"],
+.notes-workspace.is-embedded .notes-toolbar-left .notes-menu-wrap,
+.notes-workspace.is-embedded .notes-toolbar-left .notes-menu-submenu,
+.notes-workspace.is-embedded .notes-toolbar-right .notes-menu-wrap,
+.notes-workspace.is-embedded .notes-toolbar-right .notes-menu-submenu,
+.notes-workspace.is-embedded .notes-toolbar-right [aria-label$="save note"] {
 	display: none;
 }
 
 .notes-toolbar-left {
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	gap: 6px;
+	min-width: 0;
+}
+
+/* Progressive toolbar collapse: instead of wrapping to a second row
+   ("warping") when the editor pane narrows, the toolbar stays on one
+   line and progressively drops the least-essential components —
+   preference selects first (reading width, focus, font size, note
+   title), then style/lists (still reachable via Insert/slash menu),
+   then highlight/redo/insert-label, and finally colour/history at
+   split-pane widths. Tiers are cumulative by pane width.
+   The toolbar itself never wraps (flex-wrap: nowrap above); where
+   container queries are unavailable the tiers simply don't apply. */
+@supports (container-type: inline-size) {
+	@container (max-width: 1280px) {
+		.notes-toolbar .notes-readingwidth-menu,
+		.notes-toolbar-right [aria-label$="focus mode"] {
+			display: none;
+		}
+
+		.notes-toolbar .notes-editor-title {
+			max-width: 96px;
+		}
+	}
+
+	@container (max-width: 1120px) {
+		.notes-toolbar .notes-fontsize-menu,
+		.notes-toolbar .notes-editor-title {
+			display: none;
+		}
+	}
+
+	@container (max-width: 960px) {
+		.notes-toolbar .notes-style-menu-select,
+		.notes-toolbar .notes-lists-group,
+		.notes-toolbar .notes-tb-divider-after-history,
+		.notes-toolbar .notes-tb-divider-before-lists {
+			display: none;
+		}
+	}
+
+	@container (max-width: 800px) {
+		.notes-toolbar .notes-highlight-menu,
+		.notes-toolbar .notes-redo-button,
+		.notes-toolbar .notes-toolbar-insert-label {
+			display: none;
+		}
+	}
+
+	@container (max-width: 600px) {
+		.notes-toolbar .notes-color-menu,
+		.notes-toolbar .notes-history-group,
+		.notes-toolbar .notes-tb-divider-after-fontsize {
+			display: none;
+		}
+	}
 }
 
 .notes-toolbar-divider {
@@ -444,8 +513,10 @@
 	align-items: center;
 	justify-content: center;
 	gap: 5px;
-	min-width: 33px;
-	height: 33px;
+	box-sizing: border-box;
+	min-width: var(--notes-toolbar-control-height);
+	height: var(--notes-toolbar-control-height);
+	line-height: 1;
 	padding: 0 9px;
 	border: 0;
 	border-radius: 6px;
@@ -465,6 +536,38 @@
 .notes-toolbar .notes-format-button {
 	font-family: var(--font-serif);
 	font-size: 15px;
+}
+
+/* Level row: the remaining toolbar elements share the same box as
+   the buttons above. Split chevron buttons previously sized to
+   their icon instead of the main button; the reading-width icon
+   trigger was 30px in a 33px row; the note title had no height of
+   its own. Tooltip/select wrappers centre as flex items. */
+.notes-toolbar .menu-select-dropdown {
+	box-sizing: border-box;
+	height: var(--notes-toolbar-control-height);
+}
+
+.notes-toolbar .menu-select-dropdown:hover:not(:disabled),
+.notes-toolbar .menu-select-dropdown.is-open {
+	background: color-mix(in srgb, #000 14%, var(--bg-elevated));
+	color: var(--ink);
+}
+
+.notes-toolbar .notes-icon-button {
+	width: var(--notes-toolbar-control-height);
+}
+
+.notes-toolbar .notes-editor-title {
+	display: flex;
+	align-items: center;
+	height: var(--notes-toolbar-control-height);
+	line-height: 1.2;
+}
+
+.notes-toolbar .tooltip-wrap,
+.notes-toolbar .menu-select {
+	align-self: center;
 }
 
 /* Toolbar glyphs at a uniform, slightly larger optical size
@@ -719,6 +822,7 @@
 	padding: 6px 12px;
 	border-top: 1px solid var(--line);
 	background: var(--bg-elevated);
+	opacity: 0.85;
 	color: var(--ink-soft);
 	font-size: 11px;
 }

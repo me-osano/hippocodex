@@ -1527,7 +1527,7 @@
 									aria-haspopup="menu"
 									label="Insert Markdown block"
 								>
-									<Icon name="plus" size={14} /> Insert
+									<Icon name="plus" size={14} /> <span class="notes-toolbar-insert-label">Insert</span>
 								</TooltipButton>
 								{#if toolbarMenu === "insert"}
 									<div class="notes-menu notes-menu-has-submenu" role="menu" aria-label="Insert">
@@ -1668,7 +1668,7 @@
 
 							<span class="notes-toolbar-divider" aria-hidden="true"></span>
 
-							<div class="toolbar-group" role="group" aria-label="History">
+							<div class="toolbar-group notes-history-group" role="group" aria-label="History">
 								<TooltipButton
 									class="tool-button"
 									onclick={() => runCommand((st, di) => undo(st, di))}
@@ -1679,7 +1679,7 @@
 									<Icon name="undo" size={16} />
 								</TooltipButton>
 								<TooltipButton
-									class="tool-button"
+									class="tool-button notes-redo-button"
 									onclick={() => runCommand((st, di) => redo(st, di))}
 									disabled={!redoAvailable}
 									aria-label="Redo"
@@ -1689,7 +1689,7 @@
 								</TooltipButton>
 							</div>
 
-							<span class="notes-toolbar-divider" aria-hidden="true"></span>
+							<span class="notes-toolbar-divider notes-tb-divider-after-history" aria-hidden="true"></span>
 
 							<MenuSelect
 								class="notes-toolbar-menu notes-style-menu-select notes-hide-embedded"
@@ -1700,7 +1700,7 @@
 							/>
 
 							<MenuSelect
-								class="notes-toolbar-menu notes-hide-embedded"
+								class="notes-toolbar-menu notes-hide-embedded notes-fontsize-menu"
 								value={String(notesSettings.fontSize)}
 								options={FONT_SIZE_OPTIONS}
 								label="Font size"
@@ -1711,7 +1711,7 @@
 									})}
 							/>
 
-							<span class="notes-toolbar-divider" aria-hidden="true"></span>
+							<span class="notes-toolbar-divider notes-tb-divider-after-fontsize" aria-hidden="true"></span>
 
 							<div class="toolbar-group" role="group" aria-label="Text formatting">
 								<TooltipButton
@@ -1797,9 +1797,9 @@
 								{/if}
 							</div>
 
-							<span class="notes-toolbar-divider" aria-hidden="true"></span>
+							<span class="notes-toolbar-divider notes-tb-divider-before-lists" aria-hidden="true"></span>
 
-							<div class="toolbar-group notes-hide-embedded" role="group" aria-label="Lists">
+							<div class="toolbar-group notes-hide-embedded notes-lists-group" role="group" aria-label="Lists">
 								<TooltipButton
 									class={`tool-button ${listKindActive("bullet") ? "is-active" : ""}`}
 									onclick={() => toggleList("bullet")}
@@ -1864,7 +1864,7 @@
 							<Icon name={editing ? "pencil" : "book"} size={16} />
 						</TooltipButton>
 						<MenuSelect
-							class="notes-toolbar-menu"
+							class="notes-toolbar-menu notes-readingwidth-menu"
 							value={notesSettings.readingWidth}
 							options={READING_WIDTH_OPTIONS}
 							label="Reading width"
