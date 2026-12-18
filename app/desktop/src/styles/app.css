@@ -202,7 +202,7 @@
 /* Matte lavish: matte true black with a lavish violet highlight. */
 :root[data-theme="matte-lavish"] {
   --bg: #000000;
-  --bg-elevated: #07050d;
+  --bg-elevated: #16171b;
   --surface: #0b0712;
   --sidebar-bg: #000000;
   --ink: #f5f1ff;
