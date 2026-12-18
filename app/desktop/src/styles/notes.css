@@ -2024,7 +2024,11 @@
 
 /* Column resize handles (prosemirror-tables): absolutely positioned
    at each cell's right edge; the plugin toggles .resize-cursor on the
-   editor while hovering a border. Shown subtly on table hover. */
+   editor while hovering a border. Handles only exist for the
+   currently hovered boundary (the active handle), never for the
+   whole table. pointer-events stays none — the plugin hit-tests
+   boundaries from editor mousemove coordinates and the handle must
+   not become the event target. */
 .notes-rich .ProseMirror .column-resize-handle {
 	position: absolute;
 	right: -2px;
@@ -2035,14 +2039,30 @@
 	pointer-events: none;
 }
 
-/* Handles only exist for the hovered boundary (active handle), so
-   this is effectively the hover state: make it clearly visible. */
-.notes-rich .ProseMirror .column-resize-handle {
+/* Hover bar on the separator, mirroring the notes-list resizer
+   (.notes-resizer::after): a slim accent bar centred in the handle
+   track. It is a purely visual pseudo-element — opacity transition
+   only, no size/spacing properties change on hover — so showing it
+   can never shift cell layout or line spacing. Visible while the
+   table is hovered (i.e. the boundary is active) and throughout a
+   drag (the plugin marks the resized cell .column-resize-dragging). */
+.notes-rich .ProseMirror .column-resize-handle::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 50%;
+	width: 3px;
+	margin-left: -1.5px;
 	border-radius: 2px;
+	background: var(--accent);
+	opacity: 0;
+	transition: opacity 100ms ease;
 }
 
-.notes-rich .tableWrapper:hover .ProseMirror .column-resize-handle {
-	background: color-mix(in srgb, var(--accent) 65%, transparent);
+.notes-rich .tableWrapper:hover .ProseMirror .column-resize-handle::after,
+.notes-rich .ProseMirror:has(.column-resize-dragging) .column-resize-handle::after {
+	opacity: 0.65;
 }
 
 .notes-rich .ProseMirror.resize-cursor {
