@@ -2925,6 +2925,9 @@
 					onToast={showToast}
 					{notesSettings}
 					focusNote={pendingNoteFocus}
+					onFocusNoteHandled={(nonce) => {
+						if (pendingNoteFocus?.nonce === nonce) pendingNoteFocus = null;
+					}}
 					{focusMode}
 					onToggleFocusMode={toggleFocusMode}
 					onNotesSettingsChange={changeNotesSettings}

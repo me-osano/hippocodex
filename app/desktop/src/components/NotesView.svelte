@@ -119,8 +119,14 @@
 	interface NotesViewProps {
 		onToast: (message: string, tone?: "info" | "error") => void;
 		notesSettings: NotesSettings;
-		/** Search-hit deep link: select this note when it appears. */
+		/** Search-hit deep link: select this note when it appears. A
+		 *  one-shot command keyed by `nonce`, not a standing selection:
+		 *  this instance consumes each nonce once (see the focus effect
+		 *  below) and reports it via `onFocusNoteHandled` so the shell
+		 *  can drop it instead of re-issuing it on every remount. */
 		focusNote?: { id: string; nonce: number } | null;
+		/** The focus command with this nonce was consumed here. */
+		onFocusNoteHandled?: (nonce: number) => void;
 		focusMode?: boolean;
 		onToggleFocusMode?: () => void;
 		onNotesSettingsChange?: (next: NotesSettings) => void;
@@ -164,6 +170,7 @@
 		onToast,
 		notesSettings,
 		focusNote = null,
+		onFocusNoteHandled,
 		focusMode = false,
 		onToggleFocusMode,
 		onNotesSettingsChange,
@@ -180,12 +187,28 @@
 		onNoteTitleChange,
 	}: NotesViewProps = $props();
 
+	// The focus command present at mount (the Library deep-link case:
+	// the shell sets it before switching to this view, so it is the
+	// initial prop). Snapshot the object reference now — the shell
+	// replaces it with a fresh object per command and nulls it once
+	// handled, so identity distinguishes "the command this mount
+	// started with" from later commands. Ownership is split by it:
+	// `onMount` (below) solely handles this mount-time command during
+	// initial load, and the focus effect ignores it and handles only
+	// commands that arrive while mounted. Two concurrent loaders for
+	// the initial selection (onMount's first-note fallback vs the
+	// effect's deep-link) otherwise race: whichever `getNote`
+	// resolves last wins, which surfaced as "opens the last opened
+	// note instead of the selected one".
+	// svelte-ignore state_referenced_locally -- intentional mount-time snapshot; see above
+	const mountFocus = focusNote;
+
 	// Rich-text (ProseMirror) editing with Markdown as canonical storage:
 	// the editor serializes to Markdown on change and the same debounced,
 	// revision-checked autosave path persists it. There is deliberately
 	// no Source/Preview mode for notes — rich text is the only surface
-	// (Reading merely locks editing).
-	const AUTOSAVE_MS = 700;
+	// (Reading merely locks editing). The autosave debounce delay comes
+	// from notesSettings.autosaveDelayMs (Settings → Notes).
 
 	let notes = $state<NoteSummary[]>([]);
 	let selectedId = $state<string | null>(null);
@@ -713,12 +736,20 @@
 		saveTimer = setTimeout(() => void persist(), AUTOSAVE_MS);
 	}
 
+	// Monotonic load token: rapid selections (or an initial load
+	// racing a deep-link) can overlap `getNote` calls; only the most
+	// recent load may commit. Without this, whichever response
+	// resolves last wins, regardless of click order.
+	let loadSeq = 0;
+
 	async function loadSelected(id: string) {
+		const seq = ++loadSeq;
 		// Start each note at the top: the scroll container outlives the
 		// per-note EditorView, so a retained scrollTop from the previous
 		// note otherwise leaves an ever-growing blank gap at the top.
 		workspaceEl?.querySelector(".notes-rich")?.scrollTo(0, 0);
 		const note = await getNote(id);
+		if (seq !== loadSeq) return; // superseded by a newer selection
 		if (!note) {
 			selectedId = null;
 			draft = "";
@@ -1326,15 +1357,49 @@
 		};
 	});
 
+	// Focus commands are one-shot (keyed by nonce): each nonce is
+	// consumed at most once by this instance, however often the effect
+	// re-runs. Without this guard the effect below re-fires whenever
+	// `selectedId`/`notes` change while a stale focus prop survives in
+	// the shell — opening a note from the Library armed it, and every
+	// later list click snapped straight back to the deep-linked note,
+	// so notes could no longer be changed from the list. Consuming
+	// also reports up so the shell clears its copy; a remounted
+	// instance must not resurrect an already-handled command.
+	let consumedFocusNonce: number | null = null;
+
+	function consumeFocus(focus: { id: string; nonce: number }): boolean {
+		if (focus.nonce === consumedFocusNonce) return false;
+		if (!notes.some((n) => n.id === focus.id)) return false;
+		consumedFocusNonce = focus.nonce;
+		onFocusNoteHandled?.(focus.nonce);
+		return true;
+	}
+
 	onMount(() => {
 		void (async () => {
 			try {
 				await refreshList();
 				if (embeddedNoteId) await loadSelected(embeddedNoteId);
-				else if (notes[0]) await loadSelected(notes[0].id);
-				// After loading notes, select the focusNote if it's in the list
-				// (e.g. when opening a note from the Library).
-				else if (focusNote?.id && notes.some((n) => n.id === focusNote.id)) await loadSelected(focusNote.id);
+				// The mount-time focus command (e.g. a note opened from
+				// the Library) wins over the default first-note
+				// selection. It is handled here and only here: the
+				// focus effect ignores this exact object (see
+				// mountFocus), so no second loader races this one.
+				// The live-prop identity check also bows out if a
+				// newer command arrived (and was consumed by the
+				// effect) while the list was loading.
+				else if (
+					mountFocus &&
+					focusNote === mountFocus &&
+					notes.some((n) => n.id === mountFocus.id)
+				) {
+					consumeFocus(mountFocus);
+					await loadSelected(mountFocus.id);
+				}
+				// Fall back to the most recently updated note only when
+				// no post-mount focus command is already loading one.
+				else if (consumedFocusNonce === null && notes[0]) await loadSelected(notes[0].id);
 			} catch (cause) {
 				toastError(cause);
 			}
@@ -1343,9 +1408,19 @@
 
 	$effect(() => {
 		const focus = focusNote;
-		if (!focus) return;
+		// The mount-time command is owned by onMount above; this
+		// effect handles only commands issued while mounted (tab
+		// activation, palette/search deep-links, unsaved-dialog
+		// resume — each a fresh object from the shell).
+		if (!focus || focus === mountFocus) return;
 		void focus.nonce;
-		if (notes.some((n) => n.id === focus.id) && selectedId !== focus.id) {
+		// `selectedId` is deliberately read untracked here: this
+		// effect must react to a *new* focus command (or the list
+		// arriving), never to the selection changing underneath a
+		// consumed one. (consumeFocus's nonce guard makes any
+		// incidental re-run a no-op regardless.)
+		if (!consumeFocus(focus)) return;
+		if (untrack(() => selectedId) !== focus.id) {
 			void selectNote(focus.id);
 		}
 	});
