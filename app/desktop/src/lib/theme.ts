@@ -134,12 +134,13 @@ export const READING_WIDTHS: Record<ReadingWidth, string> = {
 export interface NotesSettings {
   showNoteListByDefault: boolean;
   autosave: boolean;
+  /** Pause after the last keystroke before an autosave runs (ms). */
+  autosaveDelayMs: number;
   typewriterMode: boolean;
   maxVersions: number;
   fontFamily: NoteFontFamily;
   fontSize: number;
   lineHeight: number;
-  tableLineHeight: number;
   tableCornerRadius: number;
   defaultMode: NoteDefaultMode;
   tabSize: number;
@@ -153,13 +154,13 @@ export const NOTES_SETTINGS_STORAGE_KEY = "hippocodex.notes-settings.v1";
 export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
   showNoteListByDefault: true,
   autosave: false,
+  autosaveDelayMs: 1000,
   typewriterMode: false,
   maxVersions: 25,
   fontFamily: "system",
   fontSize: 13,
-  lineHeight: 1.6,
-  tableLineHeight: 1.6,
-  tableCornerRadius: 8,
+  lineHeight: 1.5,
+  tableCornerRadius: 4,
   defaultMode: "editing",
   tabSize: 2,
   readingWidth: "comfortable",
@@ -193,6 +194,9 @@ export function readNotesSettings(): NotesSettings {
     return {
       showNoteListByDefault: value.showNoteListByDefault !== false,
       autosave: value.autosave === true,
+      autosaveDelayMs: Math.round(
+        clampNumber(value.autosaveDelayMs, DEFAULT_NOTES_SETTINGS.autosaveDelayMs, 100, 10000),
+      ),
       typewriterMode: value.typewriterMode === true,
       maxVersions: Math.round(clampNumber(value.maxVersions, DEFAULT_NOTES_SETTINGS.maxVersions, 1, 100)),
       fontFamily: families.includes(value.fontFamily as NoteFontFamily)
@@ -200,12 +204,6 @@ export function readNotesSettings(): NotesSettings {
         : DEFAULT_NOTES_SETTINGS.fontFamily,
       fontSize: clampNumber(value.fontSize, DEFAULT_NOTES_SETTINGS.fontSize, 10, 24),
       lineHeight: clampNumber(value.lineHeight, DEFAULT_NOTES_SETTINGS.lineHeight, 1, 2.5),
-      tableLineHeight: clampNumber(
-        value.tableLineHeight,
-        DEFAULT_NOTES_SETTINGS.tableLineHeight,
-        1.1,
-        2.2,
-      ),
       tableCornerRadius: Math.round(
         clampNumber(value.tableCornerRadius, DEFAULT_NOTES_SETTINGS.tableCornerRadius, 0, 20),
       ),

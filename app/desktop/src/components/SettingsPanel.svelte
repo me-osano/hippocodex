@@ -7,12 +7,13 @@
 	import PasswordInput from "./PasswordInput.svelte";
 	import EncryptWorkspaceDialog from "./EncryptWorkspaceDialog.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
-	import { DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
+	import { DEFAULT_NOTES_SETTINGS, DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
 	import { UI_FONT_OPTIONS, type UiFontId } from "../lib/fonts";
 	import type { StartupSettings } from "../lib/startup";
 	import type { LibrarySettings } from "../lib/librarySettings";
 	import { libreofficeInfo, type LibreOfficeInfo } from "../lib/api";
 	import { shortcutGroups } from "../lib/shortcuts";
+	import {
 
 	import "../styles/shortcuts.css";
 	import type { Appearance, NotesSettings } from "../lib/theme";
@@ -49,7 +50,7 @@
 			id: "notes",
 			label: "Notes",
 			icon: "pencil",
-			keywords: "notes autosave versions notelist note list font family size default mode line height table line spacing corner radius formatting menu line numbers wrap tab size"
+			keywords: "notes autosave delay milliseconds versions notelist note list font family size default mode line spacing table corner radius formatting menu line numbers wrap tab size"
 		},
 		{
 			id: "reading",
@@ -125,15 +126,6 @@
 		{ value: "1.7", label: "1.7" },
 		{ value: "1.8", label: "1.8" },
 		{ value: "custom", label: "Custom" }
-	] as const;
-
-	const TABLE_LINE_HEIGHT_OPTIONS = [
-		{ value: "1.2", label: "1.2" },
-		{ value: "1.4", label: "1.4" },
-		{ value: "1.5", label: "1.5" },
-		{ value: "1.6", label: "1.6" },
-		{ value: "1.8", label: "1.8" },
-		{ value: "2", label: "2.0" },
 	] as const;
 
 	const NOTE_MODE_OPTIONS = [
@@ -667,6 +659,32 @@
 								</button>
 							</div>
 
+							<div class={notesSettings.autosave ? "settings-row" : "settings-row is-disabled"}>
+								<div>
+									<span class="settings-row-label">Autosave delay</span>
+									<p class="settings-help">How long to wait after you stop typing before autosaving, in milliseconds (100–10000).</p>
+								</div>
+								<input
+									type="number"
+									min="100"
+									max="10000"
+									step="100"
+									value={notesSettings.autosaveDelayMs}
+									disabled={!notesSettings.autosave}
+									onchange={(e) => {
+										const ms = Number((e.target as HTMLInputElement).value);
+										onNotesSettingsChange({
+											...notesSettings,
+											autosaveDelayMs: Number.isFinite(ms)
+												? Math.round(Math.min(10000, Math.max(100, ms)))
+												: DEFAULT_NOTES_SETTINGS.autosaveDelayMs,
+										});
+									}}
+									class="settings-number-input"
+									aria-label="Autosave delay in milliseconds"
+								/>
+							</div>
+
 							<div class="settings-toggle-row">
 								<div class="settings-toggle-copy">
 									<label id="settings-typewriter-label" class="settings-row-label" for="settings-typewriter">
@@ -735,28 +753,14 @@
 
 							<div class="settings-row">
 								<div>
-									<span class="settings-row-label">Line height</span>
-									<p class="settings-help">Vertical spacing between lines in note editors.</p>
+									<span class="settings-row-label">Line spacing</span>
+									<p class="settings-help">Vertical spacing between lines in note editors, including inside tables.</p>
 								</div>
 								<MenuSelect
 									value={String(notesSettings.lineHeight)}
 									options={NOTE_LINE_HEIGHT_OPTIONS}
 									onChange={(value) => onNotesSettingsChange({ ...notesSettings, lineHeight: value === "custom" ? 1.5 : Number(value) })}
-									label="Line height"
-									align="right"
-								/>
-							</div>
-
-							<div class="settings-row">
-								<div>
-									<span class="settings-row-label">Table line spacing</span>
-									<p class="settings-help">Line height inside table cells in note editors.</p>
-								</div>
-								<MenuSelect
-									value={String(notesSettings.tableLineHeight)}
-									options={TABLE_LINE_HEIGHT_OPTIONS}
-									onChange={(value) => onNotesSettingsChange({ ...notesSettings, tableLineHeight: Number(value) })}
-									label="Table line spacing"
+									label="Line spacing"
 									align="right"
 								/>
 							</div>
@@ -2046,6 +2050,11 @@
 	.settings-number-input:focus {
 		border-color: var(--accent);
 		box-shadow: 0 0 0 3px var(--accent-alpha);
+	}
+
+	.settings-number-input:disabled {
+		opacity: 0.45;
+		cursor: default;
 	}
 
 	.settings-text-input {

@@ -1836,7 +1836,7 @@
 
 .notes-rich .ProseMirror th,
 .notes-rich .ProseMirror td {
-	line-height: var(--note-table-line-height, 1.6);
+	line-height: var(--note-table-line-height, 1.5);
 	border: 0;
 	border-top: 1px solid var(--line);
 	border-left: 1px solid var(--line);

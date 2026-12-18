@@ -39,6 +39,9 @@ describe("readNotesSettings", () => {
 		expect(s.fontFamily).toBe("system");
 		expect(s.fontSize).toBe(13);
 		expect(s.typewriterMode).toBe(false);
+		expect(s.tableCornerRadius).toBe(4);
+		expect(s.autosaveDelayMs).toBe(1000);
+		expect(s.lineHeight).toBe(1.5);
 	});
 
 	it("parses stored editor choices incl. handwriting and typewriter", () => {
@@ -47,12 +50,23 @@ describe("readNotesSettings", () => {
 				fontFamily: "handwriting",
 				fontSize: 20,
 				typewriterMode: true,
+				autosaveDelayMs: 1500,
 			}),
 		});
 		const s = readNotesSettings();
 		expect(s.fontFamily).toBe("handwriting");
 		expect(s.fontSize).toBe(20);
 		expect(s.typewriterMode).toBe(true);
+		expect(s.autosaveDelayMs).toBe(1500);
+	});
+
+	it("clamps autosave delay to 100–10000ms", () => {
+		for (const [stored, expected] of [[50, 100], [60000, 10000], ["soon", 1000]] as const) {
+			stubStorage({
+				[NOTES_SETTINGS_STORAGE_KEY]: JSON.stringify({ autosaveDelayMs: stored }),
+			});
+			expect(readNotesSettings().autosaveDelayMs).toBe(expected);
+		}
 	});
 
 	it("accepts inter and google-sans editor fonts", () => {

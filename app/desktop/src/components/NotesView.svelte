@@ -502,7 +502,7 @@
 		"google-sans": '"Google Sans", ui-sans-serif, system-ui, sans-serif',
 	};
 	const editorStyle = $derived(
-		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}; --note-table-line-height: ${notesSettings.tableLineHeight}; --note-table-radius: ${notesSettings.tableCornerRadius}px`,
+		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}; --note-table-line-height: ${notesSettings.lineHeight}; --note-table-radius: ${notesSettings.tableCornerRadius}px`,
 	);
 
 	const dirty = $derived(selectedId !== null && draft !== savedBody);
@@ -733,7 +733,7 @@
 	function scheduleAutosave() {
 		if (!notesSettings.autosave) return;
 		if (saveTimer) clearTimeout(saveTimer);
-		saveTimer = setTimeout(() => void persist(), AUTOSAVE_MS);
+		saveTimer = setTimeout(() => void persist(), notesSettings.autosaveDelayMs);
 	}
 
 	// Monotonic load token: rapid selections (or an initial load
