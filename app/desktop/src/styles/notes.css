@@ -1677,11 +1677,61 @@
   min-width: 0;
 }
 
+/* Custom-rendered checkbox: appearance:none + a clipped tick so the
+   check mark is drawn by us (accent fill + on-accent tick) instead of
+   relying on the WebView's native checkbox rendering. The tick shows
+   whenever :checked, maintained by the node view from the item's
+   checked attr alongside the strikethrough below. */
 .notes-rich .ProseMirror .task-checkbox {
-	margin-top: 0.28em;
+	appearance: none;
+	-webkit-appearance: none;
+	width: 17px;
+	height: 17px;
+	margin-top: 0.24em;
+	padding: 0;
 	flex-shrink: 0;
-	accent-color: var(--accent);
+	border: 1.5px solid var(--line-strong, var(--line));
+	border-radius: 4px;
+	background: var(--bg);
+	position: relative;
 	cursor: pointer;
+}
+
+.notes-rich .ProseMirror .task-checkbox:hover {
+	border-color: var(--accent);
+}
+
+.notes-rich .ProseMirror .task-checkbox:checked {
+	background: var(--accent);
+	border-color: var(--accent);
+}
+
+.notes-rich .ProseMirror .task-checkbox:checked::after {
+	content: "";
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: 11px;
+	height: 11px;
+	transform: translate(-50%, -54%);
+	background: var(--on-accent);
+	clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+}
+
+.notes-rich .ProseMirror .task-checkbox:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+/* Checked items read as done: struck-through, dimmed text. This is
+   presentation only — the Markdown source keeps just the [x], so
+   toggling round-trips cleanly and unchecking removes the
+   decoration (no ~~ marks are written into the note). The child
+   combinator keeps a checked parent from striking a nested
+   unchecked item's own content. */
+.notes-rich .ProseMirror .task-item[data-checked="true"] > .task-item-content {
+	text-decoration: line-through;
+	color: var(--ink-faint);
 }
 
 .notes-rich .ProseMirror blockquote {
