@@ -989,6 +989,14 @@
   color: var(--danger);
 }
 
+/* Keyboard shortcut hint at the trailing edge of a menu item. */
+.library-menu-shortcut {
+  margin-left: auto;
+  color: var(--ink-faint);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .library-row-menu-divider {
   height: 1px;
   margin: 4px 3px;
@@ -1151,30 +1159,6 @@
 .library-detail-close:hover {
   background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
-}
-
-.library-rename-form {
-  display: flex;
-  gap: 6px;
-  margin-top: 12px;
-}
-
-.library-rename-form input {
-  flex: 1;
-  min-width: 0;
-  height: 30px;
-  padding: 0 9px;
-  border: 1px solid var(--line-strong);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 12.5px;
-  outline: none;
-}
-
-.library-rename-form input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .library-detail-rows {

@@ -4,6 +4,7 @@
 	import SearchSnippet from "./SearchSnippet.svelte";
 	import MenuSelect from "./MenuSelect.svelte";
 	import ConfirmDialog from "./ConfirmDialog.svelte";
+	import RenameDialog from "./RenameDialog.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import type {
 		IndexJob,
@@ -224,7 +225,8 @@
 		};
 	});
 	let confirmLabelKey = $state<string | null>(null);
-	let docRenameDraft = $state("");
+	// Document targeted by the rename dialog (row ⋯ menu or F2).
+	let renameTarget = $state<LibraryDocument | null>(null);
 	let rowMenuId = $state<string | null>(null);
 	let rowMenuPos = $state<{ x: number; y: number } | null>(null);
 
@@ -236,7 +238,7 @@
 		}
 		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
 		const menuW = 210;
-		const menuH = 190;
+		const menuH = 232;
 		rowMenuPos = {
 			x: Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8)),
 			y:
@@ -270,9 +272,43 @@
 		};
 	});
 
-	$effect(() => {
-		docRenameDraft = selectedDoc ? docTitle(selectedDoc) : "";
-	});
+	// Renaming applies to library *files*. Note-backed entries are
+	// excluded: standalone notes (`note:<uuid>` entries) and Markdown
+	// twins take their name from the linked note's content/title, so
+	// a document rename would fight the note. (A PDF's companion note
+	// does not block renaming the PDF itself.)
+	function canRenameDocument(doc: LibraryDocument): boolean {
+		return !doc.id.startsWith("note:") && !(doc.kind === "markdown" && doc.has_linked_note);
+	}
+
+	function requestRename(doc: LibraryDocument) {
+		if (busy || !canRenameDocument(doc)) return;
+		renameTarget = doc;
+	}
+
+	function confirmRename(value: string) {
+		const target = renameTarget;
+		renameTarget = null;
+		if (!target) return;
+		const next = value.trim();
+		if (next && next !== docTitle(target)) onRenameDocument(target.id, next);
+	}
+
+	// F2 renames the selected document (or the one whose row menu is
+	// open). Never hijack F2 while typing in a field (search boxes,
+	// label rename inputs) or while the rename dialog itself is open.
+	function handleWindowRenameShortcut(event: KeyboardEvent) {
+		if (event.key !== "F2" || renameTarget || busy || view !== "library") return;
+		const target = event.target as HTMLElement | null;
+		if (target?.closest("input, textarea, select, [contenteditable]")) return;
+		const menuDoc = rowMenuId ? documents.find((d) => d.id === rowMenuId) : undefined;
+		const doc = menuDoc ?? selectedDoc;
+		if (!doc || !canRenameDocument(doc)) return;
+		event.preventDefault();
+		rowMenuId = null;
+		rowMenuPos = null;
+		requestRename(doc);
+	}
 
 	const scoped = $derived(
 		view === "trash"
@@ -627,6 +663,8 @@
 		return doc ? docTitle(doc) : hit.document_id;
 	}
 </script>
+
+<svelte:window onkeydown={handleWindowRenameShortcut} />
 
 <div class="library-view">
 	<div class="library-titleblock">
@@ -1306,6 +1344,20 @@
 													<Icon name="grid" size={13} /> Open in split view
 												</button>
 											{/if}
+											{#if canRenameDocument(doc)}
+												<button
+													type="button"
+													role="menuitem"
+													disabled={busy}
+													onclick={() => {
+														rowMenuId = null;
+														requestRename(doc);
+													}}
+												>
+													<Icon name="pencil" size={13} /> Rename
+													<span class="library-menu-shortcut" aria-hidden="true">F2</span>
+												</button>
+											{/if}
 											<div class="library-row-menu-divider"></div>
 											<button
 												type="button"
@@ -1368,29 +1420,6 @@
 			<div class="library-detail-head">
 				<h2>{docTitle(doc)}</h2>
 			</div>
-
-			<form
-				class="library-rename-form"
-				onsubmit={(event) => {
-					event.preventDefault();
-					const next = docRenameDraft.trim();
-					if (next && next !== docTitle(doc)) onRenameDocument(doc.id, next);
-				}}
-			>
-				<input
-					bind:value={docRenameDraft}
-					aria-label="Document title"
-					maxlength={120}
-					placeholder="Title"
-				/>
-				<button
-					type="submit"
-					class="library-action"
-					disabled={busy || !docRenameDraft.trim() || docRenameDraft.trim() === docTitle(doc)}
-				>
-					Rename
-				</button>
-			</form>
 
 			<dl class="library-detail-rows">
 				{#if doc.kind === "pdf"}
@@ -1546,6 +1575,20 @@
 			busy={busy}
 			onConfirm={runConfirmed}
 			onCancel={() => (confirmDialog = null)}
+		/>
+	{/if}
+
+	{#if renameTarget}
+		<RenameDialog
+			open={renameTarget !== null}
+			eyebrow="Library"
+			title="Rename document"
+			label="Title"
+			description="This sets the library display name for the document. The stored file name does not change."
+			initialValue={docTitle(renameTarget)}
+			busy={busy}
+			onConfirm={confirmRename}
+			onCancel={() => (renameTarget = null)}
 		/>
 	{/if}
 </div>
