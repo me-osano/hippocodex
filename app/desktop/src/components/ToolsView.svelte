@@ -301,8 +301,8 @@
 	let jpgScale = $state(1.5);
 	let compressLevel = $state<CompressLevel>("lossless");
 	let compressGrayscale = $state(false);
-	let compressProgress = $state<{ done: number; total: number } | null>(null);
-	let compressRunId = $state<string | null>(null);
+	let toolProgress = $state<{ done: number; total: number } | null>(null);
+	let toolRunId = $state<string | null>(null);
 	let watermarkText = $state("DRAFT");
 	let watermarkOpacity = $state(25);
 	let watermarkDiagonal = $state(true);
@@ -363,7 +363,7 @@
 		orgRotations = {};
 		orgThumbs = {};
 		orgDragIndex = null;
-		compressProgress = null;
+		toolProgress = null;
 	});
 
 	function pickLibrary(doc: LibraryDocument) {
@@ -465,13 +465,17 @@
 		busy = true;
 		let unlistenProgress: (() => void) | undefined;
 		try {
-			if (toolId === "compress" && compressLevel !== "lossless") {
-				compressRunId = crypto.randomUUID();
-				compressProgress = { done: 0, total: 0 };
+			if (
+				(toolId === "compress" && compressLevel !== "lossless") ||
+				toolId === "images-pdf" ||
+				toolId === "pdf-jpg"
+			) {
+				toolRunId = crypto.randomUUID();
+				toolProgress = { done: 0, total: 0 };
 				try {
 					unlistenProgress = await listen<ToolProgress>("tool-progress", (event) => {
-						if (event.payload.run_id === compressRunId) {
-							compressProgress = {
+						if (event.payload.run_id === toolRunId) {
+							toolProgress = {
 								done: event.payload.done,
 								total: event.payload.total,
 							};
@@ -489,7 +493,7 @@
 					report =
 						toolId === "split"
 							? await toolSplit(sources[0], splitSpec, dir)
-							: await toolPdfToJpg(sources[0], dir, jpgScale);
+							: await toolPdfToJpg(sources[0], dir, jpgScale, toolRunId ?? undefined);
 					const imported = await importToolOutputs(dir);
 					libraryToast =
 						imported.length === 1
@@ -501,7 +505,7 @@
 					report =
 						toolId === "split"
 							? await toolSplit(sources[0], splitSpec, dir)
-							: await toolPdfToJpg(sources[0], dir, jpgScale);
+							: await toolPdfToJpg(sources[0], dir, jpgScale, toolRunId ?? undefined);
 				}
 			} else {
 				let dest: string;
@@ -535,7 +539,7 @@
 							dest,
 							compressLevel,
 							compressGrayscale,
-							compressRunId ?? undefined,
+							toolRunId ?? undefined,
 						);
 						break;
 					case "watermark":
@@ -575,7 +579,7 @@
 						report = await toolXlsxToPdf(sources[0], dest);
 						break;
 					case "images-pdf":
-						report = await toolImagesToPdf(sources, dest);
+						report = await toolImagesToPdf(sources, dest, toolRunId ?? undefined);
 						break;
 					default:
 						return;
@@ -596,8 +600,8 @@
 			} catch {
 				// already removed
 			}
-			compressRunId = null;
-			compressProgress = null;
+			toolRunId = null;
+			toolProgress = null;
 			busy = false;
 		}
 	}
@@ -936,30 +940,34 @@
 				<Icon name="tools" size={15} />
 				{busy ? "Working…" : tool.title}
 			</button>
-			{#if busy && toolId === "compress" && compressRunId}
+			{#if busy && toolRunId}
 				<button
 					type="button"
 					class="library-action"
-					onclick={() => void toolCancel(compressRunId!)}
+					onclick={() => void toolCancel(toolRunId!)}
 				>
 					Cancel
 				</button>
 			{/if}
-			{#if compressProgress && compressProgress.total > 0}
+			{#if toolProgress && toolProgress.total > 0}
 				<div
 					class="tools-progress"
 					role="progressbar"
 					aria-label="Compression progress"
 					aria-valuemin={0}
-					aria-valuemax={compressProgress.total}
-					aria-valuenow={compressProgress.done}
+					aria-valuemax={toolProgress.total}
+					aria-valuenow={toolProgress.done}
 				>
 					<div
-						style={`width: ${Math.round((compressProgress.done / compressProgress.total) * 100)}%`}
+						style={`width: ${Math.round((toolProgress.done / toolProgress.total) * 100)}%`}
 					></div>
 				</div>
 				<p class="tools-field-hint">
-					Compressing page {compressProgress.done} of {compressProgress.total}…
+					{toolId === "images-pdf"
+						? "Converting images"
+						: toolId === "pdf-jpg"
+							? "Exporting pages"
+							: "Compressing"}… {toolProgress.done} of {toolProgress.total}
 				</p>
 			{/if}
 			{#if allLibrary}

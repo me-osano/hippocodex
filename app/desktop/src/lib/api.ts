@@ -594,16 +594,30 @@ export function libreofficeInfo(): Promise<LibreOfficeInfo | null> {
 }
 
 
-export function toolImagesToPdf(sources: ToolSource[], dest: string): Promise<ToolReport> {
-  return invoke<ToolReport>("tool_images_to_pdf", { sources, dest });
+export function toolImagesToPdf(
+  sources: ToolSource[],
+  dest: string,
+  runId?: string,
+): Promise<ToolReport> {
+  return invoke<ToolReport>("tool_images_to_pdf", {
+    sources,
+    dest,
+    runId: runId ?? null,
+  });
 }
 
 export function toolPdfToJpg(
   source: ToolSource,
   destDir: string,
   scale: number,
+  runId?: string,
 ): Promise<ToolReport> {
-  return invoke<ToolReport>("tool_pdf_to_jpg", { source, destDir, scale });
+  return invoke<ToolReport>("tool_pdf_to_jpg", {
+    source,
+    destDir,
+    scale,
+    runId: runId ?? null,
+  });
 }
 
 export function toolPdfPageCount(source: ToolSource): Promise<number> {
