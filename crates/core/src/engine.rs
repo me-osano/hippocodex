@@ -19,6 +19,21 @@ pub trait DocumentRenderer: Send {
     /// points; callers bucket scales to maximise cache hits).
     /// `rotation` is clockwise quarter-turns (0..=3).
     fn render_page_png(&self, page: PageIndex, scale: f32, rotation: u8) -> CoreResult<Vec<u8>>;
+    /// Render one full page as raw RGB8 pixels (row-major, no
+    /// padding) at `scale` — for conversion pipelines that would
+    /// otherwise pay a PNG encode + decode round-trip per page.
+    /// Default: unsupported (PNG path remains the fallback).
+    fn render_page_rgb(
+        &self,
+        page: PageIndex,
+        scale: f32,
+        rotation: u8,
+    ) -> CoreResult<(u32, u32, Vec<u8>)> {
+        let _ = (page, scale, rotation);
+        Err(crate::error::CoreError::EngineUnavailable(
+            "raw raster rendering unsupported".into(),
+        ))
+    }
     /// Table of contents from the PDF outline (empty when none exists).
     fn outline(&self) -> CoreResult<Vec<OutlineItem>> {
         let _ = self.info()?;

@@ -211,6 +211,52 @@ macro_rules! single_input {
     }};
 }
 
+/// Destination-guard path for a source without reading its bytes
+/// (library: blob path from the row; file: canonicalized path).
+fn guard_path_for(state: &Arc<AppState>, source: &ToolSource) -> Result<PathBuf, String> {
+    match source {
+        ToolSource::Library { id } => {
+            let storage = state.storage.lock().unwrap();
+            let row = storage
+                .get_document_by_hash(id)
+                .map_err(crate::err_string)?
+                .ok_or_else(|| "document not found in the library".to_string())?;
+            Ok(blob_path(&blobs_dir_of(state), &row.id))
+        }
+        ToolSource::File { path } => PathBuf::from(path)
+            .canonicalize()
+            .map_err(|e| format!("cannot access file: {e}")),
+    }
+}
+
+/// Lazily resolves tool inputs one at a time (bytes read only when
+/// the converter pulls the next item), enforcing the combined-size
+/// cap incrementally. Used by merge so peak memory stays bounded
+/// instead of materializing every input up front.
+struct LazyToolInputs {
+    state: Arc<AppState>,
+    sources: std::vec::IntoIter<ToolSource>,
+    total_bytes: u64,
+}
+
+impl Iterator for LazyToolInputs {
+    type Item = Result<Vec<u8>, String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let source = self.sources.next()?;
+        match resolve_source(&self.state, &source) {
+            Ok(resolved) => {
+                self.total_bytes = self.total_bytes.saturating_add(resolved.bytes.len() as u64);
+                if self.total_bytes > hippo_tools::MAX_TOTAL_INPUT_BYTES {
+                    return Some(Err("combined input is too large (max 200 MiB)".to_string()));
+                }
+                Some(Ok(resolved.bytes))
+            }
+            Err(e) => Some(Err(e)),
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn tool_merge(
     sources: Vec<ToolSource>,
@@ -219,12 +265,24 @@ pub async fn tool_merge(
 ) -> Result<ToolReport, String> {
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let resolved = resolve_many(&state, &sources)?;
-        let guards: Vec<PathBuf> = resolved.iter().map(|r| r.guard_path.clone()).collect();
+        if sources.is_empty() {
+            return Err("choose at least one document".to_string());
+        }
+        if sources.len() > hippo_tools::MAX_FILES {
+            return Err(format!("too many files (max {})", hippo_tools::MAX_FILES));
+        }
+        let guards: Vec<PathBuf> = sources
+            .iter()
+            .map(|s| guard_path_for(&state, s))
+            .collect::<Result<Vec<_>, _>>()?;
         let dest = guard_dest(&state, Path::new(&dest), &guards)?;
-        let inputs: Vec<Vec<u8>> = resolved.into_iter().map(|r| r.bytes).collect();
-        let count = inputs.len();
-        let pdf = hippo_tools::merge_pdfs(&inputs)?;
+        let count = sources.len();
+        let lazy = LazyToolInputs {
+            state: state.clone(),
+            sources: sources.into_iter(),
+            total_bytes: 0,
+        };
+        let pdf = hippo_tools::merge_pdfs_streaming(lazy)?;
         write_output(&dest, &pdf)?;
         Ok(ToolReport {
             outputs: 1,
@@ -735,43 +793,90 @@ fn kill_tree(pid: u32) {
 }
 
 pub(crate) fn libreoffice_convert(bytes: &[u8], ext: &str, label: &str) -> Result<Vec<u8>, String> {
-    let soffice = libreoffice_path().ok_or_else(|| {
-        format!(
-            "LibreOffice wasn't found on this system. Install LibreOffice to convert {label} files, or export to PDF from the original app."
-        )
-    })?;
-    guard_lo_input(bytes, label)?;
-    // Serialize conversions: LO is heavyweight and its profile/cache
-    // machinery is not concurrency-friendly even with unique profiles.
-    let _lock = LO_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let seq = LO_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
-    let root = std::env::temp_dir().join(format!("hippo-lo-{}-{seq}", std::process::id()));
-    let result = libreoffice_convert_inner(&soffice, bytes, ext, label, &root);
-    let _ = std::fs::remove_dir_all(&root);
-    result
+    libreoffice_convert_many(&[(bytes, ext, label)])
+        .into_iter()
+        .next()
+        .expect("one result per item")
 }
 
-fn libreoffice_convert_inner(
+/// Convert many documents in a single headless LibreOffice process
+/// (one profile/startup for the whole batch instead of per file —
+/// batch import of presentations previously paid the multi-second
+/// soffice startup per deck). Results align with `items` order;
+/// per-item guard/validation failures do not abort the batch.
+pub(crate) fn libreoffice_convert_many(
+    items: &[(&[u8], &str, &str)],
+) -> Vec<Result<Vec<u8>, String>> {
+    let mut results: Vec<Option<Result<Vec<u8>, String>>> = vec![None; items.len()];
+    let Some(soffice) = libreoffice_path() else {
+        return items
+            .iter()
+            .map(|(_, _, label)| {
+                Err(format!(
+                    "LibreOffice wasn't found on this system. Install LibreOffice to convert {label} files, or export to PDF from the original app."
+                ))
+            })
+            .collect();
+    };
+    let mut pending: Vec<usize> = Vec::new();
+    for (index, (bytes, _, label)) in items.iter().enumerate() {
+        match guard_lo_input(bytes, label) {
+            Ok(()) => pending.push(index),
+            Err(e) => results[index] = Some(Err(e)),
+        }
+    }
+    if !pending.is_empty() {
+        // Serialize conversions: LO is heavyweight and its profile/cache
+        // machinery is not concurrency-friendly even with unique profiles.
+        let _lock = LO_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let seq = LO_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+        let root = std::env::temp_dir().join(format!("hippo-lo-{}-{seq}", std::process::id()));
+        let batch = libreoffice_convert_batch_inner(&soffice, items, &pending, &root);
+        let _ = std::fs::remove_dir_all(&root);
+        for (index, result) in batch {
+            results[index] = Some(result);
+        }
+    }
+    results
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|| Err("LibreOffice conversion produced no result".into())))
+        .collect()
+}
+
+fn libreoffice_convert_batch_inner(
     soffice: &Path,
-    bytes: &[u8],
-    ext: &str,
-    label: &str,
+    items: &[(&[u8], &str, &str)],
+    pending: &[usize],
     root: &Path,
-) -> Result<Vec<u8>, String> {
+) -> Vec<(usize, Result<Vec<u8>, String>)> {
     use std::io::Read as _;
+    let fail_all = |pending: &[usize], message: String| -> Vec<(usize, Result<Vec<u8>, String>)> {
+        pending.iter().map(|&i| (i, Err(message.clone()))).collect()
+    };
     let in_dir = root.join("input");
     let out_dir = root.join("output");
     let profile = root.join("profile");
     let home = root.join("home");
     for dir in [&in_dir, &out_dir, &profile, &home] {
-        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create temp folder: {e}"))?;
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            return fail_all(pending, format!("cannot create temp folder: {e}"));
+        }
     }
-    let input = in_dir.join(format!("input.{ext}"));
-    std::fs::write(&input, bytes).map_err(|e| format!("cannot write temp file: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&input, std::fs::Permissions::from_mode(0o600));
+    let mut input_paths: Vec<PathBuf> = Vec::with_capacity(pending.len());
+    let mut total_bytes: u64 = 0;
+    for &index in pending {
+        let (bytes, ext, _) = items[index];
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        let input = in_dir.join(format!("in{index}.{ext}"));
+        if let Err(e) = std::fs::write(&input, bytes) {
+            return fail_all(pending, format!("cannot write temp file: {e}"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&input, std::fs::Permissions::from_mode(0o600));
+        }
+        input_paths.push(input);
     }
 
     let mut cmd = Command::new(soffice);
@@ -785,7 +890,7 @@ fn libreoffice_convert_inner(
             "-env:UserInstallation=file://{}",
             profile.display()
         ))
-        .arg(&input)
+        .args(&input_paths)
         .env("HOME", &home)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -795,9 +900,12 @@ fn libreoffice_convert_inner(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("could not start LibreOffice: {e}"))?;
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            return fail_all(pending, format!("could not start LibreOffice: {e}"));
+        }
+    };
     let mut out_pipe = child.stdout.take();
     let mut err_pipe = child.stderr.take();
     let out_thread = std::thread::spawn(move || {
@@ -815,7 +923,11 @@ fn libreoffice_convert_inner(
         v
     });
 
-    let timeout = Duration::from_secs(60 + ((bytes.len() / (5 * 1024 * 1024)) as u64).min(120));
+    // One soffice process converts the inputs sequentially inside;
+    // scale the deadline with both total bytes and file count.
+    let timeout = Duration::from_secs(
+        60 + (total_bytes / (5 * 1024 * 1024)).min(240) + (20 * pending.len() as u64).min(600),
+    );
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -824,14 +936,25 @@ fn libreoffice_convert_inner(
                 if Instant::now() > deadline {
                     kill_tree(child.id());
                     let _ = child.wait();
-                    return Err(format!(
-                        "LibreOffice conversion of this {label} timed out after {}s",
-                        timeout.as_secs()
-                    ));
+                    return pending
+                        .iter()
+                        .map(|&i| {
+                            (
+                                i,
+                                Err(format!(
+                                    "LibreOffice conversion of this {} timed out after {}s",
+                                    items[i].2,
+                                    timeout.as_secs()
+                                )),
+                            )
+                        })
+                        .collect();
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            Err(e) => return Err(format!("LibreOffice conversion failed: {e}")),
+            Err(e) => {
+                return fail_all(pending, format!("LibreOffice conversion failed: {e}"));
+            }
         }
     };
     let _ = out_thread.join();
@@ -843,34 +966,45 @@ fn libreoffice_convert_inner(
         chars[start..].iter().collect::<String>().trim().to_string()
     };
     if !status.success() {
-        return Err(format!(
-            "LibreOffice could not convert this {label}: {}",
-            tail(&stderr)
-        ));
+        return pending
+            .iter()
+            .map(|&i| {
+                (
+                    i,
+                    Err(format!(
+                        "LibreOffice could not convert this {}: {}",
+                        items[i].2,
+                        tail(&stderr)
+                    )),
+                )
+            })
+            .collect();
     }
-    let pdf_path = out_dir.join("input.pdf");
-    let pdf = std::fs::read(&pdf_path).map_err(|_| {
-        format!(
-            "LibreOffice could not convert this {label}: no PDF was produced {}",
-            tail(&stderr)
-        )
-    })?;
-    if pdf.len() > 256 * 1024 * 1024 {
-        return Err(format!(
-            "LibreOffice conversion of this {label} produced an oversized PDF"
-        ));
+    let mut results: Vec<(usize, Result<Vec<u8>, String>)> = Vec::with_capacity(pending.len());
+    for &index in pending {
+        let label = items[index].2;
+        let pdf_path = out_dir.join(format!("in{index}.pdf"));
+        let result = match std::fs::read(&pdf_path) {
+            Ok(pdf) if pdf.len() > 256 * 1024 * 1024 => Err(format!(
+                "LibreOffice conversion of this {label} produced an oversized PDF"
+            )),
+            Ok(pdf) if !pdf.starts_with(b"%PDF-") => Err(format!(
+                "LibreOffice conversion of this {label} produced an invalid PDF"
+            )),
+            Ok(pdf) => match hippo_tools::pdf_page_count(&pdf) {
+                Ok(n) if n > 0 => Ok(pdf),
+                _ => Err(format!(
+                    "LibreOffice conversion of this {label} produced an unreadable PDF"
+                )),
+            },
+            Err(_) => Err(format!(
+                "LibreOffice could not convert this {label}: no PDF was produced {}",
+                tail(&stderr)
+            )),
+        };
+        results.push((index, result));
     }
-    if !pdf.starts_with(b"%PDF-") {
-        return Err(format!(
-            "LibreOffice conversion of this {label} produced an invalid PDF"
-        ));
-    }
-    match hippo_tools::pdf_page_count(&pdf) {
-        Ok(n) if n > 0 => Ok(pdf),
-        _ => Err(format!(
-            "LibreOffice conversion of this {label} produced an unreadable PDF"
-        )),
-    }
+    results
 }
 
 #[tauri::command]
@@ -980,16 +1114,62 @@ pub async fn tool_xlsx_to_pdf(
 pub async fn tool_images_to_pdf(
     sources: Vec<ToolSource>,
     dest: String,
+    run_id: Option<String>,
+    app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<ToolReport, String> {
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let resolved = resolve_many(&state, &sources)?;
-        let guards: Vec<PathBuf> = resolved.iter().map(|r| r.guard_path.clone()).collect();
+        if sources.is_empty() {
+            return Err("choose at least one document".to_string());
+        }
+        if sources.len() > hippo_tools::MAX_FILES {
+            return Err(format!("too many files (max {})", hippo_tools::MAX_FILES));
+        }
+        let guards: Vec<PathBuf> = sources
+            .iter()
+            .map(|s| guard_path_for(&state, s))
+            .collect::<Result<Vec<_>, _>>()?;
         let dest = guard_dest(&state, Path::new(&dest), &guards)?;
-        let inputs: Vec<Vec<u8>> = resolved.into_iter().map(|r| r.bytes).collect();
-        let count = inputs.len();
-        let pdf = hippo_tools::images_to_pdf(&inputs)?;
+        let count = sources.len();
+        let flag = run_id.as_deref().map(cancel_flag);
+        let progress_id = run_id.clone().unwrap_or_default();
+        let app_progress = app.clone();
+        let progress = move |done: u32, total: u32| -> bool {
+            if flag
+                .as_ref()
+                .is_some_and(|f| f.load(AtomicOrdering::Relaxed))
+            {
+                return false;
+            }
+            if !progress_id.is_empty() {
+                let _ = app_progress.emit(
+                    "tool-progress",
+                    ToolProgress {
+                        run_id: progress_id.clone(),
+                        done,
+                        total,
+                    },
+                );
+            }
+            true
+        };
+        let lazy = LazyToolInputs {
+            state: state.clone(),
+            sources: sources.into_iter(),
+            total_bytes: 0,
+        };
+        let result = hippo_tools::images_to_pdf_streaming(lazy, count as u32, &progress);
+        if let Some(id) = &run_id {
+            unregister_cancel_flag(id);
+        }
+        let pdf = match result {
+            Ok(pdf) => pdf,
+            Err(e) if e == "cancelled" => {
+                return Err("Image conversion cancelled — no file was written".to_string());
+            }
+            Err(e) => return Err(e),
+        };
         write_output(&dest, &pdf)?;
         Ok(ToolReport {
             outputs: 1,
@@ -1007,6 +1187,16 @@ pub async fn tool_pdf_page_count(
 ) -> Result<u32, String> {
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // Library rows already carry the page count — avoid reading
+        // and parsing the whole PDF just to count its pages.
+        if let ToolSource::Library { id } = &source {
+            let storage = state.storage.lock().unwrap();
+            if let Ok(Some(row)) = storage.get_document_by_hash(id)
+                && row.page_count > 0
+            {
+                return Ok(row.page_count);
+            }
+        }
         let resolved = single_input!(&state, &source);
         hippo_tools::pdf_page_count(&resolved.bytes)
     })
@@ -1130,10 +1320,15 @@ pub async fn tool_pdf_to_jpg(
     source: ToolSource,
     dest_dir: String,
     scale: f32,
+    run_id: Option<String>,
+    app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<ToolReport, String> {
     let state: Arc<AppState> = (*state).clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let flag = run_id.as_deref().map(cancel_flag);
+        let progress_id = run_id.clone().unwrap_or_default();
+        let app_progress = app.clone();
         let resolved = single_input!(&state, &source);
         let dir = guard_dir(&state, Path::new(&dest_dir))?;
 
@@ -1188,8 +1383,10 @@ pub async fn tool_pdf_to_jpg(
             } else {
                 1.5
             };
-            let mut written = 0usize;
-            for page in 0..page_count {
+            // Raw-RGB pipeline, one page ahead: submit the next
+            // render before JPEG-encoding the current page, and skip
+            // the PNG encode/decode round-trip the worker used to do.
+            let submit_page = |page: u32| {
                 let size = outcome
                     .info
                     .page_sizes
@@ -1207,9 +1404,23 @@ pub async fn tool_pdf_to_jpg(
                     hippo_document::bucket_scale(eff_scale),
                     0,
                 );
-                let rx = state.worker.submit_render(key, epoch, 1);
-                let png = match rx.recv() {
-                    Ok(Ok(bytes)) => bytes,
+                state.worker.submit_render_rgb(key, epoch)
+            };
+            if !progress_id.is_empty() {
+                let _ = app_progress.emit(
+                    "tool-progress",
+                    ToolProgress {
+                        run_id: progress_id.clone(),
+                        done: 0,
+                        total: page_count,
+                    },
+                );
+            }
+            let mut written = 0usize;
+            let mut pending = submit_page(0);
+            for page in 0..page_count {
+                let (rgb_w, rgb_h, rgb) = match pending.recv() {
+                    Ok(Ok(raster)) => raster,
                     Ok(Err(e)) => {
                         finish(state);
                         return Err(e);
@@ -1219,7 +1430,26 @@ pub async fn tool_pdf_to_jpg(
                         return Err("render worker unavailable".to_string());
                     }
                 };
-                let jpeg = hippo_tools::png_to_jpeg(&png, 88)?;
+                if flag
+                    .as_ref()
+                    .is_some_and(|f| f.load(AtomicOrdering::Relaxed))
+                {
+                    finish(state);
+                    return Err(
+                        "PDF → JPG cancelled — pages already written remain in the chosen folder"
+                            .to_string(),
+                    );
+                }
+                if page + 1 < page_count {
+                    pending = submit_page(page + 1);
+                }
+                let jpeg = match hippo_tools::rgb_to_jpeg(&rgb, rgb_w, rgb_h, 88) {
+                    Ok(jpeg) => jpeg,
+                    Err(e) => {
+                        finish(state);
+                        return Err(e);
+                    }
+                };
                 if jpeg.len() as u64 > hippo_tools::MAX_JPEG_BYTES {
                     finish(state);
                     return Err("a rendered page exceeds the 32 MiB JPEG limit".to_string());
@@ -1229,14 +1459,30 @@ pub async fn tool_pdf_to_jpg(
                     finish(state);
                     return Err("destination would overwrite the source file".to_string());
                 }
-                write_output(&dest, &jpeg)?;
+                if let Err(e) = write_output(&dest, &jpeg) {
+                    finish(state);
+                    return Err(e);
+                }
                 written += 1;
+                if !progress_id.is_empty() {
+                    let _ = app_progress.emit(
+                        "tool-progress",
+                        ToolProgress {
+                            run_id: progress_id.clone(),
+                            done: page + 1,
+                            total: page_count,
+                        },
+                    );
+                }
             }
             let _ = std::fs::remove_file(&tmp);
             Ok(written)
         };
 
         let result = run(&state);
+        if let Some(id) = &run_id {
+            unregister_cancel_flag(id);
+        }
         // Restore whatever was open before the tool ran (best-effort).
         restore_prev_document(&state, &prev_ui_id, &prev_external_path);
         let written = result?;
@@ -1313,7 +1559,7 @@ pub async fn import_tool_outputs(
         }
         let mut results = Vec::new();
         for f in &files {
-            let (id, is_new) = crate::library::import_to_library(&state, f)?;
+            let (id, is_new) = crate::library::import_to_library(&state, f, None)?;
             crate::indexer::enqueue_index(&state, [id.clone()]);
             let name = f
                 .file_name()
@@ -1377,6 +1623,28 @@ mod tests {
             .expect("LibreOffice conversion must succeed");
         assert!(pdf.starts_with(b"%PDF-"));
         assert_eq!(hippo_tools::pdf_page_count(&pdf).unwrap_or(0), 1);
+    }
+
+    #[test]
+    fn libreoffice_batch_converts_many_when_available() {
+        if libreoffice_path().is_none() {
+            eprintln!("skipping: LibreOffice not detected on this system");
+            return;
+        }
+        let pptx = minimal_pptx();
+        let results = libreoffice_convert_many(&[
+            (pptx.as_slice(), "pptx", "PowerPoint presentation"),
+            (b"not a zip", "pptx", "PowerPoint presentation"),
+            (pptx.as_slice(), "pptx", "PowerPoint presentation"),
+        ]);
+        assert_eq!(results.len(), 3);
+        // Guard failures are per-item and don't abort the batch.
+        assert!(results[1].is_err());
+        for result in [&results[0], &results[2]] {
+            let pdf = result.as_ref().expect("batch conversion must succeed");
+            assert!(pdf.starts_with(b"%PDF-"));
+            assert_eq!(hippo_tools::pdf_page_count(pdf).unwrap_or(0), 1);
+        }
     }
 
     #[test]

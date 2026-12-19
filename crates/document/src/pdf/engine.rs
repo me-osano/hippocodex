@@ -422,6 +422,37 @@ impl DocumentRenderer for PdfEngine {
     }
 
     #[allow(clippy::needless_return)] // cfg blocks return early per-feature
+    fn render_page_rgb(
+        &self,
+        page: PageIndex,
+        scale: f32,
+        rotation: u8,
+    ) -> CoreResult<(u32, u32, Vec<u8>)> {
+        #[cfg(feature = "pdfium")]
+        {
+            let img = self.render_page_image(page, scale, rotation)?;
+            return Ok(match img {
+                image::DynamicImage::ImageRgb8(rgb) => {
+                    let (w, h) = (rgb.width(), rgb.height());
+                    (w, h, rgb.into_raw())
+                }
+                other => {
+                    let rgb = other.to_rgb8();
+                    let (w, h) = (rgb.width(), rgb.height());
+                    (w, h, rgb.into_raw())
+                }
+            });
+        }
+        #[cfg(not(feature = "pdfium"))]
+        {
+            let _ = (page, scale, rotation);
+            Err(CoreError::EngineUnavailable(
+                "pdfium feature disabled".into(),
+            ))
+        }
+    }
+
+    #[allow(clippy::needless_return)] // cfg blocks return early per-feature
     fn page_text_lines(&self, page: PageIndex) -> CoreResult<Vec<TextLine>> {
         #[cfg(feature = "pdfium")]
         {
@@ -910,6 +941,52 @@ mod tests {
             engine.close();
         }
         drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Raw-RGB rendering (PDF→JPG pipeline): dimensions follow
+    /// scale/rotation and the buffer is exactly w*h*3 bytes.
+    #[cfg(feature = "pdfium")]
+    #[test]
+    fn render_page_rgb_matches_page_raster() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lib = std::env::var_os("PDFIUM_LIB_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| manifest_dir.join("../../third_party/pdfium/libpdfium.so"));
+        if !lib.exists() {
+            return; // native library not fetched on this machine
+        }
+        let dir = std::env::temp_dir().join(format!("hippo-pdf-rgb-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stream = "BT /F1 24 Tf 100 700 Td (Hello) Tj ET";
+        let pdf = format!(
+            "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n\
+             4 0 obj\n<< /Length {} >>\nstream\n{}\nendstream\nendobj\n\
+             5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
+             trailer\n<< /Size 6 /Root 1 0 R >>\n%%EOF\n",
+            stream.len(),
+            stream
+        );
+        let pdf_path = dir.join("one-page.pdf");
+        std::fs::write(&pdf_path, pdf).unwrap();
+        let mut engine = PdfEngine::new().with_library(lib);
+        engine.open(&pdf_path, None).expect("open minimal pdf");
+
+        let (w, h, rgb) = engine.render_page_rgb(0, 1.0, 0).expect("rgb render");
+        assert_eq!((w, h), (612, 792));
+        assert_eq!(rgb.len(), 612 * 792 * 3);
+
+        let (w, h, rgb) = engine.render_page_rgb(0, 1.0, 1).expect("rotated rgb");
+        assert_eq!((w, h), (792, 612));
+        assert_eq!(rgb.len(), 792 * 612 * 3);
+
+        let (w, h, _) = engine.render_page_rgb(0, 2.0, 0).expect("scaled rgb");
+        assert_eq!((w, h), (1224, 1584));
+
+        engine.close();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

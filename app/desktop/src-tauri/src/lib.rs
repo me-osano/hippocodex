@@ -1045,7 +1045,7 @@ mod file_tests {
         assert_eq!(preview.status, "new");
         assert_eq!(preview.kind, Some(DocumentKind::Image));
 
-        let (id, inserted) = import_to_library(&state, &path).unwrap();
+        let (id, inserted) = import_to_library(&state, &path, None).unwrap();
         assert!(inserted);
         let row = state
             .storage
@@ -1059,7 +1059,7 @@ mod file_tests {
 
         let preview2 = preview_one(&state, path.to_str().unwrap());
         assert_eq!(preview2.status, "exists");
-        let (id2, inserted2) = import_to_library(&state, &path).unwrap();
+        let (id2, inserted2) = import_to_library(&state, &path, None).unwrap();
         assert_eq!(id2, id);
         assert!(!inserted2);
         let _ = std::fs::remove_dir_all(&root);
@@ -1074,7 +1074,7 @@ mod file_tests {
         let path = root.join("hello.md");
         std::fs::write(&path, "# Hello\n\nbody text\n").unwrap();
 
-        let (id, inserted) = import_to_library(&state, &path).unwrap();
+        let (id, inserted) = import_to_library(&state, &path, None).unwrap();
         assert!(inserted);
         let note_id = {
             let storage = state.storage.lock().unwrap();
@@ -1116,7 +1116,7 @@ mod file_tests {
 
         let path = root.join("notes.txt");
         std::fs::write(&path, b"hello vault").unwrap();
-        let (id, inserted) = import_to_library(&state, &path).unwrap();
+        let (id, inserted) = import_to_library(&state, &path, None).unwrap();
         assert!(inserted);
         let blob = blob_path(&ws_blobs, &id);
         assert_eq!(std::fs::read(&blob).unwrap(), b"hello vault");

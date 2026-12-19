@@ -53,6 +53,9 @@ impl CacheKey {
 
 pub type SharedBitmap = Arc<Vec<u8>>;
 type RenderReply = mpsc::Sender<Result<SharedBitmap, String>>;
+/// Raw RGB raster reply: (width, height, rgb8 bytes).
+type RgbRaster = (u32, u32, Vec<u8>);
+type RenderRgbReply = mpsc::Sender<Result<RgbRaster, String>>;
 
 pub struct OpenOutcome {
     pub info: DocumentInfo,
@@ -88,6 +91,12 @@ enum Job {
     Render {
         key: CacheKey,
         epoch: u64,
+    },
+    /// Raw-RGB render for conversion pipelines (no cache, no PNG).
+    RenderRgb {
+        key: CacheKey,
+        epoch: u64,
+        reply: RenderRgbReply,
     },
     TextLines {
         page: u32,
@@ -223,6 +232,24 @@ impl WorkerHandle {
             });
             cvar.notify_one();
         }
+        rx
+    }
+
+    /// Enqueue a raw-RGB render (uncached; conversion pipelines).
+    pub fn submit_render_rgb(
+        &self,
+        key: CacheKey,
+        epoch: u64,
+    ) -> mpsc::Receiver<Result<RgbRaster, String>> {
+        let (tx, rx) = mpsc::channel();
+        self.push(
+            1,
+            Job::RenderRgb {
+                key,
+                epoch,
+                reply: tx,
+            },
+        );
         rx
     }
 
@@ -506,6 +533,20 @@ fn worker_loop(
                 let result = render_with_caches(&engine, &l1, &cache_dir, &key);
                 drain_pending_key_result(&state, &key, result);
             }
+            Job::RenderRgb { key, epoch, reply } => {
+                if epoch != worker_epoch {
+                    push_queued(&state, job_priority, Job::RenderRgb { key, epoch, reply });
+                    continue;
+                }
+                let result = if current_doc_hash.as_deref() != Some(key.doc_hash.as_str()) {
+                    Err("cancelled: document changed".to_string())
+                } else {
+                    engine
+                        .render_page_rgb(key.page, key.bucket_scale(), key.rotation)
+                        .map_err(err_string)
+                };
+                let _ = reply.send(result);
+            }
             Job::TextLines { page, reply } => {
                 if let Some(lines) = lines_cache.get(&page) {
                     let _ = reply.send(Ok(lines.clone()));
@@ -684,6 +725,60 @@ mod tests {
         heap.push(mk(1, 4));
         let order: Vec<(u8, u64)> = heap.drain().map(|j| (j.priority, j.seq)).collect();
         assert_eq!(order, vec![(1, 2), (1, 4), (2, 3), (3, 1)]);
+    }
+
+    /// Worker-level check of the raw-RGB job used by PDF→JPG:
+    /// open through the queue, render one page, expect exact raster.
+    #[test]
+    fn render_rgb_job_returns_raster() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lib = std::env::var_os("PDFIUM_LIB_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| manifest_dir.join("../../../third_party/pdfium/libpdfium.so"));
+        if !lib.exists() {
+            return; // native library not fetched on this machine
+        }
+        let dir =
+            std::env::temp_dir().join(format!("hippo-worker-rgb-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stream = "BT /F1 24 Tf 100 700 Td (Hello) Tj ET";
+        let pdf = format!(
+            "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n\
+             4 0 obj\n<< /Length {} >>\nstream\n{}\nendstream\nendobj\n\
+             5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
+             trailer\n<< /Size 6 /Root 1 0 R >>\n%%EOF\n",
+            stream.len(),
+            stream
+        );
+        let pdf_path = dir.join("one-page.pdf");
+        std::fs::write(&pdf_path, pdf).unwrap();
+        let engine = PdfEngine::new().with_library(lib);
+        let l1: SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(L1_BUDGET_BYTES)));
+        let worker = spawn_worker(engine, l1, dir.join("cache"));
+        let outcome = worker
+            .submit_open(pdf_path, None)
+            .recv()
+            .expect("open reply")
+            .expect("open minimal pdf");
+        assert_eq!(outcome.info.page_count, 1);
+        let key = CacheKey::new(
+            &doc_hash_of(&outcome.info.id),
+            0,
+            hippo_document::bucket_scale(1.0),
+            0,
+        );
+        let (w, h, rgb) = worker
+            .submit_render_rgb(key, 0)
+            .recv()
+            .expect("render reply")
+            .expect("rgb render");
+        assert_eq!((w, h), (612, 792));
+        assert_eq!(rgb.len(), 612 * 792 * 3);
+        let _ = worker.submit_close().recv();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

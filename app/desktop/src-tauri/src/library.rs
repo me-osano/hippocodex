@@ -319,11 +319,76 @@ pub(crate) fn read_head(path: &Path, limit: u64) -> Vec<u8> {
     head
 }
 
+/// Presentation conversion for import: consult the batch
+/// pre-convert cache (keyed by content hash) when present, else
+/// convert singly through LibreOffice as before.
+fn pptx_convert_cached(
+    hash: &str,
+    bytes: &[u8],
+    preconverted: Option<&std::collections::HashMap<String, Result<Vec<u8>, String>>>,
+) -> Result<Vec<u8>, String> {
+    if let Some(cache) = preconverted
+        && let Some(result) = cache.get(hash)
+    {
+        return result.clone();
+    }
+    crate::tools::libreoffice_convert(bytes, "pptx", "PowerPoint presentation")
+}
+
+/// Pre-convert every pptx in a batch import through ONE LibreOffice
+/// process (instead of a multi-second soffice startup per deck).
+/// Keyed by content hash, which is exactly the id `import_to_library`
+/// converts under. Empty when the setting is off or LibreOffice is
+/// absent; unreadable/non-pptx picks are skipped (the import loop
+/// handles them as before).
+fn build_pptx_preconvert_cache(
+    state: &Arc<AppState>,
+    paths: &[String],
+) -> std::collections::HashMap<String, Result<Vec<u8>, String>> {
+    let mut cache: std::collections::HashMap<String, Result<Vec<u8>, String>> =
+        std::collections::HashMap::new();
+    if !convert_pptx_on_import_enabled(state) || crate::tools::libreoffice_path().is_none() {
+        return cache;
+    }
+    let mut items: Vec<(String, Vec<u8>)> = Vec::new();
+    for raw in paths {
+        let Ok(canonical) = Path::new(raw).canonicalize() else {
+            continue;
+        };
+        let Ok(bytes) = read_bounded(&canonical, MAX_PACKAGE_BYTES, "document package") else {
+            continue;
+        };
+        if !is_pptx_package(&bytes) {
+            continue;
+        }
+        let Some(hash) = hash_of_file(&canonical) else {
+            continue;
+        };
+        if cache.contains_key(&hash) || items.iter().any(|(h, _)| h == &hash) {
+            continue;
+        }
+        items.push((hash, bytes));
+    }
+    if items.is_empty() {
+        return cache;
+    }
+    let refs: Vec<(&[u8], &str, &str)> = items
+        .iter()
+        .map(|(_, bytes)| (bytes.as_slice(), "pptx", "PowerPoint presentation"))
+        .collect();
+    let results = crate::tools::libreoffice_convert_many(&refs);
+    for ((hash, _), result) in items.into_iter().zip(results) {
+        cache.insert(hash, result);
+    }
+    cache
+}
+
 /// Copy a file into the library (managed blob + row) without opening it.
 /// Returns (document id, inserted_new).
 pub(crate) fn import_to_library(
     state: &Arc<AppState>,
     canonical: &Path,
+    preconverted: Option<&std::collections::HashMap<String, Result<Vec<u8>, String>>>,
 ) -> Result<(String, bool), String> {
     let metadata = std::fs::metadata(canonical).map_err(|e| format!("cannot access file: {e}"))?;
     if !metadata.is_file() {
@@ -347,7 +412,7 @@ pub(crate) fn import_to_library(
         // setting is on and LibreOffice is available.
         if existing.kind == DocumentKind::Pptx && convert_pptx_on_import_enabled(state) {
             if let Ok(bytes) = read_blob_bytes(state, &existing.id) {
-                match crate::tools::libreoffice_convert(&bytes, "pptx", "PowerPoint presentation") {
+                match pptx_convert_cached(&hash, &bytes, preconverted) {
                     Ok(pdf) => {
                         let stem = Path::new(&existing.original_name)
                             .file_stem()
@@ -372,7 +437,7 @@ pub(crate) fn import_to_library(
     if matches!(sniffed, Sniffed::Zip) && convert_pptx_on_import_enabled(state) {
         let bytes = read_bounded(canonical, MAX_PACKAGE_BYTES, "document package")?;
         if is_pptx_package(&bytes) {
-            match crate::tools::libreoffice_convert(&bytes, "pptx", "PowerPoint presentation") {
+            match pptx_convert_cached(&hash, &bytes, preconverted) {
                 Ok(pdf) => {
                     let stem = file_title(canonical).unwrap_or_else(|| "document".to_string());
                     let id = store_converted_pptx_pdf(state, &hash, &stem, &pdf)?;
@@ -642,6 +707,9 @@ pub async fn import_files(
             failed: 0,
             imported_ids: Vec::new(),
         };
+        // One LibreOffice process for the whole batch (no-op when
+        // convert-on-import is off or LibreOffice is absent).
+        let preconverted = build_pptx_preconvert_cache(&state, &paths);
         for raw in &paths {
             let canonical = match Path::new(raw).canonicalize() {
                 Ok(p) => p,
@@ -650,7 +718,7 @@ pub async fn import_files(
                     continue;
                 }
             };
-            match import_to_library(&state, &canonical) {
+            match import_to_library(&state, &canonical, Some(&preconverted)) {
                 Ok((id, true)) => {
                     report.imported += 1;
                     report.imported_ids.push(id);
@@ -1225,6 +1293,63 @@ pub async fn export_bundle(
     .map_err(|e| e.to_string())?
 }
 
+/// After a bundle import, batch-convert any still-native
+/// presentation rows through one LibreOffice process when the
+/// convert-on-import setting is on (converted rows store as PDFs
+/// and drop out of the native-pptx set, so this is idempotent).
+/// Runs before the indexer scan so converted PDFs index as PDFs.
+/// Failures keep the native original, mirroring file import.
+fn convert_imported_presentations(state: &Arc<AppState>) {
+    if !convert_pptx_on_import_enabled(state) || crate::tools::libreoffice_path().is_none() {
+        return;
+    }
+    let docs = {
+        let storage = state.storage.lock().unwrap();
+        match storage.list_library() {
+            Ok(docs) => docs,
+            Err(_) => return,
+        }
+    };
+    let mut targets: Vec<(String, String, Vec<u8>)> = Vec::new();
+    for doc in docs {
+        if doc.kind != DocumentKind::Pptx || doc.deleted_at_unix.is_some() {
+            continue;
+        }
+        let Ok(bytes) = read_blob_bytes(state, &doc.id) else {
+            continue;
+        };
+        if !is_pptx_package(&bytes) {
+            continue;
+        }
+        let stem = Path::new(&doc.original_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document")
+            .to_string();
+        targets.push((doc.id, stem, bytes));
+    }
+    if targets.is_empty() {
+        return;
+    }
+    let refs: Vec<(&[u8], &str, &str)> = targets
+        .iter()
+        .map(|(_, _, bytes)| (bytes.as_slice(), "pptx", "PowerPoint presentation"))
+        .collect();
+    let results = crate::tools::libreoffice_convert_many(&refs);
+    for ((id, stem, _), result) in targets.into_iter().zip(results) {
+        match result {
+            Ok(pdf) => {
+                let _ = store_converted_pptx_pdf(state, &id, &stem, &pdf);
+            }
+            Err(e) => {
+                eprintln!(
+                    "[import] LibreOffice presentation conversion failed, keeping original: {e}"
+                );
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn import_bundle(
     path: String,
@@ -1235,6 +1360,7 @@ pub async fn import_bundle(
     let path = PathBuf::from(path);
     tauri::async_runtime::spawn_blocking(move || {
         let report = bundle::import_bundle(&state, &path, passphrase.as_deref())?;
+        convert_imported_presentations(&state);
         scan_unindexed(&state);
         backfill_document_notes(&state);
         Ok(report)
