@@ -206,12 +206,16 @@ fn write_live_annotations(
         groups.entry((ann.page, key)).or_default().push(ann);
     }
     let mut written = 0u64;
+    let mut box_cache: std::collections::HashMap<lopdf::ObjectId, PdfBox> =
+        std::collections::HashMap::new();
     for ((page, key), rows) in &groups {
         let Some(&page_id) = pages.get(&(page + 1)) else {
             continue;
         };
         let first = rows[0];
-        let b = export_page_box(doc, page_id);
+        let b = *box_cache
+            .entry(page_id)
+            .or_insert_with(|| export_page_box(doc, page_id));
         let kind = first.kind;
         if kind == AnnotationKind::Drawing && rows.iter().all(|r| r.strokes.is_empty()) {
             continue;

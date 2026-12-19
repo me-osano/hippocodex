@@ -21,9 +21,11 @@ pub const MAX_PAGES: u32 = 5000;
 pub const MAX_OUTPUTS: usize = 500;
 pub const MAX_JPEG_BYTES: u64 = 32 * 1024 * 1024;
 
-pub use convert::{docx_to_pdf, images_to_pdf, markdown_to_pdf, png_to_jpeg};
+pub use convert::{
+    docx_to_pdf, images_to_pdf, images_to_pdf_streaming, markdown_to_pdf, png_to_jpeg, rgb_to_jpeg,
+};
 pub use pdf::{
     CompressLevel, CompressOptions, add_page_numbers_pdf, compress_pdf, compress_pdf_options,
-    merge_pdfs, organize_pdf, pdf_page_count, pdf_to_markdown, pdf_to_text, split_pdf,
-    watermark_pdf,
+    merge_pdfs, merge_pdfs_streaming, organize_pdf, pdf_page_count, pdf_to_markdown, pdf_to_text,
+    split_pdf, watermark_pdf,
 };

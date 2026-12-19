@@ -75,6 +75,37 @@ fn font_dict(name: &str) -> Object {
 /// Assemble pages into a complete PDF document. Standard fonts F1
 /// (Helvetica), F2 (Helvetica-Bold), F3 (Courier), F4 (Helvetica-Oblique)
 /// are registered on every page.
+/// Streams must be indirect objects in PDF — including streams
+/// nested inside dictionaries/arrays (e.g. an XObject dictionary
+/// holding an image stream). Hoist every nested stream to its own
+/// indirect object, replacing it with a reference. (Top-level-only
+/// handling here previously serialized inline streams inside the
+/// page dictionary, which lopdf's own parser then dropped along
+/// with the page object.)
+fn indirectify_streams(doc: &mut Document, obj: Object) -> Object {
+    match obj {
+        Object::Stream(_) => {
+            let id = doc.add_object(obj);
+            Object::Reference(id)
+        }
+        Object::Dictionary(dict) => {
+            let mut out = Dictionary::new();
+            for (key, value) in dict {
+                let value = indirectify_streams(doc, value);
+                out.set(key, value);
+            }
+            Object::Dictionary(out)
+        }
+        Object::Array(items) => Object::Array(
+            items
+                .into_iter()
+                .map(|o| indirectify_streams(doc, o))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 pub fn build_pdf(pages: Vec<BuiltPage>) -> Result<Vec<u8>, String> {
     let mut doc = Document::new();
     let pages_id = doc.new_object_id();
@@ -84,43 +115,50 @@ pub fn build_pdf(pages: Vec<BuiltPage>) -> Result<Vec<u8>, String> {
     let f_oblique = doc.add_object(font_dict("Helvetica-Oblique"));
     let f_mono = doc.add_object(font_dict("Courier"));
 
+    // One shared default resources object (fonts + ProcSet) for pages
+    // without extra resources — the common case for text converters.
+    let mut fonts = Dictionary::new();
+    fonts.set("F1", Object::Reference(f_regular));
+    fonts.set("F2", Object::Reference(f_bold));
+    fonts.set("F3", Object::Reference(f_mono));
+    fonts.set("F4", Object::Reference(f_oblique));
+    let mut default_resources = Dictionary::new();
+    default_resources.set("Font", Object::Dictionary(fonts));
+    default_resources.set(
+        "ProcSet",
+        Object::Array(vec![
+            Object::Name(b"PDF".to_vec()),
+            Object::Name(b"Text".to_vec()),
+            Object::Name(b"ImageB".to_vec()),
+            Object::Name(b"ImageC".to_vec()),
+            Object::Name(b"ImageI".to_vec()),
+        ]),
+    );
+    let default_resources_template = default_resources.clone();
+    let default_resources_id = doc.add_object(Object::Dictionary(default_resources));
+
     let mut kids: Vec<Object> = Vec::new();
     for page in pages {
+        let BuiltPage {
+            width,
+            height,
+            content,
+            extra_resources,
+        } = page;
         let mut stream_dict = Dictionary::new();
-        stream_dict.set("Length", Object::Integer(page.content.len() as i64));
-        let content_id = doc.add_object(Object::Stream(lopdf::Stream::new(
-            stream_dict,
-            page.content.clone(),
-        )));
+        stream_dict.set("Length", Object::Integer(content.len() as i64));
+        let content_id = doc.add_object(Object::Stream(lopdf::Stream::new(stream_dict, content)));
 
-        let mut fonts = Dictionary::new();
-        fonts.set("F1", Object::Reference(f_regular));
-        fonts.set("F2", Object::Reference(f_bold));
-        fonts.set("F3", Object::Reference(f_mono));
-        fonts.set("F4", Object::Reference(f_oblique));
-        let mut resources = Dictionary::new();
-        resources.set("Font", Object::Dictionary(fonts));
-        resources.set(
-            "ProcSet",
-            Object::Array(vec![
-                Object::Name(b"PDF".to_vec()),
-                Object::Name(b"Text".to_vec()),
-                Object::Name(b"ImageB".to_vec()),
-                Object::Name(b"ImageC".to_vec()),
-                Object::Name(b"ImageI".to_vec()),
-            ]),
-        );
-        for (key, value) in page.extra_resources {
-            // Streams must be indirect objects; inline streams in a
-            // resource dictionary are invalid PDF.
-            let value = if matches!(value, Object::Stream(_)) {
-                let id = doc.add_object(value);
-                Object::Reference(id)
-            } else {
-                value
-            };
-            resources.set(key, value);
-        }
+        let resources_ref = if extra_resources.is_empty() {
+            Object::Reference(default_resources_id)
+        } else {
+            let mut resources = default_resources_template.clone();
+            for (key, value) in extra_resources {
+                let value = indirectify_streams(&mut doc, value);
+                resources.set(key, value);
+            }
+            Object::Reference(doc.add_object(Object::Dictionary(resources)))
+        };
 
         let mut page_dict = Dictionary::new();
         page_dict.set("Type", Object::Name(b"Page".to_vec()));
@@ -130,12 +168,12 @@ pub fn build_pdf(pages: Vec<BuiltPage>) -> Result<Vec<u8>, String> {
             Object::Array(vec![
                 Object::Integer(0),
                 Object::Integer(0),
-                Object::Real(page.width),
-                Object::Real(page.height),
+                Object::Real(width),
+                Object::Real(height),
             ]),
         );
         page_dict.set("Contents", Object::Reference(content_id));
-        page_dict.set("Resources", Object::Dictionary(resources));
+        page_dict.set("Resources", resources_ref);
         let page_id = doc.add_object(Object::Dictionary(page_dict));
         kids.push(Object::Reference(page_id));
     }
@@ -177,38 +215,42 @@ fn wrap_line(text: &str, max_chars: usize) -> Vec<String> {
     if max_chars == 0 {
         return vec![text.to_string()];
     }
+    // Single pass with incremental char counts: the previous version
+    // recounted `current` per word and the whole remainder per chunk
+    // of a long word (quadratic on long unbroken lines).
     let mut lines = Vec::new();
     let mut current = String::new();
+    let mut current_len = 0usize;
     for word in text.split_whitespace() {
-        if word.chars().count() > max_chars {
+        let word_len = word.chars().count();
+        if word_len > max_chars {
             if !current.is_empty() {
                 lines.push(std::mem::take(&mut current));
             }
-            let mut rest = word;
-            while rest.chars().count() > max_chars {
-                let split: String = rest.chars().take(max_chars).collect();
-                lines.push(split);
-                rest = &rest[rest
-                    .char_indices()
-                    .nth(max_chars)
-                    .map(|(i, _)| i)
-                    .unwrap_or(rest.len())..];
+            let mut start_byte = 0usize;
+            let mut count = 0usize;
+            for (byte_idx, _) in word.char_indices() {
+                if count == max_chars {
+                    lines.push(word[start_byte..byte_idx].to_string());
+                    start_byte = byte_idx;
+                    count = 0;
+                }
+                count += 1;
             }
-            current = rest.to_string();
+            current = word[start_byte..].to_string();
+            current_len = current.chars().count();
             continue;
         }
-        let candidate_len = if current.is_empty() {
-            word.chars().count()
-        } else {
-            current.chars().count() + 1 + word.chars().count()
-        };
-        if candidate_len > max_chars && !current.is_empty() {
+        if current_len > 0 && current_len + 1 + word_len > max_chars {
             lines.push(std::mem::take(&mut current));
+            current_len = 0;
         }
-        if !current.is_empty() {
+        if current_len > 0 {
             current.push(' ');
+            current_len += 1;
         }
         current.push_str(word);
+        current_len += word_len;
     }
     if !current.is_empty() {
         lines.push(current);

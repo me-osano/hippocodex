@@ -49,40 +49,41 @@ impl Copier<'_> {
             .get_object(id)
             .map_err(|e| format!("could not read PDF object: {e}"))?
             .clone();
-        let remapped = self.remap(&obj)?;
+        let remapped = self.remap_owned(obj)?;
         self.target.set_object(new_id, remapped);
         Ok(new_id)
     }
 
-    fn remap(&mut self, obj: &Object) -> Result<Object, String> {
+    /// Consume the (already cloned-from-source) object, moving
+    /// sub-objects instead of cloning stream bytes a second time.
+    fn remap_owned(&mut self, obj: Object) -> Result<Object, String> {
         match obj {
-            Object::Reference(id) => Ok(Object::Reference(self.copy_object(*id)?)),
+            Object::Reference(id) => Ok(Object::Reference(self.copy_object(id)?)),
             Object::Dictionary(dict) => {
                 let mut out = Dictionary::new();
-                for (key, value) in dict.iter() {
-                    let mapped = self.remap(value)?;
-                    out.set(key.clone(), mapped);
+                for (key, value) in dict {
+                    let mapped = self.remap_owned(value)?;
+                    out.set(key, mapped);
                 }
                 Ok(Object::Dictionary(out))
             }
             Object::Array(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {
-                    out.push(self.remap(item)?);
+                    out.push(self.remap_owned(item)?);
                 }
                 Ok(Object::Array(out))
             }
-            Object::Stream(stream) => {
-                let mut out = stream.clone();
-                let mut dict = Dictionary::new();
-                for (key, value) in stream.dict.iter() {
-                    let mapped = self.remap(value)?;
-                    dict.set(key.clone(), mapped);
+            Object::Stream(mut stream) => {
+                let dict_obj = std::mem::replace(&mut stream.dict, Dictionary::new());
+                if let Object::Dictionary(remapped) =
+                    self.remap_owned(Object::Dictionary(dict_obj))?
+                {
+                    stream.dict = remapped;
                 }
-                out.dict = dict;
-                Ok(Object::Stream(out))
+                Ok(Object::Stream(stream))
             }
-            other => Ok(other.clone()),
+            other => Ok(other),
         }
     }
 }
@@ -110,62 +111,76 @@ fn inherited_attrs(src: &Document, page_id: ObjectId) -> Vec<(Vec<u8>, Object)> 
     found
 }
 
-/// Build a new document containing the given pages (1-based, in order)
-/// copied from the given sources.
-fn new_document_with_pages(sources: &[(&Document, Vec<u32>)]) -> Result<Document, String> {
+/// Fresh skeleton document (catalog + empty Pages node); returns the
+/// document and the Pages object id to append page kids into.
+fn empty_pages_document() -> (Document, ObjectId) {
     let mut target = Document::new();
     let pages_id = target.new_object_id();
     let catalog_id = target.new_object_id();
-    {
-        let mut pages_dict = Dictionary::new();
-        pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
-        pages_dict.set("Kids", Object::Array(Vec::new()));
-        pages_dict.set("Count", Object::Integer(0));
-        target.set_object(pages_id, Object::Dictionary(pages_dict));
-        let mut catalog = Dictionary::new();
-        catalog.set("Type", Object::Name(b"Catalog".to_vec()));
-        catalog.set("Pages", Object::Reference(pages_id));
-        target.set_object(catalog_id, Object::Dictionary(catalog));
-    }
+    let mut pages_dict = Dictionary::new();
+    pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
+    pages_dict.set("Kids", Object::Array(Vec::new()));
+    pages_dict.set("Count", Object::Integer(0));
+    target.set_object(pages_id, Object::Dictionary(pages_dict));
+    let mut catalog = Dictionary::new();
+    catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+    catalog.set("Pages", Object::Reference(pages_id));
+    target.set_object(catalog_id, Object::Dictionary(catalog));
     target.trailer.set("Root", Object::Reference(catalog_id));
+    (target, pages_id)
+}
 
-    let mut kids: Vec<Object> = Vec::new();
-    for (src, page_numbers) in sources {
-        let pages_map = src.get_pages();
-        let mut copier = Copier {
-            src,
-            target: &mut target,
-            map: HashMap::new(),
+/// Copy `page_numbers` (1-based) from `src` into `target`, appending
+/// the new page references to `kids`.
+fn append_source_pages(
+    target: &mut Document,
+    pages_id: ObjectId,
+    src: &Document,
+    page_numbers: &[u32],
+    kids: &mut Vec<Object>,
+) -> Result<(), String> {
+    let pages_map = src.get_pages();
+    let mut copier = Copier {
+        src,
+        target,
+        map: HashMap::new(),
+    };
+    for &page_number in page_numbers {
+        let Some(&src_page_id) = pages_map.get(&page_number) else {
+            return Err(format!("page {page_number} is out of range"));
         };
-        for &page_number in page_numbers {
-            let Some(&src_page_id) = pages_map.get(&page_number) else {
-                return Err(format!("page {page_number} is out of range"));
-            };
-            let inherited = inherited_attrs(src, src_page_id);
-            let new_page_id = copier.copy_object(src_page_id)?;
-            let inherited_mapped: Vec<(Vec<u8>, Object)> = inherited
-                .into_iter()
-                .map(|(k, v)| {
-                    let mapped = copier.remap(&v)?;
-                    Ok((k, mapped))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            let page_obj = copier
-                .target
-                .get_object_mut(new_page_id)
-                .map_err(|e| format!("could not fix copied page: {e}"))?;
-            let dict = page_obj
-                .as_dict_mut()
-                .map_err(|_| "copied page is not a dictionary".to_string())?;
-            dict.set("Parent", Object::Reference(pages_id));
-            for (key, value) in inherited_mapped {
-                if !dict.has(&key) {
-                    dict.set(key, value);
-                }
+        let inherited = inherited_attrs(src, src_page_id);
+        let new_page_id = copier.copy_object(src_page_id)?;
+        let inherited_mapped: Vec<(Vec<u8>, Object)> = inherited
+            .into_iter()
+            .map(|(k, v)| {
+                let mapped = copier.remap_owned(v)?;
+                Ok((k, mapped))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let page_obj = copier
+            .target
+            .get_object_mut(new_page_id)
+            .map_err(|e| format!("could not fix copied page: {e}"))?;
+        let dict = page_obj
+            .as_dict_mut()
+            .map_err(|_| "copied page is not a dictionary".to_string())?;
+        dict.set("Parent", Object::Reference(pages_id));
+        for (key, value) in inherited_mapped {
+            if !dict.has(&key) {
+                dict.set(key, value);
             }
-            kids.push(Object::Reference(new_page_id));
         }
+        kids.push(Object::Reference(new_page_id));
     }
+    Ok(())
+}
+
+fn finish_pages_tree(
+    target: &mut Document,
+    pages_id: ObjectId,
+    kids: Vec<Object>,
+) -> Result<(), String> {
     let count = kids.len() as i64;
     let pages_obj = target
         .get_object_mut(pages_id)
@@ -175,37 +190,63 @@ fn new_document_with_pages(sources: &[(&Document, Vec<u32>)]) -> Result<Document
         .map_err(|_| "pages root is not a dictionary".to_string())?;
     pages_dict.set("Kids", Object::Array(kids));
     pages_dict.set("Count", Object::Integer(count));
+    Ok(())
+}
+
+/// Build a new document containing the given pages (1-based, in order)
+/// copied from the given sources.
+fn new_document_with_pages(sources: &[(&Document, Vec<u32>)]) -> Result<Document, String> {
+    let (mut target, pages_id) = empty_pages_document();
+    let mut kids: Vec<Object> = Vec::new();
+    for (src, page_numbers) in sources {
+        append_source_pages(&mut target, pages_id, src, page_numbers, &mut kids)?;
+    }
+    finish_pages_tree(&mut target, pages_id, kids)?;
     Ok(target)
 }
 
 pub fn merge_pdfs(inputs: &[Vec<u8>]) -> Result<Vec<u8>, String> {
-    if inputs.is_empty() {
+    merge_pdfs_streaming(inputs.iter().map(Ok))
+}
+
+/// Merge PDFs pulled lazily from an iterator: each input's bytes and
+/// parsed document are dropped before the next item is requested, so
+/// peak memory stays at (output document + one input + one parsed
+/// source) regardless of file count. The desktop shell uses this to
+/// read picked/library files one at a time instead of materializing
+/// every input up front.
+pub fn merge_pdfs_streaming<I, B>(inputs: I) -> Result<Vec<u8>, String>
+where
+    I: Iterator<Item = Result<B, String>>,
+    B: AsRef<[u8]>,
+{
+    let mut inputs = inputs.peekable();
+    if inputs.peek().is_none() {
         return Err("choose at least one PDF to merge".to_string());
     }
-    if inputs.len() > MAX_FILES {
-        return Err(format!("too many files to merge (max {MAX_FILES})"));
-    }
-    let mut docs: Vec<Document> = Vec::with_capacity(inputs.len());
+    let (mut target, pages_id) = empty_pages_document();
+    let mut kids: Vec<Object> = Vec::new();
     let mut total_pages: u32 = 0;
-    for bytes in inputs {
-        let doc = load_pdf(bytes)?;
-        total_pages = total_pages.saturating_add(doc.get_pages().len() as u32);
+    let mut file_count: usize = 0;
+    for item in inputs {
+        file_count += 1;
+        if file_count > MAX_FILES {
+            return Err(format!("too many files to merge (max {MAX_FILES})"));
+        }
+        let bytes = item?;
+        let doc = load_pdf(bytes.as_ref())?;
+        let count = doc.get_pages().len() as u32;
+        total_pages = total_pages.saturating_add(count);
         if total_pages > MAX_PAGES {
             return Err(format!(
                 "combined document is too large (max {MAX_PAGES} pages)"
             ));
         }
-        docs.push(doc);
+        let page_numbers: Vec<u32> = (1..=count).collect();
+        append_source_pages(&mut target, pages_id, &doc, &page_numbers, &mut kids)?;
     }
-    let sources: Vec<(&Document, Vec<u32>)> = docs
-        .iter()
-        .map(|doc| {
-            let pages: Vec<u32> = (1..=doc.get_pages().len() as u32).collect();
-            (doc, pages)
-        })
-        .collect();
-    let mut merged = new_document_with_pages(&sources)?;
-    save_pdf(&mut merged)
+    finish_pages_tree(&mut target, pages_id, kids)?;
+    save_pdf(&mut target)
 }
 
 pub fn split_pdf(bytes: &[u8], ranges: &[(u32, u32)]) -> Result<Vec<Vec<u8>>, String> {
@@ -213,6 +254,18 @@ pub fn split_pdf(bytes: &[u8], ranges: &[(u32, u32)]) -> Result<Vec<Vec<u8>>, St
     let total = doc.get_pages().len() as u32;
     if ranges.is_empty() || ranges.len() > crate::MAX_OUTPUTS {
         return Err("choose between 1 and 500 output ranges".to_string());
+    }
+    // Overlapping ranges re-copy pages per output; bound the total
+    // copied pages so 500 ranges over a 5000-page document cannot
+    // amplify into millions of object copies.
+    let copied: u64 = ranges
+        .iter()
+        .map(|&(start, end)| u64::from(end.saturating_sub(start) + 1))
+        .sum();
+    if copied > u64::from(MAX_PAGES) {
+        return Err(format!(
+            "split ranges copy {copied} pages in total (max {MAX_PAGES})"
+        ));
     }
     let mut out = Vec::with_capacity(ranges.len());
     for &(start, end) in ranges {
@@ -355,7 +408,7 @@ fn filter_names(dict: &Dictionary) -> Vec<String> {
     out
 }
 
-fn encode_jpeg_image(img: &image::DynamicImage, quality: u8) -> Result<Vec<u8>, String> {
+fn encode_jpeg_image(img: image::DynamicImage, quality: u8) -> Result<Vec<u8>, String> {
     use image::ImageEncoder as _;
     let mut out: Vec<u8> = Vec::new();
     let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
@@ -366,6 +419,14 @@ fn encode_jpeg_image(img: &image::DynamicImage, quality: u8) -> Result<Vec<u8>, 
                 gray.width(),
                 gray.height(),
                 image::ExtendedColorType::L8,
+            )
+            .map_err(|e| format!("could not encode JPEG: {e}"))?,
+        image::DynamicImage::ImageRgb8(rgb) => encoder
+            .write_image(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                image::ExtendedColorType::Rgb8,
             )
             .map_err(|e| format!("could not encode JPEG: {e}"))?,
         other => {
@@ -383,15 +444,46 @@ fn encode_jpeg_image(img: &image::DynamicImage, quality: u8) -> Result<Vec<u8>, 
     Ok(out)
 }
 
+/// Pixel layout of a FlateDecode image stream (resolved once,
+/// sequentially, before parallel decode workers see the payload).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PixelLayout {
+    Rgb,
+    Gray,
+    Other,
+}
+
+fn pixel_layout(doc: &Document, dict: &Dictionary) -> PixelLayout {
+    let Some(cs) = stream_dict_get(dict, b"ColorSpace").and_then(|o| resolve_object(doc, o)) else {
+        return PixelLayout::Other;
+    };
+    match cs {
+        Object::Name(n) if n == b"DeviceRGB" => PixelLayout::Rgb,
+        Object::Name(n) if n == b"DeviceGray" => PixelLayout::Gray,
+        Object::Array(items) if items.len() >= 2 => {
+            let n = resolve_object(doc, &items[1])
+                .and_then(|o| o.as_dict().ok())
+                .and_then(|d| d.get(b"N").ok())
+                .and_then(|o| o.as_i64().ok());
+            match n {
+                Some(3) => PixelLayout::Rgb,
+                Some(1) => PixelLayout::Gray,
+                _ => PixelLayout::Other,
+            }
+        }
+        _ => PixelLayout::Other,
+    }
+}
+
 /// Decode an image XObject stream to a DynamicImage where the filter
 /// chain is supported (DCTDecode passthrough decoded as JPEG, or a
 /// single FlateDecode at 8 bits/pixel-component in RGB/Gray). Masked
 /// (SMask) images and CMYK are skipped by the caller.
 fn decode_image_stream(
-    doc: &Document,
     dict: &Dictionary,
     content: &[u8],
-    decompressed: &[u8],
+    decompressed: Vec<u8>,
+    layout: PixelLayout,
 ) -> Option<image::DynamicImage> {
     let width = stream_dict_get(dict, b"Width")?.as_i64().ok()? as u32;
     let height = stream_dict_get(dict, b"Height")?.as_i64().ok()? as u32;
@@ -409,21 +501,10 @@ fn decode_image_stream(
         return image::load_from_memory(content).ok();
     }
     if filters.len() == 1 && filters[0] == "FlateDecode" {
-        let cs_obj = resolve_object(doc, stream_dict_get(dict, b"ColorSpace")?)?;
-        let components = match cs_obj {
-            Object::Name(n) if n == b"DeviceRGB" => 3,
-            Object::Name(n) if n == b"DeviceGray" => 1,
-            Object::Array(items) if !items.is_empty() => {
-                // [/ICCBased ref]: component count from the profile N.
-                let profile = resolve_object(doc, &items[1.min(items.len() - 1)])?;
-                let n = profile
-                    .as_dict()
-                    .ok()
-                    .and_then(|d| d.get(b"N").ok())
-                    .and_then(|o| o.as_i64().ok())?;
-                n as usize
-            }
-            _ => return None,
+        let components = match layout {
+            PixelLayout::Rgb => 3,
+            PixelLayout::Gray => 1,
+            PixelLayout::Other => return None,
         };
         let expected = (width as usize)
             .checked_mul(height as usize)?
@@ -431,7 +512,10 @@ fn decode_image_stream(
         if decompressed.len() < expected {
             return None;
         }
-        let raw = decompressed[..expected].to_vec();
+        // Move the buffer instead of copying the slice when the
+        // decompressed stream is exactly the pixel data (the norm).
+        let mut raw = decompressed;
+        raw.truncate(expected);
         return match components {
             3 => image::RgbImage::from_raw(width, height, raw).map(image::DynamicImage::ImageRgb8),
             1 => {
@@ -443,21 +527,19 @@ fn decode_image_stream(
     None
 }
 
-type ImageTargets = (HashMap<ObjectId, (u32, u32)>, Vec<Vec<ObjectId>>);
-
 /// Collect image XObject targets: object id -> max (target w,h) px
-/// over the pages that use it (page box at the level's DPI), plus the
-/// image ids used per page (for per-page progress reporting).
-fn collect_image_targets(doc: &Document, pages: &[(u32, ObjectId)], dpi: i64) -> ImageTargets {
+/// over the pages that use it (page box at the level's DPI).
+fn collect_image_targets(
+    doc: &Document,
+    pages: &[(u32, ObjectId)],
+    dpi: i64,
+) -> HashMap<ObjectId, (u32, u32)> {
     let mut targets: HashMap<ObjectId, (u32, u32)> = HashMap::new();
-    let mut per_page: Vec<Vec<ObjectId>> = Vec::with_capacity(pages.len());
     for &(_no, page_id) in pages {
-        let mut page_images: Vec<ObjectId> = Vec::new();
         let (_x, _y, w, h) = crate::annotated::export_page_box(doc, page_id);
         let tw = ((w / 72.0 * dpi as f64).round() as i64).max(1) as u32;
         let th = ((h / 72.0 * dpi as f64).round() as i64).max(1) as u32;
         let Ok((direct, inherited_ids)) = doc.get_page_resources(page_id) else {
-            per_page.push(page_images);
             continue;
         };
         let mut dicts: Vec<&Dictionary> = Vec::new();
@@ -491,26 +573,88 @@ fn collect_image_targets(doc: &Document, pages: &[(u32, ObjectId)], dpi: i64) ->
                 {
                     continue;
                 }
-                if !page_images.contains(image_id) {
-                    page_images.push(*image_id);
-                }
                 let entry = targets.entry(*image_id).or_insert((0, 0));
                 entry.0 = entry.0.max(tw);
                 entry.1 = entry.1.max(th);
             }
         }
-        per_page.push(page_images);
     }
-    (targets, per_page)
+    targets
+}
+
+/// One image's decode inputs, owned so worker threads never borrow
+/// the document. Only the buffer the filter chain needs is populated
+/// (raw JPEG bytes for DCTDecode, decompressed pixels for Flate).
+struct CompressPayload {
+    id: ObjectId,
+    dict: Dictionary,
+    raw: Vec<u8>,
+    decompressed: Vec<u8>,
+    layout: PixelLayout,
+    target_w: u32,
+    target_h: u32,
+    stored_len: usize,
+}
+
+struct CompressReplacement {
+    id: ObjectId,
+    jpeg: Vec<u8>,
+    new_w: u32,
+    new_h: u32,
+    grayscale: bool,
+}
+
+/// Decode → downscale → JPEG-encode one image. Runs on worker
+/// threads; returns `None` for unsupported or already-optimal images.
+fn process_compress_payload(
+    payload: &CompressPayload,
+    quality: u8,
+    grayscale: bool,
+) -> Option<CompressReplacement> {
+    let decoded = decode_image_stream(
+        &payload.dict,
+        &payload.raw,
+        payload.decompressed.clone(),
+        payload.layout,
+    )?;
+    let (w, h) = (decoded.width(), decoded.height());
+    if w <= payload.target_w && h <= payload.target_h {
+        return None;
+    }
+    let ratio = (payload.target_w as f32 / w as f32).min(payload.target_h as f32 / h as f32);
+    let new_w = ((w as f32 * ratio).round() as u32).max(1);
+    let new_h = ((h as f32 * ratio).round() as u32).max(1);
+    let resized = decoded.resize(new_w, new_h, image::imageops::FilterType::Triangle);
+    let prepared = if grayscale && !matches!(resized, image::DynamicImage::ImageLuma8(_)) {
+        image::DynamicImage::ImageLuma8(resized.into_luma8())
+    } else {
+        resized
+    };
+    let is_gray = matches!(prepared, image::DynamicImage::ImageLuma8(_));
+    let jpeg = encode_jpeg_image(prepared, quality).ok()?;
+    if jpeg.len() >= payload.stored_len {
+        return None;
+    }
+    Some(CompressReplacement {
+        id: payload.id,
+        jpeg,
+        new_w,
+        new_h,
+        grayscale: is_gray,
+    })
 }
 
 /// Compress with a named level. Equivalent to `compress_pdf` for
 /// `Lossless`. For lossy levels, embedded raster images are
 /// downscaled to the level DPI (relative to page size) and re-encoded
-/// as JPEG; text and vectors are untouched. `progress(done, total)`
-/// is called per page and must return false to abort (the caller then
-/// surfaces a cancellation error and writes nothing). If the result
-/// is not smaller than the input, the original bytes are returned.
+/// as JPEG; text and vectors are untouched. Images are decoded,
+/// downscaled and re-encoded in bounded parallel chunks (pixel
+/// budget enforced from stream-dict dimensions before decoding).
+/// `progress(done, total)` reports pages for `Lossless` and admitted
+/// images for lossy levels, and must return false to abort (the
+/// caller then surfaces a cancellation error and writes nothing).
+/// If the result is not smaller than the input, the original bytes
+/// are returned.
 pub fn compress_pdf_options(
     bytes: &[u8],
     options: &CompressOptions,
@@ -530,79 +674,164 @@ pub fn compress_pdf_options(
         return Ok(out);
     }
     let (dpi, quality) = options.level.target();
-    let (targets, per_page) = collect_image_targets(&doc, &pages, dpi);
-    // Cumulative decoded-pixel budget bounds memory/time on hostile
-    // or merely enormous files; images past it are left as-is.
+    let targets = collect_image_targets(&doc, &pages, dpi);
+    // Work list from stream-dict dimensions, so the cumulative
+    // decoded-pixel budget is enforced *before* any image is decoded
+    // (previously a single huge image was fully decoded, then skipped).
     const PIXEL_BUDGET: u64 = 120_000_000;
-    let mut decoded_pixels: u64 = 0;
-    let mut processed: HashSet<ObjectId> = HashSet::new();
-    for (page_index, image_ids) in per_page.iter().enumerate() {
-        if !progress(page_index as u32, total) {
-            return Err("cancelled".to_string());
+    struct WorkItem {
+        id: ObjectId,
+        dict: Dictionary,
+        target_w: u32,
+        target_h: u32,
+        pixels: u64,
+    }
+    let mut work: Vec<WorkItem> = Vec::new();
+    let mut sorted_ids: Vec<ObjectId> = targets.keys().copied().collect();
+    sorted_ids.sort();
+    for id in sorted_ids {
+        let Some(&(target_w, target_h)) = targets.get(&id) else {
+            continue;
+        };
+        let Ok(obj) = doc.get_object(id) else {
+            continue;
+        };
+        let Ok(stream) = obj.as_stream() else {
+            continue;
+        };
+        if stream.dict.has(b"SMask") {
+            continue;
         }
-        for image_id in image_ids {
-            if !processed.insert(*image_id) {
-                continue;
+        let (Some(w), Some(h)) = (
+            stream_dict_get(&stream.dict, b"Width").and_then(|o| o.as_i64().ok()),
+            stream_dict_get(&stream.dict, b"Height").and_then(|o| o.as_i64().ok()),
+        ) else {
+            continue;
+        };
+        if w <= 0 || h <= 0 || (w as u32 <= target_w && h as u32 <= target_h) {
+            continue;
+        }
+        work.push(WorkItem {
+            id,
+            dict: stream.dict.clone(),
+            target_w,
+            target_h,
+            pixels: w as u64 * h as u64,
+        });
+    }
+    // Admit a deterministic prefix within the budget (sorted ids).
+    let mut admitted: u64 = 0;
+    let mut admitted_end = 0usize;
+    for (i, item) in work.iter().enumerate() {
+        if admitted + item.pixels > PIXEL_BUDGET {
+            break;
+        }
+        admitted += item.pixels;
+        admitted_end = i + 1;
+    }
+    work.truncate(admitted_end);
+    let total_items = work.len() as u32;
+    if !progress(0, total_items) {
+        return Err("cancelled".to_string());
+    }
+
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 4);
+    let mut done: u32 = 0;
+    let mut idx = 0usize;
+    while idx < work.len() {
+        // Build one bounded chunk of owned payloads (sequential
+        // extraction from the document, then parallel processing).
+        let chunk_start = idx;
+        let mut chunk: Vec<CompressPayload> = Vec::new();
+        let mut chunk_pixels: u64 = 0;
+        let mut chunk_bytes: usize = 0;
+        while idx < work.len() {
+            let item = &work[idx];
+            if !chunk.is_empty()
+                && (chunk.len() >= 8
+                    || chunk_pixels + item.pixels > 32_000_000
+                    || chunk_bytes > 64 * 1024 * 1024)
+            {
+                break;
             }
-            let Some(&(target_w, target_h)) = targets.get(image_id) else {
+            idx += 1;
+            let Ok(obj) = doc.get_object(item.id) else {
                 continue;
             };
-            let (dict, stored_len, decompressed, raw_content) = {
-                let Ok(obj) = doc.get_object(*image_id) else {
-                    continue;
-                };
-                let Ok(stream) = obj.as_stream() else {
-                    continue;
-                };
-                if stream.dict.has(b"SMask") {
-                    continue;
-                }
-                let decompressed = stream
-                    .decompressed_content()
-                    .unwrap_or_else(|_| stream.content.clone());
-                (
-                    stream.dict.clone(),
-                    stream.content.len(),
-                    decompressed,
-                    stream.content.clone(),
-                )
-            };
-            let Some(decoded) = decode_image_stream(&doc, &dict, &raw_content, &decompressed)
-            else {
+            let Ok(stream) = obj.as_stream() else {
                 continue;
             };
-            let (w, h) = (decoded.width(), decoded.height());
-            if w <= target_w && h <= target_h {
-                continue;
-            }
-            decoded_pixels = decoded_pixels.saturating_add(w as u64 * h as u64);
-            if decoded_pixels > PIXEL_BUDGET {
-                continue;
-            }
-            let ratio = (target_w as f32 / w as f32).min(target_h as f32 / h as f32);
-            let new_w = ((w as f32 * ratio).round() as u32).max(1);
-            let new_h = ((h as f32 * ratio).round() as u32).max(1);
-            let resized = decoded.resize(new_w, new_h, image::imageops::FilterType::Triangle);
-            let prepared = if options.grayscale {
-                image::DynamicImage::ImageLuma8(resized.to_luma8())
+            let filters = filter_names(&item.dict);
+            let is_dct = filters.iter().any(|f| f == "DCTDecode");
+            let layout = if is_dct {
+                PixelLayout::Other
             } else {
-                resized
+                pixel_layout(&doc, &item.dict)
             };
-            let Ok(jpeg) = encode_jpeg_image(&prepared, quality) else {
-                continue;
+            let raw = if is_dct {
+                stream.content.clone()
+            } else {
+                Vec::new()
             };
-            if jpeg.len() >= stored_len {
-                continue;
-            }
-            let grayscale = matches!(prepared, image::DynamicImage::ImageLuma8(_));
+            let decompressed = if !is_dct && filters.len() == 1 && filters[0] == "FlateDecode" {
+                stream
+                    .decompressed_content()
+                    .unwrap_or_else(|_| stream.content.clone())
+            } else {
+                Vec::new()
+            };
+            chunk_bytes += raw.len() + decompressed.len();
+            chunk_pixels += item.pixels;
+            chunk.push(CompressPayload {
+                id: item.id,
+                dict: item.dict.clone(),
+                raw,
+                decompressed,
+                layout,
+                target_w: item.target_w,
+                target_h: item.target_h,
+                stored_len: stream.content.len(),
+            });
+        }
+        let consumed = (idx - chunk_start) as u32;
+
+        let replacements: Vec<CompressReplacement> = if threads > 1 && chunk.len() > 1 {
+            let group = chunk.len().div_ceil(threads).max(1);
+            let grouped: Vec<Vec<Option<CompressReplacement>>> = std::thread::scope(|s| {
+                let mut handles = Vec::new();
+                for group_items in chunk.chunks(group) {
+                    handles.push(s.spawn(move || {
+                        group_items
+                            .iter()
+                            .map(|p| process_compress_payload(p, quality, options.grayscale))
+                            .collect::<Vec<_>>()
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .map(|h| h.join().unwrap_or_default())
+                    .collect()
+            });
+            grouped.into_iter().flatten().flatten().collect()
+        } else {
+            chunk
+                .iter()
+                .filter_map(|p| process_compress_payload(p, quality, options.grayscale))
+                .collect()
+        };
+
+        for replacement in replacements {
             let mut new_dict = Dictionary::new();
             new_dict.set("Type", Object::Name(b"XObject".to_vec()));
             new_dict.set("Subtype", Object::Name(b"Image".to_vec()));
-            new_dict.set("Width", Object::Integer(new_w as i64));
-            new_dict.set("Height", Object::Integer(new_h as i64));
+            new_dict.set("Width", Object::Integer(replacement.new_w as i64));
+            new_dict.set("Height", Object::Integer(replacement.new_h as i64));
             new_dict.set(
                 "ColorSpace",
-                Object::Name(if grayscale {
+                Object::Name(if replacement.grayscale {
                     b"DeviceGray".to_vec()
                 } else {
                     b"DeviceRGB".to_vec()
@@ -610,14 +839,15 @@ pub fn compress_pdf_options(
             );
             new_dict.set("BitsPerComponent", Object::Integer(8));
             new_dict.set("Filter", Object::Name(b"DCTDecode".to_vec()));
-            let new_stream = lopdf::Stream::new(new_dict, jpeg);
-            if let Ok(obj) = doc.get_object_mut(*image_id) {
+            let new_stream = lopdf::Stream::new(new_dict, replacement.jpeg);
+            if let Ok(obj) = doc.get_object_mut(replacement.id) {
                 *obj = Object::Stream(new_stream);
             }
         }
-    }
-    if !progress(total, total) {
-        return Err("cancelled".to_string());
+        done += consumed;
+        if !progress(done, total_items) {
+            return Err("cancelled".to_string());
+        }
     }
     doc.compress();
     doc.prune_objects();
@@ -628,7 +858,6 @@ pub fn compress_pdf_options(
         Ok(out)
     }
 }
-
 fn merged_page_resources(doc: &Document, page_id: ObjectId) -> Dictionary {
     let mut out = Dictionary::new();
     let mut dicts: Vec<Dictionary> = Vec::new();
@@ -665,14 +894,42 @@ fn merged_page_resources(doc: &Document, page_id: ObjectId) -> Dictionary {
     out
 }
 
+/// Set a page's Resources to the merged base resources plus
+/// `mutate`'s additions, reusing one created resources object for
+/// pages that share the same source resources identity (the common
+/// inherited/shared-Resources layout): previously every page got a
+/// freshly cloned merged dictionary and a new object, bloating
+/// output and save time on long documents. Pages with inline
+/// per-page resources key on their own page id (never shared).
 fn set_page_resources(
     doc: &mut Document,
     page_id: ObjectId,
+    cache: &mut HashMap<Vec<ObjectId>, ObjectId>,
     mutate: &dyn Fn(&mut Dictionary),
 ) -> Result<(), String> {
-    let mut resources = merged_page_resources(doc, page_id);
-    mutate(&mut resources);
-    let res_id = doc.add_object(Object::Dictionary(resources));
+    let direct_ref = doc
+        .get_object(page_id)
+        .ok()
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|d| d.get(b"Resources").ok())
+        .and_then(|o| o.as_reference().ok());
+    let inherited_ids: Vec<ObjectId> = doc
+        .get_page_resources(page_id)
+        .map(|(_, ids)| ids)
+        .unwrap_or_default();
+    let mut key: Vec<ObjectId> = Vec::with_capacity(inherited_ids.len() + 1);
+    key.push(direct_ref.unwrap_or(page_id));
+    key.extend(inherited_ids);
+
+    let res_id = if let Some(&cached) = cache.get(&key) {
+        cached
+    } else {
+        let mut resources = merged_page_resources(doc, page_id);
+        mutate(&mut resources);
+        let res_id = doc.add_object(Object::Dictionary(resources));
+        cache.insert(key, res_id);
+        res_id
+    };
     let page_obj = doc
         .get_object_mut(page_id)
         .map_err(|e| format!("could not update page resources: {e}"))?;
@@ -823,6 +1080,7 @@ pub fn watermark_pdf(
     let (r, g, b) = crate::annotated::parse_hex_color("#8A8A8A");
     let escaped = escape_pdf_literal(&text);
     let pages: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+    let mut resources_cache: HashMap<Vec<ObjectId>, ObjectId> = HashMap::new();
     for page_id in pages {
         let (x0, y0, w, h) = crate::annotated::export_page_box(&doc, page_id);
         let size = (w.min(h) * 0.11).clamp(18.0, 120.0);
@@ -853,7 +1111,7 @@ pub fn watermark_pdf(
                 .into_bytes();
         ops.extend_from_slice(&escaped);
         ops.extend_from_slice(b" Tj ET Q\n");
-        set_page_resources(&mut doc, page_id, &move |resources| {
+        set_page_resources(&mut doc, page_id, &mut resources_cache, &move |resources| {
             let mut fonts = resources
                 .get(b"Font")
                 .and_then(Object::as_dict)
@@ -903,6 +1161,7 @@ pub fn add_page_numbers_pdf(
     let mut doc = load_pdf(bytes)?;
     let font_id = make_font_object(&mut doc, b"Helvetica");
     let pages: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+    let mut resources_cache: HashMap<Vec<ObjectId>, ObjectId> = HashMap::new();
     let total = pages.len();
     let size = 10.0f64;
     let margin = 28.0f64;
@@ -941,7 +1200,7 @@ pub fn add_page_numbers_pdf(
         .into_bytes();
         ops.extend_from_slice(&escaped);
         ops.extend_from_slice(b" Tj ET Q\n");
-        set_page_resources(&mut doc, page_id, &move |resources| {
+        set_page_resources(&mut doc, page_id, &mut resources_cache, &move |resources| {
             let mut fonts = resources
                 .get(b"Font")
                 .and_then(Object::as_dict)
@@ -1169,7 +1428,7 @@ fn page_spans(doc: &Document, page_id: ObjectId) -> (Vec<Span>, bool) {
             x,
             y,
             size,
-            text: text.clone(),
+            text,
             font,
         });
         // Advance the text matrix along its x-axis by the approx width.
@@ -1195,10 +1454,11 @@ fn page_spans(doc: &Document, page_id: ObjectId) -> (Vec<Span>, bool) {
                 }
             }
             "cm" if op.operands.len() == 6 => {
-                let m: Vec<f64> = op.operands.iter().filter_map(obj_num).collect();
-                if m.len() == 6 {
-                    ctm = mat_concat([m[0], m[1], m[2], m[3], m[4], m[5]], ctm);
+                let mut m = [0.0f64; 6];
+                for (i, o) in op.operands.iter().enumerate() {
+                    m[i] = obj_num(o).unwrap_or(0.0);
                 }
+                ctm = mat_concat(m, ctm);
             }
             "Tf" if op.operands.len() == 2 => {
                 if let Ok(name) = op.operands[0].as_name() {
@@ -1210,17 +1470,18 @@ fn page_spans(doc: &Document, page_id: ObjectId) -> (Vec<Span>, bool) {
                 leading = -obj_num(&op.operands[0]).unwrap_or(0.0);
             }
             "Tm" if op.operands.len() == 6 => {
-                let m: Vec<f64> = op.operands.iter().filter_map(obj_num).collect();
-                if m.len() == 6 {
-                    tm = [m[0], m[1], m[2], m[3], m[4], m[5]];
-                    tlm = tm;
-                    if m[1].abs() > 0.01 || m[2].abs() > 0.01 {
-                        // Rotated/skewed text (nontrivial off-diagonals
-                        // relative to a possibly scaled diagonal).
-                        let diag = m[0].abs().max(m[3].abs()).max(1e-9);
-                        if m[1].abs() / diag > 0.05 || m[2].abs() / diag > 0.05 {
-                            rotated = true;
-                        }
+                let mut m = [0.0f64; 6];
+                for (i, o) in op.operands.iter().enumerate() {
+                    m[i] = obj_num(o).unwrap_or(0.0);
+                }
+                tm = m;
+                tlm = tm;
+                if m[1].abs() > 0.01 || m[2].abs() > 0.01 {
+                    // Rotated/skewed text (nontrivial off-diagonals
+                    // relative to a possibly scaled diagonal).
+                    let diag = m[0].abs().max(m[3].abs()).max(1e-9);
+                    if m[1].abs() / diag > 0.05 || m[2].abs() / diag > 0.05 {
+                        rotated = true;
                     }
                 }
             }
@@ -1307,17 +1568,20 @@ fn style_wrap(text: &str, bold: bool, italic: bool, mono: bool) -> String {
     }
 }
 
-fn spans_to_lines(mut spans: Vec<Span>) -> Vec<SLine> {
-    spans.retain(|s| !s.text.trim().is_empty() && s.size > 0.0);
+fn spans_to_lines(spans_in: &[Span]) -> Vec<SLine> {
+    let mut spans: Vec<&Span> = spans_in
+        .iter()
+        .filter(|s| !s.text.trim().is_empty() && s.size > 0.0)
+        .collect();
     spans.sort_by(|a, b| {
         b.y.partial_cmp(&a.y)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then(a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal))
     });
     let mut lines: Vec<SLine> = Vec::new();
-    let mut cluster: Vec<Span> = Vec::new();
+    let mut cluster: Vec<&Span> = Vec::new();
     let mut cluster_y = 0.0f64;
-    let flush = |cluster: &mut Vec<Span>, lines: &mut Vec<SLine>| {
+    let flush = |cluster: &mut Vec<&Span>, lines: &mut Vec<SLine>| {
         if cluster.is_empty() {
             return;
         }
@@ -1494,12 +1758,10 @@ fn is_page_number_line(text: &str) -> bool {
         && words.len() >= 2
 }
 
-fn weighted_median_size(pages: &[Vec<Span>]) -> f64 {
+fn weighted_median_size<'a>(pages: impl Iterator<Item = &'a [Span]>) -> f64 {
     let mut weighted: Vec<(f64, usize)> = Vec::new();
-    for page in pages {
-        for span in page {
-            weighted.push(((span.size * 2.0).round() / 2.0, span.text.chars().count()));
-        }
+    for span in pages.flatten() {
+        weighted.push(((span.size * 2.0).round() / 2.0, span.text.chars().count()));
     }
     weighted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let total: usize = weighted.iter().map(|(_, w)| *w).sum();
@@ -1646,12 +1908,13 @@ pub fn text_to_markdown(pages: &[String]) -> String {
 /// the plain-text heuristic for that page only.
 pub fn pdf_to_markdown(bytes: &[u8]) -> Result<String, String> {
     let doc = load_pdf(bytes)?;
-    let fallback_pages = hippo_document::lopdf_text::page_texts(bytes).map_err(|e| {
-        e.replace(
-            "encrypted PDFs are not supported",
-            "encrypted PDFs are not supported by document tools",
-        )
-    })?;
+    // Fallback texts from the already-loaded doc (previously this
+    // re-parsed the whole file via `lopdf_text::page_texts`).
+    let page_numbers: Vec<u32> = doc.get_pages().keys().copied().collect();
+    let fallback_pages: Vec<String> = page_numbers
+        .iter()
+        .map(|no| doc.extract_text(&[*no]).unwrap_or_default())
+        .collect();
     let page_ids: Vec<ObjectId> = doc.get_pages().values().copied().collect();
     let mut all_spans: Vec<Vec<Span>> = Vec::with_capacity(page_ids.len());
     let mut page_usable: Vec<bool> = Vec::with_capacity(page_ids.len());
@@ -1670,12 +1933,11 @@ pub fn pdf_to_markdown(bytes: &[u8]) -> Result<String, String> {
         page_usable.push(usable);
     }
     let body_size = weighted_median_size(
-        &all_spans
+        all_spans
             .iter()
             .zip(&page_usable)
             .filter(|(_, usable)| **usable)
-            .map(|(spans, _)| spans.clone())
-            .collect::<Vec<_>>(),
+            .map(|(spans, _)| spans.as_slice()),
     )
     .max(1.0);
 
@@ -1683,7 +1945,7 @@ pub fn pdf_to_markdown(bytes: &[u8]) -> Result<String, String> {
     let mut page_lines: Vec<Vec<SLine>> = Vec::with_capacity(page_ids.len());
     for (index, page_id) in page_ids.iter().enumerate() {
         if page_usable[index] {
-            let lines = spans_to_lines(all_spans[index].clone());
+            let lines = spans_to_lines(&all_spans[index]);
             let (x0, _y0, w, _h) = crate::annotated::export_page_box(&doc, *page_id);
             // Lines are in page coordinates; the gutter test uses
             // positions relative to the page box origin.
@@ -1739,9 +2001,9 @@ pub fn pdf_to_markdown(bytes: &[u8]) -> Result<String, String> {
         }
     };
 
-    for (index, lines) in page_lines.iter().enumerate() {
+    for (index, lines) in page_lines.into_iter().enumerate() {
         flush(&mut out, &mut paragraph);
-        let mut paragraph_last: Option<SLine> = None;
+        let mut paragraph_last: Option<(f64, f64)> = None;
         let mut in_list = false;
         if !page_usable[index] {
             let page_text = fallback_pages.get(index).cloned().unwrap_or_default();
@@ -1752,11 +2014,12 @@ pub fn pdf_to_markdown(bytes: &[u8]) -> Result<String, String> {
             }
             continue;
         }
-        let kept: Vec<&SLine> = lines
-            .iter()
+        let kept_len = lines.len();
+        let kept: Vec<SLine> = lines
+            .into_iter()
             .enumerate()
             .filter(|(pos, line)| {
-                let at_edge = *pos < 2 || *pos + 2 >= lines.len();
+                let at_edge = *pos < 2 || *pos + 2 >= kept_len;
                 !(at_edge && running.contains(&normalize_key(&line.plain)))
                     && !(at_edge && is_page_number_line(&line.plain))
             })
@@ -1765,15 +2028,14 @@ pub fn pdf_to_markdown(bytes: &[u8]) -> Result<String, String> {
 
         let mut i = 0usize;
         while i < kept.len() {
-            let line = kept[i];
+            let line = &kept[i];
             // Tables: aligned cell rows.
-            let remaining: Vec<SLine> = kept[i..].iter().map(|l| (*l).clone()).collect();
-            let table_len = table_block_len(&remaining, 0);
+            let table_len = table_block_len(&kept, i);
             if table_len >= 3 {
                 flush(&mut out, &mut paragraph);
                 paragraph_last = None;
                 in_list = false;
-                let rows = &remaining[..table_len];
+                let rows = &kept[i..i + table_len];
                 let cols = rows[0].cells.len();
                 let render_row = |cells: &[String]| {
                     let padded: Vec<String> = (0..cols)
@@ -1856,7 +2118,7 @@ pub fn pdf_to_markdown(bytes: &[u8]) -> Result<String, String> {
             in_list = false;
             // Paragraph continuation vs new paragraph (vertical gap).
             let gap_new = match &paragraph_last {
-                Some(prev) => (prev.y - line.y).abs() > prev.size.max(line.size) * 1.9,
+                Some(prev) => (prev.0 - line.y).abs() > prev.1.max(line.size) * 1.9,
                 None => true,
             };
             if gap_new {
@@ -1878,7 +2140,7 @@ pub fn pdf_to_markdown(bytes: &[u8]) -> Result<String, String> {
             } else {
                 paragraph.push(line.styled.clone());
             }
-            paragraph_last = Some(line.clone());
+            paragraph_last = Some((line.y, line.size));
             i += 1;
         }
         flush(&mut out, &mut paragraph);
@@ -2075,6 +2337,22 @@ mod tests {
     }
 
     #[test]
+    fn merge_streaming_matches_merge_and_propagates_errors() {
+        let a = minimal_pdf(2, "A");
+        let b = minimal_pdf(1, "B");
+        let streamed =
+            merge_pdfs_streaming(vec![Ok(a.clone()), Ok(b.clone())].into_iter()).unwrap();
+        assert_eq!(pdf_page_count(&streamed).unwrap(), 3);
+        assert!(pdf_to_text(&streamed).unwrap().contains("A1"));
+
+        let failing = merge_pdfs_streaming(vec![Ok(a), Err("boom".to_string()), Ok(b)].into_iter());
+        assert_eq!(failing.unwrap_err(), "boom");
+
+        let empty = merge_pdfs_streaming(std::iter::empty::<Result<Vec<u8>, String>>());
+        assert!(empty.is_err());
+    }
+
+    #[test]
     fn compress_lossy_downscales_images_and_reports_progress() {
         let src = pdf_with_big_image();
         let seen = std::cell::RefCell::new(Vec::new());
@@ -2183,6 +2461,77 @@ mod tests {
     }
 
     #[test]
+    fn watermark_shares_resources_for_shared_source_resources() {
+        // Three pages sharing one indirect /Resources object: stamping
+        // must reuse a single merged resources object for all of them.
+        let mut doc = Document::new();
+        let pages_id = doc.new_object_id();
+        let catalog_id = doc.new_object_id();
+        let mut font = Dictionary::new();
+        font.set("Type", Object::Name(b"Font".to_vec()));
+        font.set("Subtype", Object::Name(b"Type1".to_vec()));
+        font.set("BaseFont", Object::Name(b"Helvetica".to_vec()));
+        let font_id = doc.add_object(Object::Dictionary(font));
+        let mut fonts = Dictionary::new();
+        fonts.set("F1", Object::Reference(font_id));
+        let mut resources = Dictionary::new();
+        resources.set("Font", Object::Dictionary(fonts));
+        let shared_res_id = doc.add_object(Object::Dictionary(resources));
+        let mut kids = Vec::new();
+        for _ in 0..3 {
+            let content_id = doc.add_object(Object::Stream(lopdf::Stream::new(
+                Dictionary::new(),
+                b"BT /F1 12 Tf 72 720 Td (Hi) Tj ET\n".to_vec(),
+            )));
+            let mut page = Dictionary::new();
+            page.set("Type", Object::Name(b"Page".to_vec()));
+            page.set("Parent", Object::Reference(pages_id));
+            page.set(
+                "MediaBox",
+                Object::Array(vec![
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(612),
+                    Object::Integer(792),
+                ]),
+            );
+            page.set("Contents", Object::Reference(content_id));
+            page.set("Resources", Object::Reference(shared_res_id));
+            let page_id = doc.add_object(Object::Dictionary(page));
+            kids.push(Object::Reference(page_id));
+        }
+        let mut pages_dict = Dictionary::new();
+        pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
+        pages_dict.set("Kids", Object::Array(kids));
+        pages_dict.set("Count", Object::Integer(3));
+        doc.set_object(pages_id, Object::Dictionary(pages_dict));
+        let mut catalog = Dictionary::new();
+        catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+        catalog.set("Pages", Object::Reference(pages_id));
+        doc.set_object(catalog_id, Object::Dictionary(catalog));
+        doc.trailer.set("Root", Object::Reference(catalog_id));
+        let mut src = Vec::new();
+        doc.save_to(&mut src).unwrap();
+
+        let out = watermark_pdf(&src, "DRAFT", 0.3, false).unwrap();
+        let reloaded = Document::load_mem(&out).unwrap();
+        let mut res_ids = Vec::new();
+        for page_id in reloaded.get_pages().values() {
+            let page = reloaded.get_dictionary(*page_id).unwrap();
+            res_ids.push(
+                page.get(b"Resources")
+                    .and_then(Object::as_reference)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(res_ids.len(), 3);
+        assert!(
+            res_ids.iter().all(|id| *id == res_ids[0]),
+            "expected one shared resources object, got {res_ids:?}"
+        );
+    }
+
+    #[test]
     fn compress_keeps_pages() {
         let pdf = minimal_pdf(2, "A");
         let out = compress_pdf(&pdf).unwrap();
@@ -2225,6 +2574,62 @@ mod tests {
         assert!(md.contains("| Apples | 3 | ripe |"), "{md}");
         assert!(!md.contains("Confidential Draft"), "{md}");
         assert!(!md.contains("My Journal"), "{md}");
+    }
+
+    #[test]
+    #[ignore = "perf spike: run with --release --ignored"]
+    fn perf_pdf_to_markdown_large() {
+        let mut md = String::from("# Big Document\n\n");
+        for i in 0..8000 {
+            md.push_str(&format!(
+                "Paragraph {i} with a fair amount of ordinary body text that the layout engine must wrap into several lines on the page.\n\n"
+            ));
+        }
+        let pdf = crate::markdown_to_pdf(md.as_bytes()).unwrap();
+        let pages = pdf_page_count(&pdf).unwrap();
+        let t = std::time::Instant::now();
+        let text = pdf_to_text(&pdf).unwrap();
+        eprintln!(
+            "pdf_to_text: {} pages, {} bytes in {:?}",
+            pages,
+            text.len(),
+            t.elapsed()
+        );
+        let t = std::time::Instant::now();
+        let out = pdf_to_markdown(&pdf).unwrap();
+        eprintln!(
+            "pdf_to_markdown: {} pages, {} bytes in {:?}",
+            pages,
+            out.len(),
+            t.elapsed()
+        );
+        assert!(pages > 100);
+        assert!(out.contains("Paragraph 0"));
+    }
+
+    #[test]
+    #[ignore = "perf spike: run with --release --ignored"]
+    fn perf_compress_balanced_multi_image() {
+        let one = pdf_with_big_image();
+        let pdf = merge_pdfs(&[one.clone(), one.clone(), one.clone(), one]).unwrap();
+        let t = std::time::Instant::now();
+        let out = compress_pdf_options(
+            &pdf,
+            &CompressOptions {
+                level: CompressLevel::Balanced,
+                grayscale: false,
+            },
+            &|_, _| true,
+        )
+        .unwrap();
+        eprintln!(
+            "compress balanced 4x2400x1800: {} -> {} bytes in {:?}",
+            pdf.len(),
+            out.len(),
+            t.elapsed()
+        );
+        assert_eq!(pdf_page_count(&out).unwrap(), 4);
+        assert!(out.len() < pdf.len());
     }
 
     #[test]
