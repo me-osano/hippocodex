@@ -67,7 +67,23 @@ indexer scan/GC/purge done).
 | Window restore: size+position invokes in parallel | Small first-frame saving; maximise still applied last |
 | Indexer scan + note backfill delayed 750 ms | UI first paint wins the storage lock uncontested |
 
-## 5. Considered, not adopted
+## 5. Document tools (release, indicative)
+
+Measured with ignored perf spikes (`cargo test -p hippo-tools --release -- --ignored perf_ --nocapture`);
+debug numbers are 10–30× slower and not comparable. Fixtures are
+synthetic (gradient images, generated text) — treat as regression
+signals, not budgets:
+
+| Operation | Fixture | Measured |
+|---|---|---|
+| `markdown_to_pdf` | 0.73 MB md, 6000 paras | ~38 ms |
+| `pdf_to_text` / `pdf_to_markdown` | 334 pp / 1.25 MB | ~82 / ~182 ms (pre-optimization) |
+| `merge_pdfs` / `split_pdf` | 10×334 pp / 20×10 pp | ~162 / ~168 ms |
+| `compress_pdf_options` Balanced | 1× / 4× 2400×1800 JPEG | ~173 ms / ~308 ms (parallel chunks) |
+| `images_to_pdf` PNG | 6×2000×1500 PNG | ~1468 ms before, ~192 ms/img after (JPEG path) |
+| `docx_to_pdf` | 4000 paras | ~24 ms |
+
+## 6. Considered, not adopted
 
 - **`build.removeUnusedCommands`** (Paperwren uses it, −800 KB on
   their exe): our capabilities audit against the full handler list

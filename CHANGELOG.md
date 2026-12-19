@@ -153,6 +153,37 @@ into the release description.
   Verify re-hashes every blob against its document id and reports
   missing/corrupt/orphaned files plus database/blob/cache usage.
 
+### Performance
+
+- **Images → PDF output fixed and faster**: image streams are now
+  proper indirect objects (previously inline in the page dictionary —
+  lopdf-based tools dropped the page on re-parse, and compress could
+  prune the file to an empty PDF). Large opaque PNG/GIF/WebP/BMP
+  images re-encode as JPEG instead of raw-RGB Flate (~2× faster,
+  ~10× smaller measured).
+- **PDF → Markdown**: single PDF parse (fallback texts come from the
+  already-loaded document), no whole-document span clones, and
+  table detection no longer clones the remaining lines per row.
+- **Compress**: pixel budget enforced before decoding, owned-image
+  encode path without extra RGB copies, and parallel chunked
+  decode/resize/encode (≤4 threads).
+- **PDF → JPG**: raw-RGB worker renders (no PNG encode/decode
+  round-trip), pipelined one page ahead.
+- **Merge**: sources are loaded, copied, and dropped one at a time
+  (bounded peak memory); the object copier moves cloned objects
+  instead of cloning stream bytes twice. Split bounds total copied
+  pages across overlapping ranges.
+- **Organize**: library page counts come from the stored row instead
+  of parsing the whole PDF. Layout assembly shares one default
+  resources object across pages.
+- **Batch presentation import**: picked `.pptx` files convert through
+  a single LibreOffice process (`libreoffice_convert_many`) instead
+  of one soffice startup per deck; per-file failures don't abort the
+  batch. Bundle imports batch-convert still-native presentations the
+  same way. Merge and Images → PDF read inputs lazily one at a time;
+  Images → PDF and PDF → JPG gained per-item progress and
+  cancellation. Watermark/page-number stamping reuses one merged
+  resources object for pages that share source resources.
 
 ## [0.2.2] - 2026-12-16
 

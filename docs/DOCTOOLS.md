@@ -131,7 +131,10 @@ fail before conversion with a message naming the cap.
 
 Each input is parsed with lopdf; pages are copied into a fresh document by
 an object copier that remaps references, descending into dictionaries,
-arrays and stream dictionaries. Inheritable page attributes (`Resources`,
+arrays and stream dictionaries. The desktop merge command streams
+inputs lazily (`merge_pdfs_streaming` over a lazy resolver): each
+source is loaded, copied, and dropped before the next file is read,
+so peak memory is output + one input instead of all inputs retained. Inheritable page attributes (`Resources`,
 `MediaBox`, `CropBox`, `Rotate`) are materialized onto each copied page
 because the new flat page tree has no ancestors to inherit from. Each
 source gets a fresh copier, so resources shared *between* source PDFs are
@@ -171,13 +174,16 @@ and three lossy image-aware levels — *High quality* (200 dpi, JPEG q82),
 embedded raster images to the level DPI relative to each page box and
 re-encode them as JPEG, keeping text/vectors untouched. Only
 DCTDecode/FlateDecode 8-bit RGB/Gray images are recompressed; masked
-(SMask), CMYK and exotic filters are skipped, as are images past a
-cumulative 120 MP decoded-pixel budget. An optional **grayscale (scan
+(SMask), CMYK and exotic filters are skipped. A cumulative 120 MP
+pixel budget is enforced from stream-dict dimensions **before**
+decoding; admitted images run in bounded parallel chunks (≤4 threads,
+~2× measured on 4×2400×1800). An optional **grayscale (scan
 mode)** switch converts recompressed images to grayscale. Per-image,
 a re-encode that is not smaller than the stored stream is skipped;
 overall, if the result is not smaller than the input the original
-bytes are kept. The run reports per-page progress (`tool-progress`
-events with a run id) and can be cancelled (`tool_cancel`); cancelling
+bytes are kept. The run reports progress (`tool-progress`
+events with a run id; pages for Lossless, admitted images for lossy)
+and can be cancelled (`tool_cancel`); cancelling
 writes nothing. The report says outcomes honestly (`Compressed X → Y
 bytes (balanced)` vs `No smaller result … original kept`).
 
@@ -243,9 +249,17 @@ pure `hippo-tools` crate. Detection probes `PATH`
 (`libreoffice_available`) before the user runs a conversion.
 Conversion runs serialized behind a lock with a unique
 `-env:UserInstallation` profile and `HOME` per job in a wiped temp
-dir, a size-scaled timeout (60–180 s) with process-group kill, and
+dir, a size-scaled timeout (60–180 s single; batch scales with
+bytes + file count) with process-group kill, and
 output validation (PDF magic + page count via lopdf). Inputs pass a
-ZIP preflight (entry/size/encryption) first. DOCX falls back to the
+ZIP preflight (entry/size/encryption) first. Batch import converts
+all picked presentations in **one** LibreOffice process
+(`libreoffice_convert_many`, results keyed by content hash and
+consulted inside `import_to_library`) instead of paying the soffice
+startup per deck; single-file tools/open paths still convert singly.
+Bundle imports get the same treatment after the fact: still-native
+presentation rows are batch-converted before the indexer scan.
+DOCX falls back to the
 §5.8 text writer when LibreOffice is absent or fails; PPTX/XLSX have
 no fallback — the error says to install LibreOffice or export from
 the original app. See `docs/PRESENTATION.md` §3 for the full design
@@ -272,12 +286,21 @@ Letter page. Formats are sniffed by magic bytes: JPEG, PNG, GIF, WebP,
 BMP (not SVG/HEIC/TIFF).
 
 - **JPEG** is embedded byte-for-byte as a `DCTDecode` image XObject —
-  no re-encode, no quality loss.
+  no re-encode, no quality loss (inputs are consumed, not cloned).
 - **PNG/GIF/WebP/BMP** are decoded with the `image` crate (GIF: first
-  frame), converted to RGB8 (alpha dropped), zlib-deflated and embedded as
-  `FlateDecode`. Pixel dimensions are preserved; small images are scaled
+  frame), then by size/content: **large opaque images** (>2 MP, photos)
+  are re-encoded as JPEG (q85, `DCTDecode`) — measured ~2× faster and
+  ~10× smaller than raw-RGB Flate; **small or transparent images**
+  keep the lossless path (`FlateDecode` at fast zlib level, alpha
+  composited over white since RGB embedding has no alpha channel).
+  Pixel dimensions are preserved; small images are scaled
   up to the box in placement (the XObject keeps native pixels, viewers
   interpolate). Landscape images sit on portrait Letter pages.
+  Image streams are always emitted as proper indirect objects
+  (`build_pdf` hoists nested streams), so outputs re-parse cleanly in
+  lopdf-based tools (regression-tested). The desktop command streams
+  inputs lazily (`images_to_pdf_streaming`) with per-image progress
+  events and cancellation, like merge/compress.
 
 ### 5.10 PDF → JPG (`png_to_jpeg` + worker) — see §6.
 
@@ -301,12 +324,18 @@ original TODO sketch became a native worker round-trip instead:
 1. The desktop resolves the source bytes and writes them to a temp file
    under the page-cache dir (`tool-input/input-<millis>.pdf`).
 2. It submits an open (no password) to the worker, then renders each page
-   through the normal render queue at the requested scale
+   as a **raw RGB raster** (`render_page_rgb` / worker `RenderRgb` job —
+   no PNG encode/decode round-trip) at the requested scale
    (UI: 1×/1.5×/2×/3×; backend defaults 1.5×; round-up quarter-step
    scale quantization applies, and effective scale is capped by the
-   render pixel budget so no dimension exceeds 8192 px).
-3. Each rendered PNG is re-encoded to JPEG (RGB8, quality **88**, fixed)
-   by `png_to_jpeg`; >500 pages or a >32 MiB JPEG aborts with a message.
+   render pixel budget so no dimension exceeds 8192 px). Renders are
+   pipelined one page ahead: the next page is submitted before the
+   current raster is JPEG-encoded.
+3. Each raster is encoded to JPEG (RGB8, quality **88**, fixed)
+   by `rgb_to_jpeg`, with per-page `tool-progress` events and
+   cancellation between pages (already-written pages remain in the
+   chosen folder on cancel/failure); >500 pages or a >32 MiB JPEG
+   aborts with a message.
    Files are written incrementally as `<stem>-p<n>.jpg` — if page *k*
    fails, pages 1..*k*−1 already written stay on disk (no rollback).
 4. The temp input is deleted and, best-effort, the previously open
