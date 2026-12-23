@@ -525,13 +525,14 @@
 	});
 
 	function toggleTypewriterMode() {
+		// Standardized behavior: toggling only flips the setting
+		// (padding + caret centering on subsequent edits). The caret
+		// and scroll position are left exactly where they are,
+		// just like leaving normal mode — no jump on toggle.
 		onNotesSettingsChange?.({
 			...notesSettings,
 			typewriterMode: !notesSettings.typewriterMode,
 		});
-		// When turning it on, immediately settle the caret line to
-		// mid-screen (the padding alone only helps once scrolled).
-		if (!notesSettings.typewriterMode) requestAnimationFrame(() => centerCaretLine());
 	}
 
 	function handleWindowKeys(event: KeyboardEvent) {
@@ -826,11 +827,11 @@
 	function handleBelowContentMouseDown(event: MouseEvent) {
 		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
 		if (!editing || !editorView?.editable) return;
-		// Typewriter mode pads the editor with 50vh below the last
-		// line, so "below content" is most of the viewport: firing
-		// here would yank the caret to the doc end (and scroll) on
-		// ordinary focus clicks. Native caret placement handles it.
-		if (notesSettings.typewriterMode) return;
+		// Identical in normal and typewriter modes (standardized):
+		// the 50vh typewriter padding is exactly the empty space
+		// this handler targets. The capture-phase pointerdown that
+		// precedes mousedown stamps lastPointerDownAt, so the
+		// typewriter centering effect stays out of this click.
 		const lastEl = editorView.dom.lastElementChild;
 		if (!lastEl) return;
 		if (event.clientY <= lastEl.getBoundingClientRect().bottom) return;
@@ -1221,12 +1222,34 @@
 			state: createEditorState(),
 			nodeViews: notesNodeViews,
 			editable: () => editing,
-			// Typewriter mode owns scrolling (centerCaretLine): claiming
-			// the scroll here stops PM's own caret-into-view scroll on
-			// scrollIntoView transactions (every keystroke's input
-			// dispatch, Enter commands) from fighting the centering
-			// scroll two frames later — the visible jumping.
-			handleScrollToSelection: () => notesSettings.typewriterMode && editing,
+			// Single scroll owner in BOTH modes: this handler claims
+			// every scrollIntoView request. Typewriter mode centers
+			// the caret line; normal mode performs PM's stock
+			// minimal caret-into-view scroll (same rect math as
+			// PM's scrollRectIntoView, 5px margin). One owner means
+			// the two modes differ only in *where* the (identical)
+			// caret lands, never in who moves the viewport.
+			handleScrollToSelection: (view) => {
+				if (!editing) return false;
+				if (notesSettings.typewriterMode) {
+					centerCaretLine();
+					return true;
+				}
+				const sel = view?.state.selection;
+				if (sel?.empty) {
+					const container = editorHost?.closest<HTMLElement>(".notes-rich");
+					if (container) {
+						const rect = view.coordsAtPos(sel.from);
+						const cr = container.getBoundingClientRect();
+						let delta = 0;
+						if (rect.top < cr.top) delta = rect.top - cr.top - 5;
+						else if (rect.bottom > cr.bottom) delta = rect.bottom - cr.bottom + 5;
+						if (delta) container.scrollTop += delta;
+						return true;
+					}
+				}
+				return false;
+			},
 			handlePaste(view, event) {
 				const files = [...(event.clipboardData?.files ?? [])].filter((f) =>
 					f.type.startsWith("image/"),
@@ -1260,9 +1283,9 @@
 					lastSyncedDraft = draft;
 					scheduleAutosave();
 				}
-				// Typewriter mode centring is driven by the editorTick
-				// effect below (post-typing), timestamped here so bare
-				// caret moves don't yank the scroll position.
+				// Typewriter centering is driven by the editorTick
+				// effect below, timestamped here so bare caret moves
+				// don't yank the scroll position.
 				if (tr.docChanged) lastDocChangeAt = performance.now();
 			},
 		});
@@ -1299,9 +1322,9 @@
 		}
 	}
 
-	// Typewriter centring after typing settles: runs on the tick the
-	// typing transaction produced (double-rAF so PM's own
-	// caret-into-view scrolling lands first and ours wins).
+	// Settle pass for doc-changing transactions that did NOT request
+	// a scroll (handleScrollToSelection already centered flagged
+	// ones synchronously): double-rAF lets layout settle first.
 	$effect(() => {
 		void editorTick;
 		if (!notesSettings.typewriterMode || !editing) return;
@@ -1403,11 +1426,16 @@
 		// accurate). Measuring after focus settles lands it in one.
 		view.focus();
 		requestAnimationFrame(() => {
-			const container = editorHost?.closest<HTMLElement>(".notes-rich");
-			const dom = view.nodeDOM(heading.pos) as HTMLElement | null;
-			if (container && dom) {
-				const cr = container.getBoundingClientRect();
-				container.scrollTop += dom.getBoundingClientRect().top - cr.top - 84;
+			if (notesSettings.typewriterMode) {
+				// Typewriter landing: caret line centered, like typing.
+				centerCaretLine();
+			} else {
+				const container = editorHost?.closest<HTMLElement>(".notes-rich");
+				const dom = view.nodeDOM(heading.pos) as HTMLElement | null;
+				if (container && dom) {
+					const cr = container.getBoundingClientRect();
+					container.scrollTop += dom.getBoundingClientRect().top - cr.top - 84;
+				}
 			}
 			updateActiveToc();
 		});
