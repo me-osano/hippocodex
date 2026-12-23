@@ -131,6 +131,8 @@
   --hover: var(--bg-elevated);
   --bg-panel: var(--surface);
   --notes-pane-bg: var(--sidebar-bg);
+  --new-note-bg: var(--ink);
+  --on-new-note-bg: var(--bg);
   --bg-button: var(--bg-elevated);
   --bg-input: var(--bg-elevated);
   --text: var(--ink);
@@ -195,6 +197,8 @@
   --surface: #16171b;
   --sidebar-bg: #0d0f11;
   --notes-pane-bg: #121316;
+  --new-note-bg: #ffffff;
+  --on-new-note-bg: #111116;
   --ink: #dcdfe5;
   --ink-soft: #b9bdc7;
   --ink-faint: #9ea3ae;
@@ -245,6 +249,8 @@
   --surface: #302044;
   --sidebar-bg: #241638;
   --notes-pane-bg: #302044;
+  --new-note-bg: #f5f0ff;
+  --on-new-note-bg: #1b102b;
   --ink: #f5f0ff;
   --ink-soft: #b9a9d0;
   --ink-faint: #9d8bb8;
@@ -302,6 +308,8 @@
   --surface: #0b0712;
   --sidebar-bg: #000000;
   --notes-pane-bg: #0b0712;
+  --new-note-bg: #ffffff;
+  --on-new-note-bg: #0b0317;
   --ink: #f5f1ff;
   --ink-soft: #cfc6e6;
   --ink-faint: #a89fc2;
@@ -347,6 +355,8 @@
   --surface: #000000;
   --sidebar-bg: #000000;
   --notes-pane-bg: #050505;
+  --new-note-bg: #ffffff;
+  --on-new-note-bg: #000000;
   --ink: #f5f5f5;
   --ink-soft: #c8c8c8;
   --ink-faint: #9a9a9a;
@@ -394,6 +404,8 @@
   --surface: #fffdf8;
   --sidebar-bg: #ebe6da;
   --notes-pane-bg: #fffdf8;
+  --new-note-bg: #292721;
+  --on-new-note-bg: #fffdf8;
   --ink: #292721;
   --ink-soft: #56534b;
   --ink-faint: #66635a;
@@ -450,6 +462,8 @@
   --surface: #202228;
   --sidebar-bg: #191a20;
   --notes-pane-bg: #202228;
+  --new-note-bg: #ffffff;
+  --on-new-note-bg: #111722;
   --ink: #ececf1;
   --ink-soft: #babcc8;
   --ink-faint: #9a9dab;
@@ -495,6 +509,8 @@
   --surface: #ffffff;
   --sidebar-bg: #f2f2f3;
   --notes-pane-bg: #ffffff;
+  --new-note-bg: #18181b;
+  --on-new-note-bg: #ffffff;
   --ink: #18181b;
   --ink-soft: #4b4b52;
   --ink-faint: #66666e;

@@ -115,6 +115,8 @@ export class NotesTableView extends TableView {
 			],
 			[["Delete table", deleteTable, true, "trash"]],
 		];
+		// Alignment groups are built separately (they set attrs, not
+		// run commands) and appended below the structural groups.
 		groups.forEach((group, gi) => {
 			if (gi > 0) {
 				const sep = document.createElement("div");
@@ -136,7 +138,70 @@ export class NotesTableView extends TableView {
 				menu.append(b);
 			}
 		});
+		// Alignment section: vertical (top/middle/bottom) and
+		// horizontal (start/center/end) for the selected cells.
+		const alignSep = document.createElement("div");
+		alignSep.className = "md-table-options-separator";
+		menu.append(alignSep);
+		const alignGroups: Array<Array<[string, string, string]>> = [
+			[
+				["Align top", "verticalAlign:top", "arrow-up"],
+				["Align middle", "verticalAlign:middle", "minus"],
+				["Align bottom", "verticalAlign:bottom", "arrow-down"],
+			],
+			[
+				["Align left", "horizontalAlign:start", "align-left"],
+				["Align center", "horizontalAlign:center", "align-center"],
+				["Align right", "horizontalAlign:end", "align-right"],
+			],
+		];
+		for (const group of alignGroups) {
+			for (const [label, spec, icon] of group) {
+				const b = document.createElement("button");
+				b.type = "button";
+				b.setAttribute("role", "menuitem");
+				b.appendChild(this.iconSpan(icon));
+				b.appendChild(document.createTextNode(label));
+				b.addEventListener("mousedown", (e) => e.preventDefault());
+				b.addEventListener("click", (e) => {
+					e.preventDefault();
+					const [attr, value] = spec.split(":") as ["verticalAlign" | "horizontalAlign", string];
+					this.alignCells(attr, value);
+					this.closeMenu();
+				});
+				menu.append(b);
+			}
+		}
 		return menu;
+	}
+
+	/** Apply a cell-alignment attr to every cell overlapped by the
+	 *  selection rect (or the caret's cell for a collapsed caret). */
+	private alignCells(attr: "verticalAlign" | "horizontalAlign", value: string) {
+		const view = this.viewRef;
+		if (!view || !view.editable) return;
+		this.ensureSelectionInTable();
+		const state = view.state;
+		const tablePos = this.tablePos();
+		if (tablePos === null) return;
+		const table = state.doc.nodeAt(tablePos);
+		if (!table) return;
+		const map = TableMap.get(table);
+		const rect = selectedRect(state);
+		const tr = state.tr;
+		const seen = new Set<number>();
+		for (const relPos of map.cellsInRect(rect)) {
+			if (seen.has(relPos)) continue;
+			seen.add(relPos);
+			const cell = table.nodeAt(relPos);
+			if (!cell) continue;
+			tr.setNodeMarkup(tablePos + 1 + relPos, undefined, {
+				...cell.attrs,
+				[attr]: value,
+			});
+		}
+		if (tr.steps.length) view.dispatch(tr);
+		view.focus();
 	}
 
 	/** Build a small inline SVG icon span for a table menu item. */
@@ -147,6 +212,11 @@ export class NotesTableView extends TableView {
 			plus: "M12 5v14M5 12h14",
 			minus: "M5 12h14",
 			trash: "M3 7v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-1-1H5l-1 1Z",
+			"arrow-up": "M12 19V5m-7 7 7-7 7 7",
+			"arrow-down": "M12 5v14m7-7-7 7-7-7",
+			"align-left": "M3 6h18M3 12h12M3 18h15",
+			"align-center": "M3 6h18M6 12h12M4.5 18h15",
+			"align-right": "M3 6h18M9 12h12M6 18h15",
 		};
 		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 		svg.setAttribute("width", "14");

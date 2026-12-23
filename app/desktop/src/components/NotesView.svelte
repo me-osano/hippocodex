@@ -60,12 +60,20 @@
 		codeHighlightPlugin,
 		emptyLinePlaceholderPlugin,
 		exitEmptyStyledLine,
+		mathOpenPlugin,
 		parseMarkdown,
 		serializeMarkdown,
 		splitTaskItem,
 		taskCheckboxPlugin,
 	} from "../lib/editor";
-	import { renderMath } from "../lib/math";
+	import {
+		MATH_SNIPPETS,
+		insertMathSnippet,
+		normalizeMathLatex,
+		renderMath,
+		unknownCommands,
+		type MathSnippet,
+	} from "../lib/math";
 	import FocusModeButton from "./FocusModeButton.svelte";
 	import NotePropertiesDialog, {
 		type LinkedDocumentMeta,
@@ -355,28 +363,74 @@
 	let slashMenu = $state<SlashMenuState | null>(null);
 
 	// /math + Insert-menu popup: write LaTeX in a small floating editor
-	// first; confirming inserts inline math or a math block (by kind)
-	// at the captured caret position.
+	// (live preview + snippet palette) first; confirming inserts the
+	// single inline math node at the captured caret position. Esc
+	// from the slash menu restores the typed "/math" text; cancelling
+	// an Insert-menu popup restores nothing.
 	let mathPopup = $state<{
 		pos: number;
 		x: number;
 		y: number;
-		kind: "inline" | "block";
+		fromSlash: boolean;
 	} | null>(null);
 
-	function openMathPopup(kind: "inline" | "block") {
+	function openMathPopup(fromSlash = false) {
 		const view = editorView;
 		if (!view) return;
 		const pos = view.state.selection.from;
 		const coords = view.coordsAtPos(pos);
 		mathDraft = "";
-		mathPopup = { pos, x: coords.left, y: coords.bottom, kind };
+		mathPopup = { pos, x: coords.left, y: coords.bottom, fromSlash };
 	}
 	let mathDraft = $state("");
 	let mathInputEl = $state<HTMLTextAreaElement | null>(null);
+	let mathPopupEl = $state<HTMLDivElement | null>(null);
 	$effect(() => {
 		if (mathPopup) mathInputEl?.focus();
 	});
+	// Keep the popup inside the viewport: after it renders at its
+	// measured size, nudge it up/left when it would overflow.
+	$effect(() => {
+		if (!mathPopup || !mathPopupEl) return;
+		const rect = mathPopupEl.getBoundingClientRect();
+		const dy = rect.bottom - (window.innerHeight - 8);
+		const dx = rect.right - (window.innerWidth - 8);
+		if (dy > 0 || dx > 0) {
+			mathPopup = {
+				...mathPopup,
+				x: Math.max(8, mathPopup.x - Math.max(0, dx)),
+				y: Math.max(8, mathPopup.y - Math.max(0, dy)),
+			};
+		}
+	});
+	// Clicking away commits typed LaTeX (never lose it) or discards an
+	// empty popup, without stealing the click's caret placement.
+	$effect(() => {
+		if (!mathPopup) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (mathPopupEl?.contains(event.target as Node)) return;
+			if (mathDraft.trim()) confirmMathPopup(false);
+			else {
+				mathPopup = null;
+				mathDraft = "";
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown, true);
+		return () => window.removeEventListener("pointerdown", onPointerDown, true);
+	});
+
+	function insertMathPopupSnippet(snippet: MathSnippet) {
+		const ta = mathInputEl;
+		if (!ta) return;
+		const start = ta.selectionStart ?? ta.value.length;
+		const end = ta.selectionEnd ?? start;
+		const res = insertMathSnippet(mathDraft, start, end, snippet);
+		mathDraft = res.value;
+		requestAnimationFrame(() => {
+			ta.focus();
+			ta.setSelectionRange(res.selStart, res.selEnd);
+		});
+	}
 
 	// Toolbar menus (replicated from the previous build's notes toolbar):
 	// Insert menu with a Table flyout + grid picker, and a More-formatting
@@ -943,7 +997,7 @@
 			label: "Math",
 			hint: "∑",
 			icon: "sigma",
-			apply: () => openMathPopup("inline"),
+			apply: () => openMathPopup(true),
 		},
 		{
 			id: "divider",
@@ -971,27 +1025,23 @@
 		view.focus();
 	}
 
-	function confirmMathPopup() {
+	function confirmMathPopup(focusView = true) {
 		const view = editorView;
 		const pop = mathPopup;
 		if (!view || !pop) return;
-		const latex = mathDraft.trim();
+		const latex = normalizeMathLatex(mathDraft);
 		mathPopup = null;
 		mathDraft = "";
 		if (latex) {
-			// Inline math lives in the text flow ($…$); a math block is
-			// a displayed equation on its own line. Both insert at the
+			// The one math node, inserted in the text flow at the
 			// captured caret position.
-			const node =
-				pop.kind === "block"
-					? editorSchema.nodes.math_block.create({ latex })
-					: editorSchema.nodes.math_inline.create({ latex });
+			const node = editorSchema.nodes.math_inline.create({ latex });
 			const at = Math.min(pop.pos, view.state.doc.content.size);
 			const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, at));
 			tr.replaceSelectionWith(node);
 			view.dispatch(tr);
 		}
-		view.focus();
+		if (focusView) view.focus();
 	}
 
 	function cancelMathPopup() {
@@ -1000,9 +1050,13 @@
 		if (!view || !pop) return;
 		mathPopup = null;
 		mathDraft = "";
-		// Restore the typed slash text so cancelling is lossless.
-		const at = Math.min(pop.pos, view.state.doc.content.size);
-		view.dispatch(view.state.tr.insertText("/math", at));
+		// Restore the typed slash text so cancelling is lossless —
+		// but only when the popup came from the slash menu; an
+		// Insert-menu popup never typed anything to restore.
+		if (pop.fromSlash) {
+			const at = Math.min(pop.pos, view.state.doc.content.size);
+			view.dispatch(view.state.tr.insertText("/math", at));
+		}
 		view.focus();
 	}
 
@@ -1040,34 +1094,28 @@
 			markRule(/\*([^*]+)\*$|_([^_]+)_$/, schema.marks.em),
 			markRule(/~~([^~]+)~~$/, schema.marks.strike),
 			markRule(/`([^`]+)`$/, schema.marks.code),
-			// $$…$$ as the whole paragraph → math block.
-			new InputRule(/\$\$([^$]+)\$\$$/, (state, match) => {
-				const latex = match[1].trim();
-				if (!latex) return null;
-				const fromPos = state.selection.$from;
-				const before = fromPos.parent.textContent.slice(0, fromPos.parentOffset);
-				if (before.replace(match[0], "").trim() !== "") return null;
-				const paraStart = fromPos.before(fromPos.depth);
-				const paraEnd = fromPos.after(fromPos.depth);
-				const tr = state.tr.replaceRangeWith(
-					paraStart,
-					paraEnd,
-					schema.nodes.math_block.create({ latex }),
-				);
-				tr.scrollIntoView();
-				return tr;
-			}),
-			// $…$ typed inline → inline math atom.
-			new InputRule(/\$([^$\n]+)\$$/, (state, match, start, end) => {
-				const latex = match[1].trim();
-				if (!latex) return null;
-				if (start > 0 && state.doc.textBetween(start - 1, start) === "\\") return null;
-				return state.tr.replaceWith(
-					start,
-					end,
-					schema.nodes.math_inline.create({ latex }),
-				);
-			}),
+			// $…$ typed inline → inline math atom; $$…$$ (the legacy
+			// display form) converts to the same atom in place, so
+			// typing a displayed equation lands inline instead of
+			// breaking. Content may not start/end with whitespace
+			// (keeps "costs $5 and $10" literal), and a lone "$x$"
+			// right after a "$" is left alone — the user is probably
+			// still typing the closing "$$".
+			new InputRule(
+				/\$\$([^$\n]+?)\$\$$|\$([^$\n]+?)\$$/,
+				(state, match, start, end) => {
+					const raw = match[1] ?? match[2] ?? "";
+					const latex = raw.trim();
+					if (!latex || /^\s/.test(raw) || /\s$/.test(raw)) return null;
+					if (start > 0 && state.doc.textBetween(start - 1, start) === "\\") return null;
+					if (match[1] === undefined && start > 0 && state.doc.textBetween(start - 1, start) === "$") return null;
+					return state.tr.replaceWith(
+						start,
+						end,
+						schema.nodes.math_inline.create({ latex }),
+					);
+				},
+			),
 		];
 		return EditorState.create({
 			doc: parseMarkdown(untrack(() => draft)),
@@ -1106,6 +1154,7 @@
 					onPick: (_view, item) => applySlashItem(item),
 					isActive: () => editing,
 				}),
+				mathOpenPlugin(),
 				codeBlockKeymap(),
 				keymap({
 					Enter: chainCommands(
@@ -1688,6 +1737,7 @@
 									aria-expanded={toolbarMenu === "insert"}
 									aria-haspopup="menu"
 									label="Insert Markdown block"
+									hideTooltip
 								>
 									<Icon name="plus" size={14} /> <span class="notes-toolbar-insert-label">Insert</span>
 								</TooltipButton>
@@ -1713,9 +1763,9 @@
 											<span class="notes-menu-action-icon"><Icon name="align-left" size={14} /></span>
 											<span class="notes-menu-action-copy"><span>Quote</span></span>
 										</button>
-										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); openMathPopup("block"); }}>
+										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); openMathPopup(); }}>
 											<span class="notes-menu-action-icon"><Icon name="sigma" size={14} /></span>
-											<span class="notes-menu-action-copy"><span>Math block</span></span>
+											<span class="notes-menu-action-copy"><span>Math</span></span>
 										</button>
 										<div
 											class="notes-menu-submenu"
@@ -2259,6 +2309,7 @@
 
 		{#if mathPopup}
 			<div
+				bind:this={mathPopupEl}
 				class="math-popup"
 				style="left: {Math.min(Math.max(mathPopup.x, 8), window.innerWidth - 348)}px; top: {mathPopup.y + 8}px"
 				role="dialog"
@@ -2271,14 +2322,44 @@
 					bind:value={mathDraft}
 					class="math-popup-input"
 					style={`font-size:${notesSettings.fontSize}px`}
-					rows={1}
+					rows={2}
 					spellcheck="false"
 					placeholder={"LaTeX, e.g. \\frac{a}{b} + x^2"}
-					aria-label="LaTeX"
+					aria-label="LaTeX source"
 				></textarea>
-				{#if mathDraft.trim()}
-					<div class="math-popup-preview">{@html renderMath(mathDraft)}</div>
+				<div class="math-popup-preview" aria-hidden="true">
+					{#if mathDraft.trim()}
+						{@html renderMath(mathDraft)}
+					{:else}
+						<span class="math-editor-preview-empty">Live preview</span>
+					{/if}
+				</div>
+				{#if unknownCommands(mathDraft).length}
+					<div class="math-editor-warn" role="status">
+						Unsupported: {unknownCommands(mathDraft).map((n) => `\\${n}`).join(", ")}
+					</div>
 				{/if}
+				<div class="math-editor-snippets" role="group" aria-label="Insert math symbol">
+					{#each MATH_SNIPPETS as snippet (snippet.insert)}
+						<button
+							type="button"
+							class="math-editor-snippet"
+							title={snippet.title}
+							aria-label={`Insert ${snippet.title.toLowerCase()}`}
+							onclick={() => insertMathPopupSnippet(snippet)}>{snippet.label}</button>
+					{/each}
+				</div>
+				<div class="math-editor-footer">
+					<span class="math-editor-hint">Enter ↵ insert · Esc cancel</span>
+					<span class="math-editor-actions">
+						<button type="button" class="math-editor-btn" onclick={cancelMathPopup}>Cancel</button>
+						<button
+							type="button"
+							class="math-editor-btn math-editor-btn-primary"
+							disabled={!mathDraft.trim()}
+							onclick={() => confirmMathPopup()}>Insert math</button>
+					</span>
+				</div>
 			</div>
 		{/if}
 

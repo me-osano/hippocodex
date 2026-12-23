@@ -157,19 +157,20 @@
 	background: var(--surface);
 }
 
-/* New-note button in the list header: filled with the ink colour
-   (near-white in dark themes, near-black in light) so the primary
-   create action reads as a solid button, not a ghost outline. */
+/* New-note button in the list header: a deliberately light surface
+   in dark themes (near-white), inverted to a dark surface with a
+   light glyph in light themes — always a solid, high-contrast
+   primary action rather than a ghost outline. */
 .notes-new-note-button {
-	background: var(--ink);
-	border-color: var(--ink);
-	color: var(--bg);
+	background: var(--new-note-bg, var(--ink));
+	border-color: var(--new-note-bg, var(--ink));
+	color: var(--on-new-note-bg, var(--bg));
 }
 
 .notes-new-note-button:hover:not(:disabled) {
-	background: var(--ink);
-	color: var(--bg);
-	filter: brightness(1.12);
+	background: var(--new-note-bg, var(--ink));
+	color: var(--on-new-note-bg, var(--bg));
+	filter: brightness(1.06);
 }
 
 /* Split colour menus (text colour / highlight): no container border
@@ -245,26 +246,26 @@
 }
 
 /* Floating advanced-filters popover (toggled by the header filter
-   icon): collection, updated-date range, tag chips. Anchored to the
-   filter button's wrapper (position: relative) so it floats over the
-   list instead of taking layout space. */
+   icon): collection, updated-date range, tag chips. Portalled to
+   <body> and viewport-positioned by NotesListPane so ancestor grid /
+   clipping contexts cannot cut it off; left/top are set inline. */
 .notes-filter-wrap {
 	position: relative;
 	display: inline-flex;
 }
 
 .notes-filter-panel {
-	position: absolute;
-	top: calc(100% + 8px);
-	right: 0;
+	position: fixed;
 	width: 320px;
 	max-width: calc(100vw - 24px);
+	max-height: calc(100vh - 24px);
+	overflow-y: auto;
 	padding: 12px;
 	border: 1px solid var(--line-strong);
 	border-radius: 11px;
 	background: var(--bg-elevated);
 	box-shadow: var(--shadow-float);
-	z-index: 100;
+	z-index: 1200;
 }
 
 .notes-filter-head {
@@ -1908,10 +1909,14 @@
 	color: var(--ink);
 }
 
-/* Math (lib/math.ts renderer): block + inline, fractions/roots/limits. */
+/* Math (lib/math.ts renderer): inline-only, text style — compact
+   fractions and side scripts keep equations from inflating the
+   paragraph line height. The in-place editor and the creation
+   popup share the .math-editor-* classes below. */
 .math-render {
 	font-family: var(--font-serif);
 	font-size: 1.08em;
+	line-height: 1.2;
 	color: var(--ink);
 }
 
@@ -1921,21 +1926,38 @@
 	font-style: italic;
 }
 
-.math-block {
-	padding: 10px 14px;
-	text-align: left;
-	border-radius: 8px;
+.math-render .mi {
+	font-style: italic;
 }
 
-.math-block .math-render {
-	font-size: 1.3em;
+.math-render sup,
+.math-render sub {
+	font-size: 0.72em;
+	line-height: 1.1;
 }
 
-.math-block.is-selected,
+.math-inline-wrap {
+	border-radius: 4px;
+	padding: 0 1px;
+}
+
+.notes-rich .ProseMirror[contenteditable="true"] .math-inline-wrap:hover {
+	background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .math-inline-wrap.is-selected .math-render {
 	outline: 2px solid var(--accent);
 	outline-offset: 2px;
 	border-radius: 6px;
+}
+
+.math-inline-wrap.is-editing {
+	display: block;
+	margin: 4px 0;
+}
+
+.math-inline-wrap.is-editing .math-render {
+	display: none;
 }
 
 .math-frac {
@@ -1948,11 +1970,27 @@
 
 .math-frac-num {
 	border-bottom: 1px solid currentColor;
-	padding: 0 0.2em;
+	padding: 0 0.25em;
+	font-size: 0.78em;
+	line-height: 1.25;
 }
 
 .math-frac-den {
-	padding: 0 0.2em;
+	padding: 0 0.25em;
+	font-size: 0.78em;
+	line-height: 1.25;
+}
+
+.math-frac-noline .math-frac-num {
+	border-bottom: none;
+}
+
+.math-scripts {
+	display: inline-flex;
+	flex-direction: column;
+	vertical-align: middle;
+	margin-left: 0.05em;
+	line-height: 1.1;
 }
 
 .math-sqrt {
@@ -1974,23 +2012,13 @@
 	line-height: 0.9;
 }
 
-.math-limits {
-	display: inline-flex;
-	flex-direction: column;
-	align-items: center;
-	vertical-align: middle;
-	margin: 0 0.12em;
-}
-
-.math-limit-sup,
-.math-limit-sub {
-	font-size: 0.72em;
-	line-height: 1.15;
-}
-
 .math-op {
 	font-size: 1.2em;
 	line-height: 1;
+}
+
+.math-func {
+	font-style: normal;
 }
 
 .math-overline {
@@ -1998,10 +2026,52 @@
 	padding-top: 1px;
 }
 
+.math-underline {
+	border-bottom: 1px solid currentColor;
+	padding-bottom: 1px;
+}
+
+.math-accent {
+	position: relative;
+	display: inline-block;
+}
+
+.math-accent::before {
+	content: attr(data-accent);
+	position: absolute;
+	left: 50%;
+	transform: translateX(-50%);
+	top: -0.62em;
+	font-size: 0.72em;
+	line-height: 1;
+}
+
 .math-delim {
 	font-size: 1.12em;
 }
 
+.math-env {
+	display: inline-flex;
+	flex-direction: column;
+	vertical-align: middle;
+	margin: 0 0.12em;
+}
+
+.math-env-row {
+	display: flex;
+	justify-content: center;
+}
+
+.math-env-cell {
+	padding: 0 0.3em;
+	text-align: center;
+}
+
+.math-env-cases .math-env-cell:first-child {
+	text-align: right;
+}
+
+.math-sp { display: inline-block; }
 .math-sp1 { display: inline-block; width: 0.18em; }
 .math-sp2 { display: inline-block; width: 0.3em; }
 .math-sp3 { display: inline-block; width: 0.5em; }
@@ -2020,18 +2090,48 @@
 	font-weight: 700;
 }
 
-/* Slash /math popup: small floating LaTeX editor with live preview. */
-.math-popup {
-	position: fixed;
-	z-index: 980;
-	width: 320px;
+.math-text-italic {
+	font-style: italic;
+}
+
+.math-font-bold {
+	font-weight: 700;
+}
+
+.math-font-upright .mi,
+.math-font-sans .mi,
+.math-font-mono .mi {
+	font-style: normal;
+}
+
+.math-font-sans {
+	font-family: var(--font-ui);
+}
+
+.math-font-mono {
+	font-family: ui-monospace, monospace;
+}
+
+/* In-place math editor (node view) + creation popup share these. */
+.math-editor {
+	display: none;
+	flex-direction: column;
+	gap: 6px;
+	width: min(360px, 100%);
+	box-sizing: border-box;
 	padding: 8px;
 	border: 1px solid var(--line);
 	border-radius: 10px;
 	background: var(--bg-elevated);
 	box-shadow: var(--shadow-float);
+	font-family: var(--font-ui);
 }
 
+.math-inline-wrap.is-editing .math-editor {
+	display: flex;
+}
+
+.math-editor-input,
 .math-popup-input {
 	width: 100%;
 	box-sizing: border-box;
@@ -2041,57 +2141,122 @@
 	background: color-mix(in srgb, var(--ink) 7%, transparent);
 	color: var(--ink);
 	font-family: ui-monospace, monospace;
+	font-size: 1em;
 	resize: vertical;
 }
 
+.math-editor-input:focus,
 .math-popup-input:focus {
 	background: color-mix(in srgb, #000 22%, var(--bg-elevated));
 	outline: none;
 }
 
+.math-editor-preview,
 .math-popup-preview {
-	padding: 5px 2px 0;
+	min-height: 1.4em;
+	padding: 2px;
 	text-align: left;
+	font-size: 1.15em;
 }
 
+.math-editor-preview-empty {
+	color: var(--ink-faint);
+	font-style: italic;
+}
 
-.math-edit {
-	width: min(320px, 100%);
-	max-height: 76px;
-	box-sizing: border-box;
-	margin-top: 4px;
-	padding: 5px 8px;
-	border: 1px solid var(--line-strong);
-	border-radius: 7px;
-	background: color-mix(in srgb, #000 10%, var(--bg-elevated));
-	box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.2);
-	color: var(--ink);
+.math-editor-warn {
+	color: var(--danger);
 	font-family: ui-monospace, monospace;
-	resize: vertical;
+	font-size: 11px;
 }
 
-.math-edit:focus {
-	border-color: var(--accent);
-	background: color-mix(in srgb, #000 16%, var(--bg-elevated));
-	outline: none;
+.math-editor-warn[hidden] {
+	display: none;
 }
 
-.math-inline-edit {
-	min-width: 180px;
-	padding: 4px 8px;
-	border: 1px solid var(--line-strong);
+.math-editor-snippets {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.math-editor-snippet {
+	padding: 2px 7px;
+	border: 1px solid var(--line);
 	border-radius: 6px;
-	background: color-mix(in srgb, #000 10%, var(--bg-elevated));
-	box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.18);
+	background: transparent;
 	color: var(--ink);
-	font-family: ui-monospace, monospace;
-	vertical-align: baseline;
+	font-family: var(--font-serif);
+	font-size: 12px;
+	line-height: 1.4;
+	cursor: pointer;
 }
 
-.math-inline-edit:focus {
+.math-editor-snippet:hover {
+	background: var(--accent-soft);
+}
+
+.math-editor-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.math-editor-hint {
+	color: var(--ink-faint);
+	font-size: 11px;
+}
+
+.math-editor-actions {
+	display: flex;
+	gap: 6px;
+	margin-left: auto;
+}
+
+.math-editor-btn {
+	padding: 3px 10px;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ink);
+	font-size: 12px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.math-editor-btn:hover:not(:disabled) {
+	background: var(--accent-soft);
+}
+
+.math-editor-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.math-editor-btn-primary {
+	background: var(--accent);
 	border-color: var(--accent);
-	background: color-mix(in srgb, #000 16%, var(--bg-elevated));
-	outline: none;
+	color: var(--on-accent);
+}
+
+.math-editor-btn-primary:hover:not(:disabled) {
+	background: var(--accent-strong, var(--accent));
+}
+
+/* Creation popup (NotesView): same editor pieces, floating. */
+.math-popup {
+	position: fixed;
+	z-index: 980;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 320px;
+	padding: 8px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--bg-elevated);
+	box-shadow: var(--shadow-float);
 }
 
 .notes-rich .ProseMirror {
@@ -2385,6 +2550,10 @@
 
 .notes-rich .ProseMirror th,
 .notes-rich .ProseMirror td {
+	/* Default cell alignment (Table options override per-cell via
+	   inline style/data attrs): vertically centred, start-aligned. */
+	vertical-align: middle;
+	text-align: left;
 	line-height: var(--note-table-line-height, 1.5);
 	border: 0;
 	border-top: 1px solid var(--line);
@@ -2495,6 +2664,27 @@
 .notes-rich .ProseMirror table tr:first-child + tr > td,
 .notes-rich .ProseMirror table tr:first-child + tr > th {
 	border-top-color: var(--line-strong);
+}
+
+
+.notes-rich .ProseMirror td[data-vertical-align="top"],
+.notes-rich .ProseMirror th[data-vertical-align="top"] {
+	vertical-align: top;
+}
+
+.notes-rich .ProseMirror td[data-vertical-align="bottom"],
+.notes-rich .ProseMirror th[data-vertical-align="bottom"] {
+	vertical-align: bottom;
+}
+
+.notes-rich .ProseMirror td[data-horizontal-align="center"],
+.notes-rich .ProseMirror th[data-horizontal-align="center"] {
+	text-align: center;
+}
+
+.notes-rich .ProseMirror td[data-horizontal-align="end"],
+.notes-rich .ProseMirror th[data-horizontal-align="end"] {
+	text-align: right;
 }
 
 .notes-rich .ProseMirror td.selectedCell,

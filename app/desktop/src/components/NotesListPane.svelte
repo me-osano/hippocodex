@@ -65,10 +65,17 @@ let rowMenuId = $state<string | null>(null);
 // NotesView. Closes on outside click / Escape.
 let filterPanelOpen = $state(false);
 let filterWrapEl: HTMLDivElement | undefined = $state();
+let filterPanelPos = $state<{ x: number; y: number } | null>(null);
 $effect(() => {
 	if (!filterPanelOpen) return;
 	const onPointerDown = (e: PointerEvent) => {
-		if (filterWrapEl && !filterWrapEl.contains(e.target as Node)) filterPanelOpen = false;
+		const target = e.target as Element;
+		if (
+			filterWrapEl &&
+			!filterWrapEl.contains(e.target as Node) &&
+			!target.closest(".notes-filter-panel")
+		)
+			filterPanelOpen = false;
 	};
 	const onKeyDown = (e: KeyboardEvent) => {
 		if (e.key === "Escape") filterPanelOpen = false;
@@ -80,6 +87,24 @@ $effect(() => {
 		window.removeEventListener("keydown", onKeyDown, true);
 	};
 });
+function toggleFilterPanel(event: MouseEvent) {
+	filterPanelOpen = !filterPanelOpen;
+	if (!filterPanelOpen) {
+		filterPanelPos = null;
+		return;
+	}
+	const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+	const panelW = Math.min(320, window.innerWidth - 24);
+	// The portalled panel is sized by CSS; estimate height for flip clamping.
+	const panelH = 320;
+	filterPanelPos = {
+		x: Math.max(12, Math.min(rect.right - panelW, window.innerWidth - panelW - 12)),
+		y:
+			rect.bottom + 8 + panelH > window.innerHeight
+				? Math.max(12, rect.top - panelH - 8)
+				: rect.bottom + 8,
+	};
+}
 let filterFrom = $state("");
 let filterTo = $state("");
 let filterTags = $state<Set<string>>(new Set());
@@ -256,15 +281,19 @@ $effect(() => {
 			<div class="notes-filter-wrap" bind:this={filterWrapEl}>
 				<TooltipButton
 					class={`notes-header-ghost-button ${filterPanelOpen || filtersActive ? "is-active" : ""}`}
-					onclick={() => (filterPanelOpen = !filterPanelOpen)}
+					onclick={(event) => toggleFilterPanel(event)}
 					aria-label="Filter notes"
 					aria-expanded={filterPanelOpen}
 					label="Filter notes"
 				>
 					<Icon name="filter" size={16} />
 				</TooltipButton>
-				{#if filterPanelOpen}
-					<div class="notes-filter-panel">
+				{#if filterPanelOpen && filterPanelPos}
+					<div
+						use:portal
+						class="notes-filter-panel"
+						style={`left: ${filterPanelPos.x}px; top: ${filterPanelPos.y}px`}
+					>
 						<div class="notes-filter-head">
 							<span>Advanced filters</span>
 							<button
