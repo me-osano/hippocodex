@@ -28,6 +28,8 @@ describe("ui font choice", () => {
 
 	it("validates ids", () => {
 		expect(isUiFontId("inter")).toBe(true);
+		expect(isUiFontId("geist")).toBe(true);
+		expect(isUiFontId("manrope")).toBe(true);
 		expect(isUiFontId("google-sans")).toBe(true);
 		expect(isUiFontId("roboto")).toBe(true);
 		expect(isUiFontId("system")).toBe(true);

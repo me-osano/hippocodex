@@ -23,6 +23,8 @@ describe("normalizeThemeId", () => {
 		expect(normalizeThemeId("pure-black")).toBe("pure-black");
 		expect(normalizeThemeId("matte-lavish")).toBe("matte-lavish");
 		expect(normalizeThemeId("light")).toBe("light");
+		expect(normalizeThemeId("hippocodex")).toBe("hippocodex");
+		expect(normalizeThemeId("dark")).toBe("dark");
 		// Legacy ids from before the renames migrate, not reset.
 		expect(normalizeThemeId("whitish")).toBe("light");
 		expect(normalizeThemeId("amoled")).toBe("matte-lavish");
@@ -39,6 +41,7 @@ describe("readNotesSettings", () => {
 		expect(s.fontFamily).toBe("system");
 		expect(s.fontSize).toBe(13);
 		expect(s.typewriterMode).toBe(false);
+		expect(s.showTitleDivider).toBe(false);
 		expect(s.tableCornerRadius).toBe(4);
 		expect(s.autosaveDelayMs).toBe(1000);
 		expect(s.lineHeight).toBe(1.5);
@@ -70,7 +73,7 @@ describe("readNotesSettings", () => {
 	});
 
 	it("accepts inter and google-sans editor fonts", () => {
-		for (const fontFamily of ["inter", "google-sans"] as const) {
+		for (const fontFamily of ["inter", "geist", "manrope", "google-sans"] as const) {
 			stubStorage({
 				[NOTES_SETTINGS_STORAGE_KEY]: JSON.stringify({ fontFamily }),
 			});

@@ -1,7 +1,7 @@
 /* ---------------------------------------------------------------------------
    Hippocodex viewer
-   Six restrained, local palettes: Light, Dark, Matte lavish, Pure black,
-   Paper and Darkish. Ported from the reference build so the new shell and the old
+   Seven restrained, local palettes: Light, Dark, Hippocodex (Obsidian
+   Plum brand), Matte lavish, Pure black, Paper and Darkish. Ported from the reference build so the new shell and the old
    surfaces share one token vocabulary.
 --------------------------------------------------------------------------- */
 
@@ -24,6 +24,27 @@
   src: url("/fonts/inter-latin-italic.woff2") format("woff2");
   font-weight: 100 900;
   font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/geist-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/geist-latin-italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Manrope";
+  src: url("/fonts/manrope-latin.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
   font-display: swap;
 }
 @font-face {
@@ -98,10 +119,18 @@
   --ink-muted: var(--ink-soft);
   --accent-alpha: var(--accent-soft);
   --accent-ink: var(--on-accent);
+  /* Primary-action fill (buttons) and process-success ink. Themes map
+     --accent to the selection/highlight color (lavender in Hippocodex)
+     while buttons keep the deeper brand violet via --brand. */
+  --brand: var(--accent);
+  --on-brand: var(--on-accent);
+  --success: var(--accent);
+  --success-soft: var(--accent-soft);
   --danger-bg: var(--danger-soft);
   --danger-border: var(--danger);
   --hover: var(--bg-elevated);
   --bg-panel: var(--surface);
+  --notes-pane-bg: var(--sidebar-bg);
   --bg-button: var(--bg-elevated);
   --bg-input: var(--bg-elevated);
   --text: var(--ink);
@@ -137,6 +166,12 @@
 :root[data-ui-font="inter"] {
   --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
 }
+:root[data-ui-font="geist"] {
+  --font-ui: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+}
+:root[data-ui-font="manrope"] {
+  --font-ui: "Manrope", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+}
 :root[data-ui-font="google-sans"] {
   --font-ui: "Google Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
 }
@@ -159,6 +194,7 @@
   --bg-elevated: #121316;
   --surface: #16171b;
   --sidebar-bg: #0d0f11;
+  --notes-pane-bg: #121316;
   --ink: #dcdfe5;
   --ink-soft: #b9bdc7;
   --ink-faint: #9ea3ae;
@@ -199,12 +235,73 @@
   color-scheme: dark;
 }
 
+/* Hippocodex (Obsidian Plum): the brand palette. Deep plum surfaces keep
+   the reader restrained; lavender marks selection, royal violet fills
+   primary buttons (--brand), and teal (--success / --highlight-strong)
+   is reserved for search matches and successful indexing/processing. */
+:root[data-theme="hippocodex"] {
+  --bg: #1b102b;
+  --bg-elevated: #3a1f5e;
+  --surface: #302044;
+  --sidebar-bg: #241638;
+  --notes-pane-bg: #302044;
+  --ink: #f5f0ff;
+  --ink-soft: #b9a9d0;
+  --ink-faint: #9d8bb8;
+  --line: #3d2a5c;
+  --line-strong: #55407a;
+  --accent: #a98cff;
+  --accent-strong: #e6d8ff;
+  --accent-soft: #2e1b47;
+  --on-accent: #1b102b;
+  --brand: #6a3fb0;
+  --on-brand: #f5f0ff;
+  --success: #62c7b7;
+  --success-soft: #173f3a;
+  --warm: #a98cff;
+  --danger: #ff9e93;
+  --danger-soft: #3d1a24;
+  --highlight: #14453f;
+  --highlight-strong: #62c7b7;
+  --pdf-bg: #1b102b;
+  --code-block-background: #241638;
+  --table-header-background: #3a1f5e;
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 55%), 0 8px 28px rgb(0 0 0 / 40%);
+  --shadow-float: 0 10px 40px rgb(0 0 0 / 65%);
+
+  --kind-pdf: #ff9ba7;
+  --kind-markdown: #a9c6ff;
+  --kind-text: #cfc6e6;
+  --kind-code: #d0b0ff;
+  --kind-image: #62c7b7;
+  --kind-csv: #c3cf92;
+  --kind-spreadsheet: #9edcb8;
+  --kind-docx: #aeb9ff;
+
+  --syntax-comment: #9489b5;
+  --syntax-keyword: #e0baff;
+  --syntax-string: #8fe0bf;
+  --syntax-number: #ffd07a;
+  --syntax-title: #8ec5ff;
+  --syntax-variable: #d6b3ff;
+  --syntax-meta: #62c7b7;
+
+  color-scheme: dark;
+}
+
+/* Library search snippets follow the reader: teal marks in this theme. */
+:root[data-theme="hippocodex"] .library-hit-snippet mark {
+  background: var(--highlight);
+  color: var(--ink);
+}
+
 /* Matte lavish: matte true black with a lavish violet highlight. */
 :root[data-theme="matte-lavish"] {
   --bg: #000000;
   --bg-elevated: #16171b;
   --surface: #0b0712;
   --sidebar-bg: #000000;
+  --notes-pane-bg: #0b0712;
   --ink: #f5f1ff;
   --ink-soft: #cfc6e6;
   --ink-faint: #a89fc2;
@@ -249,6 +346,7 @@
   --bg-elevated: #050505;
   --surface: #000000;
   --sidebar-bg: #000000;
+  --notes-pane-bg: #050505;
   --ink: #f5f5f5;
   --ink-soft: #c8c8c8;
   --ink-faint: #9a9a9a;
@@ -295,6 +393,7 @@
   --bg-elevated: #efebe1;
   --surface: #fffdf8;
   --sidebar-bg: #ebe6da;
+  --notes-pane-bg: #fffdf8;
   --ink: #292721;
   --ink-soft: #56534b;
   --ink-faint: #66635a;
@@ -350,6 +449,7 @@
   --bg-elevated: #1c1e24;
   --surface: #202228;
   --sidebar-bg: #191a20;
+  --notes-pane-bg: #202228;
   --ink: #ececf1;
   --ink-soft: #babcc8;
   --ink-faint: #9a9dab;
@@ -394,6 +494,7 @@
   --bg-elevated: #f8f8f9;
   --surface: #ffffff;
   --sidebar-bg: #f2f2f3;
+  --notes-pane-bg: #ffffff;
   --ink: #18181b;
   --ink-soft: #4b4b52;
   --ink-faint: #66666e;

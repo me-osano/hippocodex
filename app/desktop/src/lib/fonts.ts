@@ -4,7 +4,7 @@
 // via the data-ui-font attribute on <html>, mirroring theme.ts;
 // the index.html pre-paint script sets it before first frame.
 
-export type UiFontId = "inter" | "google-sans" | "roboto" | "system";
+export type UiFontId = "inter" | "geist" | "manrope" | "google-sans" | "roboto" | "system";
 
 export const UI_FONT_STORAGE_KEY = "hippocodex.uiFont.v1";
 
@@ -28,6 +28,18 @@ export const UI_FONT_OPTIONS: readonly UiFontOption[] = [
 		label: "Inter",
 		description: "Clean, highly legible UI sans.",
 		previewFamily: "Inter",
+	},
+	{
+		id: "geist",
+		label: "Geist",
+		description: "Vercel's clean grotesque — the Hippocodex brand sans.",
+		previewFamily: "Geist",
+	},
+	{
+		id: "manrope",
+		label: "Manrope",
+		description: "Geometric sans with a scholarly, rounded finish.",
+		previewFamily: "Manrope",
 	},
 	{
 		id: "google-sans",

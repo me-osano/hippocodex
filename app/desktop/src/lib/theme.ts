@@ -1,11 +1,12 @@
 /**
- * Appearance state. The six palettes live in styles/app.css; this module keeps the
+ * Appearance state. The seven palettes live in styles/app.css; this module keeps the
  * IDs, storage key and pre-paint behaviour in sync with the reference build.
  */
 
 export type ThemeId =
   | "light"
   | "dark"
+  | "hippocodex"
   | "matte-lavish"
   | "pure-black"
   | "paper"
@@ -43,6 +44,13 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
     description: "Muted graphite with a pearl highlight.",
     color: "#16171b",
     swatch: { bg: "#16171b", surface: "#121316", ink: "#dcdfe5", accent: "#dcdfe5" },
+  },
+  {
+    id: "hippocodex",
+    label: "Hippocodex",
+    description: "Obsidian plum — the Hippocodex brand palette: deep violet surfaces, lavender highlights, teal for search and indexing status.",
+    color: "#1b102b",
+    swatch: { bg: "#1b102b", surface: "#302044", ink: "#f5f0ff", accent: "#a98cff" },
   },
   {
     id: "matte-lavish",
@@ -113,6 +121,8 @@ export type NoteFontFamily =
   | "mono"
   | "handwriting"
   | "inter"
+  | "geist"
+  | "manrope"
   | "google-sans";
 export type NoteDefaultMode = "editing" | "reading";
 export type ReadingWidth = "comfortable" | "wide" | "full";
@@ -133,6 +143,10 @@ export const READING_WIDTHS: Record<ReadingWidth, string> = {
 
 export interface NotesSettings {
   showNoteListByDefault: boolean;
+  /** Hairline divider under a note's opening heading (title block). */
+  showTitleDivider: boolean;
+  /** Floating table-of-contents button/panel in the note editor. */
+  showTableOfContents: boolean;
   autosave: boolean;
   /** Pause after the last keystroke before an autosave runs (ms). */
   autosaveDelayMs: number;
@@ -153,6 +167,8 @@ export const NOTES_SETTINGS_STORAGE_KEY = "hippocodex.notes-settings.v1";
 
 export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
   showNoteListByDefault: true,
+  showTitleDivider: false,
+  showTableOfContents: true,
   autosave: false,
   autosaveDelayMs: 1000,
   typewriterMode: false,
@@ -187,12 +203,16 @@ export function readNotesSettings(): NotesSettings {
       "mono",
       "handwriting",
       "inter",
+      "geist",
+      "manrope",
       "google-sans",
     ];
     const modes: NoteDefaultMode[] = ["editing", "reading"];
     const widths: ReadingWidth[] = ["comfortable", "wide", "full"];
     return {
       showNoteListByDefault: value.showNoteListByDefault !== false,
+      showTitleDivider: value.showTitleDivider === true,
+      showTableOfContents: value.showTableOfContents !== false,
       autosave: value.autosave === true,
       autosaveDelayMs: Math.round(
         clampNumber(value.autosaveDelayMs, DEFAULT_NOTES_SETTINGS.autosaveDelayMs, 100, 10000),
