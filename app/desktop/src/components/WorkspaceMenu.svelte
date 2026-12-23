@@ -41,7 +41,7 @@
 			{#if identity.account.avatarDataUrl}
 				<img src={identity.account.avatarDataUrl} alt="" />
 			{:else}
-				<Icon name="user" size={14} />
+				<Icon name="user" size={17} />
 			{/if}
 		</span>
 		<input

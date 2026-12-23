@@ -4,10 +4,15 @@
 	interface TooltipProps {
 		label: string;
 		shortcut?: string;
+		/** Horizontal anchoring: "start"/"end" pin the tooltip's edge to
+		 *  the trigger's edge (for triggers flush against a pane/window
+		 *  edge, where centering would push it off-screen or detach
+		 *  the arrow); defaults to centered. */
+		align?: "start" | "center" | "end";
 		children: import("svelte").Snippet;
 	}
 
-	let { label, shortcut, children }: TooltipProps = $props();
+	let { label, shortcut, align = "center", children }: TooltipProps = $props();
 
 	let triggerRef: HTMLSpanElement | null = $state(null);
 	let tooltipRef: HTMLSpanElement | null = $state(null);
@@ -81,7 +86,13 @@
 		const estimatedWidth = Math.min(280, Math.max(88, label.length * 6 + (shortcut?.length ?? 0) * 7 + 24));
 		const width = size.width || estimatedWidth;
 		const height = size.height || 28;
-		const left = clamp(anchor.centerX - width / 2, EDGE, window.innerWidth - width - EDGE);
+		const desiredLeft =
+			align === "start"
+				? anchor.left
+				: align === "end"
+					? anchor.right - width
+					: anchor.centerX - width / 2;
+		const left = clamp(desiredLeft, EDGE, window.innerWidth - width - EDGE);
 		const spaceBelow = window.innerHeight - anchor.bottom - GAP;
 		const spaceAbove = anchor.top - GAP;
 		const below = spaceBelow >= height || spaceBelow >= spaceAbove;

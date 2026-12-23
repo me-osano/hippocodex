@@ -39,9 +39,11 @@
 		onOpen: () => void;
 		onOpenRecent: (document: DocumentInfo) => void;
 		onOpenRecentSplit?: (document: DocumentInfo) => void;
+		/** Import files into the library (same dialog as Library → Import). */
+		onImport?: () => void;
 	}
 
-	let { recents, accountName, onOpen, onOpenRecent, onOpenRecentSplit }: HomeViewProps = $props();
+	let { recents, accountName, onOpen, onOpenRecent, onOpenRecentSplit, onImport }: HomeViewProps = $props();
 
 	function documentName(document: DocumentInfo): string {
 		return document.title ?? basename(document.source_path ?? document.id);
@@ -89,6 +91,14 @@
 				{/each}
 			</span>
 		</button>
+
+		{#if onImport}
+			<button type="button" class="welcome-import" onclick={onImport}>
+				<Icon name="plus" size={15} />
+				Import into your library
+				<span>Keep an immutable copy on this device</span>
+			</button>
+		{/if}
 
 		{#if recents.length > 0}
 			<section class="welcome-recents" aria-labelledby="welcome-recents-heading">

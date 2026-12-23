@@ -25,6 +25,10 @@
 		split?: boolean;
 		onMainClick?: () => void;
 		dropdownLabel?: string;
+		/** Suppress the hover tooltip (aria-labels are kept). */
+		hideTooltip?: boolean;
+		/** Face text when no option matches the value (not a list entry). */
+		placeholder?: string;
 	}
 
 	let {
@@ -41,7 +45,9 @@
 		renderValue,
 		split = false,
 		onMainClick,
-		dropdownLabel
+		dropdownLabel,
+		hideTooltip = false,
+		placeholder
 	}: MenuSelectProps<string> = $props();
 
 	let open = $state(false);
@@ -52,6 +58,7 @@
 	let menuId = `menu-${Math.random().toString(36).slice(2)}`;
 
 	const current = $derived(options.find((o) => o.value === value) ?? options[0]);
+	const hasValue = $derived(options.some((o) => o.value === value));
 
 	function openMenu(index?: number) {
 		activeIndex = index ?? Math.max(0, options.findIndex((o) => o.value === value));
@@ -179,7 +186,9 @@
 {/snippet}
 
 {#snippet getMainContent()}
-	{#if renderValue && current}
+	{#if placeholder && !hasValue}
+		<span class="menu-select-placeholder">{placeholder}</span>
+	{:else if renderValue && current}
 		{@render renderValue(current)}
 	{:else if current.swatch && !hideValueSwatch}
 		<span class="menu-select-swatch" style="background: {current.swatch}" aria-hidden="true"></span>
@@ -190,7 +199,7 @@
 
 {#if split}
 	<div class={`menu-select menu-select-split ${className}`} bind:this={wrapRef}>
-		<Tooltip label={label}>
+		<Tooltip label={hideTooltip ? "" : label}>
 			<button
 				type="button"
 				class={`menu-select-main ${buttonClass}`}
@@ -201,7 +210,7 @@
 				{@render getMainContent()}
 			</button>
 		</Tooltip>
-		<Tooltip label={open ? "" : (dropdownLabel ?? `${label} options`)}>
+		<Tooltip label={hideTooltip || open ? "" : (dropdownLabel ?? `${label} options`)}>
 			<button
 				bind:this={buttonRef}
 				type="button"
@@ -221,7 +230,7 @@
 	</div>
 {:else}
 	<div class={`menu-select ${className}`} bind:this={wrapRef}>
-		<Tooltip label={open ? "" : label}>
+		<Tooltip label={hideTooltip || open ? "" : label}>
 			<button
 				bind:this={buttonRef}
 				type="button"
@@ -253,6 +262,11 @@
 	.menu-select-split {
 		display: inline-flex;
 		gap: 0;
+	}
+
+	.menu-select-placeholder {
+		color: var(--ink-faint);
+		font-weight: 500;
 	}
 
 	.menu-select-main {

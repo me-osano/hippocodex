@@ -13,6 +13,8 @@
 		ChevronDown,
 		ChevronLeft,
 		ChevronRight,
+		ChevronUp,
+		Clock,
 		Code,
 		Copy,
 		Database,
@@ -34,6 +36,7 @@
 		Library,
 	List,
 		ListChecks,
+		ListFilter,
 		ListOrdered,
 		Lock,
 		Minus,
@@ -83,6 +86,8 @@
 		| "chevron-down"
 		| "chevron-left"
 		| "chevron-right"
+		| "chevron-up"
+		| "clock"
 		| "close"
 		| "code"
 		| "cursor"
@@ -91,6 +96,7 @@
 		| "eye"
 		| "eye-off"
 		| "file-pdf"
+		| "filter"
 		| "fit"
 		| "folder"
 		| "folder-open"
@@ -115,6 +121,8 @@
 		| "note"
 		| "open"
 		| "panel-left"
+		| "panel-hide"
+		| "panel-show"
 		| "pencil"
 		| "plus"
 		| "presentation"
@@ -172,6 +180,8 @@
 		"chevron-down": ChevronDown,
 		"chevron-left": ChevronLeft,
 		"chevron-right": ChevronRight,
+		"chevron-up": ChevronUp,
+		clock: Clock,
 		close: X,
 		code: Code,
 		cursor: MousePointer2,
@@ -180,6 +190,7 @@
 		note: NotebookText,
 		eye: Eye,
 		"eye-off": EyeOff,
+		filter: ListFilter,
 		folder: Folder,
 		"folder-open": FolderOpen,
 		gear: Settings,
@@ -243,6 +254,10 @@
 			"M4 5v14M20 5v14M7 12h10M9.5 9.5 7 12l2.5 2.5M14.5 9.5 17 12l-2.5 2.5",
 		squiggly: "M2 12c2.5-3.5 5-3.5 7.5 0s5 3.5 7.5 0 5-3.5 5-3.5",
 		"text-color": "m5 20 6-16h2l6 16M7.5 14h9M4 20h16",
+		// Note-list panel toggles: hide = |<- (bar at the panel edge,
+		// arrow pointing into it), show = ->| (mirror image).
+		"panel-hide": "M21 12H7m4-4-4 4 4 4M3 4v16",
+		"panel-show": "M3 12h14m-4-4 4 4-4 4M21 4v16",
 	};
 </script>
 

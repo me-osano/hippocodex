@@ -268,7 +268,7 @@
 					{#if identity.account.avatarDataUrl}
 						<img src={identity.account.avatarDataUrl} alt="" />
 					{:else}
-						<Icon name="user" size={15} />
+						<Icon name="user" size={18} />
 					{/if}
 				</span>
 			</TooltipButton>
@@ -403,7 +403,7 @@
 						{#if identity.account.avatarDataUrl}
 							<img src={identity.account.avatarDataUrl} alt="" />
 						{:else}
-							<Icon name="user" size={14} />
+							<Icon name="user" size={17} />
 						{/if}
 					</span>
 					<span class="sidebar-account-copy">

@@ -495,9 +495,9 @@
 }
 
 .btn-primary {
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
 }
 
 .btn-secondary {
@@ -634,9 +634,9 @@
 }
 
 .account-avatar-small {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
 }
 
 .workspace-switch-bottom .workspace-menu {
@@ -1188,8 +1188,9 @@
 }
 
 .sidebar-rail-account .account-avatar {
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
+  flex-basis: 32px;
 }
 
 .app-main {
