@@ -16,5 +16,5 @@
 pub mod engine;
 pub mod layout;
 
-pub use engine::{PdfEngine, first_page_thumbnail_png};
+pub use engine::{PdfEngine, TileRect, first_page_thumbnail_png};
 pub use layout::ocr_line_chars;

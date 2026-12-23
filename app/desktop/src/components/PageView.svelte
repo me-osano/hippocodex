@@ -1,11 +1,13 @@
 <script lang="ts">
   import {
     pageUrl,
+    tileUrl,
     type Annotation,
     type NormalizedPoint,
     type NormalizedRect,
     type TextChar,
     type TextLine,
+    type TileRect,
   } from "../lib/api";
   import { MARK_PALETTE, markColorWithOpacity } from "../lib/marks";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -57,6 +59,10 @@
     highlightQuery?: string;
     /** Custom-selection boxes for this page (display space, normalized). */
     selectionRects?: NormalizedRect[];
+    /** Visible portion of this page in display points (final rotation
+     *  space); drives the tile plane when the full-page render
+     *  under-supplies device pixels (deep zoom past the pixel cap). */
+    visibleRect?: TileRect | null;
   }
 
   let {
@@ -83,6 +89,7 @@
     highlightQuery = "",
     selectionRects = [],
     annotateLabel = "Highlight",
+    visibleRect = null,
   }: Props = $props();
 
   let loUrl = $state<string | null>(null);
@@ -90,6 +97,8 @@
   let hiReady = $state(false);
   let error = $state<string | null>(null);
   let retryTick = $state(0);
+  /** Device px per point of the loaded hi-res bitmap (0 = unknown). */
+  let suppliedScale = $state(0);
 
   // Hi-res render scale: WebKitGTK can under-report
   // devicePixelRatio (wrong initial monitor scaling), starving the
@@ -140,6 +149,7 @@
     // (it stretches briefly, like pdf.js viewers) instead of blanking
     // to the placeholder on every zoom change.
     error = null;
+    suppliedScale = 0;
     let cancelled = false;
     (async () => {
       try {
@@ -171,6 +181,93 @@
     if (retryTick < 2) retryTick++;
     else error = "Image failed to load";
   }
+
+  function onHiLoad(e: Event) {
+    hiReady = true;
+    const nw = (e.currentTarget as HTMLImageElement).naturalWidth;
+    const ptW = zoom > 0 ? width / zoom : 0;
+    if (nw > 0 && ptW > 0) suppliedScale = nw / ptW;
+  }
+
+  // --- Tile plane -------------------------------------------------------
+  // The full-page render is pixel-budget capped; past that cap (deep
+  // zoom) tiles at the exact demand scale sharpen the visible region.
+  // Engagement is measured, not assumed: suppliedScale comes from the
+  // loaded bitmap's natural width, demand from zoom × device ratio.
+  // Caveat: tiles carry no AcroForm data (matrix path), so on form
+  // pages a tile covering a filled field hides its value (the sharp
+  // base underneath would show it). Skipping tiles on form pages
+  // needs an engine-side detection signal — TODO if forms matter.
+  const TILE_PX = 512;
+  interface PaintTile {
+    ix: number;
+    iy: number;
+    rect: TileRect;
+  }
+  let tiles = $state<(PaintTile & { url: string })[]>([]);
+  let tileReady = $state<Record<string, boolean>>({});
+
+  const tileGrid = $derived.by((): { key: string; demand: number; tiles: PaintTile[] } | null => {
+    if (!visibleRect || suppliedScale <= 0 || zoom <= 0) return null;
+    const demand = zoom * Math.max(window.devicePixelRatio || 1, lastScaleFactor);
+    if (suppliedScale >= demand * 0.98) return null;
+    const pagePtW = width / zoom;
+    const pagePtH = height / zoom;
+    const span = TILE_PX / demand;
+    const bleed = 1 / demand;
+    const range = (margin: number) => ({
+      ix0: Math.max(0, Math.floor(visibleRect.x / span) - margin),
+      iy0: Math.max(0, Math.floor(visibleRect.y / span) - margin),
+      ix1: Math.floor((visibleRect.x + visibleRect.width) / span) + margin,
+      iy1: Math.floor((visibleRect.y + visibleRect.height) / span) + margin,
+    });
+    let r = range(1);
+    if ((r.ix1 - r.ix0 + 1) * (r.iy1 - r.iy0 + 1) > 64) r = range(0);
+    const list: PaintTile[] = [];
+    for (let iy = r.iy0; iy <= r.iy1; iy++) {
+      for (let ix = r.ix0; ix <= r.ix1; ix++) {
+        const x0 = Math.max(0, ix * span - bleed);
+        const y0 = Math.max(0, iy * span - bleed);
+        const x1 = Math.min(pagePtW, (ix + 1) * span + bleed);
+        const y1 = Math.min(pagePtH, (iy + 1) * span + bleed);
+        if (x1 > x0 && y1 > y0) {
+          list.push({ ix, iy, rect: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } });
+        }
+      }
+    }
+    if (!list.length) return null;
+    return {
+      key: `${page}|${rotation}|${demand.toFixed(3)}|${r.ix0}-${r.ix1}|${r.iy0}-${r.iy1}`,
+      demand,
+      tiles: list,
+    };
+  });
+
+  $effect(() => {
+    void epoch;
+    void retryTick;
+    const grid = tileGrid;
+    if (!grid) {
+      tiles = [];
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const urls = await Promise.all(
+          grid.tiles.map((t) => tileUrl(page, t.rect, grid.demand, rotation, priority, t.ix, t.iy)),
+        );
+        if (cancelled) return;
+        tiles = grid.tiles.map((t, i) => ({ ...t, url: urls[i] }));
+        tileReady = {};
+      } catch {
+        if (!cancelled) tiles = [];
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  });
 
   // --- Text layer -------------------------------------------------------
   // TextLine rects are in unrotated-page space; rotate them into the
@@ -541,10 +638,22 @@
         src={hiUrl}
         alt=""
         draggable="false"
-        onload={() => (hiReady = true)}
+        onload={onHiLoad}
         onerror={onHiError}
       />
     {/if}
+    {#each tiles as t (t.ix + "," + t.iy)}
+      <img
+        class="tile"
+        class:ready={tileReady[t.ix + "," + t.iy]}
+        src={t.url}
+        alt=""
+        draggable="false"
+        style="left: {t.rect.x * zoom}px; top: {t.rect.y * zoom}px; width: {t.rect.width *
+          zoom}px; height: {t.rect.height * zoom}px;"
+        onload={() => (tileReady = { ...tileReady, [t.ix + "," + t.iy]: true })}
+      />
+    {/each}
   {:else}
     <div class="page-placeholder">Rendering page {page + 1}…</div>
   {/if}

@@ -535,6 +535,62 @@ pub fn page_url(
     }
 }
 
+/// Build the `pdfpage://` URL for one tile render at an exact `scale`
+/// (device px per point, not quarter-bucketed): the tile rect is in
+/// display points at `rotation`, `(ix, iy)` its grid indices. The
+/// protocol handler renders on demand (tile L1 -> disk -> worker).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri commands take flat params.
+pub fn tile_url(
+    page: u32,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    scale: f32,
+    rotation: u8,
+    priority: u8,
+    ix: u32,
+    iy: u32,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    if !x.is_finite()
+        || !y.is_finite()
+        || !width.is_finite()
+        || !height.is_finite()
+        || !scale.is_finite()
+        || width <= 0.0
+        || height <= 0.0
+        || scale <= 0.0
+    {
+        return Err("invalid tile request".into());
+    }
+    let document_id = state
+        .open_document_id
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("no document open")?;
+    let epoch = state.epoch.load(AtomicOrdering::Relaxed);
+    let file = format!(
+        "{page}@{}r{}t.png",
+        engine::bucket_label(scale),
+        rotation % 4
+    );
+    let query = format!("x={x}&y={y}&w={width}&h={height}&t={ix},{iy}&p={priority}&e={epoch}");
+    if cfg!(target_os = "windows") {
+        Ok(format!(
+            "http://pdfpage.localhost/{}/{file}?{query}",
+            doc_hash(&document_id)
+        ))
+    } else {
+        Ok(format!(
+            "pdfpage://localhost/{}/{file}?{query}",
+            doc_hash(&document_id)
+        ))
+    }
+}
+
 /// Bump the render epoch: queued renders from earlier epochs are dropped
 /// by the worker (fast scroll/zoom responsiveness).
 #[tauri::command]

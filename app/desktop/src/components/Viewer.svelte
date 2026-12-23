@@ -95,12 +95,30 @@
   let viewportW = $state(0);
   let viewportH = $state(0);
   let scrollTop = $state(0);
+  let scrollLeft = $state(0);
   let restoredFor = $state<string | null>(null);
 
   // Effective (post-rotation) point size of a page.
   function effSize(page: number): { w: number; h: number } {
     const s = info.page_sizes[page] ?? { width: 612, height: 792 };
     return rotation % 2 === 1 ? { w: s.height, h: s.width } : { w: s.width, h: s.height };
+  }
+
+  /** Visible portion of a placed page in display points (final rotation
+   *  space), for PageView's tile plane. Undefined when off-screen. */
+  function visibleRectPtFor(pl: PlacedPage) {
+    if (!viewportW || !viewportH || zoom <= 0) return undefined;
+    const x0 = Math.max(pl.left, scrollLeft);
+    const x1 = Math.min(pl.left + pl.width, scrollLeft + viewportW);
+    const y0 = Math.max(pl.top, scrollTop);
+    const y1 = Math.min(pl.top + pl.height, scrollTop + viewportH);
+    if (x1 <= x0 || y1 <= y0) return undefined;
+    return {
+      x: (x0 - pl.left) / zoom,
+      y: (y0 - pl.top) / zoom,
+      width: (x1 - x0) / zoom,
+      height: (y1 - y0) / zoom,
+    };
   }
 
   /** Layout units: single pages, or book-style spreads ([0], [1,2], [3,4]…). */
@@ -243,7 +261,10 @@
     rafPending = true;
     requestAnimationFrame(() => {
       rafPending = false;
-      if (container) scrollTop = container.scrollTop;
+      if (container) {
+        scrollTop = container.scrollTop;
+        scrollLeft = container.scrollLeft;
+      }
       schedulePosition();
     });
   }
@@ -952,6 +973,7 @@
           {annotateMode}
           {annotateLabel}
           priority={corePageSet.has(page) ? 1 : 2}
+          visibleRect={visibleRectPtFor(pl)}
           {epoch}
           textLines={linesCache[page] ?? []}
           {highlightQuery}

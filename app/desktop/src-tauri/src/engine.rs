@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 
 pub const L1_BUDGET_BYTES: usize = 192 * 1024 * 1024;
+/// Memory budget for the tile L1 (encoded tile PNGs alongside full pages).
+pub const TILE_L1_BUDGET_BYTES: usize = 96 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CacheKey {
@@ -48,6 +50,22 @@ impl CacheKey {
     }
     pub fn bucket_scale(&self) -> f32 {
         f32::from_bits(self.bucket_bits)
+    }
+}
+
+/// Cache identity for one rendered tile: the page render key (whose
+/// `bucket_scale` is the exact tile scale here — tiles are not
+/// quarter-bucketed) plus the tile's grid indices.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TileCacheKey {
+    pub cache: CacheKey,
+    pub ix: u32,
+    pub iy: u32,
+}
+
+impl TileCacheKey {
+    pub fn new(cache: CacheKey, ix: u32, iy: u32) -> Self {
+        Self { cache, ix, iy }
     }
 }
 
@@ -95,6 +113,16 @@ enum Job {
     /// Raw-RGB render for conversion pipelines (no cache, no PNG).
     RenderRgb {
         key: CacheKey,
+        epoch: u64,
+        reply: RenderRgbReply,
+    },
+    /// One tile of a page at an exact scale (deep-zoom sharpening over
+    /// the capped full-page render). Raw RGB back; the protocol handler
+    /// owns PNG encoding/caching so the worker never blocks on it.
+    TileRender {
+        key: TileCacheKey,
+        rect: hippo_document::TileRect,
+        scale: f32,
         epoch: u64,
         reply: RenderRgbReply,
     },
@@ -253,6 +281,32 @@ impl WorkerHandle {
         rx
     }
 
+    /// Enqueue one tile render at an exact scale (uncached here; the
+    /// protocol handler caches encoded PNGs). Priority follows the
+    /// caller's page priority (1 = visible).
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_tile_rgb(
+        &self,
+        key: TileCacheKey,
+        rect: hippo_document::TileRect,
+        scale: f32,
+        epoch: u64,
+        priority: u8,
+    ) -> mpsc::Receiver<Result<RgbRaster, String>> {
+        let (tx, rx) = mpsc::channel();
+        self.push(
+            priority,
+            Job::TileRender {
+                key,
+                rect,
+                scale,
+                epoch,
+                reply: tx,
+            },
+        );
+        rx
+    }
+
     pub fn submit_text_lines(&self, page: u32) -> mpsc::Receiver<Result<Vec<TextLine>, String>> {
         let (tx, rx) = mpsc::channel();
         // Below visible-page renders: selection/search overlay must never
@@ -319,6 +373,7 @@ impl WorkerHandle {
 }
 
 pub type SharedL1 = Arc<Mutex<LruCache<CacheKey, SharedBitmap>>>;
+pub type SharedTileL1 = Arc<Mutex<LruCache<TileCacheKey, SharedBitmap>>>;
 
 pub fn disk_file(cache_dir: &Path, key: &CacheKey) -> PathBuf {
     cache_dir.join(&key.doc_hash).join(format!(
@@ -327,6 +382,22 @@ pub fn disk_file(cache_dir: &Path, key: &CacheKey) -> PathBuf {
         bucket_label(key.bucket_scale()),
         key.rotation
     ))
+}
+
+/// Disk cache file for one tile PNG (under a `tiles/` sibling of the
+/// full-page cache so the two layouts never collide).
+pub fn tile_disk_file(cache_dir: &Path, key: &TileCacheKey) -> PathBuf {
+    cache_dir
+        .join("tiles")
+        .join(&key.cache.doc_hash)
+        .join(format!(
+            "{}@{}r{}t{}x{}.png",
+            key.cache.page,
+            bucket_label(key.cache.bucket_scale()),
+            key.cache.rotation,
+            key.ix,
+            key.iy
+        ))
 }
 
 pub fn bucket_label(scale: f32) -> String {
@@ -535,7 +606,15 @@ fn worker_loop(
             }
             Job::RenderRgb { key, epoch, reply } => {
                 if epoch != worker_epoch {
-                    push_queued(&state, job_priority, Job::RenderRgb { key, epoch, reply });
+                    push_queued(
+                        &state,
+                        job_priority,
+                        Job::RenderRgb {
+                            key,
+                            epoch: worker_epoch,
+                            reply,
+                        },
+                    );
                     continue;
                 }
                 let result = if current_doc_hash.as_deref() != Some(key.doc_hash.as_str()) {
@@ -543,6 +622,36 @@ fn worker_loop(
                 } else {
                     engine
                         .render_page_rgb(key.page, key.bucket_scale(), key.rotation)
+                        .map_err(err_string)
+                };
+                let _ = reply.send(result);
+            }
+            Job::TileRender {
+                key,
+                rect,
+                scale,
+                epoch,
+                reply,
+            } => {
+                if epoch != worker_epoch {
+                    push_queued(
+                        &state,
+                        job_priority,
+                        Job::TileRender {
+                            key,
+                            rect,
+                            scale,
+                            epoch: worker_epoch,
+                            reply,
+                        },
+                    );
+                    continue;
+                }
+                let result = if current_doc_hash.as_deref() != Some(key.cache.doc_hash.as_str()) {
+                    Err("cancelled: document changed".to_string())
+                } else {
+                    engine
+                        .render_tile_rgb(key.cache.page, rect, scale, key.cache.rotation)
                         .map_err(err_string)
                 };
                 let _ = reply.send(result);
@@ -779,6 +888,92 @@ mod tests {
         assert_eq!(rgb.len(), 612 * 792 * 3);
         let _ = worker.submit_close().recv();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Tile job through the queue: raster must match a direct engine
+    /// tile render, and the tile disk path must be deterministic.
+    #[test]
+    fn tile_job_returns_raster_matching_engine() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lib = std::env::var_os("PDFIUM_LIB_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| manifest_dir.join("../../../third_party/pdfium/libpdfium.so"));
+        if !lib.exists() {
+            return; // native library not fetched on this machine
+        }
+        let dir =
+            std::env::temp_dir().join(format!("hippo-worker-tile-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stream = "1 0 0 rg 100 600 200 80 re f BT /F1 24 Tf 100 700 Td (Hello) Tj ET";
+        let pdf = format!(
+            "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n\
+             4 0 obj\n<< /Length {} >>\nstream\n{}\nendstream\nendobj\n\
+             5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
+             trailer\n<< /Size 6 /Root 1 0 R >>\n%%EOF\n",
+            stream.len(),
+            stream
+        );
+        let pdf_path = dir.join("one-page.pdf");
+        std::fs::write(&pdf_path, pdf).unwrap();
+        let rect = hippo_document::TileRect {
+            x: 100.0,
+            y: 100.0,
+            width: 100.0,
+            height: 80.0,
+        };
+        // Direct engine render as reference (own engine instance).
+        let mut direct = PdfEngine::new().with_library(lib);
+        direct.open(&pdf_path, None).expect("direct open");
+        let expected = direct
+            .render_tile_rgb(0, rect, 2.0, 0)
+            .expect("direct tile");
+        direct.close();
+
+        let engine = PdfEngine::new().with_library(
+            std::env::var_os("PDFIUM_LIB_PATH")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../third_party/pdfium/libpdfium.so")
+                }),
+        );
+        let l1: SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(L1_BUDGET_BYTES)));
+        let worker = spawn_worker(engine, l1, dir.join("cache"));
+        let outcome = worker
+            .submit_open(pdf_path, None)
+            .recv()
+            .expect("open reply")
+            .expect("open minimal pdf");
+        let key = TileCacheKey::new(
+            CacheKey::new(&doc_hash_of(&outcome.info.id), 0, 2.0, 0),
+            1,
+            2,
+        );
+        let got = worker
+            .submit_tile_rgb(key, rect, 2.0, 0, 1)
+            .recv()
+            .expect("tile reply")
+            .expect("tile render");
+        assert_eq!(got, expected);
+        assert_eq!((got.0, got.1), (200, 160));
+        let _ = worker.submit_close().recv();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tile_disk_file_is_deterministic() {
+        let key = TileCacheKey::new(CacheKey::new("abc123", 3, 2.53, 1), 4, 5);
+        let a = tile_disk_file(Path::new("/cache"), &key);
+        let b = tile_disk_file(Path::new("/cache"), &key);
+        assert_eq!(a, b);
+        assert!(
+            a.ends_with("tiles/abc123/3@2p53r1t4x5.png"),
+            "{}",
+            a.display()
+        );
     }
 
     #[test]
