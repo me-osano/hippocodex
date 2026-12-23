@@ -113,6 +113,29 @@ export function formatDateOnly(unixSecs: number): string {
 	});
 }
 
+/**
+ * Notes-list timestamp: relative ("Edited 4min ago", "Edited 12 hours
+ * ago", "Edited 4 days ago") for the last 7 days, then an absolute
+ * date-time ("Edited Jan 20, 10:30 PM").
+ */
+export function formatEditedWhen(unixSecs: number, now = Date.now()): string {
+	const elapsed = Math.max(0, now - unixSecs * 1000);
+	const minute = 60_000;
+	const hour = 60 * minute;
+	const day = 24 * hour;
+	if (elapsed < minute) return "Edited just now";
+	if (elapsed < hour) return `Edited ${Math.floor(elapsed / minute)}min ago`;
+	if (elapsed < day) {
+		const hours = Math.floor(elapsed / hour);
+		return `Edited ${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+	}
+	if (elapsed < 7 * day) {
+		const days = Math.floor(elapsed / day);
+		return `Edited ${days} ${days === 1 ? "day" : "days"} ago`;
+	}
+	return `Edited ${formatWhen(unixSecs)}`;
+}
+
 export function formatWhen(unixSecs: number): string {
 	return new Date(unixSecs * 1000).toLocaleDateString(undefined, {
 		month: "short",

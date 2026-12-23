@@ -9,6 +9,57 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [Unreleased]
+
+### Added
+
+- **Notes toolbar font family toggle**: switch the editor font
+  (System, Sans, Inter, Geist, Manrope, Google Sans, Serif,
+  Handwriting, Mono) from the toolbar, between Text style and
+  Font size; the style/size menus no longer show hover tooltips.
+  Note body text now defaults to a slightly heavier weight (500).
+- **Geist and Manrope fonts**: bundled as latin-subset variable
+  woff2 (Geist 100–900 + italic, Manrope 200–800), selectable as
+  the interface font (Settings → Appearance) and as note editor
+  fonts. Geist is the brand sans recommended for the Hippocodex
+  identity.
+- **“Hippocodex” theme (Obsidian Plum)**: the brand palette as a
+  seventh appearance theme — `#1B102B` main background, `#241638`
+  sidebar/titlebar, `#302044` cards, `#6A3FB0` primary buttons,
+  `#A98CFF` active selections and focus, `#F5F0FF`/`#B9A9D0` text.
+  A restrained teal (`#62C7B7`) is reserved for search matches and
+  successful indexing/document-processing status, keeping the
+  reading surfaces distraction-free. Primary buttons now fill from
+  a `--brand` token (falling back to `--accent` in other themes) so
+  buttons and selections can carry different brand violets.
+
+### Fixed
+
+- **Table column resizes persist**: drag-resized column widths are
+  saved with the note (as a `hippocodex:cols=` comment above the
+  table, restored onto cells on load) instead of being dropped by
+  GFM serialization, so reopening a note shows the resized table.
+- **Library details: Origin for notes**: note-backed documents now
+  show an Origin row (“Created in Hippocodex Notes” / “Imported”)
+  instead of the synthesized `Untitled.md` original name; plain
+  imported files keep theirs. Backed by a new derived `origin`
+  field on library documents (surrogate entries vs imports).
+- **Note rename → Library sync**: saving a note now notifies the
+  shell (`onNotesChanged`), so Library rows pick up the new
+  derived title immediately instead of staying stale until an
+  unrelated refresh. Table column-separator hover no longer pops
+  scrollbars in and rewraps cell text (see title-section styling
+  in the notes editor).
+
+### Changed
+
+- **Brand identity**: assets moved from `assets/logo/` to
+  `assets/brand/` — app-icon tile (source for the regenerated
+  Tauri/tray icon set), mono mark (titlebar + favicon), and the
+  wordmark lockup with the “Read · Search · Explore” tagline
+  (Settings → About banner, README/docs). Removed assets were
+  only referenced by the titlebar import and docs, now repointed.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

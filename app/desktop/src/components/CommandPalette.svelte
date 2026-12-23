@@ -10,6 +10,17 @@
 		group: string;
 		run: () => void;
 		snippet?: string;
+		/** Empty-query recency entry (bucketed by group: Today/Yesterday/…). */
+		recent?: boolean;
+		scopeKind?: "note" | "document";
+		/** Number of matching hits grouped into this entry (badge). */
+		hits?: number;
+		/** Match source for the badge: "Body" | "Title". */
+		hitSource?: string;
+		/** Full-content preview source (plain text; see loadPreviewText). */
+		previewKind?: "note" | "document";
+		previewId?: string;
+		previewPage?: number | null;
 	}
 
 	interface CommandPaletteProps {
@@ -17,15 +28,49 @@
 		entries: PaletteEntry[];
 		onClose: () => void;
 		searchDocumentText?: (query: string) => Promise<PaletteEntry[]>;
+		/** Fetch plain-text content for the active result's preview. */
+		loadPreviewText?: (entry: PaletteEntry) => Promise<string | null>;
 	}
 
-	let { open, entries, onClose, searchDocumentText }: CommandPaletteProps = $props();
+	let { open, entries, onClose, searchDocumentText, loadPreviewText }: CommandPaletteProps = $props();
 	const mod =
 		typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "")
 			? "⌘"
 			: "Ctrl";
 
 	let query = $state("");
+	const RECENT_SEARCHES_KEY = "hippocodex.palette-recent-searches.v1";
+	let recentSearches = $state<string[]>(
+		(() => {
+			try {
+				const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+				const parsed: unknown = raw ? JSON.parse(raw) : [];
+				return Array.isArray(parsed)
+					? parsed.filter((x): x is string => typeof x === "string").slice(0, 6)
+					: [];
+			} catch {
+				return [];
+			}
+		})(),
+	);
+	function recordRecentSearch() {
+		const term = query.trim();
+		if (!term) return;
+		recentSearches = [term, ...recentSearches.filter((t) => t !== term)].slice(0, 6);
+		try {
+			window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(recentSearches));
+		} catch {
+			/* storage may be unavailable */
+		}
+	}
+	function removeRecentSearch(term: string) {
+		recentSearches = recentSearches.filter((t) => t !== term);
+		try {
+			window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(recentSearches));
+		} catch {
+			/* storage may be unavailable */
+		}
+	}
 	let activeIndex = $state(0);
 	let documentResults = $state<PaletteEntry[]>([]);
 	let searching = $state(false);
@@ -58,10 +103,171 @@
 		return tokens;
 	}
 
+	type PaletteScope = "all" | "notes" | "documents" | "commands";
+	const SCOPES: { id: PaletteScope; label: string }[] = [
+		{ id: "all", label: "All" },
+		{ id: "notes", label: "Notes" },
+		{ id: "documents", label: "Documents" },
+		{ id: "commands", label: "Commands" },
+	];
+	let scope = $state<PaletteScope>("all");
+	function inScope(entry: PaletteEntry, sc: PaletteScope): boolean {
+		if (sc === "all") return true;
+		if (entry.scopeKind) {
+			if (sc === "notes") return entry.scopeKind === "note";
+			if (sc === "documents") return entry.scopeKind === "document";
+			return false;
+		}
+		if (sc === "notes") return entry.group === "Notes";
+		if (sc === "documents") return entry.group === "Documents";
+		return entry.group === "Actions" || entry.group === "Navigate";
+	}
 	const actionResults = $derived.by(() => filterPaletteEntries(entries, query));
 	const filterTokens = $derived.by(() => paletteFilterTokens(query));
-	const results = $derived.by(() => [...actionResults, ...documentResults]);
+	const unscopedResults = $derived.by(() => {
+		const pool = [...actionResults, ...documentResults];
+		// Empty query: recency entries first (Today/Yesterday/… groups),
+		// then commands — matching the launcher's landing state.
+		if (query.trim()) return pool;
+		return [...pool.filter((e) => e.recent), ...pool.filter((e) => !e.recent)];
+	});
+	const scopeCounts = $derived.by(() =>
+		Object.fromEntries(SCOPES.map((sc) => [sc.id, unscopedResults.filter((e) => inScope(e, sc.id)).length])),
+	);
+	const results = $derived.by(() => unscopedResults.filter((e) => inScope(e, scope)));
 	const activeEntry = $derived.by(() => results[activeIndex] ?? null);
+
+	// --- Full-content preview (plain text, highlighted matches) ---
+	type PreviewSegment = { text: string; match: boolean; matchIdx?: number };
+	let previewText = $state<string | null>(null);
+	let previewLoading = $state(false);
+	let previewMatchIndex = $state(0);
+	let previewBodyRef: HTMLDivElement | null = $state(null);
+	let previewSequence = 0;
+
+	// Strip Markdown decoration to plain lines: no rich rendering
+	// (tables/checklists/code stay text) — highlights carry the preview.
+	function toPlainLines(text: string): string[] {
+		return text.split("\n").map((line) => {
+			let t = line.trim();
+			t = t
+				.replace(/^[-*+]\s+\[([ xX])\]\s+/, "")
+				.replace(/^#{1,6}\s+/, "")
+				.replace(/^>\s?/, "")
+				.replace(/^[-*+]\s+/, "")
+				.replace(/^\d+[.)]\s+/, "")
+				.replace(/^\[([ xX])\]\s+/, "");
+			if (t.includes("|")) t = t.replaceAll("|", " ").replace(/\s{2,}/g, " ").trim();
+			if (/^[- ]+$/.test(t)) t = "";
+			return t.replaceAll("**", "").replaceAll("~~", "").replaceAll("`", "");
+		});
+	}
+
+	function segmentLine(line: string, terms: string[], startIdx: number) {
+		if (!line) return { segments: [] as PreviewSegment[], nextIdx: startIdx };
+		if (terms.length === 0) return { segments: [{ text: line, match: false }], nextIdx: startIdx };
+		const lower = line.toLowerCase();
+		const ranges: { s: number; e: number }[] = [];
+		for (const term of terms) {
+			let i = 0;
+			while ((i = lower.indexOf(term, i)) !== -1) {
+				ranges.push({ s: i, e: i + term.length });
+				i += term.length;
+			}
+		}
+		if (ranges.length === 0) return { segments: [{ text: line, match: false }], nextIdx: startIdx };
+		ranges.sort((a, b) => a.s - b.s);
+		const merged: { s: number; e: number }[] = [];
+		for (const r of ranges) {
+			const last = merged[merged.length - 1];
+			if (last && r.s <= last.e) last.e = Math.max(last.e, r.e);
+			else merged.push({ ...r });
+		}
+		const segments: PreviewSegment[] = [];
+		let cursor = 0;
+		let idx = startIdx;
+		for (const r of merged) {
+			if (r.s > cursor) segments.push({ text: line.slice(cursor, r.s), match: false });
+			segments.push({ text: line.slice(r.s, r.e), match: true, matchIdx: idx++ });
+			cursor = r.e;
+		}
+		if (cursor < line.length) segments.push({ text: line.slice(cursor), match: false });
+		return { segments, nextIdx: idx };
+	}
+
+	const previewData = $derived.by(() => {
+		if (!previewText) return null;
+		const terms = [
+			...new Set(
+				query
+					.replace(/(tag|collection|has):\S+/gi, " ")
+					.toLowerCase()
+					.split(/\s+/)
+					.filter((t) => t.length >= 2),
+			),
+		];
+		let idx = 0;
+		const matchLineByIdx: number[] = [];
+		const lines = toPlainLines(previewText).map((line, lineIdx) => {
+			const r = segmentLine(line, terms, idx);
+			for (let i = idx; i < r.nextIdx; i++) matchLineByIdx.push(lineIdx);
+			idx = r.nextIdx;
+			return r.segments;
+		});
+		return { lines, matchCount: idx, matchLineByIdx };
+	});
+
+	// Only ±20 lines around the active match are shown (with ellipsis
+	// markers where content is clipped) — never the whole document.
+	const PREVIEW_CONTEXT_LINES = 20;
+	const previewWindow = $derived.by(() => {
+		if (!previewData) return null;
+		const center = previewData.matchLineByIdx[previewMatchIndex] ?? 0;
+		const start = Math.max(0, center - PREVIEW_CONTEXT_LINES);
+		const end = Math.min(previewData.lines.length, center + PREVIEW_CONTEXT_LINES + 1);
+		return {
+			lines: previewData.lines.slice(start, end),
+			topEllipsis: start > 0,
+			bottomEllipsis: end < previewData.lines.length,
+		};
+	});
+
+	function cyclePreviewMatch(dir: 1 | -1) {
+		const count = previewData?.matchCount ?? 0;
+		if (count === 0) return;
+		previewMatchIndex = (previewMatchIndex + dir + count) % count;
+		requestAnimationFrame(() => {
+			previewBodyRef
+				?.querySelector(`mark[data-match-idx="${previewMatchIndex}"]`)
+				?.scrollIntoView({ block: "center" });
+		});
+	}
+
+	// Load plain-text content for the active result (sequence-guarded).
+	$effect(() => {
+		const entry = activeEntry;
+		if (!open || !entry?.previewId || !loadPreviewText) {
+			previewText = null;
+			previewLoading = false;
+			return;
+		}
+		const sequence = ++previewSequence;
+		const entryId = entry.id;
+		previewLoading = true;
+		previewMatchIndex = 0;
+		void loadPreviewText(entry).then((text) => {
+			if (sequence !== previewSequence) return;
+			previewText = text;
+			previewLoading = false;
+			requestAnimationFrame(() => {
+				if (sequence !== previewSequence) return;
+				previewBodyRef
+					?.querySelector('mark[data-match-idx="0"]')
+					?.scrollIntoView({ block: "center" });
+				void entryId;
+			});
+		});
+	});
 
 	function handleKeyDown(event: KeyboardEvent) {
 		if (event.key === "ArrowDown" && results.length > 0) {
@@ -70,6 +276,11 @@
 		} else if (event.key === "ArrowUp" && results.length > 0) {
 			event.preventDefault();
 			activeIndex = (activeIndex - 1 + results.length) % results.length;
+		} else if (event.key === "Tab") {
+			event.preventDefault();
+			const idx = SCOPES.findIndex((sc) => sc.id === scope);
+			scope = SCOPES[(idx + 1) % SCOPES.length].id;
+			activeIndex = 0;
 		} else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
 			event.preventDefault();
 			previewOpen = !previewOpen;
@@ -77,6 +288,7 @@
 			const selected = results[activeIndex];
 			if (selected) {
 				event.preventDefault();
+				recordRecentSearch();
 				selected.run();
 				onClose();
 			}
@@ -128,6 +340,7 @@
 		if (!open) return;
 		searchSequence++;
 		query = "";
+		scope = "all";
 		activeIndex = 0;
 		documentResults = [];
 		searching = false;
@@ -220,6 +433,25 @@
 			<kbd>Esc</kbd>
 		</div>
 
+		<div class="palette-scopes" role="tablist" aria-label="Result scope">
+			{#each SCOPES as sc (sc.id)}
+				<button
+					type="button"
+					role="tab"
+					aria-selected={scope === sc.id}
+					class={`palette-scope-tab ${scope === sc.id ? "is-active" : ""}`}
+					onmousedown={(event) => event.preventDefault()}
+					onclick={() => {
+						scope = sc.id;
+						activeIndex = 0;
+					}}
+				>
+					{sc.label}
+					<span class="palette-scope-count">{scopeCounts[sc.id] ?? 0}</span>
+				</button>
+			{/each}
+		</div>
+
 		{#if filterTokens.length > 0}
 			<div class="palette-filter-row" aria-label="Parsed search filters">
 				<span class="palette-filter-label">Filters</span>
@@ -237,6 +469,49 @@
 
 		<div class="palette-body">
 			<div bind:this={resultsRef} class="palette-results" id="palette-results" role="listbox">
+				{#if !query.trim() && recentSearches.length > 0}
+					<div class="palette-recent-head">
+						<span class="palette-group" role="presentation">Recent searches</span>
+						<button
+							type="button"
+							class="palette-recent-clear"
+							onclick={() => {
+								recentSearches = [];
+								try {
+									window.localStorage.removeItem(RECENT_SEARCHES_KEY);
+								} catch {
+									/* storage may be unavailable */
+								}
+							}}
+						>
+							Clear
+						</button>
+					</div>
+					{#each recentSearches as term (term)}
+						<div class="palette-entry palette-recent-row">
+							<button
+								type="button"
+								class="palette-recent-apply"
+								onclick={() => {
+									query = term;
+									activeIndex = 0;
+									inputRef?.focus();
+								}}
+							>
+								<Icon name="clock" size={14} />
+								<span class="palette-label">{term}</span>
+							</button>
+							<button
+								type="button"
+								class="palette-recent-remove"
+								aria-label={`Remove search ${term}`}
+								onclick={() => removeRecentSearch(term)}
+							>
+								<Icon name="close" size={12} />
+							</button>
+						</div>
+					{/each}
+				{/if}
 				{#if results.length === 0}
 					<p class="palette-empty" role="status">
 						{searching ? "Searching document text…" : "No matching documents or commands. Try a title, an action, or a longer search."}
@@ -258,6 +533,7 @@
 								onmouseenter={() => (activeIndex = index)}
 								onmousedown={(event) => event.preventDefault()}
 								onclick={() => {
+									recordRecentSearch();
 									entry.run();
 									onClose();
 								}}
@@ -266,6 +542,11 @@
 									<span class="palette-label">{entry.label}</span>
 									<span class="palette-hint">{entry.hint}</span>
 								</span>
+								{#if entry.hits}
+									<span class="palette-entry-badge">
+										{entry.hitSource ?? "Body"}{entry.hits > 1 ? ` · ${entry.hits} hits` : ""}
+									</span>
+								{/if}
 								<Icon name="arrow-right" size={15} class="palette-entry-arrow" />
 							</button>
 						</div>
@@ -278,11 +559,59 @@
 					<div class="palette-preview-heading">
 						<Icon name="eye" size={14} />
 						<span>Preview</span>
+						{#if previewData && previewData.matchCount > 0}
+							<span class="palette-match-nav">
+								<span>{previewMatchIndex + 1} of {previewData.matchCount} matches</span>
+								<button
+									type="button"
+									class="palette-match-btn"
+									aria-label="Previous match"
+									onclick={() => cyclePreviewMatch(-1)}
+								>
+									<Icon name="chevron-up" size={13} />
+								</button>
+								<button
+									type="button"
+									class="palette-match-btn"
+									aria-label="Next match"
+									onclick={() => cyclePreviewMatch(1)}
+								>
+									<Icon name="chevron-down" size={13} />
+								</button>
+							</span>
+						{/if}
 					</div>
 					{#if activeEntry}
 						<div class="palette-preview-title">{activeEntry.label}</div>
 						<div class="palette-preview-meta">{activeEntry.group} · {activeEntry.hint}</div>
-						{#if activeEntry.snippet}
+						{#if previewData && previewWindow}
+							<div class="palette-preview-body" bind:this={previewBodyRef}>
+								{#if previewWindow.topEllipsis}
+									<p class="palette-preview-ellipsis">…</p>
+								{/if}
+								{#each previewWindow.lines as line, li (li)}
+									<p>
+										{#if line.length === 0}
+											<br />
+										{:else}
+											{#each line as seg, si (si)}
+												{#if seg.match}
+													<mark
+														data-match-idx={seg.matchIdx}
+														class:is-active-match={seg.matchIdx === previewMatchIndex}
+													>{seg.text}</mark>
+												{:else}{seg.text}{/if}
+											{/each}
+										{/if}
+									</p>
+								{/each}
+								{#if previewWindow.bottomEllipsis}
+									<p class="palette-preview-ellipsis">…</p>
+								{/if}
+							</div>
+						{:else if previewLoading}
+							<p class="palette-preview-empty-copy">Loading preview…</p>
+						{:else if activeEntry.snippet}
 							<p class="palette-preview-snippet"><SearchSnippet text={activeEntry.snippet} /></p>
 						{:else}
 							<p class="palette-preview-empty-copy">
@@ -293,7 +622,11 @@
 							<kbd>Enter</kbd> use this result
 						</div>
 					{:else}
-						<p class="palette-preview-empty-copy">Select a result to see its local preview.</p>
+						<div class="palette-preview-empty">
+							<span class="palette-preview-empty-icon"><Icon name="doc" size={17} /></span>
+							<span class="palette-preview-empty-title">Preview</span>
+							<span>Select a result to read it here without leaving the launcher.</span>
+						</div>
 					{/if}
 				</aside>
 			{/if}
@@ -302,7 +635,9 @@
 		<div class="palette-footer">
 			<span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
 			<span><kbd>Enter</kbd> run</span>
+			<span><kbd>Tab</kbd> scope</span>
 			<span><kbd>{mod}</kbd> <kbd>P</kbd> preview</span>
+			<span><kbd>Esc</kbd> close</span>
 			<span>{DOCUMENT_TEXT_QUERY_MIN}+ characters searches document text</span>
 		</div>
 	</div>
@@ -396,6 +731,58 @@
   color: var(--ink);
 }
 
+.palette-scopes {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 9px 12px 2px;
+}
+
+.palette-scope-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.palette-scope-tab:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.palette-scope-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.palette-scope-count {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.palette-scope-tab.is-active .palette-scope-count {
+  color: var(--accent-strong);
+}
+
+.palette-entry-badge {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--ink-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .palette-search-status {
   flex-shrink: 0;
   padding: 7px 15px;
@@ -428,9 +815,15 @@
   min-width: 0;
   min-height: 0;
   padding: 14px 16px;
-  overflow-y: auto;
+  overflow: hidden;
   border-left: 1px solid var(--line);
   background: color-mix(in srgb, var(--ink) 2%, transparent);
+}
+
+.palette-preview-heading,
+.palette-preview-title,
+.palette-preview-meta {
+  flex-shrink: 0;
 }
 
 .palette-preview-heading {
@@ -458,6 +851,9 @@
 }
 
 .palette-preview-snippet {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   margin: 0;
   padding: 10px 11px;
   overflow-wrap: anywhere;
@@ -481,6 +877,170 @@
   color: var(--ink-faint);
   font-size: 11px;
   line-height: 1.55;
+}
+
+.palette-match-nav {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+	letter-spacing: 0;
+	text-transform: none;
+	font-size: 10.5px;
+	font-weight: 500;
+}
+
+.palette-match-btn {
+	display: inline-grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ink-faint);
+	cursor: pointer;
+}
+
+.palette-match-btn:hover {
+	background: var(--accent-soft);
+	color: var(--ink);
+}
+
+.palette-preview-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 10px 11px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg-elevated);
+	color: var(--ink-soft);
+	font-size: 11.5px;
+	line-height: 1.55;
+}
+
+.palette-preview-body p {
+	margin: 0 0 8px;
+	overflow-wrap: anywhere;
+}
+
+.palette-preview-ellipsis {
+	color: var(--ink-faint);
+	text-align: center;
+	letter-spacing: 0.2em;
+}
+
+.palette-preview-body p:last-child {
+	margin-bottom: 0;
+}
+
+:global(.palette-preview-body mark) {
+	border-radius: 3px;
+	background: var(--accent-soft);
+	color: var(--ink);
+	font-weight: 700;
+}
+
+:global(.palette-preview-body mark.is-active-match) {
+	background: var(--accent);
+	color: var(--on-accent);
+}
+
+.palette-recent-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding-right: 4px;
+}
+
+.palette-recent-clear {
+	border: 0;
+	background: transparent;
+	color: var(--ink-faint);
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.palette-recent-clear:hover {
+	color: var(--ink);
+}
+
+.palette-recent-row {
+	display: flex;
+	align-items: center;
+	padding: 2px 4px;
+}
+
+.palette-recent-apply {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	padding: 7px 8px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--ink);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.palette-recent-apply:hover {
+	background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.palette-recent-remove {
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ink-faint);
+	cursor: pointer;
+}
+
+.palette-recent-remove:hover {
+	background: color-mix(in srgb, var(--ink) 8%, transparent);
+	color: var(--ink);
+}
+
+.palette-preview-empty {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 120px;
+	margin: auto 0;
+	color: var(--ink-faint);
+	font-size: 11.5px;
+	line-height: 1.5;
+	text-align: center;
+}
+
+.palette-preview-empty-icon {
+	display: grid;
+	place-items: center;
+	width: 38px;
+	height: 38px;
+	margin-bottom: 4px;
+	border-radius: 11px;
+	background: var(--accent-soft);
+	color: var(--ink-faint);
+}
+
+.palette-preview-empty-title {
+	color: var(--ink);
+	font-size: 13px;
+	font-weight: 650;
 }
 
 .palette-preview-action {

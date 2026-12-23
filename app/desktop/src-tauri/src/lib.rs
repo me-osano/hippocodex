@@ -48,7 +48,7 @@ pub(crate) use reader::{
 };
 pub(crate) use workspaces::workspace_paths;
 
-use engine::{SharedL1, WorkerHandle};
+use engine::{SharedL1, SharedTileL1, WorkerHandle};
 use hippo_core::*;
 use hippo_document::PdfEngine;
 use hippo_storage::Storage;
@@ -62,6 +62,7 @@ use tauri::http::{Response, StatusCode, header};
 pub struct AppState {
     worker: WorkerHandle,
     l1: SharedL1,
+    tile_l1: SharedTileL1,
     storage: Mutex<Storage>,
     searcher: Mutex<InMemorySearcher>,
     cache_pages_dir: PathBuf,
@@ -194,10 +195,14 @@ pub fn run() {
             let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
                 engine::L1_BUDGET_BYTES,
             )));
+            let tile_l1: engine::SharedTileL1 = Arc::new(Mutex::new(
+                hippo_document::LruCache::new(engine::TILE_L1_BUDGET_BYTES),
+            ));
             let worker = engine::spawn_worker(pdf_engine, l1.clone(), pages_dir.clone());
             app.manage(Arc::new(AppState {
                 worker,
                 l1,
+                tile_l1,
                 storage: Mutex::new(storage),
                 searcher: Mutex::new(InMemorySearcher::default()),
                 cache_pages_dir: pages_dir,
@@ -490,6 +495,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             startup::get_started_silent,
             startup::set_tray_enabled,
+            startup::reset_webview_zoom,
             startup::quit_app,
             reader::engine_status,
             reader::open_document,
@@ -537,6 +543,7 @@ pub fn run() {
             reader::close_document,
             reader::get_document_info,
             reader::page_url,
+            reader::tile_url,
             reader::set_render_epoch,
             reader::get_page_text_lines,
             reader::search_document,
@@ -598,6 +605,7 @@ pub fn run() {
             library::add_tag_to_document,
             library::remove_tag_from_document,
             library::list_document_tags,
+            library::get_document_page_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hippocodex");
@@ -759,14 +767,16 @@ mod hash_tests {
 
     #[test]
     fn parse_page_path_extracts_key() {
-        let key = parse_page_path("/abc123/3@1p5r2.png").unwrap();
+        let (key, is_tile) = parse_page_path("/abc123/3@1p5r2.png").unwrap();
+        assert!(!is_tile);
         assert_eq!(key.doc_hash, "abc123");
         assert_eq!(key.page, 3);
         assert_eq!(key.bucket_scale(), 1.5);
         assert_eq!(key.rotation, 2);
         assert!(parse_page_path("/abc/3.png").is_none());
-        let (p, e) = parse_query("p=3&e=7");
+        let (p, e, tq) = parse_query("p=3&e=7");
         assert_eq!((p, e), (3, 7));
+        assert!(tq.is_none());
     }
 
     #[test]
@@ -996,11 +1006,15 @@ mod file_tests {
         let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
             engine::L1_BUDGET_BYTES,
         )));
+        let tile_l1: engine::SharedTileL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
+            engine::TILE_L1_BUDGET_BYTES,
+        )));
         let worker =
             engine::spawn_worker(hippo_document::PdfEngine::new(), l1.clone(), cache.clone());
         Arc::new(AppState {
             worker,
             l1,
+            tile_l1,
             storage: Mutex::new(hippo_storage::Storage::in_memory().unwrap()),
             searcher: Mutex::new(InMemorySearcher::default()),
             cache_pages_dir: cache,

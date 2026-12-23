@@ -3,6 +3,7 @@ import {
 	bundleExportFileName,
 	displayPath,
 	formatBytes,
+	formatEditedWhen,
 	formatRelativeDate,
 	greetingForTime,
 	libraryDisplayName,
@@ -40,6 +41,22 @@ describe("formatBytes", () => {
 		expect(formatBytes(1536)).toBe("1.5 KB");
 		expect(formatBytes(-1)).toBe("—");
 		expect(formatBytes(Number.NaN)).toBe("—");
+	});
+});
+
+describe("formatEditedWhen", () => {
+	const now = Date.UTC(2026, 0, 20, 22, 30, 0);
+	const secs = (msAgo: number) => Math.floor((now - msAgo) / 1000);
+	it("uses relative buckets under 7 days and an absolute date beyond", () => {
+		expect(formatEditedWhen(secs(30_000), now)).toBe("Edited just now");
+		expect(formatEditedWhen(secs(4 * 60_000), now)).toBe("Edited 4min ago");
+		expect(formatEditedWhen(secs(12 * 3_600_000), now)).toBe("Edited 12 hours ago");
+		expect(formatEditedWhen(secs(1 * 3_600_000), now)).toBe("Edited 1 hour ago");
+		expect(formatEditedWhen(secs(4 * 86_400_000), now)).toBe("Edited 4 days ago");
+		expect(formatEditedWhen(secs(1 * 86_400_000), now)).toBe("Edited 1 day ago");
+		const old = formatEditedWhen(secs(8 * 86_400_000), now);
+		// Absolute date-time beyond 7 days (exact day/time is tz-dependent).
+		expect(old).toMatch(/^Edited Jan 1[23], /);
 	});
 });
 

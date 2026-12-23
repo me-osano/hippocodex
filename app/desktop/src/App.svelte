@@ -49,6 +49,8 @@
 		setOcrLanguage,
 		deleteNote,
 		listNotes,
+		getNote,
+		getDocumentPageText,
 		listTrashedNotes,
 		restoreNote,
 		createNote,
@@ -113,7 +115,7 @@
 		type NotesSettings,
 	} from "./lib/theme";
 	import { rasterizeDefaultAvatar, type DefaultAvatar } from "./lib/avatars";
-	import { basename, clamp, libraryDisplayName, stripExtension } from "./lib/format";
+	import { basename, clamp, formatRelativeDate, libraryDisplayName, stripExtension } from "./lib/format";
 	import { WELCOME_MARKDOWN, WELCOME_NOTE_ID } from "./lib/welcome";
 	import {
 		applyTextScale,
@@ -319,6 +321,11 @@
 	}
 
 	let appearance = $state(readAppearance());
+	// Session-only tab-strip visibility: explicit "open in new tab /
+	// split" actions reveal the strip without rewriting the persisted
+	// Show-document-tabs setting (which defaults to disabled).
+	let tabsForceVisible = $state(false);
+	const tabsVisible = $derived(appearance.showTabs || tabsForceVisible);
 	let notesSettings = $state<NotesSettings>(readNotesSettings());
 	let settingsOpen = $state(false);
 	let textScale = $state(readTextScale());
@@ -989,10 +996,12 @@
 					: `section-${view}`,
 	);
 
-	/** Explicit "Open in new tab" / "Open in split view" actions enable
-	 *  the tab strip so the resulting tab is visible and reachable. */
+	/** Explicit "Open in new tab" / "Open in split view" actions reveal
+	 *  the tab strip (session-only) so the resulting tab is visible and
+	 *  reachable — without flipping the persisted setting, whose
+	 *  default stays disabled. */
 	function ensureTabsEnabled() {
-		if (!appearance.showTabs) changeAppearance({ ...appearance, showTabs: true });
+		tabsForceVisible = true;
 	}
 
 	/** Opened notes show in tabs: any note opened/selected in the Notes
@@ -1725,13 +1734,23 @@
 		{ id: "fullscreen", label: "Toggle fullscreen", hint: "F11", group: "Actions", run: () => void toggleFullscreen() },
 		{ id: "open-settings", label: "Open settings", hint: "Ctrl ,", group: "Actions", run: () => (settingsOpen = true) },
 		{ id: "open-shortcuts", label: "Keyboard shortcuts", hint: "?", group: "Actions", run: () => toggleShortcuts() },
-		...visibleRecents.map((recent) => ({
-			id: `recent-${recent.id}`,
-			label: recent.title ?? recent.id,
-			hint: "Recent",
-			group: "Recent documents",
-			run: () => openRecent(recent),
-		})),
+		...visibleRecents.map((recent) => {
+			const opened = recent.opened_at ?? 0;
+			const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+			const diffDays = Math.floor((dayStart(new Date()) - dayStart(new Date(opened * 1000))) / 86_400_000);
+			const bucket = diffDays <= 0 ? "Today" : diffDays === 1 ? "Yesterday" : diffDays <= 7 ? "Past 7 days" : "Older";
+			return {
+				id: `recent-${recent.id}`,
+				label: recent.title ?? recent.source_path?.split(/[\/]/).pop() ?? recent.id,
+				hint: [recent.kind, opened ? formatRelativeDate(opened * 1000) : null].filter(Boolean).join(" · "),
+				group: bucket,
+				recent: true,
+				scopeKind: (recent.kind === "markdown" ? "note" : "document") as "note" | "document",
+				previewKind: "document" as const,
+				previewId: recent.id,
+				run: () => openRecent(recent),
+			};
+		}),
 	]);
 
 	async function searchPaletteText(query: string): Promise<PaletteEntry[]> {
@@ -1743,7 +1762,7 @@
 		if (!textQuery) return [];
 		const hits = await searchLibrary(textQuery);
 		const byId = new Map(libraryDocs.map((d) => [d.id, d]));
-		const entries: PaletteEntry[] = [];
+		const passing: typeof hits = [];
 		for (const hit of hits) {
 			if (hit.kind === "note") {
 				const passes = tokens.every((token) => {
@@ -1751,15 +1770,7 @@
 					if (token.kind === "has") return token.value === "note";
 					return true;
 				});
-				if (!passes) continue;
-				entries.push({
-					id: `note-${hit.document_id}`,
-					label: hit.title ?? "Note",
-					hint: "Note",
-					group: "Notes",
-					snippet: hit.snippet,
-					run: () => openNoteById(hit.document_id),
-				});
+				if (passes) passing.push(hit);
 				continue;
 			}
 			const doc = byId.get(hit.document_id);
@@ -1770,20 +1781,101 @@
 				if (token.kind === "has") return token.value === "pdf" ? doc.kind === "pdf" : false;
 				return true;
 			});
-			if (!passes) continue;
+			if (passes) passing.push(hit);
+		}
+		// Group per-hit rows into one entry per note/document (first hit
+		// wins as the open target), carrying the hit count for the badge.
+		const groups = new Map<string, typeof passing>();
+		for (const hit of passing) {
+			const key = `${hit.kind}:${hit.document_id}`;
+			const group = groups.get(key);
+			if (group) group.push(hit);
+			else groups.set(key, [hit]);
+		}
+		const entries: PaletteEntry[] = [];
+		for (const groupHits of groups.values()) {
+			const first = groupHits[0];
+			const hitCount = groupHits.length;
+			if (first.kind === "note") {
+				const summary = splitNotes.find((n) => n.id === first.document_id);
+				const hint = [
+					"Note",
+					summary ? formatRelativeDate(summary.updated_at * 1000) : null,
+					...(summary?.tags.slice(0, 3).map((t) => `#${t}`) ?? []),
+				]
+					.filter(Boolean)
+					.join(" · ");
+				entries.push({
+					id: `note-${first.document_id}`,
+					label: first.title ?? "Note",
+					hint,
+					group: "Notes",
+					snippet: first.snippet,
+					previewKind: "note",
+					previewId: first.document_id,
+					hits: hitCount,
+					hitSource: "Body",
+					run: () => openNoteById(first.document_id),
+				});
+				continue;
+			}
+			const doc = byId.get(first.document_id)!;
+			const hint = [
+				doc.collections.length > 0 ? doc.collections.join(", ") : "Library",
+				formatRelativeDate(doc.last_opened_at * 1000),
+				...doc.tags.slice(0, 3).map((t) => `#${t}`),
+				first.page != null ? `Page ${first.page + 1}` : null,
+			]
+				.filter(Boolean)
+				.join(" · ");
 			entries.push({
-				id: `doc-${hit.document_id}-${hit.page ?? "title"}`,
+				id: `doc-${first.document_id}`,
 				label: libraryDisplayName(doc),
-				hint: hit.page != null ? `Page ${hit.page + 1}` : "Title match",
+				hint,
 				group: "Documents",
-				snippet: hit.snippet,
+				snippet: first.snippet,
+				previewKind: "document",
+				previewId: doc.id,
+				previewPage: first.page,
+				hits: hitCount,
+				hitSource: groupHits.some((h) => h.page != null) ? "Body" : "Title",
 				run: () => {
-					if (hit.page != null) openLibraryDocumentAtPage(doc, hit.page);
+					if (first.page != null) openLibraryDocumentAtPage(doc, first.page);
 					else openLibraryDocument(doc);
 				},
 			});
 		}
 		return entries;
+	}
+
+	/** Plain-text content for the palette preview pane (no rich
+	 *  rendering — tables/checklists stay text; matches highlight). */
+	async function loadPalettePreviewText(entry: PaletteEntry): Promise<string | null> {
+		try {
+			if (entry.previewKind === "note" && entry.previewId) {
+				const note = await getNote(entry.previewId);
+				return note?.body ?? null;
+			}
+			if (entry.previewKind === "document" && entry.previewId) {
+				// Hit page plus its neighbours, so preview context can
+				// cross page boundaries (not just the single hit page).
+				const hitPage = entry.previewPage ?? 0;
+				const doc = libraryDocs.find((d) => d.id === entry.previewId);
+				const maxPage = doc ? Math.max(0, doc.page_count - 1) : hitPage + 1;
+				const pages = [hitPage - 1, hitPage, hitPage + 1].filter(
+					(pg) => pg >= 0 && pg <= maxPage,
+				);
+				const texts = await Promise.all(
+					pages.map((pg) =>
+						getDocumentPageText(entry.previewId!, pg).catch(() => null),
+					),
+				);
+				return texts.filter(Boolean).join("\n") || null;
+			}
+		} catch {
+			return null;
+		}
+		return null;
 	}
 
 	function upsertTab(tab: DocTab): DocTab {
@@ -2767,7 +2859,7 @@
 	<Titlebar
 		{tabs}
 		{activeTabId}
-		showTabs={appearance.showTabs}
+		showTabs={tabsVisible}
 		tabContainers={appearance.tabContainers}
 		tabBorders={appearance.tabBorders}
 		{sidebarOpen}
@@ -2822,7 +2914,7 @@
 		<div
 			id="document-panel"
 			class="workspace"
-			role={appearance.showTabs ? "tabpanel" : "region"}
+			role={tabsVisible ? "tabpanel" : "region"}
 			aria-label="Document viewer"
 			tabindex={0}
 		>
@@ -3011,6 +3103,7 @@
 					onOpen={() => void pickAndOpen()}
 					onOpenRecent={openRecent}
 					onOpenRecentSplit={openSplitRecent}
+					onImport={() => openImportDialog()}
 				/>
 			{/if}
 		</div>
@@ -3052,6 +3145,7 @@
 		entries={paletteEntries}
 		onClose={() => (paletteOpen = false)}
 		searchDocumentText={searchPaletteText}
+				loadPreviewText={loadPalettePreviewText}
 	/>
 
 	<ShortcutHelp open={shortcutsOpen} onClose={() => (shortcutsOpen = false)} />

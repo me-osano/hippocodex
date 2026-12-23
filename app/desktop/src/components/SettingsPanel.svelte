@@ -8,6 +8,7 @@
 	import EncryptWorkspaceDialog from "./EncryptWorkspaceDialog.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
 	import { DEFAULT_NOTES_SETTINGS, DOCUMENT_SURFACE_OPTIONS, THEME_OPTIONS } from "../lib/theme";
+	import wordmarkBanner from "../../../../assets/brand/hippocodex-wordmark.svg";
 	import { UI_FONT_OPTIONS, type UiFontId } from "../lib/fonts";
 	import type { StartupSettings } from "../lib/startup";
 	import type { LibrarySettings } from "../lib/librarySettings";
@@ -55,7 +56,7 @@
 			id: "notes",
 			label: "Notes",
 			icon: "pencil",
-			keywords: "notes autosave delay milliseconds versions notelist note list font family size default mode line spacing table corner radius formatting menu line numbers wrap tab size"
+			keywords: "notes autosave delay milliseconds versions notelist note list title divider font family size default mode line spacing table corner radius formatting menu line numbers wrap tab size"
 		},
 		{
 			id: "reading",
@@ -114,6 +115,8 @@
 		{ value: "system", label: "System UI" },
 		{ value: "sans", label: "Sans" },
 		{ value: "inter", label: "Inter" },
+		{ value: "geist", label: "Geist" },
+		{ value: "manrope", label: "Manrope" },
 		{ value: "google-sans", label: "Google Sans" },
 		{ value: "serif", label: "Serif" },
 		{ value: "handwriting", label: "Handwriting" },
@@ -748,6 +751,46 @@
 									aria-labelledby="settings-typewriter-label"
 									class={`settings-switch ${notesSettings.typewriterMode ? "is-on" : ""}`}
 									onclick={() => onNotesSettingsChange({ ...notesSettings, typewriterMode: !notesSettings.typewriterMode })}
+								>
+									<span class="settings-switch-thumb"></span>
+								</button>
+							</div>
+
+							<div class="settings-row">
+								<div class="settings-toggle-copy">
+									<label id="settings-title-divider-label" class="settings-row-label" for="settings-title-divider">
+										Title divider
+									</label>
+									<p class="settings-help">Hairline under a note's opening heading. Off by default; the space below the title stays either way.</p>
+								</div>
+								<button
+									id="settings-title-divider"
+									type="button"
+									role="switch"
+									aria-checked={notesSettings.showTitleDivider}
+									aria-labelledby="settings-title-divider-label"
+									class={`settings-switch ${notesSettings.showTitleDivider ? "is-on" : ""}`}
+									onclick={() => onNotesSettingsChange({ ...notesSettings, showTitleDivider: !notesSettings.showTitleDivider })}
+								>
+									<span class="settings-switch-thumb"></span>
+								</button>
+							</div>
+
+							<div class="settings-row">
+								<div class="settings-toggle-copy">
+									<label id="settings-toc-label" class="settings-row-label" for="settings-toc">
+										Table of contents
+									</label>
+									<p class="settings-help">Floating outline button in the note editor listing headings; click one to jump there. On by default.</p>
+								</div>
+								<button
+									id="settings-toc"
+									type="button"
+									role="switch"
+									aria-checked={notesSettings.showTableOfContents}
+									aria-labelledby="settings-toc-label"
+									class={`settings-switch ${notesSettings.showTableOfContents ? "is-on" : ""}`}
+									onclick={() => onNotesSettingsChange({ ...notesSettings, showTableOfContents: !notesSettings.showTableOfContents })}
 								>
 									<span class="settings-switch-thumb"></span>
 								</button>
@@ -1547,7 +1590,9 @@
 {:else if tab === "about"}
 						<section class="settings-section" aria-labelledby="settings-about-heading">
 							<h2 id="settings-about-heading">About</h2>
+							<img class="settings-about-wordmark" src={wordmarkBanner} alt="Hippocodex — Read · Search · Explore" />
 							<p class="settings-lede">Hippocodex v2 — Offline-first document reader.</p>
+							<p class="settings-help">Read · Search · Explore.</p>
 							<p>Version {appVersion || "0.1.2"}</p>
 							<p class="settings-help">Built with Tauri, Svelte 5, and PDFium.</p>
 							<p class="settings-help">No telemetry. No network. Your data stays on your device.</p>
@@ -1841,6 +1886,20 @@
 		color: var(--ink-faint);
 		font-size: 12.5px;
 		line-height: 1.6;
+	}
+
+	.settings-about-wordmark {
+		display: block;
+		width: 100%;
+		max-width: 520px;
+		height: auto;
+		margin: 0 0 18px;
+		padding: 10px 18px;
+		border-radius: 12px;
+		/* The transparent wordmark's light lettering needs a dark ground
+		   in every theme; obsidian plum is the brand ground. */
+		background: #1b102b;
+		box-sizing: border-box;
 	}
 
 	.settings-group {

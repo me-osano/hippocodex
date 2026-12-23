@@ -59,6 +59,7 @@ export function shortcutGroups(mod: string): ShortcutGroup[] {
 				{ keys: ["/"], label: "Open the insert-block menu (in an empty paragraph)" },
 				{ keys: [mod, "S"], label: "Save note now" },
 				{ keys: [mod, "T"], label: "Toggle typewriter mode" },
+				{ keys: [mod, "Shift", "L"], label: "Show/hide the note list" },
 				{ keys: [mod, "B"], label: "Bold" },
 				{ keys: [mod, "I"], label: "Italic" },
 				{ keys: [mod, "Z"], label: "Undo" },
@@ -74,6 +75,8 @@ export function shortcutGroups(mod: string): ShortcutGroup[] {
 				{ keys: ["↑", "↓"], label: "Move between documents (one row in grid view)" },
 				{ keys: ["←", "→"], label: "Step sideways in grid view" },
 				{ keys: ["Double-click"], label: "Open the selected document" },
+				{ keys: ["Delete"], label: "Move selected document to trash" },
+				{ keys: ["F2"], label: "Rename selected document" },
 			],
 		},
 	];
