@@ -256,8 +256,10 @@
 
 .notes-filter-panel {
 	position: fixed;
+	/* Width is set inline from the note-list pane's measured width
+	   (with a 10px inset on each side); this is only the fallback. */
 	width: 320px;
-	max-width: calc(100vw - 24px);
+	max-width: calc(100vw - 20px);
 	max-height: calc(100vh - 24px);
 	overflow-y: auto;
 	padding: 12px;

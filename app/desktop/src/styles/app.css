@@ -249,7 +249,7 @@
   --surface: #302044;
   --sidebar-bg: #241638;
   --notes-pane-bg: #302044;
-  --new-note-bg: #f5f0ff;
+  --new-note-bg: #ffffff;
   --on-new-note-bg: #1b102b;
   --ink: #f5f0ff;
   --ink-soft: #b9a9d0;
@@ -404,8 +404,8 @@
   --surface: #fffdf8;
   --sidebar-bg: #ebe6da;
   --notes-pane-bg: #fffdf8;
-  --new-note-bg: #292721;
-  --on-new-note-bg: #fffdf8;
+  --new-note-bg: #000000;
+  --on-new-note-bg: #ffffff;
   --ink: #292721;
   --ink-soft: #56534b;
   --ink-faint: #66635a;
@@ -509,7 +509,7 @@
   --surface: #ffffff;
   --sidebar-bg: #f2f2f3;
   --notes-pane-bg: #ffffff;
-  --new-note-bg: #18181b;
+  --new-note-bg: #000000;
   --on-new-note-bg: #ffffff;
   --ink: #18181b;
   --ink-soft: #4b4b52;

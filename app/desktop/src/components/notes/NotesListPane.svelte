@@ -65,7 +65,7 @@ let rowMenuId = $state<string | null>(null);
 // NotesView. Closes on outside click / Escape.
 let filterPanelOpen = $state(false);
 let filterWrapEl: HTMLDivElement | undefined = $state();
-let filterPanelPos = $state<{ x: number; y: number } | null>(null);
+let filterPanelPos = $state<{ x: number; y: number; width: number } | null>(null);
 $effect(() => {
 	if (!filterPanelOpen) return;
 	const onPointerDown = (e: PointerEvent) => {
@@ -94,11 +94,22 @@ function toggleFilterPanel(event: MouseEvent) {
 		return;
 	}
 	const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-	const panelW = Math.min(320, window.innerWidth - 24);
+	const paneEl = filterWrapEl?.closest<HTMLElement>(".notes-list-pane");
+	const paneRect = paneEl?.getBoundingClientRect();
+	const edgeGap = 10;
+	const minWidth = Math.min(280, window.innerWidth - edgeGap * 2);
+	const panelW = paneRect
+		? Math.max(minWidth, Math.min(paneRect.width - edgeGap * 2, window.innerWidth - edgeGap * 2))
+		: Math.min(320, window.innerWidth - edgeGap * 2);
+	const paneLeft = paneRect?.left ?? rect.left;
 	// The portalled panel is sized by CSS; estimate height for flip clamping.
 	const panelH = 320;
 	filterPanelPos = {
-		x: Math.max(12, Math.min(rect.right - panelW, window.innerWidth - panelW - 12)),
+		x: Math.max(
+			edgeGap,
+			Math.min(paneLeft + edgeGap, window.innerWidth - panelW - edgeGap),
+		),
+		width: panelW,
 		y:
 			rect.bottom + 8 + panelH > window.innerHeight
 				? Math.max(12, rect.top - panelH - 8)
@@ -292,7 +303,7 @@ $effect(() => {
 					<div
 						use:portal
 						class="notes-filter-panel"
-						style={`left: ${filterPanelPos.x}px; top: ${filterPanelPos.y}px`}
+						style={`left: ${filterPanelPos.x}px; top: ${filterPanelPos.y}px; width: ${filterPanelPos.width}px`}
 					>
 						<div class="notes-filter-head">
 							<span>Advanced filters</span>
