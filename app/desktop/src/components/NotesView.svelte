@@ -79,7 +79,6 @@
 	import SearchSnippet from "./SearchSnippet.svelte";
 	import {
 		createNote,
-		deleteNote,
 		trashNote,
 		exportDocumentDialog,
 		exportNote,
@@ -261,7 +260,6 @@
 	let versionsDialogOpen = $state(false);
 
 	let saving = $state(false);
-	let confirmDelete = $state(false);
 	// svelte-ignore state_referenced_locally -- the setting is the initial visibility only; the toggle owns it afterwards
 	const initialListVisible = notesSettings.showNoteListByDefault;
 	let listVisible = $state(initialListVisible);
@@ -408,6 +406,21 @@
 		(n) => ({ value: String(n), label: `${n} px` }),
 	);
 
+	// Mirrors Settings → Editor note font families (same values as
+	// NotesSettings.fontFamily); kept beside FONT_SIZE_OPTIONS since
+	// the toolbar toggle between style and size drives the same setting.
+	const FONT_FAMILY_OPTIONS: MenuSelectOption<string>[] = [
+		{ value: "system", label: "System UI" },
+		{ value: "sans", label: "Sans" },
+		{ value: "inter", label: "Inter" },
+		{ value: "geist", label: "Geist" },
+		{ value: "manrope", label: "Manrope" },
+		{ value: "google-sans", label: "Google Sans" },
+		{ value: "serif", label: "Serif" },
+		{ value: "handwriting", label: "Handwriting" },
+		{ value: "mono", label: "Mono" },
+	];
+
 	const COLOR_OPTIONS: MenuSelectOption<string>[] = [
 		{ value: "default", label: "Default color", swatch: "var(--ink)" },
 		{ value: "ink", label: "Ink", swatch: "#20212a" },
@@ -481,6 +494,18 @@
 			toggleTypewriterMode();
 			return;
 		}
+		// Show/hide the note list (Ctrl+Shift+L), anywhere in Notes.
+		// Embedded (split-pane) instances have no list to toggle.
+		if (
+			(event.ctrlKey || event.metaKey) &&
+			event.shiftKey &&
+			event.key.toLowerCase() === "l" &&
+			!embeddedNoteId
+		) {
+			event.preventDefault();
+			listVisible = !listVisible;
+			return;
+		}
 		// The editor's own Escape handling dismisses the slash menu first;
 		// toolbar menus close next; only an unadorned Escape leaves focus mode.
 		if (event.key === "Escape" && toolbarMenu) {
@@ -499,10 +524,12 @@
 		mono: "var(--font-mono)",
 		handwriting: "var(--font-handwriting)",
 		inter: '"Inter", ui-sans-serif, system-ui, sans-serif',
+		geist: '"Geist", ui-sans-serif, system-ui, sans-serif',
+		manrope: '"Manrope", ui-sans-serif, system-ui, sans-serif',
 		"google-sans": '"Google Sans", ui-sans-serif, system-ui, sans-serif',
 	};
 	const editorStyle = $derived(
-		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}; --note-table-line-height: ${notesSettings.lineHeight}; --note-table-radius: ${notesSettings.tableCornerRadius}px`,
+		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}; --note-table-line-height: ${notesSettings.lineHeight}; --note-table-radius: ${notesSettings.tableCornerRadius}px; --note-title-divider-color: ${notesSettings.showTitleDivider ? "var(--line)" : "transparent"}`,
 	);
 
 	const dirty = $derived(selectedId !== null && draft !== savedBody);
@@ -554,7 +581,7 @@
 		return [...names].sort((a, b) => a.localeCompare(b));
 	});
 	const displayCollection = (name: string) =>
-		name === ALL_COLLECTIONS ? "All notes" : name;
+		name === ALL_COLLECTIONS ? "Notes" : name;
 	const collectionNoteCount = $derived.by(() => {
 		if (selectedCollection === ALL_COLLECTIONS) return notes.length;
 		return notes.filter((n) =>
@@ -626,7 +653,6 @@
 		revision = 0;
 		selectedCreatedAt = null;
 		selectedTags = [];
-		confirmDelete = false;
 		syncEditorFromDraft();
 		if (!embeddedNoteId && notes[0]) await loadSelected(notes[0].id);
 	}
@@ -643,8 +669,7 @@
 		try {
 			const body = await getNoteVersion(selectedId, version);
 			if (body === null) return;
-			confirmDelete = false;
-			draft = body;
+				draft = body;
 			syncEditorFromDraft();
 		} catch (cause) {
 			toastError(cause);
@@ -702,7 +727,6 @@
 			clearTimeout(saveTimer);
 			saveTimer = null;
 		}
-		confirmDelete = false;
 		draft = savedBody;
 	}
 
@@ -718,6 +742,10 @@
 				n.id === saved.id ? { ...n, title: saved.title, revision: saved.revision, updated_at: saved.updated_at } : n,
 			);
 			notes.sort((a, b) => b.updated_at - a.updated_at);
+			// The saved body carries a new derived title (rename): tell
+			// the shell so Library rows refresh from the updated note
+			// titles instead of going stale until the next refresh.
+			onNotesChanged?.();
 			return true;
 		} catch (cause) {
 			// Stale revision or oversized body: reload the stored text
@@ -734,6 +762,39 @@
 		if (!notesSettings.autosave) return;
 		if (saveTimer) clearTimeout(saveTimer);
 		saveTimer = setTimeout(() => void persist(), notesSettings.autosaveDelayMs);
+	}
+
+	// Clicking the empty pane below the last occupied line continues
+	// the note at the end: append a fresh paragraph after the last
+	// block (table, list, code, …) and put the caret in it — or, when
+	// the note already ends in an empty paragraph, move the caret
+	// there. Clicks at/above the last block keep native behavior.
+	function handleBelowContentMouseDown(event: MouseEvent) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+		if (!editing || !editorView?.editable) return;
+		// Typewriter mode pads the editor with 50vh below the last
+		// line, so "below content" is most of the viewport: firing
+		// here would yank the caret to the doc end (and scroll) on
+		// ordinary focus clicks. Native caret placement handles it.
+		if (notesSettings.typewriterMode) return;
+		const lastEl = editorView.dom.lastElementChild;
+		if (!lastEl) return;
+		if (event.clientY <= lastEl.getBoundingClientRect().bottom) return;
+		event.preventDefault();
+		const { doc, schema } = editorView.state;
+		const lastNode = doc.lastChild;
+		if (lastNode?.type.name === "paragraph" && lastNode.content.size === 0) {
+			const pos = doc.content.size - lastNode.nodeSize + 1;
+			editorView.dispatch(
+				editorView.state.tr.setSelection(TextSelection.create(doc, pos)).scrollIntoView(),
+			);
+		} else {
+			const end = doc.content.size;
+			const tr = editorView.state.tr.insert(end, schema.nodes.paragraph.create());
+			tr.setSelection(TextSelection.create(tr.doc, end + 1)).scrollIntoView();
+			editorView.dispatch(tr);
+		}
+		editorView.focus();
 	}
 
 	// Monotonic load token: rapid selections (or an initial load
@@ -765,7 +826,6 @@
 		revision = note.revision;
 		selectedCreatedAt = note.created_at;
 		selectedTags = note.tags ?? [];
-		confirmDelete = false;
 		editing = notesSettings.defaultMode !== "reading";
 		syncEditorFromDraft();
 	}
@@ -806,28 +866,6 @@
 		});
 	}
 
-	async function deleteNoteById(id: string) {
-		const wasSelected = id === selectedId;
-		try {
-			await deleteNote(id);
-			if (wasSelected) {
-				selectedId = null;
-				draft = "";
-				savedBody = "";
-				revision = 0;
-				selectedCreatedAt = null;
-				selectedTags = [];
-				confirmDelete = false;
-			}
-			await refreshList();
-			if (wasSelected && notes[0]) await loadSelected(notes[0].id);
-			onNotesChanged?.();
-			onToast(`Note deleted.`);
-		} catch (cause) {
-			toastError(cause);
-		}
-	}
-
 	let trashConfirmNote = $state<NoteSummary | null>(null);
 
 	async function trashNoteById(id: string) {
@@ -841,8 +879,7 @@
 				revision = 0;
 				selectedCreatedAt = null;
 				selectedTags = [];
-				confirmDelete = false;
-			}
+					}
 			await refreshList();
 			if (wasSelected && notes[0]) await loadSelected(notes[0].id);
 			onNotesChanged?.();
@@ -850,10 +887,6 @@
 		} catch (cause) {
 			toastError(cause);
 		}
-	}
-
-	async function removeSelected() {
-		if (selectedId) await deleteNoteById(selectedId);
 	}
 
 	async function exportNoteById(id: string) {
@@ -1139,6 +1172,12 @@
 			state: createEditorState(),
 			nodeViews: notesNodeViews,
 			editable: () => editing,
+			// Typewriter mode owns scrolling (centerCaretLine): claiming
+			// the scroll here stops PM's own caret-into-view scroll on
+			// scrollIntoView transactions (every keystroke's input
+			// dispatch, Enter commands) from fighting the centering
+			// scroll two frames later — the visible jumping.
+			handleScrollToSelection: () => notesSettings.typewriterMode && editing,
 			handlePaste(view, event) {
 				const files = [...(event.clipboardData?.files ?? [])].filter((f) =>
 					f.type.startsWith("image/"),
@@ -1188,6 +1227,10 @@
 	});
 
 	let lastDocChangeAt = 0;
+	// Last editor pointerdown: caret moves from clicks must not be
+	// recentered (the user is deliberately repositioning; centering
+	// right after a click yanks the page unexpectedly).
+	let lastPointerDownAt = 0;
 
 	/** Scroll so the caret line sits at the vertical centre of the
 	 *  editor pane (typewriter mode). No-op without a collapsed caret. */
@@ -1201,7 +1244,10 @@
 		const coords = view.coordsAtPos(sel.from);
 		const cr = container.getBoundingClientRect();
 		const delta = (coords.top + coords.bottom) / 2 - (cr.top + cr.height / 2);
-		if (Math.abs(delta) > 1) container.scrollTop += delta;
+		if (Math.abs(delta) > 1) {
+			const max = Math.max(0, container.scrollHeight - container.clientHeight);
+			container.scrollTop = Math.min(max, Math.max(0, container.scrollTop + delta));
+		}
 	}
 
 	// Typewriter centring after typing settles: runs on the tick the
@@ -1211,12 +1257,112 @@
 		void editorTick;
 		if (!notesSettings.typewriterMode || !editing) return;
 		if (performance.now() - lastDocChangeAt > 400) return;
+		if (performance.now() - lastPointerDownAt <= 400) return;
 		requestAnimationFrame(() =>
 			requestAnimationFrame(() => {
 				if (notesSettings.typewriterMode) centerCaretLine();
 			}),
 		);
 	});
+
+	// Floating table of contents: headings collected from the live
+	// doc (recomputed per editor tick), active = last heading at or
+	// above the reading line near the top of the scroll pane.
+	interface TocHeading {
+		pos: number;
+		level: number;
+		text: string;
+	}
+	let tocOpen = $state(false);
+	let activeTocPos = $state<number | null>(null);
+	const tocHeadings = $derived.by((): TocHeading[] => {
+		void editorTick;
+		if (!editorView || !selectedId) return [];
+		const out: TocHeading[] = [];
+		editorView.state.doc.descendants((node, pos) => {
+			if (node.type.name === "heading") {
+				const text = node.textContent.trim();
+				if (text) out.push({ pos, level: Number(node.attrs.level ?? 1), text });
+			}
+		});
+		return out;
+	});
+	const showTocButton = $derived(
+		notesSettings.showTableOfContents && !embeddedNoteId && tocHeadings.length >= 2,
+	);
+
+	function updateActiveToc() {
+		const view = editorView;
+		if (!view || tocHeadings.length === 0) {
+			activeTocPos = null;
+			return;
+		}
+		const container = editorHost?.closest<HTMLElement>(".notes-rich");
+		if (!container) return;
+		const threshold = container.getBoundingClientRect().top + 90;
+		let active: number | null = tocHeadings[0].pos;
+		for (const h of tocHeadings) {
+			const dom = view.nodeDOM(h.pos) as HTMLElement | null;
+			if (dom && dom.getBoundingClientRect().top <= threshold) active = h.pos;
+			else if (dom) break;
+		}
+		activeTocPos = active;
+	}
+
+	$effect(() => {
+		void editorTick;
+		requestAnimationFrame(updateActiveToc);
+	});
+
+	// Close the TOC on outside presses / Escape (capture phase, like
+	// the table options menu).
+	$effect(() => {
+		if (!tocOpen) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (!(event.target as Element).closest(".notes-toc-panel, .notes-toc-button")) {
+				tocOpen = false;
+			}
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				tocOpen = false;
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown, true);
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown, true);
+			window.removeEventListener("keydown", onKeyDown, true);
+		};
+	});
+
+	function jumpToTocHeading(heading: TocHeading) {
+		const view = editorView;
+		if (!view) return;
+		tocOpen = false;
+		// Pointer-initiated: suppresses typewriter recentering below.
+		lastPointerDownAt = performance.now();
+		view.dispatch(
+			view.state.tr.setSelection(TextSelection.create(view.state.doc, heading.pos + 1)),
+		);
+		// Focus first, then correct the scroll next frame: focusing
+		// the editor makes PM/the browser scroll the caret into view,
+		// which used to fight the manual adjustment (first click
+		// landed wrong, second click — already near target — was
+		// accurate). Measuring after focus settles lands it in one.
+		view.focus();
+		requestAnimationFrame(() => {
+			const container = editorHost?.closest<HTMLElement>(".notes-rich");
+			const dom = view.nodeDOM(heading.pos) as HTMLElement | null;
+			if (container && dom) {
+				const cr = container.getBoundingClientRect();
+				container.scrollTop += dom.getBoundingClientRect().top - cr.top - 84;
+			}
+			updateActiveToc();
+		});
+	}
 
 	const runCommand = (
 		cmd: Parameters<typeof notesCommands.runCommand>[1],
@@ -1287,7 +1433,10 @@
 			return !!editorHost && !!t && editorHost.contains(t);
 		};
 		const down = (event: PointerEvent) => {
-			if (inEditor(event)) bubblePointerDown = true;
+			if (inEditor(event)) {
+				bubblePointerDown = true;
+				lastPointerDownAt = performance.now();
+			}
 		};
 		const up = () => {
 			bubblePointerDown = false;
@@ -1519,17 +1668,20 @@
 				>
 					{#if editing}
 						<div class="notes-toolbar-left">
-							<div class="notes-menu-wrap">
+							{#if !listVisible && !embeddedNoteId}
 								<TooltipButton
-									class="tool-text-button"
-									onclick={() => toggleToolbarMenu("insert")}
-									aria-expanded={toolbarMenu === "insert"}
-									aria-haspopup="menu"
-									label="Insert Markdown block"
+									class="tool-button"
+									onclick={() => (listVisible = true)}
+									aria-label="Show note list"
+									label="Show note list"
+									shortcut="Ctrl+Shift+L"
+									tooltipAlign="start"
 								>
-									<Icon name="plus" size={14} /> <span class="notes-toolbar-insert-label">Insert</span>
+									<Icon name="panel-show" size={16} />
 								</TooltipButton>
-								{#if toolbarMenu === "insert"}
+								<span class="notes-toolbar-divider" aria-hidden="true"></span>
+							{/if}
+							{#if toolbarMenu === "insert"}
 									<div class="notes-menu notes-menu-has-submenu" role="menu" aria-label="Insert">
 										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 2 })(st, di)); }}>
 											<span class="notes-menu-action-icon"><Icon name="hash" size={14} /></span>
@@ -1696,7 +1848,21 @@
 								value={currentStyle()}
 								options={STYLE_OPTIONS}
 								label="Text style"
+								hideTooltip
 								onChange={applyStyle}
+							/>
+
+							<MenuSelect
+								class="notes-toolbar-menu notes-fontfamily-menu notes-hide-embedded"
+								value={notesSettings.fontFamily}
+								options={FONT_FAMILY_OPTIONS}
+								label="Font family"
+								hideTooltip
+								onChange={(v) =>
+									onNotesSettingsChange?.({
+										...notesSettings,
+										fontFamily: v as NotesSettings["fontFamily"],
+									})}
 							/>
 
 							<MenuSelect
@@ -1704,6 +1870,7 @@
 								value={String(notesSettings.fontSize)}
 								options={FONT_SIZE_OPTIONS}
 								label="Font size"
+								hideTooltip
 								onChange={(v) =>
 									onNotesSettingsChange?.({
 										...notesSettings,
@@ -1834,16 +2001,6 @@
 					<div class="toolbar-spacer"></div>
 
 					<div class="notes-toolbar-right">
-						{#if !listVisible && !embeddedNoteId}
-							<TooltipButton
-								class="tool-button"
-								onclick={() => (listVisible = true)}
-								aria-label="Show note list"
-								label="Show note list"
-							>
-								<Icon name="chevron-right" size={16} />
-							</TooltipButton>
-						{/if}
 						<span class="notes-editor-title" title={selectedTitle}>{selectedTitle}</span>
 						<TooltipButton
 							class="tool-button"
@@ -1942,27 +2099,69 @@
 										{/if}
 									</button>
 									<div class="notes-menu-divider"></div>
-									{#if confirmDelete}
-										<button type="button" role="menuitem" class="is-danger" onclick={() => { closeToolbarMenus(); void removeSelected(); }}>
-											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Confirm delete</span></span>
-										</button>
-										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); confirmDelete = false; }}>
-											<span class="notes-menu-action-icon"><Icon name="close" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Cancel delete</span></span>
-										</button>
-									{:else}
-										<button type="button" role="menuitem" class="is-danger" onclick={() => { closeToolbarMenus(); confirmDelete = true; }}>
-											<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
-											<span class="notes-menu-action-copy"><span>Delete note</span></span>
-										</button>
-									{/if}
+									<button
+										type="button"
+										role="menuitem"
+										class="is-danger"
+										onclick={() => {
+											closeToolbarMenus();
+											if (selectedSummary) trashConfirmNote = selectedSummary;
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="trash" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Move to trash</span></span>
+									</button>
 								</div>
 							{/if}
 						</div>
 					</div>
 				</div>
-				<div class="notes-rich" style={editorStyle}>
+				{#if showTocButton}
+					<TooltipButton
+						class="notes-toc-button"
+						onclick={() => (tocOpen = !tocOpen)}
+						aria-label="Table of contents"
+						aria-expanded={tocOpen}
+						label="Table of contents"
+						tooltipAlign="end"
+					>
+						<Icon name="list" size={16} />
+					</TooltipButton>
+					{#if tocOpen}
+						<div class="notes-toc-panel" role="dialog" aria-label="Table of contents">
+							<div class="notes-toc-head">
+								<span>Table of contents</span>
+								<button
+									type="button"
+									class="notes-toc-close"
+									aria-label="Close table of contents"
+									onclick={() => (tocOpen = false)}
+								>
+									<Icon name="close" size={13} />
+								</button>
+							</div>
+							<div class="notes-toc-list">
+								{#each tocHeadings as heading (heading.pos)}
+									<button
+										type="button"
+										class={`notes-toc-item lvl-${heading.level} ${activeTocPos === heading.pos ? "is-active" : ""}`}
+										title={heading.text}
+										onclick={() => jumpToTocHeading(heading)}
+									>
+										{heading.text}
+									</button>
+								{/each}
+							</div>
+						</div>
+					{/if}
+				{/if}
+				<!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+				<div
+					class="notes-rich"
+					style={editorStyle}
+					onmousedown={handleBelowContentMouseDown}
+					onscroll={updateActiveToc}
+				>
 					<div bind:this={editorHost} class="notes-rich-host"></div>
 				</div>
 			</div>
@@ -1973,7 +2172,7 @@
 					<div class="notes-status-tag-list">
 						{#each selectedTags as tag (tag)}
 							<span class="notes-status-tag">
-								<span class="notes-status-tag-name">#{tag}</span>
+								<span class="notes-status-tag-name">{tag}</span>
 								<button
 									type="button"
 									class="notes-status-tag-remove"
@@ -2025,15 +2224,15 @@
 				aria-label="Selection formatting"
 				onmousedown={(e) => e.preventDefault()}
 			>
-				<TooltipButton class={`notes-tool-button ${markActive("strong") ? "is-active" : ""}`} label="Bold" aria-label="Bold" aria-pressed={markActive("strong")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strong)(st, di))}><strong>B</strong></TooltipButton>
-				<TooltipButton class={`notes-tool-button ${markActive("em") ? "is-active" : ""}`} label="Italic" aria-label="Italic" aria-pressed={markActive("em")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.em)(st, di))}><em>I</em></TooltipButton>
-				<TooltipButton class={`notes-tool-button ${markActive("strike") ? "is-active" : ""}`} label="Strikethrough" aria-label="Strikethrough" aria-pressed={markActive("strike")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strike)(st, di))}><s>S</s></TooltipButton>
-				<TooltipButton class={`notes-tool-button ${markActive("underline") ? "is-active" : ""}`} label="Underline" aria-label="Underline" aria-pressed={markActive("underline")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.underline)(st, di))}><span class="notes-underline-glyph">U</span></TooltipButton>
+				<TooltipButton hideTooltip class={`notes-tool-button ${markActive("strong") ? "is-active" : ""}`} label="Bold" aria-label="Bold" aria-pressed={markActive("strong")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strong)(st, di))}><strong>B</strong></TooltipButton>
+				<TooltipButton hideTooltip class={`notes-tool-button ${markActive("em") ? "is-active" : ""}`} label="Italic" aria-label="Italic" aria-pressed={markActive("em")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.em)(st, di))}><em>I</em></TooltipButton>
+				<TooltipButton hideTooltip class={`notes-tool-button ${markActive("strike") ? "is-active" : ""}`} label="Strikethrough" aria-label="Strikethrough" aria-pressed={markActive("strike")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.strike)(st, di))}><s>S</s></TooltipButton>
+				<TooltipButton hideTooltip class={`notes-tool-button ${markActive("underline") ? "is-active" : ""}`} label="Underline" aria-label="Underline" aria-pressed={markActive("underline")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.underline)(st, di))}><span class="notes-underline-glyph">U</span></TooltipButton>
 				<MenuSelect
 					class="notes-toolbar-menu notes-highlight-menu"
 					value={markColorAtCaret("highlight") ?? highlightChoice}
 					options={HIGHLIGHT_OPTIONS}
-					label="Highlight"
+					label="Highlight" hideTooltip
 					dropdownLabel="Choose highlight color"
 					buttonClass="notes-highlight-button"
 					hideValueSwatch
@@ -2043,8 +2242,8 @@
 					onChange={applyHighlight}
 				/>
 				<span class="notes-tool-sep" aria-hidden="true"></span>
-				<TooltipButton class={`notes-tool-button ${markActive("link") ? "is-active" : ""}`} label="Link" aria-label="Link" aria-pressed={markActive("link")} onclick={toggleLink}>Link</TooltipButton>
-				<TooltipButton class={`notes-tool-button ${markActive("code") ? "is-active" : ""}`} label="Inline code" aria-label="Inline code" aria-pressed={markActive("code")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.code)(st, di))}>&lt;/&gt;</TooltipButton>
+				<TooltipButton hideTooltip class={`notes-tool-button ${markActive("link") ? "is-active" : ""}`} label="Link" aria-label="Link" aria-pressed={markActive("link")} onclick={toggleLink}>Link</TooltipButton>
+				<TooltipButton hideTooltip class={`notes-tool-button ${markActive("code") ? "is-active" : ""}`} label="Inline code" aria-label="Inline code" aria-pressed={markActive("code")} onclick={() => runCommand((st, di) => toggleMark(editorSchema.marks.code)(st, di))}>&lt;/&gt;</TooltipButton>
 			</div>
 		{/if}
 
@@ -2132,8 +2331,8 @@
 	eyebrow="Move to trash"
 	title={`Move \u201c${trashConfirmNote?.title || "Untitled note"}\u201d to trash?`}
 	body={trashConfirmNote && trashConfirmNote.id === selectedId && dirty
-		? "This note has unsaved changes, which will be discarded. The note can be restored from Library \u2192 Trash."
-		: "The note leaves the notes list and search, but nothing is deleted yet. You can restore it from Library \u2192 Trash."}
+		? "This note has unsaved changes, which will be discarded. It stays in Trash for 30 days and can be restored from there."
+		: "The note stays in Trash for 30 days and can be restored from there. Nothing is deleted permanently yet."}
 	confirmLabel="Move to trash"
 	danger
 	onConfirm={() => {

@@ -101,7 +101,7 @@
 				</div>
 				<div class="notes-properties-row">
 					<dt>Tags</dt>
-					<dd>{note.tags.length ? note.tags.map((t) => `#${t}`).join("  ") : "—"}</dd>
+					<dd>{note.tags.length ? note.tags.join(" · ") : "—"}</dd>
 				</div>
 				{#if documentMeta}
 					<div class="notes-properties-separator"></div>
@@ -129,7 +129,7 @@
 					</div>
 					<div class="notes-properties-row">
 						<dt>Document tags</dt>
-						<dd>{documentMeta.tags.length ? documentMeta.tags.map((t) => `#${t}`).join("  ") : "—"}</dd>
+						<dd>{documentMeta.tags.length ? documentMeta.tags.join(" · ") : "—"}</dd>
 					</div>
 				{/if}
 			</dl>

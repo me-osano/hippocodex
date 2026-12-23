@@ -1,18 +1,18 @@
 /* Notes workspace (thin Phase 4 slice): list pane + source/preview editor. */
 :root {
-	--note-highlight-yellow: #f1df9d;
+	--note-highlight-yellow: #FFFF00;
 	--note-highlight-yellow-ink: #2d2510;
-	--note-highlight-green: #8fd0b6;
+	--note-highlight-green: #86e3b0;
 	--note-highlight-green-ink: #102e24;
-	--note-highlight-blue: #a9c7ff;
+	--note-highlight-blue: #7fb3ff;
 	--note-highlight-blue-ink: #12233f;
-	--note-highlight-pink: #ff9ba7;
+	--note-highlight-pink: #ff8fab;
 	--note-highlight-pink-ink: #3a1119;
-	--note-highlight-orange: #f6c98f;
+	--note-highlight-orange: #ffb86b;
 	--note-highlight-orange-ink: #3d2608;
-	--note-highlight-purple: #d8bdf5;
+	--note-highlight-purple: #cdb2ff;
 	--note-highlight-purple-ink: #301446;
-	--note-highlight-teal: #a7ded2;
+	--note-highlight-teal: #7fe0d4;
 	--note-highlight-teal-ink: #0c342c;
 	--note-highlight-gray: #d9dde5;
 	--note-highlight-gray-ink: #252932;
@@ -69,7 +69,7 @@
 	flex-direction: column;
 	min-height: 0;
 	/* Slightly darker than the editor pane (previous-build palette). */
-	background: var(--sidebar-bg);
+	background: var(--notes-pane-bg, var(--sidebar-bg));
 }
 
 .notes-list-header {
@@ -78,6 +78,7 @@
 	align-items: center;
 	gap: 6px;
 	padding: 10px 10px 2px;
+	position: relative;
 }
 
 .notes-collection-wrap {
@@ -243,6 +244,141 @@
 	outline: none;
 }
 
+/* Floating advanced-filters popover (toggled by the header filter
+   icon): collection, updated-date range, tag chips. Anchored to the
+   filter button's wrapper (position: relative) so it floats over the
+   list instead of taking layout space. */
+.notes-filter-wrap {
+	position: relative;
+	display: inline-flex;
+}
+
+.notes-filter-panel {
+	position: absolute;
+	top: calc(100% + 8px);
+	right: 0;
+	width: 320px;
+	max-width: calc(100vw - 24px);
+	padding: 12px;
+	border: 1px solid var(--line-strong);
+	border-radius: 11px;
+	background: var(--bg-elevated);
+	box-shadow: var(--shadow-float);
+	z-index: 100;
+}
+
+.notes-filter-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 4px;
+	font-size: 12.5px;
+	font-weight: 650;
+	color: var(--ink);
+}
+
+.notes-filter-clear {
+	padding: 2px 4px;
+	border: 0;
+	background: transparent;
+	color: var(--ink-faint);
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.notes-filter-clear:hover:not(:disabled) {
+	color: var(--accent);
+}
+
+.notes-filter-clear:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.notes-filter-label {
+	display: block;
+	margin: 10px 0 6px;
+	font-size: 10px;
+	font-weight: 650;
+	letter-spacing: 0.09em;
+	text-transform: uppercase;
+	color: var(--ink-faint);
+}
+
+.notes-filter-panel .menu-select {
+	width: 100%;
+}
+
+.notes-filter-panel .menu-select-main {
+	width: 100%;
+	justify-content: space-between;
+}
+
+.notes-filter-dates {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+	margin-top: 10px;
+}
+
+.notes-filter-dates label {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: 10px;
+	font-weight: 650;
+	letter-spacing: 0.09em;
+	text-transform: uppercase;
+	color: var(--ink-faint);
+}
+
+.notes-filter-dates input {
+	height: 30px;
+	padding: 0 8px;
+	border: 1px solid var(--line-strong);
+	border-radius: 7px;
+	background: var(--surface);
+	color: var(--ink);
+	font: inherit;
+	font-size: 12px;
+	letter-spacing: 0;
+	text-transform: none;
+	outline: none;
+}
+
+.notes-filter-tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.notes-filter-chip {
+	padding: 3px 9px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--ink-soft);
+	font-size: 11.5px;
+	font-weight: 550;
+	cursor: pointer;
+}
+
+.notes-filter-chip:hover {
+	border-color: var(--line-strong);
+	color: var(--ink);
+}
+
+.notes-filter-chip.is-on {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+}
+
+.notes-filter-empty {
+	color: var(--ink-faint);
+	font-size: 11.5px;
+}
+
 .notes-new-button {
 	display: inline-flex;
 	align-items: center;
@@ -294,23 +430,55 @@
 	min-width: 0;
 	display: flex;
 	flex-direction: column;
+	gap: 2px;
 }
 
 .notes-row-title {
-	font-size: 13px;
+	font-size: 14.5px;
 	font-weight: 600;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
+.notes-row-preview {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	font-size: 11.5px;
+	line-height: 1.45;
+	color: var(--ink-faint);
+}
+
 .notes-row-meta {
+	display: flex;
+	align-items: center;
+	gap: 8px;
 	font-size: 11px;
 	color: var(--ink-faint);
-	/* Content-search snippets truncate on one line like the date. */
-	display: block;
+}
+
+.notes-row-time {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
+
+.notes-row-tags {
+	display: inline-flex;
+	gap: 4px;
+	min-width: 0;
 	overflow: hidden;
-	text-overflow: ellipsis;
+}
+
+.notes-row-tag {
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+	font-size: 9.5px;
+	font-weight: 600;
+	line-height: 1.5;
 	white-space: nowrap;
 }
 
@@ -374,6 +542,121 @@
 	flex-direction: column;
 	flex: 1;
 	min-height: 0;
+	position: relative;
+}
+
+/* Floating table-of-contents button + panel (editor right edge). */
+.notes-toc-button {
+	position: absolute;
+	top: 64px;
+	right: 30px;
+	z-index: 40;
+	display: grid;
+	place-items: center;
+	width: 34px;
+	height: 34px;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 50%;
+	background: var(--bg-elevated);
+	color: var(--ink-soft);
+	box-shadow: var(--shadow-soft);
+	cursor: pointer;
+	opacity: 0.75;
+}
+
+.notes-toc-button:hover {
+	color: var(--ink);
+	border-color: var(--line-strong);
+	opacity: 1;
+}
+
+.notes-toc-panel {
+	position: absolute;
+	top: 106px;
+	right: 30px;
+	z-index: 41;
+	display: flex;
+	flex-direction: column;
+	width: min(300px, calc(100% - 24px));
+	max-height: calc(100% - 140px);
+	overflow: hidden;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: var(--bg-elevated);
+	box-shadow: var(--shadow-float);
+}
+
+.notes-toc-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 11px 8px 7px 14px;
+	font-size: 10.5px;
+	font-weight: 650;
+	letter-spacing: 0.09em;
+	text-transform: uppercase;
+	color: var(--ink-faint);
+}
+
+.notes-toc-close {
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ink-faint);
+	cursor: pointer;
+}
+
+.notes-toc-close:hover {
+	background: color-mix(in srgb, var(--ink) 8%, transparent);
+	color: var(--ink);
+}
+
+.notes-toc-list {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	overflow-y: auto;
+	padding: 2px 8px 10px;
+}
+
+.notes-toc-item {
+	overflow: hidden;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--ink-soft);
+	font-size: 12.5px;
+	text-align: left;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.notes-toc-item:hover {
+	background: color-mix(in srgb, var(--ink) 6%, transparent);
+	color: var(--ink);
+}
+
+.notes-toc-item.is-active {
+	background: var(--accent-soft);
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.notes-toc-item.lvl-2 {
+	padding-left: 22px;
+}
+
+.notes-toc-item.lvl-3 {
+	padding-left: 36px;
 }
 
 /* Notes toolbar — replicated from the previous build's viewer-toolbar
@@ -459,6 +742,7 @@
 
 	@container (max-width: 1120px) {
 		.notes-toolbar .notes-fontsize-menu,
+		.notes-toolbar .notes-fontfamily-menu,
 		.notes-toolbar .notes-editor-title {
 			display: none;
 		}
@@ -619,6 +903,10 @@
 
 .notes-style-menu-select {
 	max-width: 128px;
+}
+
+.notes-fontfamily-menu {
+	max-width: 132px;
 }
 
 /* Toolbar dropdown menus (Insert / Table flyout / More formatting). */
@@ -1134,6 +1422,63 @@
 	background: transparent;
 }
 
+/* Borderless header icon buttons (sort / filter): no container box,
+   just a subtle hover wash; is-active marks a non-default filter. */
+.notes-header-actions .menu-select-main.notes-header-ghost-button {
+	display: inline-grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ink-soft);
+	cursor: pointer;
+}
+
+/* Plain-button variant (the filter toggle is a TooltipButton, not a
+   MenuSelect): same ghost treatment — no background in any state;
+   active is signalled by the accent-coloured icon alone. */
+.notes-header-actions button.notes-header-ghost-button {
+	display: inline-grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ink-soft);
+	cursor: pointer;
+}
+
+.notes-header-actions button.notes-header-ghost-button:hover:not(:disabled) {
+	background: transparent;
+	color: var(--ink);
+}
+
+.notes-header-actions button.notes-header-ghost-button.is-active {
+	background: transparent;
+	color: var(--accent);
+}
+
+/* Ensure filter icon has no background */
+.notes-header-actions .notes-icon-button {
+	background: transparent;
+	color: var(--ink-soft);
+}
+
+.notes-header-actions .notes-icon-button:hover:not(:disabled) {
+	background: transparent;
+	color: var(--ink);
+}
+
+.notes-header-actions .notes-icon-button.is-active {
+	background: transparent;
+	color: var(--accent);
+}
+
 .notes-flush-icon:hover:not(:disabled) {
 	background: var(--bg-elevated);
 }
@@ -1164,11 +1509,17 @@
 .notes-rich .tableWrapper {
 	position: relative;
 	overflow-x: auto;
+	/* No vertical scrollbar ever: abs-positioned hover affordances
+	   (the column-resize handle) must not create scrollable overflow
+	   that pops a scrollbar in and rewraps cell text. */
+	overflow-y: hidden;
 	/* Room for the collapsed outer border: with border-collapse the
 	   table's outer edge paints half outside its box, and the scroll
-	   container would clip it (the invisible first-cell left border). */
-	padding-left: 1px;
-	padding-right: 1px;
+	   container would clip it (the invisible first-cell left border).
+	   2px also absorbs the resize handle track (right: -2px), so
+	   hovering a separator never widens the scrollable overflow. */
+	padding-left: 2px;
+	padding-right: 2px;
 }
 
 .md-table-controls {
@@ -1306,9 +1657,23 @@
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	padding: 18px 26px;
+	/* Generous top breathing room (Nowted-style): the title sits well
+	   below the toolbar rather than hugging it. */
+	padding: clamp(40px, 8vh, 88px) 28px 48px;
 	background: var(--bg-elevated);
 	color: var(--ink);
+	/* Slightly above the usual 400 body weight for note text;
+	   headings/marks keep their own weights on top of this. */
+	font-weight: 500;
+}
+
+/* Small windows: keep a guaranteed small side margin around the
+   reading column (tighter than the default 28px, never flush). */
+@media (max-width: 700px) {
+	.notes-rich {
+		padding-left: 16px;
+		padding-right: 16px;
+	}
 }
 
 /* Typewriter mode: half a viewport of trailing space inside the
@@ -1755,6 +2120,35 @@
 	margin: 0.8em 0 0.3em;
 }
 
+/* Title block: a note's title is its first heading (the storage
+   layer derives the note title from the first line), so the opening
+   H1 gets a persistent display treatment — larger serif, tight
+   leading, a hairline divider underneath and guaranteed breathing
+   room before body content, whatever block follows it. Mid-document
+   H1s keep the plain heading style above. */
+.notes-rich .ProseMirror > h1:first-child {
+	font-size: 2em;
+	line-height: 1.15;
+	letter-spacing: -0.01em;
+	margin: 0 0 0.85em;
+	padding-bottom: 0.6em;
+	/* Optional (Settings → Notes, off by default): the editor sets
+	   --note-title-divider-color to var(--line) or transparent. The
+	   padding keeps the same title-to-body gap either way. */
+	border-bottom: 1px solid var(--note-title-divider-color, transparent);
+}
+
+/* The first block sits flush at the top of the reading column (the
+   scroll container's padding owns the top margin), and the last
+   block flush at its end — no stray block margins at either edge. */
+.notes-rich .ProseMirror > *:first-child {
+	margin-top: 0;
+}
+
+.notes-rich .ProseMirror > *:last-child {
+	margin-bottom: 0;
+}
+
 .notes-rich .ProseMirror p {
 	margin: 0 0 0.75em;
 }
@@ -1968,8 +2362,9 @@
 
 .notes-rich .ProseMirror hr {
 	border: 0;
-	border-top: 1px solid var(--line-strong);
-	margin: 1.2em 0;
+	border-top: 1px solid var(--line);
+	margin: 1.6em 0;
+	height: 0;
 }
 
 /* Tables span the full reading width; column widths come from the
@@ -2011,6 +2406,16 @@
 	margin-bottom: 0;
 }
 
+/* Hovering a column separator makes prosemirror-tables insert its
+   .column-resize-handle widget as the cell's last child — the block
+   before it stops matching :last-child, its paragraph margin-bottom
+   (0.75em) returns, and every row in the column grows. Zero that
+   block explicitly while the handle follows it. */
+.notes-rich .ProseMirror td > *:has(+ .column-resize-handle),
+.notes-rich .ProseMirror th > *:has(+ .column-resize-handle) {
+	margin-bottom: 0;
+}
+
 /* Outer edges come from the table border, not the corner cells. */
 .notes-rich .ProseMirror table tr:first-child > td,
 .notes-rich .ProseMirror table tr:first-child > th {
@@ -2033,7 +2438,10 @@
 	position: absolute;
 	right: -2px;
 	top: 0;
-	bottom: -2px;
+	/* bottom: 0 (not -2px): extending past the cell bottom made the
+	   wrapper scrollable-overflow grow on hover, popping scrollbars
+	   in and rewrapping cell text — the visible line-spacing jump. */
+	bottom: 0;
 	width: 4px;
 	z-index: 20;
 	pointer-events: none;
@@ -2045,7 +2453,10 @@
    only, no size/spacing properties change on hover — so showing it
    can never shift cell layout or line spacing. Visible while the
    table is hovered (i.e. the boundary is active) and throughout a
-   drag (the plugin marks the resized cell .column-resize-dragging). */
+   drag (the plugin marks the resized cell .column-resize-dragging).
+   NB selector order: .ProseMirror is the ancestor of .tableWrapper,
+   so the hover rule must read .ProseMirror .tableWrapper:hover …
+   (the reverse order can never match). */
 .notes-rich .ProseMirror .column-resize-handle::after {
 	content: "";
 	position: absolute;
@@ -2060,7 +2471,7 @@
 	transition: opacity 100ms ease;
 }
 
-.notes-rich .tableWrapper:hover .ProseMirror .column-resize-handle::after,
+.notes-rich .ProseMirror .tableWrapper:hover .column-resize-handle::after,
 .notes-rich .ProseMirror:has(.column-resize-dragging) .column-resize-handle::after {
 	opacity: 0.65;
 }

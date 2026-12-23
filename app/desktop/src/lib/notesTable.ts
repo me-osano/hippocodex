@@ -85,7 +85,8 @@ export class NotesTableView extends TableView {
 		b.type = "button";
 		b.className = "md-table-control-button";
 		b.textContent = label;
-		b.title = title;
+		// No title attribute: native tooltips render unstyled and clash
+		// with the app's tooltip design. aria-label carries the name.
 		b.setAttribute("aria-label", title);
 		b.addEventListener("mousedown", (e) => e.preventDefault());
 		b.addEventListener("click", (e) => {
@@ -186,10 +187,32 @@ export class NotesTableView extends TableView {
 	}
 
 	private toggleMenu() {
-		const opening = this.menu.hidden;
+		if (!this.menu.hidden) {
+			this.closeMenu();
+			return;
+		}
+		// Anchor to the ⋯ button (bottom-right of the table): open
+		// above it, right-aligned, clamped on-screen — near the
+		// cursor instead of reflowing in below the table. Flips
+		// below the button when there is no room above.
+		const anchor = this.menuButton.getBoundingClientRect();
 		this.resetMenuPosition();
-		if (opening) this.openMenu();
-		else this.closeMenu();
+		const menu = this.menu;
+		menu.style.position = "fixed";
+		menu.style.zIndex = "1000";
+		menu.hidden = false;
+		menu.style.left = "-9999px";
+		menu.style.top = "-9999px";
+		const { width: mw, height: mh } = menu.getBoundingClientRect();
+		const vw = window.innerWidth;
+		const vh = window.innerHeight;
+		let top = anchor.top - mh - 6;
+		if (top < 8) top = anchor.bottom + 6;
+		top = Math.max(8, Math.min(top, vh - mh - 8));
+		const left = Math.max(8, Math.min(anchor.right - mw, vw - mw - 8));
+		menu.style.left = `${left}px`;
+		menu.style.top = `${top}px`;
+		this.openMenu();
 	}
 
 	/** Open the table options menu at the given viewport coordinates,
@@ -239,7 +262,13 @@ export class NotesTableView extends TableView {
 	private installCloseListener() {
 		if (this.onDocPointerDown) return;
 		this.onDocPointerDown = (event: PointerEvent) => {
-			if (!this.dom.contains(event.target as Node)) this.closeMenu();
+			const target = event.target as Node;
+			// Any press outside the menu closes it — including presses
+			// elsewhere in the table. The ⋯ button is exempt: capture
+			// pointerdown runs before its click toggle.
+			if (!this.menu.contains(target) && !this.menuButton.contains(target)) {
+				this.closeMenu();
+			}
 		};
 		this.onDocKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {

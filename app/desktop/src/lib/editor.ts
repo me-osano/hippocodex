@@ -560,11 +560,47 @@ function convertMathBlocks(node: JsonNode): JsonNode[] {
 	return [node];
 }
 
+/// Restore per-column widths saved by the serializer as
+/// `` comments directly above tables: assigns each comment, in
+/// document order, to the next table whose column count matches,
+/// setting every cell's `colwidth` attrs column by column.
+function restoreTableColWidths(node: JsonNode, queue: number[][]): void {
+	if (node.type === "table") {
+		const widths = queue.shift();
+		if (widths) {
+			const rows = node.content ?? [];
+			const firstRow = rows[0];
+			const cols = (firstRow?.content ?? []).reduce(
+				(sum, c) => sum + (Number(c.attrs?.colspan ?? 1) || 1),
+				0,
+			);
+			if (cols === widths.length && cols > 0) {
+				for (const row of rows) {
+					let col = 0;
+					for (const cell of row.content ?? []) {
+						const span = Number(cell.attrs?.colspan ?? 1) || 1;
+						const cellWidths: number[] = [];
+						for (let j = 0; j < span; j++) cellWidths.push(widths[col + j] ?? widths[widths.length - 1]);
+						cell.attrs = { ...(cell.attrs ?? {}), colwidth: cellWidths };
+						col += span;
+					}
+				}
+			}
+		}
+		return;
+	}
+	for (const c of node.content ?? []) restoreTableColWidths(c, queue);
+}
+
 export function parseMarkdown(markdown: string): PMNode {
 	const doc = parser.parse(markdown);
 	const json = convertMathBlocks(
 		convertTasks(doc.toJSON() as JsonNode)[0] as JsonNode,
 	)[0] as JsonNode;
+	const colWidthQueue = [
+		...markdown.matchAll(/^<!--\s*hippocodex:cols=([\d]+(?:,[\d]+)*)\s*-->$/gm),
+	].map((m) => m[1].split(",").map(Number));
+	if (colWidthQueue.length > 0) restoreTableColWidths(json, colWidthQueue);
 	return editorSchema.nodeFromJSON(json);
 }
 
@@ -871,12 +907,15 @@ function findAncestorDepth($from: ResolvedPos, types: readonly string[]): number
 }
 
 /// Enter on an entirely empty styled line unstyles it instead of
-/// continuing the style: an empty heading becomes a paragraph, an
-/// empty paragraph inside a blockquote steps out of the quote into a
-/// fresh paragraph after it, and an empty top-level list/task item
-/// exits the list the same way. (Nested lists keep the stock
-/// behaviour — one Enter per nesting level.) Returns false for
-/// non-empty blocks so the normal Enter chain handles them.
+/// continuing the style: an empty heading becomes a paragraph in
+/// place, an empty paragraph in a blockquote steps out of the quote
+/// into a fresh paragraph after it, and an empty top-level list/task
+/// item exits the list the same way. In the *middle* of a blockquote
+/// or list the fresh paragraph lands at that position — the block
+/// splits around it — instead of jumping to after the whole block.
+/// (Nested lists keep the stock behaviour — one Enter per nesting
+/// level.) Returns false for non-empty blocks so the normal Enter
+/// chain handles them.
 export const exitEmptyStyledLine: Command = (state, dispatch) => {
 	const sel = state.selection;
 	if (!sel.empty) return false;
@@ -908,6 +947,26 @@ export const exitEmptyStyledLine: Command = (state, dispatch) => {
 		if ($from.node(quoteDepth).childCount === 1) {
 			tr.replaceWith(quotePos, quoteAfter, schema.nodes.paragraph.create());
 			selPos = quotePos + 1;
+		} else if ($from.index(quoteDepth) < $from.node(quoteDepth).childCount - 1) {
+			// Middle of the quote: split it around a fresh paragraph
+			// at this position (quote, paragraph, quote).
+			// index(quoteDepth) is the paragraph's index within the
+			// quote (index(d) = index within node(d) of the child on
+			// the path).
+			const quoteNode = $from.node(quoteDepth);
+			const idx = $from.index(quoteDepth);
+			const kids = quoteNode.content.content;
+			const beforeQuote = idx > 0
+				? quoteNode.type.create(quoteNode.attrs, kids.slice(0, idx))
+				: null;
+			const afterQuote = quoteNode.type.create(quoteNode.attrs, kids.slice(idx + 1));
+			const parts = [
+				...(beforeQuote ? [beforeQuote] : []),
+				schema.nodes.paragraph.create(),
+				afterQuote,
+			];
+			tr.replaceWith(quotePos, quoteAfter, parts);
+			selPos = quotePos + (beforeQuote ? beforeQuote.nodeSize : 0) + 1;
 		} else {
 			const paraPos = $from.before($from.depth);
 			const paraAfter = $from.after($from.depth);
@@ -940,6 +999,25 @@ export const exitEmptyStyledLine: Command = (state, dispatch) => {
 		if ($from.node(listDepth).childCount === 1) {
 			tr.replaceWith(listPos, listAfter, schema.nodes.paragraph.create());
 			selPos = listPos + 1;
+		} else if ($from.index(listDepth) < $from.node(listDepth).childCount - 1) {
+			// Middle of the list: split it around a fresh paragraph
+			// at this position (list, paragraph, list). The item's
+			// index in the list is index(listDepth) — index(itemDepth)
+			// would be the paragraph's index within the item.
+			const listNode = $from.node(listDepth);
+			const idx = $from.index(listDepth);
+			const kids = listNode.content.content;
+			const beforeList = idx > 0
+				? listNode.type.create(listNode.attrs, kids.slice(0, idx))
+				: null;
+			const afterList = listNode.type.create(listNode.attrs, kids.slice(idx + 1));
+			const parts = [
+				...(beforeList ? [beforeList] : []),
+				schema.nodes.paragraph.create(),
+				afterList,
+			];
+			tr.replaceWith(listPos, listAfter, parts);
+			selPos = listPos + (beforeList ? beforeList.nodeSize : 0) + 1;
 		} else {
 			tr.delete(itemPos, itemAfter);
 			selPos = listAfter - (itemAfter - itemPos);
@@ -1126,6 +1204,26 @@ function renderTable(state: MarkdownSerializerState, node: PMNode) {
 		row.content.content.some((cell) => cell.type.name === "table_header"),
 	);
 	const headerIdx = headerIndex >= 0 ? headerIndex : 0;
+	// Column widths live only in cell `colwidth` attrs, which GFM
+	// cannot express — a drag-resize would vanish on save/reopen.
+	// Persist non-uniform widths in an HTML comment directly above
+	// the table (``); parseMarkdown restores them onto the cells.
+	const widths: number[] = [];
+	rows[headerIdx].forEach((cell) => {
+		const span = Number(cell.attrs.colspan ?? 1) || 1;
+		for (let j = 0; j < span; j++) {
+			const w = cell.attrs.colwidth?.[j];
+			widths.push(typeof w === "number" && w > 0 ? Math.round(w) : 0);
+		}
+	});
+	// A drag sets colwidth only on the dragged column; untouched
+	// columns stay null (= 0 = auto). Persist any non-uniform set —
+	// partial widths included — or the resize would vanish on save.
+	// Uniform sets (all auto, or all equal) need no comment.
+	const persistWidths =
+		widths.length > 1 && widths.some((w) => w > 0) && Math.max(...widths) !== Math.min(...widths)
+			? widths
+			: null;
 	const ordered = [rows[headerIdx], ...rows.filter((_, i) => i !== headerIdx)];
 	const renderRow = (row: PMNode) => {
 		const cells: string[] = [];
@@ -1133,6 +1231,7 @@ function renderTable(state: MarkdownSerializerState, node: PMNode) {
 		return `| ${cells.join(" | ")} |`;
 	};
 	state.ensureNewLine();
+	if (persistWidths) state.write(`<!-- hippocodex:cols=${persistWidths.join(",")} -->\n`);
 	ordered.forEach((row, i) => {
 		if (i > 0) state.write("\n");
 		state.write(renderRow(row));

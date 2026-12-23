@@ -46,6 +46,18 @@ check(
 );
 
 check(
+	"table colwidths persist",
+	"<!-- hippocodex:cols=120,240,180 -->\n| Name | Value | Extra |\n| --- | --- | --- |\n| alpha | 1 | x |\n| beta | 2 | y |\n",
+	["<!-- hippocodex:cols=120,240,180 -->", "| Name | Value | Extra |", "| alpha | 1 | x |"],
+);
+
+check(
+	"table colwidths partial (one dragged column)",
+	"<!-- hippocodex:cols=300,0,0 -->\n| Name | Value | Extra |\n| --- | --- | --- |\n| alpha | 1 | x |\n",
+	["<!-- hippocodex:cols=300,0,0 -->", "| Name | Value | Extra |"],
+);
+
+check(
 	"task list",
 	"- [ ] first task\n- [x] done task\n\n- plain item\n",
 	["- [ ] first task", "- [x] done task", "* plain item"],
@@ -139,6 +151,42 @@ checkEnter("empty task item exits list", "- [ ] first task\n- [ ] \n", cursorInE
 checkEnter("empty bullet item exits list", "- one\n- \n", cursorInEmpty(parseMarkdown("- one\n- \n"), "paragraph"), ["* one"], ["* one\n*"]);
 checkEnter("empty heading unstyles", "# \n\npara\n", cursorInEmpty(parseMarkdown("# \n\npara\n"), "heading"), ["para"], ["#"]);
 checkEnter("empty blockquote line exits quote", "> quoted\n", cursorAfter(parseMarkdown("> quoted\n"), "quoted"), ["> quoted"], ["\n>"], 2);
+// Empty styled line in the MIDDLE of a block unstyles in place: the
+// block splits around a fresh plain paragraph at that position.
+{
+	// A middle empty quote line can't arise from parsing Markdown
+	// (stock splitBlock quirks), so construct the doc directly:
+	// quote [one, empty, two] with the caret in the empty line.
+	const para = (t) => (t ? { type: "paragraph", content: [{ type: "text", text: t }] } : { type: "paragraph" });
+	const doc = editorSchema.nodeFromJSON({
+		type: "doc",
+		content: [{ type: "blockquote", content: [para("one"), para(""), para("two")] }],
+	});
+	const emptyPos = cursorInEmpty(doc, "paragraph");
+	let state = EditorState.create({ doc, selection: TextSelection.create(doc, emptyPos) });
+	enter(state, (tr) => {
+		state = state.apply(tr);
+	});
+	const out = serializeMarkdown(state.doc);
+	const ok =
+		out.includes("> one\n\n\n> two") &&
+		state.selection.$from.depth === 1 &&
+		state.selection.$from.parent.type.name === "paragraph";
+	console.log(`${ok ? "PASS" : "FAIL"} empty middle blockquote line unstyles in place\n--- output ---\n${out}\n--------------`);
+	if (!ok) failures += 1;
+}
+checkEnter(
+	"empty middle list item unstyles in place",
+	"- one\n- \n- three\n",
+	cursorInEmpty(parseMarkdown("- one\n- \n- three\n"), "paragraph"),
+	["* one\n\n\n* three"],
+);
+checkEnter(
+	"empty middle task item unstyles in place",
+	"- [ ] one\n- [ ] \n- [ ] three\n",
+	cursorInEmpty(parseMarkdown("- [ ] one\n- [ ] \n- [ ] three\n"), "paragraph"),
+	["- [ ] one\n\n\n- [ ] three"],
+);
 checkEnter("occupied heading continues as paragraph", "# Title\n", cursorAfter(parseMarkdown("# Title\n"), "Title"), ["# Title"]);
 
 // Code block: Enter inside adds a newline; on the trailing empty line it exits.
