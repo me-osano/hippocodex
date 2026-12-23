@@ -9,9 +9,24 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
-## [Unreleased]
+## [0.3.5] - 2026-12-23
 
 ### Added
+
+- **High-resolution PDF tiles**: deep-zoom rendering now draws exact-scale
+  tiles over the capped full-page image, with dedicated memory/disk caches.
+- **Document-only pinch zoom**: trackpad/Ctrl-wheel gestures inside the PDF
+  reader preview smoothly and commit the document zoom, while native
+  whole-window zoom is reset automatically.
+- **Command palette previews**: grouped hit badges, richer result metadata,
+  scope tabs, recent searches, recency-grouped recents, and a plain-text
+  preview windowed to ±20 lines around the active match with cycling.
+- **Floating notes table of contents**: right-edge outline button/panel with
+  active-heading tracking and one-click jumps, configurable in Settings.
+- **Advanced note filters**: inline collection, updated-date range, and
+  multi-tag filters below note search.
+- **Converter performance and progress**: faster PDF/image conversion paths,
+  batching, and cancellation/progress feedback in Tools.
 
 - **Notes toolbar font family toggle**: switch the editor font
   (System, Sans, Inter, Geist, Manrope, Google Sans, Serif,

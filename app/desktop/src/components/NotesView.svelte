@@ -1681,7 +1681,17 @@
 								</TooltipButton>
 								<span class="notes-toolbar-divider" aria-hidden="true"></span>
 							{/if}
-							{#if toolbarMenu === "insert"}
+							<div class="notes-menu-wrap">
+								<TooltipButton
+									class="tool-text-button"
+									onclick={() => toggleToolbarMenu("insert")}
+									aria-expanded={toolbarMenu === "insert"}
+									aria-haspopup="menu"
+									label="Insert Markdown block"
+								>
+									<Icon name="plus" size={14} /> <span class="notes-toolbar-insert-label">Insert</span>
+								</TooltipButton>
+								{#if toolbarMenu === "insert"}
 									<div class="notes-menu notes-menu-has-submenu" role="menu" aria-label="Insert">
 										<button type="button" role="menuitem" onclick={() => { closeToolbarMenus(); runCommand((st, di) => setBlockType(editorSchema.nodes.heading, { level: 2 })(st, di)); }}>
 											<span class="notes-menu-action-icon"><Icon name="hash" size={14} /></span>
