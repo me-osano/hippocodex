@@ -3191,7 +3191,13 @@
 		onUiFontChange={changeUiFont}
 		onStartupChange={changeStartup}
 		onLibraryChange={changeLibrarySettings}
-		onDocumentTabsChange={(enabled) => changeAppearance({ ...appearance, showTabs: enabled })}
+		onDocumentTabsChange={(enabled) => {
+			// The persisted setting is authoritative: clear any
+			// session-only force-visibility so disabling hides the
+			// strip immediately (and enabling needs no override).
+			tabsForceVisible = false;
+			changeAppearance({ ...appearance, showTabs: enabled });
+		}}
 		onNotesSettingsChange={changeNotesSettings}
 		onUsernameSave={async (name) => renameUser(name)}
 		onChoosePicture={chooseAvatar}

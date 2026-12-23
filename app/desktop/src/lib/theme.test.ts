@@ -98,4 +98,19 @@ describe("readAppearance", () => {
 		expect(a.theme).toBe("dark");
 		expect(a.ocrLanguage).toBe("eng");
 	});
+
+	it("document tabs default disabled and honor stored values", () => {
+		stubStorage();
+		expect(readAppearance().showTabs).toBe(false);
+
+		stubStorage({
+			"hippocodex.appearance.v1": JSON.stringify({ showTabs: true }),
+		});
+		expect(readAppearance().showTabs).toBe(true);
+
+		stubStorage({
+			"hippocodex.appearance.v1": JSON.stringify({ showTabs: false }),
+		});
+		expect(readAppearance().showTabs).toBe(false);
+	});
 });
