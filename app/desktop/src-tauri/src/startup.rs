@@ -60,6 +60,11 @@ pub(crate) fn emit_open_paths(
 
 pub(crate) const MAIN_TRAY_ID: &str = "main-tray";
 
+/// Dedicated 64×64 tray rendering of `assets/brand/hippocodex-mono-icon.png`
+/// (trimmed, lightly padded, and downsampled offscreen; the OS scales it
+/// to the tray size). Embedded so it works without external resources.
+const TRAY_ICON_BYTES: &[u8] = include_bytes!("../icons/tray-64.png");
+
 pub(crate) fn ensure_tray(app: &tauri::AppHandle) -> Result<(), String> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -92,8 +97,16 @@ pub(crate) fn ensure_tray(app: &tauri::AppHandle) -> Result<(), String> {
                 show_main_window(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    // Prefer the dedicated mono-mark tray icon; fall back to the
+    // application/window icon if the embedded asset cannot decode.
+    match tauri::image::Image::from_bytes(TRAY_ICON_BYTES) {
+        Ok(icon) => builder = builder.icon(icon),
+        Err(error) => {
+            eprintln!("[startup] tray mono icon unavailable ({error}); using window icon");
+            if let Some(icon) = app.default_window_icon() {
+                builder = builder.icon(icon.clone());
+            }
+        }
     }
     builder.build(app).map_err(|e| e.to_string())?;
     Ok(())

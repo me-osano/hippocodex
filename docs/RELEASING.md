@@ -63,12 +63,13 @@ single source of truth, in three variations:
   `npm --prefix app/desktop run tauri -- icon assets/brand/hippocodex-app-icon.png`
   (absolute path) and keep only the desktop sizes the bundle
   config lists — delete the generated `ios/`, `android/` and
-  `Square*.png` outputs. The tray icon
-  (`startup.rs` `ensure_tray`) uses Tauri's default window icon, so
-  it follows the regenerated set automatically.
+  `Square*.png` outputs.
 - **Monochrome/small-UI icon** — `hippocodex-mono-icon.svg`: the mark
   without the tile, used for the titlebar brand mark and copied to
-  `app/desktop/public/favicon.svg`.
+  `app/desktop/public/favicon.svg`. The dedicated tray rendering is
+  `app/desktop/src-tauri/icons/tray-64.png` (trimmed with light padding
+  and supersampled to 64×64), embedded by `startup.rs` `ensure_tray`
+  with the window icon only as a fallback if decoding fails.
 - **Full logo** — `hippocodex-wordmark-bg.png` /
   `hippocodex-wordmark.svg`: symbol + wordmark + the
   “Read · Search · Explore” tagline, used in the Settings → About

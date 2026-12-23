@@ -217,8 +217,9 @@
   anchored on a document primary: joining two note tabs is refused
   with a toast.
 - **Icons** derive from `assets/brand/` (the app-icon PNG tile for
-  the Tauri set/tray, the mono SVG for favicon/titlebar; see
-  `docs/RELEASING.md` § App icon);
+  the Tauri window/app set, the mono SVG for favicon/titlebar, and a
+  dedicated trimmed 64×64 rendering of the mono PNG embedded for the
+  tray; see `docs/RELEASING.md` § App icon);
   macOS/Windows installers are unverified (Linux `.deb` verified).
 - **Live GUI verification is incomplete**: flows are unit/type/build
   verified; malformed-file handling and full click-through of the
