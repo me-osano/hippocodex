@@ -13,10 +13,12 @@ import {
 } from "../src/lib/editor.ts";
 
 let failures = 0;
-function check(name, input, mustContain) {
+function check(name, input, mustContain, mustNotContain = []) {
 	const doc = parseMarkdown(input);
 	const out = serializeMarkdown(doc);
-	const ok = mustContain.every((s) => out.includes(s));
+	const ok =
+		mustContain.every((s) => out.includes(s)) &&
+		mustNotContain.every((s) => !out.includes(s));
 	console.log(`${ok ? "PASS" : "FAIL"} ${name}\n--- output ---\n${out}\n--------------`);
 	if (!ok) failures += 1;
 }
@@ -58,6 +60,12 @@ check(
 );
 
 check(
+	"rich table cells persist (lists/tasks)",
+	'<!-- hippocodex:cells=[[null,null],[{"v":"middle","h":"start","content":[{"type":"bullet_list","content":[{"type":"list_item","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]}]},{"type":"list_item","content":[{"type":"paragraph","content":[{"type":"text","text":"b"}]}]}]}]},{"v":"middle","h":"start","content":[{"type":"task_list","content":[{"type":"task_item","attrs":{"checked":false},"content":[{"type":"paragraph","content":[{"type":"text","text":"task one"}]}]},{"type":"task_item","attrs":{"checked":true},"content":[{"type":"paragraph","content":[{"type":"text","text":"task two"}]}]}]}]}]] -->\n| H1 | H2 |\n| --- | --- |\n| a b | task one task two |\n',
+	["hippocodex:cells=", "| H1 | H2 |", "| ab |", "task onetask two"],
+);
+
+check(
 	"task list",
 	"- [ ] first task\n- [x] done task\n\n- plain item\n",
 	["- [ ] first task", "- [x] done task", "* plain item"],
@@ -81,10 +89,32 @@ check(
 	["Energy is $E = mc^2$ indeed."],
 );
 
+// Inline-only math: legacy $$…$$ display blocks migrate to the
+// single inline node (own paragraph) and re-save as $…$.
 check(
-	"display math block",
+	"legacy display math block migrates inline",
 	"$$\n\\frac{a}{b} + x^2\n$$\n",
-	["$$", "\\frac{a}{b} + x^2"],
+	["$\\frac{a}{b} + x^2$"],
+	["$$"],
+);
+
+check(
+	"legacy $$…$$ mid-text migrates inline",
+	"Before $$x^2 + y^2$$ after.\n",
+	["Before $x^2 + y^2$ after."],
+	["$$"],
+);
+
+check(
+	"currency dollars stay literal",
+	"It costs $5 and $10 in total.\n",
+	["It costs $5 and $10 in total."],
+);
+
+check(
+	"math in table cell round-trips",
+	"| Expr | Value |\n| --- | --- |\n| $x^2$ | 4 |\n",
+	["| Expr | Value |", "$x^2$", "| 4 |"],
 );
 
 check(

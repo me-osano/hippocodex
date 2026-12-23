@@ -67,7 +67,7 @@ original plan.
 ## Status
 
 Viewer + library + tools, FTS5 search (Stages 1–3), rich-text notes
-(inline/display math, code blocks with languages and copy buttons,
+(inline math, code blocks with languages and copy buttons,
 blockquotes), multi-format breadth incl. the native presentation viewer,
 split view, selection-driven marks with PDF export, optional OCR,
 encrypted vaults, system-tray launch, and signed updates are all

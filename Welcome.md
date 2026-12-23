@@ -62,8 +62,9 @@ sheet.
 
 - Start a line with `/` for the block menu: headings, lists, tasks,
   tables, quotes, math, and more.
-- Equations live right in the text: `/math` or `$…$` for inline math,
-  Insert → Math block for a displayed equation. ```` ```rust ````
+- Equations live right in the text: `/math`, Insert → Math, or type
+  `$…$` — double-click an equation to edit it (live preview inside).
+  ```` ```rust ````
   fences get matching syntax highlighting (and a hover copy button).
 - `- [ ]` makes a task; tick its checkbox to check it off.
 - Drag a table's edge to resize columns; **Tab** moves cell to cell.

@@ -7,6 +7,7 @@ import {
 	type ResolvedPos,
 } from "prosemirror-model";
 import {
+	NodeSelection,
 	Plugin,
 	Selection,
 	TextSelection,
@@ -52,30 +53,11 @@ const baseNodes = basicSchema.spec.nodes
 		},
 	});
 
-// Math nodes: latex source lives in attrs; rendering is a node view
-// (lib/math.ts). Serialized as $…$ inline and $$…$$ blocks.
+// Math: one inline node only. LaTeX source lives in attrs; rendering
+// is a node view (lib/math.ts) in text style. Serialized as $…$.
+// Legacy $$…$$ display blocks in existing notes parse into this same
+// node (own paragraph) — see convertDisplayMath below.
 const mathNodes: Record<string, NodeSpec> = {
-	math_block: {
-		content: "",
-		group: "block",
-		defining: true,
-		atom: true,
-		selectable: true,
-		draggable: false,
-		attrs: { latex: { default: "" } },
-		parseDOM: [
-			{
-				tag: "div[data-math-block]",
-				getAttrs: (dom: HTMLElement) => ({
-					latex: dom.getAttribute("data-latex") ?? "",
-				}),
-			},
-		],
-		toDOM: (node: PMNode) => [
-			"div",
-			{ class: "math-block", "data-math-block": "", "data-latex": String(node.attrs.latex ?? "") },
-		],
-	},
 	math_inline: {
 		inline: true,
 		group: "inline",
@@ -141,7 +123,40 @@ const nodes = baseNodes
 		tableNodes({
 			tableGroup: "block",
 			cellContent: "block+",
-			cellAttributes: {},
+			// Cell alignment (Table options menu): defaults keep the
+			// historical rendering (centred vertically, start-aligned
+			// horizontally) and serialize to no extra markup.
+			cellAttributes: {
+				verticalAlign: {
+					default: "middle",
+					getFromDOM(dom) {
+						const v = (dom as HTMLElement).getAttribute("data-vertical-align");
+						return v === "top" || v === "bottom" || v === "middle" ? v : null;
+					},
+					setDOMAttr(value, attrs) {
+						if (value && value !== "middle") attrs["data-vertical-align"] = value;
+						if (value && value !== "middle") attrs.style = `vertical-align:${value}`;
+					},
+				},
+				horizontalAlign: {
+					default: "start",
+					getFromDOM(dom) {
+						const el = dom as HTMLElement;
+						const v = el.getAttribute("data-horizontal-align");
+						if (v === "center" || v === "end" || v === "start") return v;
+						const style = el.getAttribute("style") ?? "";
+						if (/text-align\s*:\s*center/.test(style)) return "center";
+						if (/text-align\s*:\s*right/.test(style)) return "end";
+						return null;
+					},
+					setDOMAttr(value, attrs) {
+						if (value && value !== "start") {
+							attrs["data-horizontal-align"] = value;
+							attrs.style = `text-align:${value === "end" ? "right" : value}`;
+						}
+					},
+				},
+			},
 		}),
 	);
 
@@ -394,9 +409,11 @@ tokenHandlers.html_inline = (state, tok, toks, i) => {
 	origHtmlInline?.(state, tok, toks, i);
 };
 
-// Inline math: split $…$ spans in plain text into math_inline atoms.
-// $$…$$ display blocks are left as text here and converted to
-// math_block nodes by convertMathBlocks after parsing.
+// Inline math: split $…$ (and legacy $$…$$) spans in plain text into
+// math_inline atoms. Multiline $$…$$ paragraphs are handled after
+// parsing by convertDisplayMath. A span whose content starts or ends
+// with whitespace is not math — that keeps currency text such as
+// "costs $5 and $10 in total" literal instead of eating "$5 and $".
 const origTextHandler = tokenHandlers.text;
 tokenHandlers.text = (state, tok, toks, i) => {
 	const content = tok.content;
@@ -404,7 +421,7 @@ tokenHandlers.text = (state, tok, toks, i) => {
 		origTextHandler?.(state, tok, toks, i);
 		return;
 	}
-	const re = /\$([^$\n]+)\$/g;
+	const re = /\$\$([^$\n]+?)\$\$|\$([^$\n]+?)\$/g;
 	let last = 0;
 	let m: RegExpExecArray | null;
 	let any = false;
@@ -416,9 +433,11 @@ tokenHandlers.text = (state, tok, toks, i) => {
 	).addNode.bind(state);
 	while ((m = re.exec(content))) {
 		if (m.index > 0 && content[m.index - 1] === "\\") continue;
-		if (content[m.index + 1] === "$" || content[m.index + m[0].length] === "$") continue;
+		const raw = m[1] ?? m[2] ?? "";
+		const latex = raw.trim();
+		if (!latex || /^\s/.test(raw) || /\s$/.test(raw)) continue;
 		addText(content.slice(last, m.index));
-		addNode(editorSchema.nodes.math_inline, { latex: m[1].trim() });
+		addNode(editorSchema.nodes.math_inline, { latex });
 		last = m.index + m[0].length;
 		any = true;
 	}
@@ -532,10 +551,13 @@ function convertTasks(node: JsonNode): JsonNode[] {
 	return [node];
 }
 
-/// Whole-paragraph $$…$$ becomes a math_block node. Soft line breaks
-/// arrive as hard_break nodes, so reconstruct the source text
-/// (text + breaks + inline-math spans) before matching.
-function convertMathBlocks(node: JsonNode): JsonNode[] {
+/// Legacy whole-paragraph $$…$$ (the old display-math block) becomes
+/// a paragraph holding a single inline math node, so existing notes
+/// keep their equations and re-save as $…$ on their own line. Soft
+/// line breaks arrive as hard_break nodes, so reconstruct the source
+/// text (text + breaks + inline-math spans) before matching; internal
+/// newlines collapse to spaces (the stored $…$ form is one line).
+function convertDisplayMath(node: JsonNode): JsonNode[] {
 	if (node.type === "paragraph" && node.content && node.content.length > 0) {
 		let text = "";
 		let convertible = true;
@@ -550,12 +572,22 @@ function convertMathBlocks(node: JsonNode): JsonNode[] {
 		}
 		if (convertible) {
 			const m = /^\s*\$\$([\s\S]+?)\$\$\s*$/.exec(text);
-			if (m) return [{ type: "math_block", attrs: { latex: m[1].trim() } }];
+			if (m) {
+				const latex = m[1].replace(/\s*\r?\n\s*/g, " ").trim();
+				if (latex) {
+					return [
+						{
+							type: "paragraph",
+							content: [{ type: "math_inline", attrs: { latex } }],
+						},
+					];
+				}
+			}
 		}
 		return [node];
 	}
 	if (node.content) {
-		node.content = node.content.flatMap((c) => convertMathBlocks(c));
+		node.content = node.content.flatMap((c) => convertDisplayMath(c));
 	}
 	return [node];
 }
@@ -592,15 +624,66 @@ function restoreTableColWidths(node: JsonNode, queue: number[][]): void {
 	for (const c of node.content ?? []) restoreTableColWidths(c, queue);
 }
 
+function restoreTableCells(node: JsonNode, queue: unknown[][]): void {
+	if (node.type === "table") {
+		const rows = queue.shift();
+		if (rows) {
+			const tableRows = node.content ?? [];
+			rows.forEach((rowPayload, r) => {
+				const row = tableRows[r];
+				if (!row || !Array.isArray(rowPayload)) return;
+				rowPayload.forEach((entry, c) => {
+					const cell = row.content?.[c];
+					if (!cell || entry == null || typeof entry !== "object") return;
+					const attrs: Record<string, unknown> = { ...(cell.attrs ?? {}) };
+					const v = (entry as { v?: unknown }).v;
+					const h = (entry as { h?: unknown }).h;
+					if (v === "top" || v === "bottom" || v === "middle") attrs.verticalAlign = v;
+					if (h === "start" || h === "center" || h === "end") attrs.horizontalAlign = h;
+					cell.attrs = attrs;
+					const content = (entry as { content?: unknown }).content;
+					if (Array.isArray(content)) {
+						// Rich blocks (lists/tasks/quotes/headings/…)
+						// rebuild through the same JSON conversions the
+						// document itself goes through.
+						try {
+							const rebuilt = content.flatMap((child) =>
+								convertDisplayMath(
+									convertTasks(child as JsonNode)[0] as JsonNode,
+								),
+							);
+							if (rebuilt.length > 0) cell.content = rebuilt;
+						} catch {
+							// Keep the plain fallback content already parsed.
+						}
+					}
+				});
+			});
+		}
+		return;
+	}
+	for (const c of node.content ?? []) restoreTableCells(c, queue);
+}
+
 export function parseMarkdown(markdown: string): PMNode {
 	const doc = parser.parse(markdown);
-	const json = convertMathBlocks(
+	const json = convertDisplayMath(
 		convertTasks(doc.toJSON() as JsonNode)[0] as JsonNode,
 	)[0] as JsonNode;
 	const colWidthQueue = [
 		...markdown.matchAll(/^<!--\s*hippocodex:cols=([\d]+(?:,[\d]+)*)\s*-->$/gm),
 	].map((m) => m[1].split(",").map(Number));
 	if (colWidthQueue.length > 0) restoreTableColWidths(json, colWidthQueue);
+	const cellQueue: unknown[][] = [];
+	for (const m of markdown.matchAll(/^<!--\s*hippocodex:cells=(.*?)\s*-->$/gm)) {
+		try {
+			const parsed = JSON.parse(m[1].replaceAll("- -", "--"));
+			if (Array.isArray(parsed)) cellQueue.push(parsed as unknown[][]);
+		} catch {
+			// Corrupt payload: keep the plain GFM fallback cells.
+		}
+	}
+	if (cellQueue.length > 0) restoreTableCells(json, cellQueue);
 	return editorSchema.nodeFromJSON(json);
 }
 
@@ -1156,9 +1239,36 @@ export function taskCheckboxPlugin(): Plugin {
 	});
 }
 
+/// Enter on a selected math atom opens its editor (the node view
+/// listens for this event on its DOM). Without it, Enter on the
+/// selected atom would split the paragraph — the one key that must
+/// never surprise. Registered before the Enter keymap chain.
+export function mathOpenPlugin(): Plugin {
+	return new Plugin({
+		props: {
+			handleKeyDown(view: EditorView, event: KeyboardEvent) {
+				if (event.key !== "Enter" || !view.editable) return false;
+				const sel = view.state.selection;
+				if (!(sel instanceof NodeSelection)) return false;
+				if (sel.node.type.name !== "math_inline") return false;
+				const dom = view.nodeDOM(sel.from);
+				if (!(dom instanceof HTMLElement)) return false;
+				dom.dispatchEvent(new CustomEvent("math:open"));
+				return true;
+			},
+		},
+	});
+}
+
 function inlineText(node: PMNode): string {
 	let out = "";
 	node.descendants((child) => {
+		if (child.type.name === "math_inline") {
+			// Table cells serialize through this helper: keep the math
+			// (as $…$) instead of dropping the atom silently.
+			out += `$${String(child.attrs.latex ?? "")}$`;
+			return false;
+		}
 		if (child.isText) {
 			let t = (child.text ?? "").replace(/\|/g, "\\|");
 			const markNames = new Set(child.marks.map((m) => m.type.name));
@@ -1196,6 +1306,68 @@ function cellText(cell: PMNode): string {
 	return parts.join(" ");
 }
 
+// --- Rich table-cell persistence -------------------------------------
+// GFM cells are a single inline line: block structure (lists, tasks,
+// quotes, headings, code, rules, multiple paragraphs) cannot round-trip
+// through plain `| … |` text. Cells with such content are stored in a
+// `hippocodex:cells=` comment (parallel to `hippocodex:cols=`) as
+// JSON-encoded ProseMirror JSON per cell; the visible GFM row keeps a
+// plain-text fallback so the note stays readable in any Markdown tool.
+
+type CellAlign = { v?: "top" | "middle" | "bottom"; h?: "start" | "center" | "end" };
+
+function verticalAlignOf(cell: PMNode): string {
+	const v = String(cell.attrs.verticalAlign ?? "middle");
+	return v === "top" || v === "bottom" ? v : "middle";
+}
+
+function horizontalAlignOf(cell: PMNode): string {
+	const v = String(cell.attrs.horizontalAlign ?? "start");
+	return v === "center" || v === "end" ? v : "start";
+}
+
+function cellNeedsRichFallback(cell: PMNode): boolean {
+	let needs = false;
+	cell.forEach((child) => {
+		if (child.type.name !== "paragraph") needs = true;
+	});
+	return needs;
+}
+
+function encodeCellPayload(cell: PMNode): unknown {
+	return {
+		v: verticalAlignOf(cell),
+		h: horizontalAlignOf(cell),
+		content: cell.content.toJSON(),
+	};
+}
+
+function encodeCellsPayload(rows: PMNode[]): unknown[] | null {
+	const payload: unknown[] = [];
+	let any = false;
+	for (const row of rows) {
+		const rowPayload: unknown[] = [];
+		row.forEach((cell) => {
+			const align: CellAlign = {};
+			const v = verticalAlignOf(cell);
+			const h = horizontalAlignOf(cell);
+			if (v !== "middle") align.v = v as CellAlign["v"];
+			if (h !== "start") align.h = h as CellAlign["h"];
+			if (cellNeedsRichFallback(cell)) {
+				any = true;
+				rowPayload.push(encodeCellPayload(cell));
+			} else if (Object.keys(align).length > 0) {
+				any = true;
+				rowPayload.push({ ...align, content: null });
+			} else {
+				rowPayload.push(null);
+			}
+		});
+		payload.push(rowPayload);
+	}
+	return any ? payload : null;
+}
+
 function renderTable(state: MarkdownSerializerState, node: PMNode) {
 	const rows: PMNode[] = [];
 	node.forEach((child) => rows.push(child));
@@ -1224,7 +1396,11 @@ function renderTable(state: MarkdownSerializerState, node: PMNode) {
 		widths.length > 1 && widths.some((w) => w > 0) && Math.max(...widths) !== Math.min(...widths)
 			? widths
 			: null;
+	// Rich cells + non-default alignment (see encodeCellsPayload).
+	// The payload is written in the table's emitted (header-first)
+	// row order so the parser can zip it straight onto parsed rows.
 	const ordered = [rows[headerIdx], ...rows.filter((_, i) => i !== headerIdx)];
+	const cellsPayload = encodeCellsPayload(ordered);
 	const renderRow = (row: PMNode) => {
 		const cells: string[] = [];
 		row.forEach((cell) => cells.push(cellText(cell)));
@@ -1232,6 +1408,10 @@ function renderTable(state: MarkdownSerializerState, node: PMNode) {
 	};
 	state.ensureNewLine();
 	if (persistWidths) state.write(`<!-- hippocodex:cols=${persistWidths.join(",")} -->\n`);
+	if (cellsPayload) {
+		const encoded = JSON.stringify(cellsPayload).replaceAll("--", "- -");
+		state.write(`<!-- hippocodex:cells=${encoded} -->\n`);
+	}
 	ordered.forEach((row, i) => {
 		if (i > 0) state.write("\n");
 		state.write(renderRow(row));
@@ -1286,13 +1466,11 @@ const serializer = new MarkdownSerializer(
 		table_row: (state, node) => state.renderContent(node),
 		table_cell: (state, node) => state.renderContent(node),
 		table_header: (state, node) => state.renderContent(node),
-		math_block: (state, node) => {
-			state.ensureNewLine();
-			state.write("$$\n" + String(node.attrs.latex ?? "") + "\n$$\n");
-			state.ensureNewLine();
-		},
 		math_inline: (state, node) => {
-			state.write("$" + String(node.attrs.latex ?? "").replace(/\$/g, "\\$") + "$");
+			const latex = String(node.attrs.latex ?? "")
+				.replace(/\s*\r?\n\s*/g, " ")
+				.replace(/\$/g, "\\$");
+			state.write("$" + latex + "$");
 		},
 		image: (state, node) => {
 			const src = String(node.attrs.src ?? "");

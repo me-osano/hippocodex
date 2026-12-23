@@ -1,12 +1,19 @@
 /**
  * ProseMirror node views for the notes editor: task-item checkboxes,
- * image wrapper with alignment/width overlays, and math (inline +
- * block) click-to-edit LaTeX previews. Factories are pure
- * (node, view, getPos) functions; extracted from NotesView.svelte.
+ * image wrapper with alignment/width overlays, and the single inline
+ * math node with its click-to-edit LaTeX editor (live preview +
+ * snippet palette). Factories are pure (node, view, getPos)
+ * functions; extracted from NotesView.svelte.
  */
 import type { NodeViewConstructor } from "prosemirror-view";
-import { NodeSelection, Selection } from "prosemirror-state";
-import { renderMath } from "./math";
+import { NodeSelection } from "prosemirror-state";
+import {
+	MATH_SNIPPETS,
+	insertMathSnippet,
+	normalizeMathLatex,
+	renderMath,
+	unknownCommands,
+} from "./math";
 
 export const notesNodeViews: Record<string, NodeViewConstructor> = {
 	// Live checkbox for task items (the schema toDOM spec
@@ -185,205 +192,230 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 			},
 		};
 	},
-	// Math block: rendered preview, double-click to edit LaTeX.
-	math_block(node, view, getPos) {
-		const dom = document.createElement("div");
-		dom.className = "math-block";
-		const renderEl = document.createElement("div");
-		renderEl.className = "math-render";
-		renderEl.innerHTML = renderMath(String(node.attrs.latex ?? ""));
-		const ta = document.createElement("textarea");
-		ta.className = "math-edit";
-		ta.value = String(node.attrs.latex ?? "");
-		ta.rows = 1;
-		ta.spellcheck = false;
-		ta.placeholder = "LaTeX, e.g. \\frac{a}{b} + x^2";
-		ta.style.display = "none";
-		dom.append(renderEl, ta);
-		let current = node;
-		const save = () => {
-			if (ta.style.display === "none") return;
-			clickStage = 0;
-			const v = ta.value;
-			ta.style.display = "none";
-			renderEl.innerHTML = renderMath(v);
-			const pos = getPos();
-			if (pos != null && v !== current.attrs.latex) {
-				view.dispatch(
-					view.state.tr.setNodeMarkup(pos, undefined, { latex: v }),
-				);
-			}
-			view.focus();
-		};
-		const exitBlock = (dir: 1 | -1) => {
-			clickStage = 0;
-			const pos = getPos();
-			const v = ta.value;
-			ta.style.display = "none";
-			renderEl.innerHTML = renderMath(v);
-			if (pos != null && v !== current.attrs.latex) {
-				view.dispatch(
-					view.state.tr.setNodeMarkup(pos, undefined, { latex: v }),
-				);
-			}
-			const doc = view.state.doc;
-			const target =
-				dir < 0 ? (pos ?? 0) : (pos ?? 0) + current.nodeSize;
-			const clamped = Math.max(0, Math.min(target, doc.content.size));
-			const sel = Selection.findFrom(doc.resolve(clamped), dir);
-			if (sel) view.dispatch(view.state.tr.setSelection(sel));
-			view.focus();
-		};
-		ta.addEventListener("keydown", (e) => {
-			e.stopPropagation();
-			if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-				e.preventDefault();
-				exitBlock(1);
-			} else if (e.key === "ArrowUp") {
-				e.preventDefault();
-				exitBlock(-1);
-			} else if (e.key === "ArrowDown") {
-				e.preventDefault();
-				exitBlock(1);
-			} else if (e.key === "Escape") {
-				clickStage = 0;
-				ta.value = String(current.attrs.latex ?? "");
-				ta.style.display = "none";
-			}
-			// Plain Enter falls through: newline in the LaTeX source.
-		});
-		ta.addEventListener("blur", save);
-		// Click flow: 1st click selects the math node, 2nd click
-		// opens the editor with the cursor at the end (no
-		// toggling); a double-click opens with all selected.
-		// Tracked explicitly because ProseMirror preselects the
-		// atom on mousedown, so is-selected can't tell 1st from
-		// 2nd click.
-		let clickStage = 0;
-		const openEditor = (selectAll: boolean) => {
-			if (ta.style.display === "none") {
-				ta.value = String(current.attrs.latex ?? "");
-			}
-			ta.style.display = "block";
-			ta.focus();
-			if (selectAll) ta.select();
-			else ta.setSelectionRange(ta.value.length, ta.value.length);
-		};
-		renderEl.addEventListener("click", () => {
-			if (ta.style.display !== "none") {
-				ta.focus();
-				ta.setSelectionRange(ta.value.length, ta.value.length);
-				return;
-			}
-			if (clickStage === 0) {
-				clickStage = 1;
-				const pos = getPos();
-				if (pos != null) {
-					view.dispatch(
-						view.state.tr.setSelection(
-							NodeSelection.create(view.state.doc, pos),
-						),
-					);
-				}
-			} else {
-				clickStage = 2;
-				openEditor(false);
-			}
-		});
-		renderEl.addEventListener("dblclick", (e) => {
-			e.stopPropagation();
-			clickStage = 2;
-			openEditor(true);
-		});
-		if (!node.attrs.latex) {
-			requestAnimationFrame(() => {
-				ta.style.display = "block";
-				ta.focus();
-			});
-		}
-		return {
-			dom,
-			stopEvent(event) {
-				return ta.contains(event.target as Node);
-			},
-			update(updated) {
-				if (updated.type !== current.type) return false;
-				current = updated;
-				if (ta.style.display === "none") {
-					renderEl.innerHTML = renderMath(String(updated.attrs.latex ?? ""));
-					ta.value = String(updated.attrs.latex ?? "");
-				}
-				return true;
-			},
-			ignoreMutation: () => true,
-			selectNode() {
-				dom.classList.add("is-selected");
-			},
-			deselectNode() {
-				dom.classList.remove("is-selected");
-				clickStage = 0;
-			},
-		};
-	},
-	// Inline math: rendered span, double-click to edit.
+	// Math (inline only): rendered span in the text flow; editing
+	// opens an in-place editor — LaTeX source with a live preview,
+	// a snippet palette, and an unsupported-command hint — instead
+	// of swapping in a bare input. One click selects the atom,
+	// a second click (or double-click, or Enter while selected via
+	// mathOpenPlugin) opens the editor. Enter commits,
+	// Shift+Enter starts a new source line, Escape cancels, and
+	// clicking away commits so edits are never lost.
 	math_inline(node, view, getPos) {
 		const dom = document.createElement("span");
 		dom.className = "math-inline-wrap";
 		const renderEl = document.createElement("span");
 		renderEl.className = "math-render";
-		renderEl.innerHTML = renderMath(String(node.attrs.latex ?? ""));
-		const input = document.createElement("input");
-		input.type = "text";
-		input.className = "math-inline-edit";
-		input.value = String(node.attrs.latex ?? "");
-		input.spellcheck = false;
-		input.placeholder = "LaTeX";
-		input.style.display = "none";
-		dom.append(renderEl, input);
+		renderEl.setAttribute("role", "img");
+
+		const editor = document.createElement("span");
+		editor.className = "math-editor";
+
+		const textarea = document.createElement("textarea");
+		textarea.className = "math-editor-input";
+		textarea.rows = 2;
+		textarea.spellcheck = false;
+		textarea.placeholder = "LaTeX, e.g. \\frac{a}{b} + x^2";
+		textarea.setAttribute("aria-label", "LaTeX source");
+
+		const preview = document.createElement("span");
+		preview.className = "math-editor-preview";
+		preview.setAttribute("aria-hidden", "true");
+
+		const warn = document.createElement("span");
+		warn.className = "math-editor-warn";
+		warn.hidden = true;
+
+		const snippets = document.createElement("span");
+		snippets.className = "math-editor-snippets";
+		snippets.setAttribute("role", "group");
+		snippets.setAttribute("aria-label", "Insert math symbol");
+
+		const footer = document.createElement("span");
+		footer.className = "math-editor-footer";
+		const hint = document.createElement("span");
+		hint.className = "math-editor-hint";
+		hint.textContent = "Enter ↵ done · Shift+Enter newline · Esc cancel";
+		const actions = document.createElement("span");
+		actions.className = "math-editor-actions";
+		const cancelBtn = document.createElement("button");
+		cancelBtn.type = "button";
+		cancelBtn.className = "math-editor-btn";
+		cancelBtn.textContent = "Cancel";
+		const doneBtn = document.createElement("button");
+		doneBtn.type = "button";
+		doneBtn.className = "math-editor-btn math-editor-btn-primary";
+		doneBtn.textContent = "Done";
+		actions.append(cancelBtn, doneBtn);
+		footer.append(hint, actions);
+
+		for (const snippet of MATH_SNIPPETS) {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.className = "math-editor-snippet";
+			b.textContent = snippet.label;
+			b.title = snippet.title;
+			b.setAttribute("aria-label", `Insert ${snippet.title.toLowerCase()}`);
+			b.addEventListener("click", () => {
+				const start = textarea.selectionStart ?? textarea.value.length;
+				const end = textarea.selectionEnd ?? start;
+				const res = insertMathSnippet(textarea.value, start, end, snippet);
+				textarea.value = res.value;
+				updatePreview();
+				textarea.focus();
+				textarea.setSelectionRange(res.selStart, res.selEnd);
+			});
+			snippets.appendChild(b);
+		}
+
+		editor.append(textarea, preview, warn, snippets, footer);
+		dom.append(renderEl, editor);
+
 		let current = node;
-		const save = () => {
-			if (input.style.display === "none") return;
-			const v = input.value;
-			input.style.display = "none";
-			renderEl.innerHTML = renderMath(v);
-			const pos = getPos();
-			if (pos != null && v !== current.attrs.latex) {
-				view.dispatch(
-					view.state.tr.setNodeMarkup(pos, undefined, { latex: v }),
-				);
+		let editorOpen = false;
+		// 1st click selects the atom, 2nd click opens the editor.
+		// Tracked explicitly because ProseMirror preselects the atom
+		// on mousedown, so is-selected can't tell 1st from 2nd click.
+		let clickStage = 0;
+
+		const syncRender = () => {
+			const latex = String(current.attrs.latex ?? "");
+			renderEl.innerHTML = renderMath(latex);
+			renderEl.setAttribute("aria-label", latex ? `Math: ${latex}` : "Math equation");
+			if (!editorOpen) textarea.value = latex;
+		};
+
+		const updatePreview = () => {
+			const draft = textarea.value;
+			preview.innerHTML = draft.trim()
+				? renderMath(draft)
+				: '<span class="math-editor-preview-empty">Live preview</span>';
+			const unknown = unknownCommands(draft);
+			warn.hidden = unknown.length === 0;
+			if (unknown.length) {
+				warn.textContent = `Unsupported: ${unknown.map((n) => `\\${n}`).join(", ")}`;
 			}
+			doneBtn.disabled = !draft.trim();
+		};
+
+		const selectSelf = () => {
+			const pos = getPos();
+			if (pos == null) return;
+			view.dispatch(
+				view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)),
+			);
+		};
+
+		const openEditor = (selectAll = false) => {
+			if (!view.editable) return;
+			if (editorOpen) {
+				textarea.focus();
+				if (selectAll) textarea.select();
+				return;
+			}
+			clickStage = 2;
+			textarea.value = String(current.attrs.latex ?? "");
+			editorOpen = true;
+			dom.classList.add("is-editing");
+			updatePreview();
+			textarea.focus();
+			if (selectAll) textarea.select();
+			else textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+		};
+
+		const closeEditor = () => {
+			editorOpen = false;
+			clickStage = 0;
+			dom.classList.remove("is-editing");
+		};
+
+		const commit = (focusView: boolean) => {
+			if (!editorOpen) return;
+			const v = normalizeMathLatex(textarea.value);
+			closeEditor();
+			const pos = getPos();
+			if (v && pos != null && v !== current.attrs.latex) {
+				// update() re-renders from the new attrs once hidden.
+				view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { latex: v }));
+			} else {
+				// Unchanged, or emptied: keep the previous equation.
+				syncRender();
+			}
+			if (focusView) {
+				selectSelf();
+				view.focus();
+			}
+		};
+
+		const cancel = () => {
+			if (!editorOpen) return;
+			closeEditor();
+			syncRender();
+			selectSelf();
 			view.focus();
 		};
-		input.addEventListener("keydown", (e) => {
+
+		textarea.addEventListener("input", updatePreview);
+		textarea.addEventListener("keydown", (e) => {
 			e.stopPropagation();
-			if (e.key === "Enter") {
+			if (e.key === "Enter" && !e.shiftKey) {
 				e.preventDefault();
-				save();
+				commit(true);
 			} else if (e.key === "Escape") {
-				input.value = String(current.attrs.latex ?? "");
-				input.style.display = "none";
+				e.preventDefault();
+				cancel();
 			}
 		});
-		input.addEventListener("blur", save);
+		// Clicks inside the editor (preview/snippets/buttons) must not
+		// blur the textarea with the selection half-moved; the buttons
+		// handle their own clicks, and real blur still commits below.
+		editor.addEventListener("mousedown", (e) => {
+			if (e.target !== textarea) e.preventDefault();
+		});
+		editor.addEventListener("focusout", (e) => {
+			const next = (e as FocusEvent).relatedTarget as Node | null;
+			if (next && editor.contains(next)) return;
+			commit(false);
+		});
+		doneBtn.addEventListener("click", () => commit(true));
+		cancelBtn.addEventListener("click", cancel);
+
+		renderEl.addEventListener("click", () => {
+			if (editorOpen) {
+				textarea.focus();
+				return;
+			}
+			if (!view.editable) return;
+			if (clickStage === 0) {
+				clickStage = 1;
+				selectSelf();
+			} else {
+				openEditor(false);
+			}
+		});
 		renderEl.addEventListener("dblclick", (e) => {
 			e.stopPropagation();
-			input.value = String(current.attrs.latex ?? "");
-			input.style.display = "inline-block";
-			input.focus();
-			input.setSelectionRange(input.value.length, input.value.length);
+			openEditor(true);
 		});
+		const openFromKey = () => openEditor(true);
+		dom.addEventListener("math:open", openFromKey);
+
+		syncRender();
+		if (!node.attrs.latex && view.editable) {
+			requestAnimationFrame(() => openEditor(true));
+		}
+
 		return {
 			dom,
+			destroy() {
+				dom.removeEventListener("math:open", openFromKey);
+			},
 			stopEvent(event) {
-				return input.contains(event.target as Node);
+				return editor.contains(event.target as Node);
 			},
 			update(updated) {
 				if (updated.type !== current.type) return false;
 				current = updated;
-				if (input.style.display === "none") {
-					renderEl.innerHTML = renderMath(String(updated.attrs.latex ?? ""));
-					input.value = String(updated.attrs.latex ?? "");
-				}
+				if (!editorOpen) syncRender();
 				return true;
 			},
 			ignoreMutation: () => true,
@@ -392,6 +424,7 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 			},
 			deselectNode() {
 				dom.classList.remove("is-selected");
+				clickStage = 0;
 			},
 		};
 	},

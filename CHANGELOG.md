@@ -9,6 +9,24 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [Unreleased]
+
+### Changed
+
+- **Notes math is inline-only**: the separate “Math block” display
+  node is gone — there is one inline math node in the text flow.
+  Existing `$$…$$` display equations migrate to it on load and
+  re-save as `$…$`. Editing is unified: double-click (or Enter on a
+  selected equation) opens an in-place editor with live preview, a
+  snippet palette, and an unsupported-command hint; the `/math` and
+  Insert → Math popup gained the same preview/snippets, Cancel /
+  Insert buttons, viewport clamping, and click-away commit. The
+  offline renderer now handles common function names (`\sin`, `\log`,
+  …), accents (`\hat`, `\vec`, …), `\binom`, font commands
+  (`\mathbb`, `\mathbf`, …), `\left\langle`-style delimiters, root
+  indices as math, and simple matrix/cases environments; dollar
+  amounts such as “$5 and $10” are no longer mistaken for math.
+
 ## [0.3.5] - 2026-12-23
 
 ### Added
