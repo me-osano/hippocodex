@@ -9,7 +9,34 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
-## [Unreleased]
+## [0.3.6] - 2026-12-23
+
+### Added
+
+- **Rich table cell persistence**: lists, tasks, quotes, headings, code, and
+  multi-block cell content now survive save/reopen (stored in a
+  `hippocodex:cells=` payload above the table, with a readable GFM fallback).
+- **Table cell alignment**: Table options now include vertical alignment
+  (top/middle/bottom) and horizontal alignment (start/center/end) for the
+  selected cells, persisted with the note.
+- **Compact note version labels**: revisions display as cycling
+  `001aaa` … `999zzz` labels in Version History and Note Properties, while
+  the raw revision remains the storage/concurrency token.
+- **Component organization**: frontend components are grouped into
+  `shell/`, `library/`, `notes/`, `reader/`, `tools/`, `dialogs/`, and
+  `shared/` folders (mechanical refactor, no behavior change).
+
+### Fixed
+
+- **Document tabs setting**: disabling “Show document tabs” now hides the
+  strip immediately by clearing the session-only override; the persisted
+  setting is authoritative again.
+- **Typewriter mode parity**: clicking below content appends/reuses the
+  trailing empty paragraph just like normal mode, toggling no longer jumps,
+  and a single scroll owner centers the caret without competing scrolls.
+- **Native webview pinch zoom**: Linux tray handling now uses the dedicated
+  mono-mark tray icon and the KSNI StatusNotifier backend instead of the
+  deprecated libappindicator path.
 
 ### Changed
 

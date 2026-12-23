@@ -1,6 +1,6 @@
 # Releasing Hippocodex
 
-> Current version: **0.3.5** (Cargo workspace crates, `tauri.conf.json`,
+> Current version: **0.3.6** (Cargo workspace crates, `tauri.conf.json`,
 > `app/desktop/package.json`, and the fuzz manifest all carry it; keep
 > them in sync when bumping). Databases are created fresh at the
 > current schema and older ones migrate in place on open (see
