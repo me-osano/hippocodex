@@ -136,6 +136,28 @@ export function formatEditedWhen(unixSecs: number, now = Date.now()): string {
 	return `Edited ${formatWhen(unixSecs)}`;
 }
 
+/**
+ * Compact display label for a note revision counter.
+ *
+ * The numeric suffix cycles 001–999, then carries into the final
+ * letter (`001aaa` → `999aaa` → `001aab` … → `999aaz` → `001aba`),
+ * then the middle and first letters in base-26 order. After
+ * `999zzz` the label wraps to `001aaa`. This is display-only: the
+ * underlying revision remains the exact storage/concurrency token.
+ */
+export function formatNoteVersion(revision: number): string {
+	const cycle = 999 * 26 * 26 * 26;
+	const safeRevision = Number.isFinite(revision) && revision > 0 ? Math.floor(revision) : 1;
+	const zeroBased = (safeRevision - 1) % cycle;
+	const letterBlock = Math.floor(zeroBased / 999);
+	const numericPart = (zeroBased % 999) + 1;
+	const third = letterBlock % 26;
+	const second = Math.floor(letterBlock / 26) % 26;
+	const first = Math.floor(letterBlock / 26 / 26) % 26;
+	const letter = (n: number) => String.fromCharCode(97 + n);
+	return `${String(numericPart).padStart(3, "0")}${letter(first)}${letter(second)}${letter(third)}`;
+}
+
 export function formatWhen(unixSecs: number): string {
 	return new Date(unixSecs * 1000).toLocaleDateString(undefined, {
 		month: "short",

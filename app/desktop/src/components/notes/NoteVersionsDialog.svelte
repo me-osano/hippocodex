@@ -2,6 +2,7 @@
 	import Icon from "../shared/Icons.svelte";
 	import Tooltip from "../shared/Tooltip.svelte";
 	import { listNoteVersions, type NoteVersionEntry } from "../../lib/api";
+	import { formatNoteVersion } from "../../lib/format";
 
 	interface NoteVersionsDialogProps {
 		open: boolean;
@@ -117,7 +118,7 @@
 							</span>
 							<span class="notes-version-copy">
 								<span>
-									Version {version.revision} · {formatWhen(version.created_at)}
+									Version {formatNoteVersion(version.revision)} · {formatWhen(version.created_at)}
 									{#if version.revision === currentRevision}
 										<span class="notes-version-current">(current)</span>
 									{/if}

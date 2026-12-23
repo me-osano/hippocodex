@@ -4,6 +4,7 @@ import {
 	displayPath,
 	formatBytes,
 	formatEditedWhen,
+	formatNoteVersion,
 	formatRelativeDate,
 	greetingForTime,
 	libraryDisplayName,
@@ -67,6 +68,31 @@ describe("formatRelativeDate", () => {
 		expect(formatRelativeDate(now - 5 * 60_000, now)).toBe("5 min ago");
 		expect(formatRelativeDate(now - 2 * 3_600_000, now)).toBe("2 hours ago");
 		expect(formatRelativeDate(now - 3 * 86_400_000, now)).toBe("3 days ago");
+	});
+});
+
+describe("formatNoteVersion", () => {
+	it("cycles numeric parts, then carries through the three letters", () => {
+		expect(formatNoteVersion(1)).toBe("001aaa");
+		expect(formatNoteVersion(2)).toBe("002aaa");
+		expect(formatNoteVersion(999)).toBe("999aaa");
+		expect(formatNoteVersion(1000)).toBe("001aab");
+		expect(formatNoteVersion(1998)).toBe("999aab");
+		expect(formatNoteVersion(1999)).toBe("001aac");
+		expect(formatNoteVersion(25974)).toBe("999aaz");
+		expect(formatNoteVersion(25975)).toBe("001aba");
+		expect(formatNoteVersion(675324)).toBe("999azz");
+		expect(formatNoteVersion(675325)).toBe("001baa");
+	});
+
+	it("wraps after 999zzz and sanitizes invalid counters", () => {
+		const cycle = 999 * 26 * 26 * 26;
+		expect(formatNoteVersion(cycle)).toBe("999zzz");
+		expect(formatNoteVersion(cycle + 1)).toBe("001aaa");
+		expect(formatNoteVersion(0)).toBe("001aaa");
+		expect(formatNoteVersion(-42)).toBe("001aaa");
+		expect(formatNoteVersion(Number.NaN)).toBe("001aaa");
+		expect(formatNoteVersion(1.9)).toBe("001aaa");
 	});
 });
 

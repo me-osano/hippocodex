@@ -2,7 +2,7 @@
 	import Icon from "../shared/Icons.svelte";
 	import Tooltip from "../shared/Tooltip.svelte";
 	import type { Note } from "../../lib/api";
-	import { formatBytes } from "../../lib/format";
+	import { formatBytes, formatNoteVersion } from "../../lib/format";
 
 	export interface LinkedDocumentMeta {
 		title: string;
@@ -81,7 +81,7 @@
 				</div>
 				<div class="notes-properties-row">
 					<dt>Version</dt>
-					<dd>{note.revision}</dd>
+					<dd>{formatNoteVersion(note.revision)}</dd>
 				</div>
 				<div class="notes-properties-row">
 					<dt>Words</dt>
