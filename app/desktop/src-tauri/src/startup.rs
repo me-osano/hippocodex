@@ -104,6 +104,34 @@ pub fn get_started_silent(state: State<'_, Arc<AppState>>) -> bool {
     state.started_silent
 }
 
+/// Reset the main webview's native page zoom to 100%.
+///
+/// Linux/WebKitGTK applies trackpad pinch as widget-level page zoom
+/// that DOM `preventDefault` cannot stop (wry's zoom-hotkeys flag is
+/// a no-op there); the frontend calls this from its capture-phase
+/// pinch listeners so the zoom snaps back immediately while the
+/// in-app document pinch handler drives real document zoom. On
+/// Windows/macOS the platform zoom controls are already disabled by
+/// default (wry `zoom_hotkeys_enabled: false`) and DOM prevention
+/// suffices, so this is a no-op there.
+#[tauri::command]
+pub fn reset_webview_zoom(app: tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(webview) = app.get_webview_window("main") {
+        let _ = webview.with_webview(|inner| {
+            #[cfg(target_os = "linux")]
+            {
+                use webkit2gtk::WebViewExt;
+                inner.inner().set_zoom_level(1.0);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = &inner;
+            }
+        });
+    }
+}
+
 #[tauri::command]
 pub fn set_tray_enabled(
     app: tauri::AppHandle,

@@ -251,6 +251,188 @@
 		}
 	}
 
+	// --- Trackpad pinch zoom (ctrl+wheel / multi-touch) ---
+	// DocRust-style: capture a gesture snapshot, preview via a GPU
+	// CSS transform on the page spacer (zero re-renders), then commit
+	// the real zoom after 140ms idle with scroll anchoring restored.
+	// The global ctrl+wheel preventDefault in main.ts still blocks
+	// whole-window zoom; this handler (bubble phase on the stage)
+	// receives the event first for document zoom only.
+	let stageEl = $state<HTMLDivElement | null>(null);
+	interface PinchSession {
+		baseScale: number;
+		liveScale: number;
+		spacerEl: HTMLElement;
+		viewerEl: HTMLElement;
+		anchorX: number;
+		anchorY: number;
+		fracX: number;
+		fracY: number;
+		offX: number;
+		offY: number;
+	}
+	let pinchSession: PinchSession | null = null;
+	let pinchRaf: number | null = null;
+	let pinchCommitTimer: ReturnType<typeof setTimeout> | null = null;
+	let lastPinchAt = 0;
+
+	function setPillReadout(scale: number) {
+		const btn = stageEl?.querySelector(".mag-pill-center");
+		if (btn) btn.textContent = `${Math.round(scale * 100)}%`;
+	}
+
+	function startPinchSession(clientX: number, clientY: number): PinchSession | null {
+		if (!stageEl) return null;
+		const spacerEl = stageEl.querySelector<HTMLElement>(".spacer");
+		const viewerEl = stageEl.querySelector<HTMLElement>(".viewer");
+		if (!spacerEl || !viewerEl) return null;
+		const sr = spacerEl.getBoundingClientRect();
+		const vr = viewerEl.getBoundingClientRect();
+		const offX = clientX - vr.left;
+		const offY = clientY - vr.top;
+		const baseScale = effectiveZoom;
+		pinchSession = {
+			baseScale,
+			liveScale: baseScale,
+			spacerEl,
+			viewerEl,
+			anchorX: clientX - sr.left,
+			anchorY: clientY - sr.top,
+			fracX: (viewerEl.scrollLeft + offX) / Math.max(1, spacerEl.scrollWidth),
+			fracY: (viewerEl.scrollTop + offY) / Math.max(1, spacerEl.scrollHeight),
+			offX,
+			offY,
+		};
+		return pinchSession;
+	}
+
+	function applyPinchFactor(factor: number, clientX: number, clientY: number) {
+		lastPinchAt = performance.now();
+		const session = pinchSession ?? startPinchSession(clientX, clientY);
+		if (!session) return;
+		session.liveScale = Math.min(8, Math.max(0.1, session.liveScale * factor));
+		setPillReadout(session.liveScale);
+		if (pinchRaf === null) {
+			pinchRaf = requestAnimationFrame(() => {
+				pinchRaf = null;
+				const cur = pinchSession;
+				if (!cur) return;
+				const ratio = cur.liveScale / cur.baseScale;
+				const tx = cur.anchorX * (1 - ratio);
+				const ty = cur.anchorY * (1 - ratio);
+				cur.spacerEl.style.transition = "none";
+				cur.spacerEl.style.willChange = "transform";
+				cur.spacerEl.style.transformOrigin = "0 0";
+				cur.spacerEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${ratio})`;
+			});
+		}
+		if (pinchCommitTimer) clearTimeout(pinchCommitTimer);
+		pinchCommitTimer = setTimeout(commitPinch, 140);
+	}
+
+	function commitPinch() {
+		if (pinchRaf !== null) {
+			cancelAnimationFrame(pinchRaf);
+			pinchRaf = null;
+		}
+		const session = pinchSession;
+		pinchSession = null;
+		if (!session) return;
+		session.spacerEl.style.transform = "";
+		session.spacerEl.style.willChange = "";
+		session.spacerEl.style.transformOrigin = "";
+		session.spacerEl.style.transition = "";
+		setPillReadout(effectiveZoom);
+		if (Math.abs(session.liveScale - session.baseScale) < 0.0005) return;
+		fitMode = "custom";
+		customZoom = session.liveScale;
+		// Restore the gesture anchor point after the real re-layout.
+		requestAnimationFrame(() =>
+			requestAnimationFrame(() => {
+				const spacer = stageEl?.querySelector<HTMLElement>(".spacer");
+				const viewer = stageEl?.querySelector<HTMLElement>(".viewer");
+				if (spacer && viewer) {
+					viewer.scrollTop = Math.max(0, session.fracY * spacer.scrollHeight - session.offY);
+					viewer.scrollLeft = Math.max(0, session.fracX * spacer.scrollWidth - session.offX);
+				}
+				setPillReadout(customZoom);
+			}),
+		);
+	}
+
+	$effect(() => {
+		const el = stageEl;
+		if (!el) return;
+		const onWheel = (e: WheelEvent) => {
+			if (e.ctrlKey || e.metaKey) {
+				e.preventDefault();
+				e.stopPropagation();
+				const norm = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+				applyPinchFactor(Math.exp(-norm * 0.01), e.clientX, e.clientY);
+				return;
+			}
+			// Suppress trailing touchpad scroll momentum right after a pinch.
+			if (
+				performance.now() - lastPinchAt < 120 &&
+				Math.abs(e.deltaY) >= Math.abs(e.deltaX)
+			) {
+				e.preventDefault();
+			}
+		};
+		el.addEventListener("wheel", onWheel, { passive: false });
+
+		// Multi-touch pinch fallback (drivers that send pointer events
+		// instead of ctrl+wheel).
+		const touches = new Map<number, { x: number; y: number }>();
+		let lastDist: number | null = null;
+		const twoFingerDist = () => {
+			const pts = [...touches.values()];
+			return pts.length === 2 ? Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) : null;
+		};
+		const inStage = (x: number, y: number) => {
+			const r = el.getBoundingClientRect();
+			return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+		};
+		const onPointerDown = (e: PointerEvent) => {
+			if (e.pointerType !== "touch" || !inStage(e.clientX, e.clientY)) return;
+			touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+			lastDist = twoFingerDist();
+		};
+		const onPointerMove = (e: PointerEvent) => {
+			if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return;
+			touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+			if (touches.size === 2) {
+				const d = twoFingerDist();
+				if (d !== null && lastDist !== null && lastDist > 10) {
+					const ratio = d / lastDist;
+					if (Math.abs(ratio - 1) > 0.005) {
+						const pts = [...touches.values()];
+						applyPinchFactor(ratio, (pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+					}
+				}
+				lastDist = d;
+			}
+		};
+		const onPointerEnd = (e: PointerEvent) => {
+			if (e.pointerType !== "touch") return;
+			touches.delete(e.pointerId);
+			lastDist = twoFingerDist();
+		};
+		window.addEventListener("pointerdown", onPointerDown, { passive: true });
+		window.addEventListener("pointermove", onPointerMove, { passive: true });
+		window.addEventListener("pointerup", onPointerEnd, { passive: true });
+		window.addEventListener("pointercancel", onPointerEnd, { passive: true });
+		return () => {
+			el.removeEventListener("wheel", onWheel);
+			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("pointermove", onPointerMove);
+			window.removeEventListener("pointerup", onPointerEnd);
+			window.removeEventListener("pointercancel", onPointerEnd);
+			if (pinchCommitTimer) clearTimeout(pinchCommitTimer);
+			if (pinchRaf !== null) cancelAnimationFrame(pinchRaf);
+		};
+	});
+
 	function togglePane(next: PaneId) {
 		pane = pane === next ? null : next;
 		if (pane === "search") {
@@ -1273,7 +1455,7 @@
 			</aside>
 		{/if}
 
-		<div class="pdf-stage" bind:clientWidth={viewportW} bind:clientHeight={viewportH}>
+		<div class="pdf-stage" bind:this={stageEl} bind:clientWidth={viewportW} bind:clientHeight={viewportH}>
 			<Viewer
 				{info}
 				zoom={effectiveZoom}

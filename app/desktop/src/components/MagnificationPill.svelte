@@ -57,6 +57,7 @@
 </script>
 
 <div class="mag-pill {open ? "is-open" : ""}" bind:this={rootEl}>
+	<div class="mag-pill-main">
 	<Tooltip label="Zoom out">
 		<button
 			type="button"
@@ -94,6 +95,7 @@
 			<Icon name="plus" size={14} />
 		</button>
 	</Tooltip>
+	</div>
 
 	{#if open}
 		<div class="mag-menu" role="menu" aria-label="Magnification">
@@ -171,11 +173,27 @@
 		color: inherit;
 		font: inherit;
 		cursor: pointer;
+		/* Fill the pill's full height (the Tooltip wrapper centers
+		   its child by default, which left hover fills as half-height
+		   rectangles); the clipped main row shapes them to the
+		   pill's corner radius. */
+		align-self: stretch;
+		height: 100%;
 	}
 	.mag-pill-btn {
 		transition:
 			background-color 0.12s ease,
 			color 0.12s ease;
+	}
+	/* Hover feedback is the parent container's outline/border
+	   (.mag-pill:hover) — segments only darken their glyph, no
+	   filled hover rectangles inside the pill. */
+	.mag-pill-main {
+		border-radius: inherit;
+		overflow: hidden;
+		display: inline-flex;
+		align-items: stretch;
+		height: 100%;
 	}
 	.mag-pill-btn:hover:not(:disabled) {
 		background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -191,9 +209,10 @@
 		background: color-mix(in srgb, var(--accent) 18%, transparent);
 		color: var(--ink);
 	}
+	/* Focus ring comes from the container's :focus-within rule
+	   (whole-pill outline), not an inner segment rectangle. */
 	.mag-pill-btn:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: -2px;
+		outline: none;
 	}
 	.mag-pill-btn:disabled {
 		opacity: 0.4;

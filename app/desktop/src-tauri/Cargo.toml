@@ -34,6 +34,11 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 tokio = { version = "1", features = ["sync", "rt-multi-thread"] }
 
+# Direct dep for the Linux-only webview zoom reset (wry already pulls
+# this version transitively; needed to call set_zoom_level).
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3.1"
+
 [features]
 default = ["pdfium"]
 pdfium = ["hippo-document/pdfium"]
