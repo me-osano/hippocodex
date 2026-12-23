@@ -19,10 +19,13 @@
 	const titleId = `${uid}-title`;
 	const bodyId = `${uid}-body`;
 	let dialogRef: HTMLDivElement | null = $state(null);
+	let cancelRef: HTMLButtonElement | null = $state(null);
+	let discardRef: HTMLButtonElement | null = $state(null);
 	let saveRef: HTMLButtonElement | null = $state(null);
 
+	// Land on Cancel first (arrows move between the actions).
 	$effect(() => {
-		if (open) saveRef?.focus();
+		if (open) cancelRef?.focus();
 	});
 
 	function handleWindowKeys(event: KeyboardEvent) {
@@ -30,6 +33,24 @@
 		if (event.key === "Escape") {
 			event.preventDefault();
 			if (!busy) onCancel();
+			return;
+		}
+		// Arrow keys cycle through Cancel / Don't save / Save & close.
+		if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(event.key)) {
+			const buttons = [cancelRef, discardRef, saveRef].filter(
+				(b): b is HTMLButtonElement => !!b && !b.disabled,
+			);
+			if (buttons.length === 0) return;
+			event.preventDefault();
+			const dir = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+			const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+			const next =
+				idx === -1
+					? dir > 0
+						? 0
+						: buttons.length - 1
+					: (idx + dir + buttons.length) % buttons.length;
+			buttons[next].focus();
 			return;
 		}
 		if (event.key !== "Tab" || !dialogRef) return;
@@ -96,10 +117,22 @@
 				</ul>
 			{/if}
 			<div class="confirm-actions">
-				<button type="button" class="btn-secondary" disabled={busy} onclick={onCancel}>
+				<button
+					bind:this={cancelRef}
+					type="button"
+					class="btn-secondary"
+					disabled={busy}
+					onclick={onCancel}
+				>
 					Cancel
 				</button>
-				<button type="button" class="btn-danger" disabled={busy} onclick={onDiscard}>
+				<button
+					bind:this={discardRef}
+					type="button"
+					class="btn-danger"
+					disabled={busy}
+					onclick={onDiscard}
+				>
 					Don’t save
 				</button>
 				<button
@@ -197,5 +230,14 @@
 		display: flex;
 		justify-content: flex-end;
 		gap: 8px;
+	}
+
+	/* Focus is placed programmatically on open (Cancel) and moved by
+	   arrow keys — :focus-visible alone would not ring after a mouse
+	   click opened the dialog, leaving the focused button invisible. */
+	.confirm-actions button:focus,
+	.confirm-close:focus {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 </style>

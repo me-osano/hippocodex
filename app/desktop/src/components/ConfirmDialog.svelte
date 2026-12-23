@@ -9,8 +9,8 @@
 		body: string;
 		confirmLabel: string;
 		cancelLabel?: string;
-		/** Danger styling for the confirm action; initial focus goes to
-		 *  Cancel so an stray Enter cannot confirm destruction. */
+		/** Danger styling for the confirm action; initial focus always
+		 *  goes to Cancel so a stray Enter cannot confirm destruction. */
 		danger?: boolean;
 		busy?: boolean;
 		onConfirm: () => void;
@@ -39,7 +39,7 @@
 
 	$effect(() => {
 		if (!open) return;
-		(danger ? cancelRef : confirmRef)?.focus();
+		cancelRef?.focus();
 	});
 
 	function handleWindowKeys(event: KeyboardEvent) {
@@ -47,6 +47,25 @@
 		if (event.key === "Escape") {
 			event.preventDefault();
 			if (!busy) onCancel();
+			return;
+		}
+		// Arrow keys cycle through the action buttons (Cancel /
+		// Confirm), wrapping around; the Tab trap below still applies.
+		if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(event.key)) {
+			const buttons = [cancelRef, confirmRef].filter(
+				(b): b is HTMLButtonElement => !!b && !b.disabled,
+			);
+			if (buttons.length === 0) return;
+			event.preventDefault();
+			const dir = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+			const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+			const next =
+				idx === -1
+					? dir > 0
+						? 0
+						: buttons.length - 1
+					: (idx + dir + buttons.length) % buttons.length;
+			buttons[next].focus();
 			return;
 		}
 		if (event.key !== "Tab" || !dialogRef) return;
@@ -198,5 +217,14 @@
 		display: flex;
 		justify-content: flex-end;
 		gap: 8px;
+	}
+
+	/* Focus is placed programmatically on open (Cancel) and moved by
+	   arrow keys — :focus-visible alone would not ring after a mouse
+	   click opened the dialog, leaving the focused button invisible. */
+	.confirm-actions button:focus,
+	.confirm-close:focus {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 </style>

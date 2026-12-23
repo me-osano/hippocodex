@@ -189,7 +189,7 @@
 					: `Move ${c.ids.length} documents to trash?`,
 				body: "Removed records stay in Trash for 30 days and can be restored from there. Nothing is deleted permanently yet.",
 				confirmLabel: "Move to trash",
-				danger: false,
+				danger: true,
 			};
 		}
 		if (c.kind === "delete") {
@@ -198,10 +198,10 @@
 			return {
 				eyebrow: "Delete permanently",
 				title: one
-					? `Delete “${doc ? docTitle(doc) : "document"}”?`
+					? `Delete “${doc ? docTitle(doc) : "document"}” permanently?`
 					: `Delete ${c.ids.length} documents permanently?`,
 				body: one
-					? "This cannot be undone. The record and any stored copy no longer used by this workspace will be removed."
+					? "This cannot be undone. The document and any stored copy no longer used by this workspace will be removed."
 					: "This cannot be undone. The records and any stored copies no longer used by this workspace will be removed.",
 				confirmLabel: "Delete permanently",
 				danger: true,
@@ -218,8 +218,8 @@
 		}
 		return {
 			eyebrow: "Delete permanently",
-			title: `Empty ${c.count} trashed record${c.count === 1 ? "" : "s"}?`,
-			body: "This cannot be undone. Stored copies no longer used by this workspace will be removed.",
+			title: `Empty trash?`,
+			body: `This cannot be undone. ${c.count} trashed item${c.count === 1 ? "" : "s"} and any stored copies no longer used by this workspace will be removed.`,
 			confirmLabel: "Delete permanently",
 			danger: true,
 		};
@@ -294,16 +294,26 @@
 		if (next && next !== docTitle(target)) onRenameDocument(target.id, next);
 	}
 
-	// F2 renames the selected document (or the one whose row menu is
-	// open). Never hijack F2 while typing in a field (search boxes,
-	// label rename inputs) or while the rename dialog itself is open.
-	function handleWindowRenameShortcut(event: KeyboardEvent) {
-		if (event.key !== "F2" || renameTarget || busy || view !== "library") return;
+	// F2 renames and Delete trashes the selected document (or the one
+	// whose row menu is open). Never hijack these keys while typing
+	// in a field (search boxes, label rename inputs), while a dialog
+	// is open, or while the rename dialog itself is open.
+	function handleWindowDocShortcuts(event: KeyboardEvent) {
+		if (renameTarget || busy || view !== "library" || confirmDialog) return;
+		if (event.key !== "F2" && event.key !== "Delete") return;
 		const target = event.target as HTMLElement | null;
 		if (target?.closest("input, textarea, select, [contenteditable]")) return;
 		const menuDoc = rowMenuId ? documents.find((d) => d.id === rowMenuId) : undefined;
 		const doc = menuDoc ?? selectedDoc;
-		if (!doc || !canRenameDocument(doc)) return;
+		if (!doc) return;
+		if (event.key === "Delete") {
+			event.preventDefault();
+			rowMenuId = null;
+			rowMenuPos = null;
+			requestTrash([doc.id]);
+			return;
+		}
+		if (!canRenameDocument(doc)) return;
 		event.preventDefault();
 		rowMenuId = null;
 		rowMenuPos = null;
@@ -664,7 +674,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={handleWindowRenameShortcut} />
+<svelte:window onkeydown={handleWindowDocShortcuts} />
 
 <div class="library-view">
 	<div class="library-titleblock">
@@ -677,7 +687,7 @@
 			<h1>{view === "trash" ? "Trash" : "Your library, organised."}</h1>
 			<p>
 				{view === "trash"
-					? "Removed records stay here until you restore them. Trashing keeps originals; permanent deletion removes the record and any stored copy no longer used by this workspace."
+					? "Everything here stays in Trash for 30 days and can be restored. Permanent deletion removes the record and any stored copy no longer used by this workspace."
 					: "Imported originals are stored once by content hash on this device. Nothing is uploaded."}
 			</p>
 		</div>
@@ -746,20 +756,18 @@
 				{#each trashedNotes as note (note.id)}
 					<li class="library-label-row">
 						<span class="library-note-trash-title">{note.title || "Untitled note"}</span>
-						<button
-							type="button"
+						<TooltipButton
 							class="library-label-icon-button"
 							aria-label={`Restore note ${note.title || ""}`}
-							title="Restore note"
+							label="Restore note"
 							onclick={() => onRestoreNote?.(note.id)}
 						>
 							<Icon name="restore" size={13} />
-						</button>
-						<button
-							type="button"
+						</TooltipButton>
+						<TooltipButton
 							class="library-label-icon-button is-danger"
 							aria-label={`Delete note ${note.title || ""} permanently`}
-							title="Delete permanently"
+							label="Delete permanently"
 							onclick={() =>
 								(confirmDialog = {
 									kind: "deleteNoteForever",
@@ -768,7 +776,7 @@
 								})}
 						>
 							<Icon name="trash" size={13} />
-						</button>
+						</TooltipButton>
 					</li>
 				{/each}
 			</ul>
@@ -971,7 +979,7 @@
 		<div class="library-section-foot">
 			<p class="library-label-empty">
 				{view === "trash"
-					? `${trashCount} in trash · kept 30 days, then deleted for good.`
+					? `${trashCount} in trash · kept for 30 days, then permanently deleted.`
 					: `${activeCount} documents on this device.`}
 			</p>
 		</div>
@@ -1092,10 +1100,8 @@
 					{#if onBulkAddLabel && collections.length > 0}
 						<MenuSelect
 							value=""
-							options={[
-								{ value: "", label: "Add to collection…" },
-								...collections.map((c) => ({ value: c.id, label: c.name })),
-							]}
+							placeholder="Add to collection…"
+							options={collections.map((c) => ({ value: c.id, label: c.name }))}
 							label="Add selected to collection"
 							disabled={busy}
 							onChange={(labelId) => void bulkAdd("collection", labelId)}
@@ -1104,10 +1110,8 @@
 					{#if onBulkAddLabel && tags.length > 0}
 						<MenuSelect
 							value=""
-							options={[
-								{ value: "", label: "Add tag…" },
-								...tags.map((t) => ({ value: t.id, label: `#${t.name}` })),
-							]}
+							placeholder="Add tag…"
+							options={tags.map((t) => ({ value: t.id, label: `#${t.name}` }))}
 							label="Add tag to selected"
 							disabled={busy}
 							onChange={(labelId) => void bulkAdd("tag", labelId)}
@@ -1140,7 +1144,7 @@
 							disabled={busy}
 							onclick={() => requestDeleteForever([...checkedIds])}
 						>
-							<Icon name="trash" size={14} /> Delete forever
+							<Icon name="trash" size={14} /> Delete permanently
 						</button>
 					{/if}
 					<button
@@ -1451,7 +1455,7 @@
 				{#if latestJob}
 					<div class="library-detail-row">
 						<dt>Indexing</dt>
-						<dd>
+						<dd class={latestJob.status === "done" ? "is-success" : ""}>
 							{#if latestJob.status === "running"}
 								{latestJob.pages_done}/{latestJob.pages_total} pages…
 							{:else if latestJob.status === "done"}
@@ -1462,10 +1466,17 @@
 						</dd>
 					</div>
 				{/if}
-				<div class="library-detail-row">
-					<dt>Original name</dt>
-					<dd title={doc.original_name}>{doc.original_name}</dd>
-				</div>
+				{#if doc.origin === "created" || doc.has_linked_note}
+					<div class="library-detail-row">
+						<dt>Origin</dt>
+						<dd>{doc.origin === "created" ? "Created in Hippocodex Notes" : "Imported"}</dd>
+					</div>
+				{:else}
+					<div class="library-detail-row">
+						<dt>Original name</dt>
+						<dd title={doc.original_name}>{doc.original_name}</dd>
+					</div>
+				{/if}
 				<div class="library-detail-row">
 					<dt>Added</dt>
 					<dd>{relTime(doc.created_at)}</dd>
@@ -1547,7 +1558,7 @@
 						disabled={busy}
 						onclick={() => onRestoreDocument(doc.id)}
 					>
-						<Icon name="restore" size={14} /> Restore to library
+						<Icon name="restore" size={14} /> Restore
 					</button>
 					<button
 						type="button"
@@ -1555,7 +1566,7 @@
 						disabled={busy}
 						onclick={() => requestDeleteForever([doc.id])}
 					>
-						<Icon name="trash" size={14} /> Delete forever
+						<Icon name="trash" size={14} /> Delete permanently
 					</button>
 				{/if}
 			</div>
