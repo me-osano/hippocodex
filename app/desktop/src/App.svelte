@@ -78,27 +78,27 @@
 		type NoteSummary,
 		type ReadingPosition,
 	} from "./lib/api";
-	import Titlebar from "./components/Titlebar.svelte";
-	import AddWorkspaceDialog from "./components/AddWorkspaceDialog.svelte";
-	import FocusModeButton from "./components/FocusModeButton.svelte";
-	import Icon from "./components/Icons.svelte";
-	import PasswordInput from "./components/PasswordInput.svelte";
+	import Titlebar from "./components/shell/Titlebar.svelte";
+	import AddWorkspaceDialog from "./components/dialogs/AddWorkspaceDialog.svelte";
+	import FocusModeButton from "./components/shared/FocusModeButton.svelte";
+	import Icon from "./components/shared/Icons.svelte";
+	import PasswordInput from "./components/shared/PasswordInput.svelte";
 	import { checkForUpdate } from "./lib/updater";
-	import TooltipButton from "./components/TooltipButton.svelte";
-	import Sidebar from "./components/Sidebar.svelte";
-	import HomeView from "./components/HomeView.svelte";
-	import PdfReader from "./components/PdfReader.svelte";
-	import LibraryView from "./components/LibraryView.svelte";
-	import ImportDialog from "./components/ImportDialog.svelte";
-	import type { ImportProgress } from "./components/ImportDialog.svelte";
-	import HippobundleDialog from "./components/HippobundleDialog.svelte";
-	import type { HippobundleExportResult } from "./components/HippobundleDialog.svelte";
-	import SplitPicker from "./components/SplitPicker.svelte";
-	import ShortcutHelp from "./components/ShortcutHelp.svelte";
+	import TooltipButton from "./components/shared/TooltipButton.svelte";
+	import Sidebar from "./components/shell/Sidebar.svelte";
+	import HomeView from "./components/shell/HomeView.svelte";
+	import PdfReader from "./components/reader/PdfReader.svelte";
+	import LibraryView from "./components/library/LibraryView.svelte";
+	import ImportDialog from "./components/dialogs/ImportDialog.svelte";
+	import type { ImportProgress } from "./components/dialogs/ImportDialog.svelte";
+	import HippobundleDialog from "./components/dialogs/HippobundleDialog.svelte";
+	import type { HippobundleExportResult } from "./components/dialogs/HippobundleDialog.svelte";
+	import SplitPicker from "./components/shell/SplitPicker.svelte";
+	import ShortcutHelp from "./components/shell/ShortcutHelp.svelte";
 	import { MAX_NOTIFICATIONS, type AppNotification } from "./lib/notifications";
-	import CommandPalette from "./components/CommandPalette.svelte";
-	import UnsavedChangesDialog from "./components/UnsavedChangesDialog.svelte";
-	import type { PaletteEntry } from "./components/CommandPalette.svelte";
+	import CommandPalette from "./components/shell/CommandPalette.svelte";
+	import UnsavedChangesDialog from "./components/dialogs/UnsavedChangesDialog.svelte";
+	import type { PaletteEntry } from "./components/shell/CommandPalette.svelte";
 	import {
 		activeWorkspace as resolveActiveWorkspace,
 		persistIdentity,
@@ -337,38 +337,38 @@
 	// use, then warm at idle ~1.5s after launch so a first open is
 	// fast without paying their parse cost at cold start.
 	let NotesViewComp =
-		$state<(typeof import("./components/NotesView.svelte"))["default"] | null>(null);
+		$state<(typeof import("./components/notes/NotesView.svelte"))["default"] | null>(null);
 	let DocumentViewComp =
-		$state<(typeof import("./components/DocumentView.svelte"))["default"] | null>(null);
+		$state<(typeof import("./components/reader/DocumentView.svelte"))["default"] | null>(null);
 	let ToolsViewComp =
-		$state<(typeof import("./components/ToolsView.svelte"))["default"] | null>(null);
+		$state<(typeof import("./components/tools/ToolsView.svelte"))["default"] | null>(null);
 	let SettingsPanelComp =
-		$state<(typeof import("./components/SettingsPanel.svelte"))["default"] | null>(null);
+		$state<(typeof import("./components/shell/SettingsPanel.svelte"))["default"] | null>(null);
 	async function loadNotesView() {
 		if (!NotesViewComp) {
 			try {
-				NotesViewComp = (await import("./components/NotesView.svelte")).default;
+				NotesViewComp = (await import("./components/notes/NotesView.svelte")).default;
 			} catch { /* chunk load failed; retry on next need */ }
 		}
 	}
 	async function loadDocumentView() {
 		if (!DocumentViewComp) {
 			try {
-				DocumentViewComp = (await import("./components/DocumentView.svelte")).default;
+				DocumentViewComp = (await import("./components/reader/DocumentView.svelte")).default;
 			} catch { /* chunk load failed; retry on next need */ }
 		}
 	}
 	async function loadToolsView() {
 		if (!ToolsViewComp) {
 			try {
-				ToolsViewComp = (await import("./components/ToolsView.svelte")).default;
+				ToolsViewComp = (await import("./components/tools/ToolsView.svelte")).default;
 			} catch { /* chunk load failed; retry on next need */ }
 		}
 	}
 	async function loadSettingsPanel() {
 		if (!SettingsPanelComp) {
 			try {
-				SettingsPanelComp = (await import("./components/SettingsPanel.svelte")).default;
+				SettingsPanelComp = (await import("./components/shell/SettingsPanel.svelte")).default;
 			} catch { /* chunk load failed; retry on next need */ }
 		}
 	}
@@ -552,7 +552,7 @@
 	});
 	// Library document id → display metadata (note Properties dialog).
 	const noteDocumentMeta = $derived.by(() => {
-		const map: Record<string, import("./components/NotePropertiesDialog.svelte").LinkedDocumentMeta> =
+		const map: Record<string, import("./components/notes/NotePropertiesDialog.svelte").LinkedDocumentMeta> =
 			{};
 		for (const d of libraryDocs) {
 			map[d.id] = {

@@ -8,7 +8,7 @@
  */
 import { Plugin, PluginKey, type EditorState } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import type { IconName } from "../components/Icons.svelte";
+import type { IconName } from "../components/shared/Icons.svelte";
 
 export interface SlashItem {
 	id: string;
