@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from "./Icons.svelte";
 	import TooltipButton from "./TooltipButton.svelte";
-	import logoIcon from "../../../../assets/logo/hippocodex-icon.svg";
+	import logoIcon from "../../../../assets/brand/hippocodex-mono-icon.svg";
 	import type { DocumentInfo } from "../lib/api";
 	import type { AppNotification } from "../lib/notifications";
 	import type { TabBorderMode, TabContainerMode } from "../lib/theme";

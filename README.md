@@ -1,3 +1,5 @@
+![Hippocodex — Read · Search · Explore](assets/brand/hippocodex-wordmark-bg.png)
+
 # Hippocodex
 
 ![Hippocodex — Home screen](assets/screenshots/hippocodex-home.png)
