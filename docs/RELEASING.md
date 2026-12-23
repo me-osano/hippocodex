@@ -51,17 +51,42 @@ Desktop builds can update themselves via signed GitHub Releases
 
 ## App icon
 
-The master logo is the teal brain-over-codex mark:
-`assets/logo/hippocodex-icon.svg` (user-supplied) is the single brand
-source used across Hippocodex — the titlebar brand, the favicon
-(`app/desktop/public/favicon.svg` is a copy of it), and the tray/app
-icon set are all derived from it, with no background tile (wordmark
-lockup in `hippocodex-wordmark.svg`; `hippocodex.png` is the provided
-brand sheet). Regenerate the Tauri icon set from it with
-`rsvg-convert` (PNG sizes) + ImageMagick (ICO; assemble ICNS from
-per-size PNG payloads) into `app/desktop/src-tauri/icons/`. The tray
-icon (`startup.rs` `ensure_tray`) uses Tauri's default window icon,
-so it follows the regenerated set automatically.
+Brand assets live in `assets/brand/` (user-supplied) and are the
+single source of truth, in three variations:
+
+- **Application icon** — `hippocodex-app-icon.png`: the
+  hippocampus-over-open-book mark on the obsidian-plum tile,
+  cleaned to a full-bleed square (tile cropped from the supplied
+  artwork, neutral surround keyed to transparency; corners are
+  transparent). Regenerate the Tauri icon set
+  (`app/desktop/src-tauri/icons/`) with
+  `npm --prefix app/desktop run tauri -- icon assets/brand/hippocodex-app-icon.png`
+  (absolute path) and keep only the desktop sizes the bundle
+  config lists — delete the generated `ios/`, `android/` and
+  `Square*.png` outputs. The tray icon
+  (`startup.rs` `ensure_tray`) uses Tauri's default window icon, so
+  it follows the regenerated set automatically.
+- **Monochrome/small-UI icon** — `hippocodex-mono-icon.svg`: the mark
+  without the tile, used for the titlebar brand mark and copied to
+  `app/desktop/public/favicon.svg`.
+- **Full logo** — `hippocodex-wordmark-bg.png` /
+  `hippocodex-wordmark.svg`: symbol + wordmark + the
+  “Read · Search · Explore” tagline, used in the Settings → About
+  banner (SVG on an obsidian-plum ground) and the docs (the `-bg`
+  PNG, whose plum ground reads on any page colour).
+
+Note: the supplied SVGs are traced from the raster artwork (one
+path per colour layer), not hand-drawn clean vectors — usable as-is
+at UI sizes, but re-draw before print-scale use. They have been
+SVGO-optimized (multipass, viewBox preserved, ~50% smaller) with
+`<title>`s added, and the sibling PNGs regenerated from them
+(mono PNG cleaned of its background-removal artifacts; wordmark
+PNG re-rendered from its SVG). Re-run SVGO the same way after any
+asset replacement. The matching
+in-app palette is the **Hippocodex** theme (Obsidian Plum: `#1B102B`
+background, `#241638` sidebar/titlebar, `#302044` cards, `#6A3FB0`
+primary buttons, `#A98CFF` selections, `#62C7B7` search/indexing
+success).
 
 ## Building the Linux AppImage
 

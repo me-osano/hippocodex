@@ -216,9 +216,9 @@
   dropping on the merged tab replaces its other half. Split remains
   anchored on a document primary: joining two note tabs is refused
   with a toast.
-- **Icons** are generated from `assets/logo/hippocodex-icon.svg`
-  (the single brand source — favicon, titlebar and the Tauri icon
-  set/tray all derive from it; see `docs/RELEASING.md`);
+- **Icons** derive from `assets/brand/` (the app-icon PNG tile for
+  the Tauri set/tray, the mono SVG for favicon/titlebar; see
+  `docs/RELEASING.md` § App icon);
   macOS/Windows installers are unverified (Linux `.deb` verified).
 - **Live GUI verification is incomplete**: flows are unit/type/build
   verified; malformed-file handling and full click-through of the

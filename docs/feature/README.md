@@ -1,6 +1,6 @@
 # Hippocodex feature guides
 
-![Hippocodex](../../assets/logo/hippocodex-wordmark.svg)
+![Hippocodex — Read · Search · Explore](../../assets/brand/hippocodex-wordmark-bg.png)
 
 User-facing guides to each major feature: what it does, how to use
 it, and where it lives in the code. Design/implementation references
