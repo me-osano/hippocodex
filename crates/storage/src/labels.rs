@@ -82,7 +82,24 @@ impl Storage {
         self.rename_label("collections", "collection", id, name)
     }
     pub fn rename_tag(&mut self, id: &str, name: &str) -> CoreResult<()> {
-        self.rename_label("tags", "tag", id, name)
+        self.rename_label("tags", "tag", id, name)?;
+        // Keep synced note tags in step with the renamed library tag.
+        let docs: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT document_id FROM document_tags WHERE tag_id=?1")
+                .map_err(db_err)?;
+            let rows = stmt.query_map(params![id], |r| r.get::<_, String>(0));
+            let mut out = Vec::new();
+            for row in rows.map_err(db_err)? {
+                out.push(row.map_err(db_err)?);
+            }
+            out
+        };
+        for doc_id in docs {
+            self.sync_note_tags_from_document(&doc_id)?;
+        }
+        Ok(())
     }
     fn rename_label(&mut self, table: &str, label: &str, id: &str, name: &str) -> CoreResult<()> {
         let trimmed = name.trim();
@@ -128,9 +145,24 @@ impl Storage {
         Ok(out)
     }
     pub fn delete_tag(&mut self, id: &str) -> CoreResult<()> {
+        let docs: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT document_id FROM document_tags WHERE tag_id=?1")
+                .map_err(db_err)?;
+            let rows = stmt.query_map(params![id], |r| r.get::<_, String>(0));
+            let mut out = Vec::new();
+            for row in rows.map_err(db_err)? {
+                out.push(row.map_err(db_err)?);
+            }
+            out
+        };
         self.conn
             .execute("DELETE FROM tags WHERE id=?1", params![id])
             .map_err(db_err)?;
+        for doc_id in docs {
+            self.sync_note_tags_from_document(&doc_id)?;
+        }
         Ok(())
     }
     pub fn add_tag_to_document(&mut self, document_id: &str, tag_id: &str) -> CoreResult<()> {
@@ -140,7 +172,7 @@ impl Storage {
                 params![document_id, tag_id],
             )
             .map_err(db_err)?;
-        Ok(())
+        self.sync_note_tags_from_document(document_id)
     }
     pub fn remove_tag_from_document(&mut self, document_id: &str, tag_id: &str) -> CoreResult<()> {
         self.conn
@@ -149,7 +181,7 @@ impl Storage {
                 params![document_id, tag_id],
             )
             .map_err(db_err)?;
-        Ok(())
+        self.sync_note_tags_from_document(document_id)
     }
     pub fn list_document_tags(&self, document_id: &str) -> CoreResult<Vec<String>> {
         let mut stmt = self

@@ -44,6 +44,80 @@ pub fn derive_note_title(body: &str) -> String {
     "Untitled".to_string()
 }
 
+/// Plain-text snippet for note-list rows: body lines after the title
+/// line (the line the title derives from), with light Markdown
+/// decoration stripped and whitespace collapsed, capped at 140 chars.
+pub(crate) fn derive_note_preview(body: &str) -> String {
+    let mut skipped_title = false;
+    let mut text = String::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !skipped_title {
+            skipped_title = true;
+            continue;
+        }
+        // Plain text only: list/checklist markers, quote/heading
+        // prefixes, and table pipes never reach the list preview.
+        let mut rest = trimmed;
+        if let Some(after) = rest
+            .strip_prefix("- [ ] ")
+            .or_else(|| rest.strip_prefix("- [x] "))
+        {
+            rest = after;
+        } else if let Some(after) = rest
+            .strip_prefix("* [ ] ")
+            .or_else(|| rest.strip_prefix("* [x] "))
+        {
+            rest = after;
+        }
+        let cleaned = rest
+            .trim_start_matches(['#', '>', '-', '*', '+', ' '])
+            .trim()
+            .trim_matches(['*', '_', '`', '~'])
+            .trim()
+            .replace('|', " ");
+        if cleaned.chars().all(|c| c == '-' || c.is_whitespace()) {
+            continue;
+        }
+        if cleaned.is_empty() {
+            continue;
+        }
+        // Links/images: keep the visible text, drop the target.
+        let mut out = String::with_capacity(cleaned.len());
+        let mut chars = cleaned.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == ']' && chars.peek() == Some(&'(') {
+                chars.next();
+                for c2 in chars.by_ref() {
+                    if c2 == ')' {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if c != '[' && c != '!' && c != '*' && c != '`' {
+                out.push(c);
+            }
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&out);
+        if text.chars().count() >= 140 {
+            break;
+        }
+    }
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(140)
+        .collect()
+}
+
 fn parse_tags(raw: &str) -> Vec<String> {
     serde_json::from_str(raw).unwrap_or_default()
 }
@@ -129,6 +203,67 @@ fn linked_doc_is_markdown(tx: &rusqlite::Transaction<'_>, doc_id: &str) -> bool 
         }
         _ => false,
     }
+}
+
+/// Mirror a note's tags onto its library document (standalone
+/// `note:<uuid>` entries and Markdown twins share one tag set, so
+/// Library and Notes views never disagree). PDF/other companions
+/// keep their note tags separate from the document's tags.
+fn sync_document_tags_for_note(
+    tx: &rusqlite::Transaction<'_>,
+    note_id: &str,
+    tags: &[String],
+) -> CoreResult<()> {
+    let document_id: Option<String> = tx
+        .query_row(
+            "SELECT document_id FROM notes WHERE id=?1",
+            params![note_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db_err)?
+        .flatten();
+    let Some(doc_id) = entry_document_id(tx, note_id, &document_id)? else {
+        return Ok(());
+    };
+    if !linked_doc_is_markdown(tx, &doc_id) {
+        return Ok(());
+    }
+    tx.execute(
+        "DELETE FROM document_tags WHERE document_id=?1",
+        params![doc_id],
+    )
+    .map_err(db_err)?;
+    for tag in tags {
+        let existing: Option<String> = tx
+            .query_row("SELECT id FROM tags WHERE name=?1", params![tag], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(db_err)?;
+        let tag_id = existing.unwrap_or_else(|| {
+            let digest = Sha256::digest(tag.as_bytes());
+            format!(
+                "tag-{}",
+                digest
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()[..16]
+                    .to_string()
+            )
+        });
+        tx.execute(
+            "INSERT OR IGNORE INTO tags (id, name) VALUES (?1, ?2)",
+            params![tag_id, tag],
+        )
+        .map_err(db_err)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO document_tags (document_id, tag_id) VALUES (?1, ?2)",
+            params![doc_id, tag_id],
+        )
+        .map_err(db_err)?;
+    }
+    Ok(())
 }
 
 const NOTE_COLUMNS: &str = "id, title, body, revision, created_at, updated_at, document_id, tags";
@@ -314,7 +449,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, title, revision, updated_at, document_id, tags FROM notes WHERE deleted_at_unix IS NULL ORDER BY updated_at DESC, id",
+                "SELECT id, title, revision, updated_at, document_id, tags, substr(body, 1, 8192) FROM notes WHERE deleted_at_unix IS NULL ORDER BY updated_at DESC, id",
             )
             .map_err(db_err)?;
         let rows = stmt
@@ -326,6 +461,7 @@ impl Storage {
                     updated_at: r.get(3)?,
                     document_id: r.get(4)?,
                     tags: parse_tags(&r.get::<_, String>(5)?),
+                    preview: derive_note_preview(&r.get::<_, String>(6)?),
                 })
             })
             .map_err(db_err)?;
@@ -526,14 +662,78 @@ impl Storage {
         let normalized = normalize_note_tags(tags)?;
         let json = serde_json::to_string(&normalized)
             .map_err(|e| CoreError::Io(format!("could not encode note tags: {e}")))?;
-        let changed = self
-            .conn
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let changed = tx
             .execute("UPDATE notes SET tags=?1 WHERE id=?2", params![json, id])
             .map_err(db_err)?;
         if changed == 0 {
             return Err(CoreError::Io("note not found".to_string()));
         }
+        sync_document_tags_for_note(&tx, id, &normalized)?;
+        tx.commit().map_err(db_err)?;
         Ok(normalized)
+    }
+
+    /// Mirror a Markdown document's library tags back onto its linked
+    /// note (the reverse of `sync_document_tags_for_note`), so edits
+    /// made in either view converge on one tag set.
+    pub(crate) fn sync_note_tags_from_document(&mut self, document_id: &str) -> CoreResult<()> {
+        let is_markdown: bool = {
+            let row = self.conn.query_row(
+                "SELECT kind, original_name FROM documents WHERE id=?1",
+                params![document_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            );
+            match row {
+                Ok((kind, _)) if kind == "markdown" => true,
+                Ok((kind, name)) if kind.is_empty() => {
+                    let lower = name.to_lowercase();
+                    lower.ends_with(".md")
+                        || lower.ends_with(".markdown")
+                        || lower.ends_with(".mkd")
+                }
+                _ => false,
+            }
+        };
+        if !is_markdown {
+            return Ok(());
+        }
+        let note_id: Option<String> = if let Some(nid) = document_id.strip_prefix("note:") {
+            Some(nid.to_string())
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT id FROM notes WHERE document_id=?1",
+                    params![document_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(db_err)?
+        };
+        let Some(note_id) = note_id else {
+            return Ok(());
+        };
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT t.name FROM tags t JOIN document_tags dt ON t.id = dt.tag_id WHERE dt.document_id=?1 ORDER BY t.name",
+            )
+            .map_err(db_err)?;
+        let rows = stmt.query_map(params![document_id], |r| r.get::<_, String>(0));
+        let mut names = Vec::new();
+        for row in rows.map_err(db_err)? {
+            names.push(row.map_err(db_err)?);
+        }
+        drop(stmt);
+        let json = serde_json::to_string(&names)
+            .map_err(|e| CoreError::Io(format!("could not encode note tags: {e}")))?;
+        self.conn
+            .execute(
+                "UPDATE notes SET tags=?1 WHERE id=?2",
+                params![json, note_id],
+            )
+            .map_err(db_err)?;
+        Ok(())
     }
 
     /// Move a note to Trash: stamps `deleted_at_unix` and removes its
@@ -722,7 +922,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, title, revision, updated_at, document_id, tags FROM notes WHERE deleted_at_unix IS NOT NULL ORDER BY deleted_at_unix DESC, id",
+                "SELECT id, title, revision, updated_at, document_id, tags, substr(body, 1, 8192) FROM notes WHERE deleted_at_unix IS NOT NULL ORDER BY deleted_at_unix DESC, id",
             )
             .map_err(db_err)?;
         let rows = stmt
@@ -734,6 +934,7 @@ impl Storage {
                     updated_at: r.get(3)?,
                     document_id: r.get(4)?,
                     tags: parse_tags(&r.get::<_, String>(5)?),
+                    preview: derive_note_preview(&r.get::<_, String>(6)?),
                 })
             })
             .map_err(db_err)?;
@@ -905,6 +1106,23 @@ mod tests {
             "Hello world"
         );
         assert_eq!(derive_note_title("plain first line"), "plain first line");
+        // Preview: lines after the title line, decoration stripped.
+        assert_eq!(derive_note_preview(""), "");
+        assert_eq!(derive_note_preview("# Only a title\n"), "");
+        assert_eq!(
+            derive_note_preview(
+                "# Title\n\nSome **body** text here.\n\n- and a [link](https://x.test) item\n"
+            ),
+            "Some body text here. and a link item"
+        );
+        assert_eq!(
+            derive_note_preview("Title line\nSecond line\nthird"),
+            "Second line third"
+        );
+        assert_eq!(
+            derive_note_preview("# T\n\n- [ ] buy milk\n| a | b |\n| --- | --- |\n| 1 | 2 |\n"),
+            "buy milk a b 1 2"
+        );
         let mut db = Storage::in_memory().unwrap();
         let too_big = "x".repeat(MAX_NOTE_BODY_BYTES + 1);
         assert!(db.create_note("big", &too_big).is_err());

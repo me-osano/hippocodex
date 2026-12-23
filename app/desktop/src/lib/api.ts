@@ -660,12 +660,50 @@ export function pageUrl(page: number, scale: number, rotation = 0, priority = 1)
   return invoke<string>("page_url", { page, scale, rotation, priority });
 }
 
+/** Display-point rect (final rotation space) for tile renders. */
+export interface TileRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Build the pdfpage:// URL for one tile at an exact scale (device px
+ *  per point). Tiles sharpen deep zooms where the capped full-page
+ *  render under-supplies pixels; cached in tile L1/disk server-side. */
+export function tileUrl(
+  page: number,
+  rect: TileRect,
+  scale: number,
+  rotation = 0,
+  priority = 1,
+  ix = 0,
+  iy = 0,
+): Promise<string> {
+  return invoke<string>("tile_url", {
+    page,
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+    scale,
+    rotation,
+    priority,
+    ix,
+    iy,
+  });
+}
+
 /** Bump the render epoch: queued stale renders are dropped by the worker. */
 export function setRenderEpoch(): Promise<number> {
   return invoke<number>("set_render_epoch");
 }
 
 /** Extracted text lines (unrotated-page normalized rects) for selection/search overlay. */
+export function getDocumentPageText(documentId: string, page: number): Promise<string | null> {
+  return invoke<string | null>("get_document_page_text", { documentId, page });
+}
+
 export function getPageTextLines(page: number, documentId: string): Promise<TextLine[]> {
   return invoke<TextLine[]>("get_page_text_lines", { documentId, page });
 }
@@ -724,6 +762,8 @@ export interface NoteSummary {
   /** Library document this note was registered from; null for created notes. */
   document_id: string | null;
   tags: string[];
+  /** Body snippet after the title line (list-row preview); may be empty. */
+  preview?: string;
 }
 
 export function createNote(id: string, body: string): Promise<Note> {
@@ -920,6 +960,9 @@ export interface LibraryDocument {
   content_title?: string | null;
   /** An editable note is linked to this document (library Notes filter). */
   has_linked_note?: boolean;
+  /** "created" for notes authored in Hippocodex (note:<uuid> entries),
+   *  "imported" for files brought into the library. */
+  origin?: string;
 }
 
 export interface LibrarySearchHit {

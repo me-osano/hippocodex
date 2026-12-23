@@ -35,6 +35,17 @@ impl Storage {
     /// Insert or refresh a managed document row keyed by content hash;
     /// returns the document id (which equals the hash). A user-renamed
     /// title sticks across re-imports (existing title wins).
+    /// Origin bucket for the Library detail pane: notes authored in
+    /// Hippocodex live in surrogate `note:<uuid>` entries, everything
+    /// else entered the library as an imported file.
+    pub(crate) fn origin_of(id: &str) -> &'static str {
+        if id.starts_with("note:") {
+            "created"
+        } else {
+            "imported"
+        }
+    }
+
     pub fn upsert_document(
         &mut self,
         info: &DocumentInfo,
@@ -219,9 +230,11 @@ impl Storage {
                 )
                 .map_err(db_err)?;
             stmt.query_row(params![content_hash], |r| {
+                let id: String = r.get(0)?;
                 let original_name: String = r.get(1)?;
                 Ok(LibraryDocument {
-                    id: r.get(0)?,
+                    origin: Self::origin_of(&id).to_string(),
+                    id,
                     kind: kind_of(&r.get::<_, String>(11)?, &original_name),
                     title: r.get(2)?,
                     author: r.get(3)?,
@@ -366,9 +379,11 @@ impl Storage {
                 .map_err(db_err)?;
             let rows = stmt
                 .query_map([], |r| {
+                    let id: String = r.get(0)?;
                     let original_name: String = r.get(1)?;
                     Ok(LibraryDocument {
-                        id: r.get(0)?,
+                        origin: Self::origin_of(&id).to_string(),
+                        id,
                         kind: kind_of(&r.get::<_, String>(11)?, &original_name),
                         title: r.get(2)?,
                         author: r.get(3)?,

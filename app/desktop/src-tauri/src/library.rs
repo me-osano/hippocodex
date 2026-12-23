@@ -1502,6 +1502,23 @@ pub fn remove_tag_from_document(
         .map_err(err_string)
 }
 
+/// Persisted indexed text for one page of a library document
+/// (command-palette preview; unlike the reader worker's line
+/// extraction this works for documents that are not open).
+#[tauri::command]
+pub fn get_document_page_text(
+    document_id: String,
+    page: u32,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<String>, String> {
+    state
+        .storage
+        .lock()
+        .unwrap()
+        .get_page_text(&document_id, page)
+        .map_err(err_string)
+}
+
 #[tauri::command]
 pub fn list_document_tags(
     document_id: String,

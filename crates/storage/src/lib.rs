@@ -785,6 +785,71 @@ mod tests {
     }
 
     #[test]
+    fn origin_distinguishes_created_notes_from_imported_files() {
+        let mut db = Storage::in_memory().unwrap();
+        // Imported Markdown (even once note-backed) stays "imported".
+        let mut info = sample_info();
+        info.kind = DocumentKind::Markdown;
+        info.title = None;
+        let imported_id = upsert_info(&mut db, &info, &"c".repeat(64), "paper.md");
+        db.ensure_document_note(&imported_id, "# Paper\n\nBody.")
+            .unwrap();
+        // A note authored in Hippocodex gets a surrogate entry.
+        db.create_note("n-origin", "# Mine\n\nBody.").unwrap();
+        let library = db.list_library().unwrap();
+        let origin_of = |id: &str| {
+            library
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| d.origin.as_str())
+                .unwrap_or("missing")
+        };
+        assert_eq!(origin_of(&imported_id), "imported");
+        assert_eq!(origin_of("note:n-origin"), "created");
+        // Single-document lookup derives the same bucket.
+        assert_eq!(
+            db.get_document_by_hash("note:n-origin")
+                .unwrap()
+                .unwrap()
+                .origin,
+            "created"
+        );
+    }
+
+    #[test]
+    fn note_and_document_tags_stay_in_sync() {
+        let mut db = Storage::in_memory().unwrap();
+        db.create_note("n-tags", "# Tagged\n\nBody.").unwrap();
+        // Notes-side edit mirrors onto the library document.
+        db.set_note_tags("n-tags", &["Research".to_string()])
+            .unwrap();
+        let library = db.list_library().unwrap();
+        let entry = library.iter().find(|d| d.id == "note:n-tags").unwrap();
+        assert_eq!(entry.tags, vec!["Research".to_string()]);
+        assert!(db.list_tags().unwrap().iter().any(|(_, n)| n == "Research"));
+        // Library-side edits mirror back onto the note.
+        let tag_id = db
+            .list_tags()
+            .unwrap()
+            .into_iter()
+            .find(|(_, n)| n == "Research")
+            .unwrap()
+            .0;
+        db.create_tag("t-extra", "Extra").unwrap();
+        db.add_tag_to_document("note:n-tags", "t-extra").unwrap();
+        let note = db.get_note("n-tags").unwrap().unwrap();
+        assert!(note.tags.iter().any(|x| x == "Extra"));
+        db.remove_tag_from_document("note:n-tags", &tag_id).unwrap();
+        let note = db.get_note("n-tags").unwrap().unwrap();
+        assert!(!note.tags.iter().any(|x| x == "Research"));
+        assert!(note.tags.iter().any(|x| x == "Extra"));
+        // Renaming the library tag renames the note tag too.
+        db.rename_tag("t-extra", "Renamed").unwrap();
+        let note = db.get_note("n-tags").unwrap().unwrap();
+        assert_eq!(note.tags, vec!["Renamed".to_string()]);
+    }
+
+    #[test]
     fn rename_labels_with_duplicate_guard() {
         let mut db = Storage::in_memory().unwrap();
         db.create_collection("c1", "Alpha").unwrap();

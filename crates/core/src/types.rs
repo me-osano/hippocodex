@@ -429,6 +429,13 @@ pub struct LibraryDocument {
     /// library's Notes scope filter shows only these documents.
     #[serde(default)]
     pub has_linked_note: bool,
+    /// Where the document came from: `"created"` for notes authored
+    /// in Hippocodex (standalone `note:<uuid>` surrogate entries,
+    /// whose synthesized `original_name` like `Untitled.md` carries
+    /// no information), `"imported"` for files brought into the
+    /// library — including Markdown twins edited as notes.
+    #[serde(default)]
+    pub origin: String,
 }
 
 /// A background job (currently: text indexing) tracked in storage so the
@@ -525,6 +532,10 @@ pub struct NoteSummary {
     pub document_id: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Short plain-text snippet derived from the body after the title
+    /// line (for note-list rows); empty for title-only notes.
+    #[serde(default)]
+    pub preview: String,
 }
 
 /// A rectangle in normalized page coordinates (0.0..=1.0 on each axis).

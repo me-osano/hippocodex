@@ -131,6 +131,20 @@ impl Storage {
         }
         Ok(out)
     }
+    /// One page's persisted text, if that page was indexed.
+    pub fn get_page_text(&self, document_id: &str, page: u32) -> CoreResult<Option<String>> {
+        let row = self.conn.query_row(
+            "SELECT text FROM page_texts WHERE document_id=?1 AND page=?2",
+            params![document_id, page as i64],
+            |r| r.get::<_, String>(0),
+        );
+        match row {
+            Ok(t) => Ok(Some(t)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(db_err(e)),
+        }
+    }
+
     /// Number of persisted text rows for a document (startup scan:
     /// counting without loading every page's text).
     /// Parser version stamped on the stored page texts (all rows of a
