@@ -1661,8 +1661,10 @@
 	min-height: 0;
 	overflow-y: auto;
 	/* Generous top breathing room (Nowted-style): the title sits well
-	   below the toolbar rather than hugging it. */
-	padding: clamp(40px, 8vh, 88px) 28px 48px;
+	   below the toolbar rather than hugging it. Bottom padding is the
+	   normal-mode trailing space after the last line (typewriter mode
+	   adds its own 50vh on .ProseMirror below). */
+	padding: clamp(40px, 8vh, 88px) 28px 72px;
 	background: var(--bg-elevated);
 	color: var(--ink);
 	/* Slightly above the usual 400 body weight for note text;

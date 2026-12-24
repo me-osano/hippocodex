@@ -1235,8 +1235,16 @@
 			handleScrollToSelection: (view) => {
 				if (!editing) return false;
 				if (notesSettings.typewriterMode) {
-					centerCaretLine();
-					return true;
+					// Typewriter centering ("jumping") only while the
+					// caret is on the last line; anywhere else, fall
+					// through to PM's stock minimal caret-into-view
+					// scroll below/after this handler instead of
+					// yanking the viewport to centre.
+					if (caretOnLastLine()) {
+						centerCaretLine(true);
+						return true;
+					}
+					return false;
 				}
 				const sel = view?.state.selection;
 				if (sel?.empty) {
@@ -1307,11 +1315,33 @@
 	// right after a click yanks the page unexpectedly).
 	let lastPointerDownAt = 0;
 
+	/** True when the collapsed caret sits on the final rendered line
+	 *  of the document (its line bottom aligns with the last block's
+	 *  bottom, within a fraction of a line — wrapped-line neighbours
+	 *  are a full line-height away, so this distinguishes them).
+	 *  Typewriter centering is gated on this so editing anywhere
+	 *  above the last line never makes the viewport jump. */
+	function caretOnLastLine(): boolean {
+		const view = editorView;
+		if (!view) return false;
+		const sel = view.state.selection;
+		if (!sel.empty) return false;
+		const lastEl = view.dom.lastElementChild as HTMLElement | null;
+		if (!lastEl) return false;
+		const caret = view.coordsAtPos(sel.from);
+		const lineHeight = Math.max(1, caret.bottom - caret.top);
+		const lastBottom = lastEl.getBoundingClientRect().bottom;
+		return caret.bottom >= lastBottom - Math.max(2, lineHeight * 0.75);
+	}
+
 	/** Scroll so the caret line sits at the vertical centre of the
-	 *  editor pane (typewriter mode). No-op without a collapsed caret. */
-	function centerCaretLine() {
+	 *  editor pane (typewriter mode). Automatic calls only centre
+	 *  while the caret is on the last line; explicit navigation
+	 *  (TOC jumps) passes `force`. No-op without a collapsed caret. */
+	function centerCaretLine(force = false) {
 		const view = editorView;
 		if (!view || !editorHost) return;
+		if (!force && !caretOnLastLine()) return;
 		const container = editorHost.closest<HTMLElement>(".notes-rich");
 		if (!container) return;
 		const sel = view.state.selection;
@@ -1430,8 +1460,10 @@
 		view.focus();
 		requestAnimationFrame(() => {
 			if (notesSettings.typewriterMode) {
-				// Typewriter landing: caret line centered, like typing.
-				centerCaretLine();
+				// Typewriter landing: explicit navigation to the
+				// heading, so centre it (forced — automatic
+				// centring while editing is last-line-only).
+				centerCaretLine(true);
 			} else {
 				const container = editorHost?.closest<HTMLElement>(".notes-rich");
 				const dom = view.nodeDOM(heading.pos) as HTMLElement | null;
