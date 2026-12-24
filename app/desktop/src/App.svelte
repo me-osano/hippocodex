@@ -95,6 +95,14 @@
 	import type { HippobundleExportResult } from "./components/dialogs/HippobundleDialog.svelte";
 	import SplitPicker from "./components/shell/SplitPicker.svelte";
 	import ShortcutHelp from "./components/shell/ShortcutHelp.svelte";
+	import ChangelogWizard from "./components/dialogs/ChangelogWizard.svelte";
+	import {
+		changelogSince,
+		markChangelogSeen,
+		readSeenVersion,
+		type ChangelogEntry,
+	} from "./lib/changelog";
+	import { getVersion } from "@tauri-apps/api/app";
 	import { MAX_NOTIFICATIONS, type AppNotification } from "./lib/notifications";
 	import CommandPalette from "./components/shell/CommandPalette.svelte";
 	import UnsavedChangesDialog from "./components/dialogs/UnsavedChangesDialog.svelte";
@@ -660,6 +668,38 @@
 	let hippobundleOpen = $state(false);
 	let paletteOpen = $state(false);
 	let shortcutsOpen = $state(false);
+	// Post-update changelog wizard: shown on the first launch whose
+	// version differs from the last-seen one (see lib/changelog).
+	let changelogOpen = $state(false);
+	let changelogEntries = $state<ChangelogEntry[]>([]);
+	let changelogVersion = $state("");
+
+	async function checkChangelogWizard() {
+		let current = "";
+		try {
+			current = await getVersion();
+		} catch {
+			// Non-Tauri preview: mirror tauri.conf's version.
+			current = "0.3.6";
+		}
+		if (!current) return;
+		changelogVersion = current;
+		const seen = readSeenVersion();
+		const entries = changelogSince(seen, current);
+		if (!entries.length) {
+			// Up to date (or downgrade): record silently, no wizard.
+			if (seen !== current) markChangelogSeen(current);
+			return;
+		}
+		changelogEntries = entries;
+		changelogOpen = true;
+	}
+
+	function finishChangelogWizard() {
+		if (changelogVersion) markChangelogSeen(changelogVersion);
+		changelogOpen = false;
+		changelogEntries = [];
+	}
 	let pendingNoteFocus = $state<{ id: string; nonce: number } | null>(null);
 
 	// Unsaved-note guard (previous-build parity): leaving the Notes
@@ -2734,6 +2774,7 @@
 	}
 
 	onMount(() => {
+		void checkChangelogWizard();
 		void engineStatus()
 			.then((status) => {
 				if (!status.library_path) {
@@ -3349,6 +3390,12 @@
 	/>
 
 	<ShortcutHelp open={shortcutsOpen} onClose={() => (shortcutsOpen = false)} />
+	<ChangelogWizard
+		open={changelogOpen}
+		entries={changelogEntries}
+		currentVersion={changelogVersion}
+		onFinish={finishChangelogWizard}
+	/>
 
 	<UnsavedChangesDialog
 		open={pendingNoteClose !== null}

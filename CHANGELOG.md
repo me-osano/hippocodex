@@ -9,6 +9,35 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
+## [Unreleased]
+
+### Added
+
+- **Notes split view**: two notes can now sit side by side — from a
+  note's row menu, the editor toolbar's ⋯ menu (“Open in split
+  view”), by dragging note tabs together, or the split picker; a
+  note can also split beside a document.
+- **Table options for multi-cell selections**: selecting cells opens
+  the table options menu instead of the floating formatting bar,
+  with text formatting (bold/italic/strikethrough/underline/code)
+  applied across every selected cell.
+- **Table alignment icon toggles**: vertical and horizontal cell
+  alignment are icon toggles in the table options menu, highlighting
+  the selected cells' current values.
+- **Post-update changelog wizard**: the first launch after an update
+  walks through what changed, one page per skipped release.
+
+### Fixed
+
+- **Table reopen**: the paragraph after a table is no longer absorbed
+  into the table as an extra row on save/reopen.
+- **Typewriter mode**: caret centring (“jumping”) now only happens
+  while editing the last line; normal mode gains slightly more
+  bottom padding.
+- **New note button**: its themed solid background (white in dark
+  themes, black in light themes) applies again in the notes list
+  header.
+
 ## [0.3.6] - 2026-12-23
 
 ### Added
