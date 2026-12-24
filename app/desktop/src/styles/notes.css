@@ -1642,6 +1642,33 @@
 	background: var(--line);
 }
 
+/* Alignment icon toggles: two rows (vertical / horizontal) of three
+   equal icon-only buttons. The active value for the selected cells
+   reads pressed (accent-soft fill + accent ring). */
+.md-table-align-group {
+	display: flex;
+	gap: 4px;
+	padding: 2px 3px;
+}
+
+.md-table-options-menu .md-table-align-toggle {
+	flex: 1 1 0;
+	width: auto;
+	justify-content: center;
+	padding: 6px 0;
+}
+
+.md-table-align-toggle .md-table-menu-icon {
+	margin-right: 0;
+}
+
+.md-table-options-menu .md-table-align-toggle.is-active,
+.md-table-options-menu .md-table-align-toggle[aria-pressed="true"] {
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+	box-shadow: inset 0 0 0 1px var(--accent);
+}
+
 .notes-tool-button {
 	min-width: 28px;
 	height: 28px;

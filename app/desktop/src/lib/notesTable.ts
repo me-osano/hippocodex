@@ -48,6 +48,14 @@ export class NotesTableView extends TableView {
 	private controlsEl: HTMLDivElement;
 	private onDocPointerDown: ((event: PointerEvent) => void) | null = null;
 	private onDocKeyDown: ((event: KeyboardEvent) => void) | null = null;
+	// Alignment icon-toggle buttons (vertical + horizontal groups),
+	// refreshed against the selected cells whenever the menu opens
+	// or a toggle is clicked.
+	private alignToggles: Array<{
+		attr: "verticalAlign" | "horizontalAlign";
+		value: string;
+		button: HTMLButtonElement;
+	}> = [];
 
 	constructor(node: PMNode, defaultCellMinWidth: number, view?: EditorView) {
 		super(node, defaultCellMinWidth);
@@ -138,39 +146,61 @@ export class NotesTableView extends TableView {
 				menu.append(b);
 			}
 		});
-		// Alignment section: vertical (top/middle/bottom) and
-		// horizontal (start/center/end) for the selected cells.
+		// Alignment section: icon toggles for vertical
+		// (top/middle/bottom) and horizontal (start/center/end),
+		// applied to the selected cells. Toggles stay highlighted
+		// for the cells' current alignment (refreshed on open and
+		// after each click) and the menu stays open so both axes
+		// can be adjusted without reopening it.
 		const alignSep = document.createElement("div");
 		alignSep.className = "md-table-options-separator";
 		menu.append(alignSep);
-		const alignGroups: Array<Array<[string, string, string]>> = [
-			[
-				["Align top", "verticalAlign:top", "arrow-up"],
-				["Align middle", "verticalAlign:middle", "minus"],
-				["Align bottom", "verticalAlign:bottom", "arrow-down"],
-			],
-			[
-				["Align left", "horizontalAlign:start", "align-left"],
-				["Align center", "horizontalAlign:center", "align-center"],
-				["Align right", "horizontalAlign:end", "align-right"],
-			],
+		const alignGroups: Array<{
+			attr: "verticalAlign" | "horizontalAlign";
+			groupLabel: string;
+			options: Array<[label: string, value: string, icon: string]>;
+		}> = [
+			{
+				attr: "verticalAlign",
+				groupLabel: "Vertical alignment",
+				options: [
+					["Align top", "top", "align-top"],
+					["Align middle", "middle", "align-middle"],
+					["Align bottom", "bottom", "align-bottom"],
+				],
+			},
+			{
+				attr: "horizontalAlign",
+				groupLabel: "Horizontal alignment",
+				options: [
+					["Align left", "start", "align-left"],
+					["Align center", "center", "align-center"],
+					["Align right", "end", "align-right"],
+				],
+			},
 		];
 		for (const group of alignGroups) {
-			for (const [label, spec, icon] of group) {
+			const row = document.createElement("div");
+			row.className = "md-table-align-group";
+			row.setAttribute("role", "group");
+			row.setAttribute("aria-label", group.groupLabel);
+			for (const [label, value, icon] of group.options) {
 				const b = document.createElement("button");
 				b.type = "button";
-				b.setAttribute("role", "menuitem");
+				b.className = "md-table-align-toggle";
+				b.setAttribute("aria-label", label);
+				b.setAttribute("aria-pressed", "false");
 				b.appendChild(this.iconSpan(icon));
-				b.appendChild(document.createTextNode(label));
 				b.addEventListener("mousedown", (e) => e.preventDefault());
 				b.addEventListener("click", (e) => {
 					e.preventDefault();
-					const [attr, value] = spec.split(":") as ["verticalAlign" | "horizontalAlign", string];
-					this.alignCells(attr, value);
-					this.closeMenu();
+					this.alignCells(group.attr, value);
+					this.refreshAlignToggles();
 				});
-				menu.append(b);
+				row.append(b);
+				this.alignToggles.push({ attr: group.attr, value, button: b });
 			}
+			menu.append(row);
 		}
 		return menu;
 	}
@@ -204,6 +234,58 @@ export class NotesTableView extends TableView {
 		view.focus();
 	}
 
+	/** Current alignment values shared by every cell in the selected
+	 *  rect (or caret cell). An axis is omitted when the selection
+	 *  carries mixed values there, so no toggle reads as active. */
+	private selectionAlignValues(): Partial<
+		Record<"verticalAlign" | "horizontalAlign", string>
+	> {
+		const view = this.viewRef;
+		if (!view) return {};
+		const fromPos = view.state.selection.$from;
+		let inTable = false;
+		for (let d = fromPos.depth; d > 0; d--) {
+			if (fromPos.node(d) === this.node) {
+				inTable = true;
+				break;
+			}
+		}
+		if (!inTable) return {};
+		const tablePos = this.tablePos();
+		if (tablePos === null) return {};
+		const table = view.state.doc.nodeAt(tablePos);
+		if (!table) return {};
+		const map = TableMap.get(table);
+		const rect = selectedRect(view.state);
+		const seen = new Set<number>();
+		const vertical = new Set<string>();
+		const horizontal = new Set<string>();
+		for (const relPos of map.cellsInRect(rect)) {
+			if (seen.has(relPos)) continue;
+			seen.add(relPos);
+			const cell = table.nodeAt(relPos);
+			if (!cell) continue;
+			vertical.add(String(cell.attrs.verticalAlign ?? "middle"));
+			horizontal.add(String(cell.attrs.horizontalAlign ?? "start"));
+		}
+		const current: Partial<Record<"verticalAlign" | "horizontalAlign", string>> = {};
+		if (vertical.size === 1) current.verticalAlign = [...vertical][0];
+		if (horizontal.size === 1) current.horizontalAlign = [...horizontal][0];
+		return current;
+	}
+
+	/** Highlight the alignment toggle matching the selected cells'
+	 *  current value on each axis (none when mixed). */
+	private refreshAlignToggles() {
+		if (!this.alignToggles.length) return;
+		const current = this.selectionAlignValues();
+		for (const { attr, value, button } of this.alignToggles) {
+			const active = current[attr] === value;
+			button.classList.toggle("is-active", active);
+			button.setAttribute("aria-pressed", String(active));
+		}
+	}
+
 	/** Build a small inline SVG icon span for a table menu item. */
 	private iconSpan(name: string): HTMLSpanElement {
 		const span = document.createElement("span");
@@ -212,8 +294,9 @@ export class NotesTableView extends TableView {
 			plus: "M12 5v14M5 12h14",
 			minus: "M5 12h14",
 			trash: "M3 7v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-1-1H5l-1 1Z",
-			"arrow-up": "M12 19V5m-7 7 7-7 7 7",
-			"arrow-down": "M12 5v14m7-7-7 7-7-7",
+			"align-top": "M4 5h16M6 11h12M6 17h8",
+			"align-middle": "M6 6h12M4 12h16M6 18h12",
+			"align-bottom": "M6 7h8M6 13h12M4 19h16",
 			"align-left": "M3 6h18M3 12h12M3 18h15",
 			"align-center": "M3 6h18M6 12h12M4.5 18h15",
 			"align-right": "M3 6h18M9 12h12M6 18h15",
@@ -307,6 +390,7 @@ export class NotesTableView extends TableView {
 	}
 
 	private openMenu() {
+		this.refreshAlignToggles();
 		this.menu.hidden = false;
 		this.dom.classList.add("is-menu-open");
 		this.menuButton.setAttribute("aria-expanded", "true");
