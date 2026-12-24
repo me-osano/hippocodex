@@ -1482,6 +1482,22 @@
 	color: var(--accent);
 }
 
+/* New-note exception to the transparent ghost icons above: solid
+   themed background (near-white in dark themes, black in light
+   themes — see --new-note-bg in app.css) with a contrasting glyph.
+   Scoped here so it outranks the header ghost rules. */
+.notes-header-actions .notes-new-note-button {
+	background: var(--new-note-bg, var(--ink));
+	border-color: var(--new-note-bg, var(--ink));
+	color: var(--on-new-note-bg, var(--bg));
+}
+
+.notes-header-actions .notes-new-note-button:hover:not(:disabled) {
+	background: var(--new-note-bg, var(--ink));
+	color: var(--on-new-note-bg, var(--bg));
+	filter: brightness(1.06);
+}
+
 .notes-flush-icon:hover:not(:disabled) {
 	background: var(--bg-elevated);
 }
