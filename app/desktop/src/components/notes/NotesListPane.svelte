@@ -28,6 +28,8 @@
 		onHideList: () => void;
 		onOpenNewTab: (note: NoteSummary) => void;
 		onOpenDocumentSplit?: (documentId: string) => void;
+		/** Open this note beside the current surface (split view). */
+		onOpenNoteSplit?: (note: NoteSummary) => void;
 		onProperties: (id: string) => void;
 		onVersions: (id: string) => void;
 		onExport: (id: string) => void;
@@ -51,6 +53,7 @@
 		onHideList,
 		onOpenNewTab,
 		onOpenDocumentSplit,
+		onOpenNoteSplit,
 		onProperties,
 		onVersions,
 		onExport,
@@ -459,6 +462,19 @@ $effect(() => {
 									<span class="notes-menu-action-icon"><Icon name="plus" size={13} /></span>
 									<span class="notes-menu-action-copy"><span>Open in new tab</span></span>
 								</button>
+								{#if onOpenNoteSplit}
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											rowMenuId = null;
+											onOpenNoteSplit?.(note);
+										}}
+									>
+										<span class="notes-menu-action-icon"><Icon name="grid" size={13} /></span>
+										<span class="notes-menu-action-copy"><span>Open in split view</span></span>
+									</button>
+								{/if}
 								{#if note.document_id && onOpenDocumentSplit}
 									<button
 										type="button"

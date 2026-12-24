@@ -143,6 +143,8 @@
 		documentMeta?: Record<string, LinkedDocumentMeta>;
 		/** Open a linked library document in the split pane. */
 		onOpenDocumentSplit?: (documentId: string) => void;
+		/** Open this note beside the current surface (split view). */
+		onOpenNoteSplit?: (note: NoteSummary) => void;
 		/** Open this note in its own titlebar tab. */
 		onOpenNoteInNewTab?: (noteId: string, label: string) => void;
 		/** Shell-owned navigation guard: when the current note is dirty,
@@ -184,6 +186,7 @@
 		documentCollections = {},
 		documentMeta = {},
 		onOpenDocumentSplit,
+		onOpenNoteSplit,
 		onOpenNoteInNewTab,
 		onNavigateNote,
 		notesSyncVersion = 0,
@@ -1709,6 +1712,7 @@
 				? onOpenNoteInNewTab(note.id, note.title || "Untitled note")
 				: void selectNote(note.id).then(() => editorView?.focus())}
 		{onOpenDocumentSplit}
+		{onOpenNoteSplit}
 		onProperties={(id) => void openPropertiesFor(id)}
 		onVersions={(id) => void openVersionsFor(id)}
 		onExport={(id) => void exportNoteById(id)}
