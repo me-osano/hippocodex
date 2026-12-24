@@ -50,6 +50,7 @@
 		isInTable,
 		selectedRect,
 		selectionCell,
+		CellSelection,
 		TableMap,
 		TableView,
 	} from "prosemirror-tables";
@@ -116,7 +117,9 @@
 	import {
 		NotesTableView,
 		arrowDownOutOfTable,
+		closeSelectionTableOptions,
 		insertTableSized,
+		openTableOptionsForSelection,
 		tableActivePlugin,
 		tabThroughTable,
 	} from "../../lib/notesTable";
@@ -1574,9 +1577,25 @@
 		}
 		const view = editorView;
 		const sel = view.state.selection;
+		// Menus auto-opened for a cell selection close once the
+		// selection stops being one (manual menus are unaffected).
+		closeSelectionTableOptions(view);
 		if (sel.empty || sel.$from.parent.type.name === "code_block") {
 			bubblePos = null;
 			return;
+		}
+		// Multi-cell table selection: no floating bubble bar. The
+		// table options menu (alignment + cell text formatting for
+		// the whole selection) opens in its place once the
+		// selection settles, mirroring the bubble's timing.
+		if (sel instanceof CellSelection) {
+			bubblePos = null;
+			const timer = setTimeout(() => {
+				if (view.state.selection instanceof CellSelection) {
+					openTableOptionsForSelection(view);
+				}
+			}, 140);
+			return () => clearTimeout(timer);
 		}
 		// Show only once the selection settles: any further editor
 		// transaction (drag extension, typing, scroll-free caret move)
@@ -1585,6 +1604,11 @@
 			const current = view.state.selection;
 			if (current.empty || current.$from.parent.type.name === "code_block") {
 				bubblePos = null;
+				return;
+			}
+			if (current instanceof CellSelection) {
+				bubblePos = null;
+				openTableOptionsForSelection(view);
 				return;
 			}
 			// Position from the rendered selection rect (correct for

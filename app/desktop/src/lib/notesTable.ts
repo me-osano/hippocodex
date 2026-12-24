@@ -5,7 +5,7 @@
  * active-table highlighter plugin, and sized table insertion.
  * Extracted from NotesView.svelte; behavior unchanged.
  */
-import type { Node as PMNode } from "prosemirror-model";
+import type { MarkType, Node as PMNode } from "prosemirror-model";
 import {
 	Plugin,
 	PluginKey,
@@ -16,6 +16,7 @@ import {
 } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import {
+	CellSelection,
 	TableMap,
 	TableView,
 	addColumnAfter,
@@ -48,6 +49,11 @@ export class NotesTableView extends TableView {
 	private controlsEl: HTMLDivElement;
 	private onDocPointerDown: ((event: PointerEvent) => void) | null = null;
 	private onDocKeyDown: ((event: KeyboardEvent) => void) | null = null;
+	// True when this menu was auto-opened for a multi-cell
+	// (CellSelection) selection; such menus close again when the
+	// selection stops being a cell selection. Manually opened
+	// menus (⋯ button / context menu) are unaffected.
+	private menuOpenedForSelection = false;
 	// Alignment icon-toggle buttons (vertical + horizontal groups),
 	// refreshed against the selected cells whenever the menu opens
 	// or a toggle is clicked.
@@ -56,6 +62,9 @@ export class NotesTableView extends TableView {
 		value: string;
 		button: HTMLButtonElement;
 	}> = [];
+	// Cell text-formatting toggles (bold/italic/…), applied to the
+	// text of every selected cell.
+	private markToggles: Array<{ name: string; button: HTMLButtonElement }> = [];
 
 	constructor(node: PMNode, defaultCellMinWidth: number, view?: EditorView) {
 		super(node, defaultCellMinWidth);
@@ -146,6 +155,41 @@ export class NotesTableView extends TableView {
 				menu.append(b);
 			}
 		});
+		// Cell text formatting toggles (the options-menu stand-in
+		// for the floating bubble bar on multi-cell selections):
+		// applied to all text in the selected cells.
+		const markSep = document.createElement("div");
+		markSep.className = "md-table-options-separator";
+		menu.append(markSep);
+		const markRow = document.createElement("div");
+		markRow.className = "md-table-align-group";
+		markRow.setAttribute("role", "group");
+		markRow.setAttribute("aria-label", "Cell text formatting");
+		const markSpecs: Array<[name: string, label: string, glyph: string]> = [
+			["strong", "Bold", "B"],
+			["em", "Italic", "I"],
+			["strike", "Strikethrough", "S"],
+			["underline", "Underline", "U"],
+			["code", "Inline code", "</>"],
+		];
+		for (const [name, label, glyph] of markSpecs) {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.className = "md-table-align-toggle md-table-mark-toggle";
+			b.dataset.mark = name;
+			b.setAttribute("aria-label", label);
+			b.setAttribute("aria-pressed", "false");
+			b.textContent = glyph;
+			b.addEventListener("mousedown", (e) => e.preventDefault());
+			b.addEventListener("click", (e) => {
+				e.preventDefault();
+				this.toggleMarkOnSelectedCells(name);
+				this.refreshTableMenuState();
+			});
+			markRow.append(b);
+			this.markToggles.push({ name, button: b });
+		}
+		menu.append(markRow);
 		// Alignment section: icon toggles for vertical
 		// (top/middle/bottom) and horizontal (start/center/end),
 		// applied to the selected cells. Toggles stay highlighted
@@ -195,7 +239,7 @@ export class NotesTableView extends TableView {
 				b.addEventListener("click", (e) => {
 					e.preventDefault();
 					this.alignCells(group.attr, value);
-					this.refreshAlignToggles();
+					this.refreshTableMenuState();
 				});
 				row.append(b);
 				this.alignToggles.push({ attr: group.attr, value, button: b });
@@ -284,6 +328,110 @@ export class NotesTableView extends TableView {
 			button.classList.toggle("is-active", active);
 			button.setAttribute("aria-pressed", String(active));
 		}
+	}
+
+	/** Absolute inner-content ranges of every cell in the selected
+	 *  rect. Empty when the selection is not inside this table. */
+	private selectedCellList(): Array<{ cell: PMNode; from: number; to: number }> {
+		const view = this.viewRef;
+		if (!view) return [];
+		const fromPos = view.state.selection.$from;
+		let inTable = false;
+		for (let d = fromPos.depth; d > 0; d--) {
+			if (fromPos.node(d) === this.node) {
+				inTable = true;
+				break;
+			}
+		}
+		if (!inTable) return [];
+		const tablePos = this.tablePos();
+		if (tablePos === null) return [];
+		const table = view.state.doc.nodeAt(tablePos);
+		if (!table) return [];
+		const map = TableMap.get(table);
+		const rect = selectedRect(view.state);
+		const seen = new Set<number>();
+		const cells: Array<{ cell: PMNode; from: number; to: number }> = [];
+		for (const relPos of map.cellsInRect(rect)) {
+			if (seen.has(relPos)) continue;
+			seen.add(relPos);
+			const cell = table.nodeAt(relPos);
+			if (!cell) continue;
+			const abs = tablePos + 1 + relPos;
+			cells.push({ cell, from: abs + 1, to: abs + cell.nodeSize - 1 });
+		}
+		return cells;
+	}
+
+	/** True when every text node across the selected cells carries
+	 *  the named mark (and at least one text node exists). */
+	private markActiveOnSelectedCells(markName: string): boolean {
+		let hasText = false;
+		for (const { cell } of this.selectedCellList()) {
+			let allMarked = true;
+			cell.descendants((node) => {
+				if (!node.isText) return true;
+				hasText = true;
+				if (!node.marks.some((m) => m.type.name === markName)) allMarked = false;
+				return true;
+			});
+			if (!allMarked) return false;
+		}
+		return hasText;
+	}
+
+	/** Toggle a text mark across all text in the selected cells:
+	 *  removes it when every cell already carries it, otherwise
+	 *  applies it everywhere (the multi-cell stand-in for the
+	 *  bubble bar's mark toggles). */
+	private toggleMarkOnSelectedCells(markName: string) {
+		const view = this.viewRef;
+		if (!view || !view.editable) return;
+		this.ensureSelectionInTable();
+		const markType: MarkType | undefined = view.state.schema.marks[markName];
+		if (!markType) return;
+		const cells = this.selectedCellList();
+		if (!cells.length) return;
+		const active = this.markActiveOnSelectedCells(markName);
+		const tr = view.state.tr;
+		if (active) {
+			for (const { from, to } of cells) tr.removeMark(from, to, markType);
+		} else {
+			const mark = markType.create();
+			for (const { from, to } of cells) tr.addMark(from, to, mark);
+		}
+		if (tr.steps.length) view.dispatch(tr);
+		view.focus();
+	}
+
+	/** Refresh both toggle groups (alignment + text marks) against
+	 *  the selected cells. */
+	private refreshTableMenuState() {
+		this.refreshAlignToggles();
+		if (!this.markToggles.length) return;
+		for (const { name, button } of this.markToggles) {
+			const active = this.markActiveOnSelectedCells(name);
+			button.classList.toggle("is-active", active);
+			button.setAttribute("aria-pressed", String(active));
+		}
+	}
+
+	/** Open the options menu at viewport coordinates (used for
+	 *  multi-cell selections). A no-op refresh when already open. */
+	openOptionsAt(x: number, y: number) {
+		if (!this.menu.hidden) {
+			this.refreshTableMenuState();
+			return;
+		}
+		this.menuOpenedForSelection = true;
+		this.openMenuAt(x, y);
+	}
+
+	/** Close the menu when it was auto-opened for a cell selection
+	 *  (external callers invoke this once the selection is no
+	 *  longer a CellSelection). */
+	closeIfSelectionOpenedMenu() {
+		if (this.menuOpenedForSelection) this.closeMenu();
 	}
 
 	/** Build a small inline SVG icon span for a table menu item. */
@@ -390,7 +538,7 @@ export class NotesTableView extends TableView {
 	}
 
 	private openMenu() {
-		this.refreshAlignToggles();
+		this.refreshTableMenuState();
 		this.menu.hidden = false;
 		this.dom.classList.add("is-menu-open");
 		this.menuButton.setAttribute("aria-expanded", "true");
@@ -398,6 +546,7 @@ export class NotesTableView extends TableView {
 	}
 
 	private closeMenu() {
+		this.menuOpenedForSelection = false;
 		this.resetMenuPosition();
 		this.menu.hidden = true;
 		this.dom.classList.remove("is-menu-open");
@@ -525,6 +674,36 @@ export class NotesTableView extends TableView {
 	private appendColumn() {
 		this.runAtLastCell(addColumnAfter, true);
 	}
+}
+
+/** Open the table options menu for a multi-cell (CellSelection)
+ *  selection, centred under the selection — the table-options
+ *  stand-in for the floating bubble formatting bar, which is
+ *  suppressed for cell selections. Returns false when the
+ *  selection is not a cell selection in a live table view. */
+export function openTableOptionsForSelection(view: EditorView): boolean {
+	const sel = view.state.selection;
+	if (!(sel instanceof CellSelection)) return false;
+	for (const tableView of liveTableViews) {
+		if (!tableView.isSelectionInside(view)) continue;
+		const a = view.coordsAtPos(sel.from);
+		const b = view.coordsAtPos(sel.to);
+		const left = Math.min(a.left, b.left);
+		const right = Math.max(a.right, b.right);
+		const bottom = Math.max(a.bottom, b.bottom);
+		// Centre the ~240px menu on the selection, just below it
+		// (openOptionsAt clamps it on-screen).
+		tableView.openOptionsAt((left + right) / 2 - 120, bottom + 6);
+		return true;
+	}
+	return false;
+}
+
+/** Close any selection-auto-opened table options menu once the
+ *  selection is no longer a cell selection. */
+export function closeSelectionTableOptions(view: EditorView) {
+	if (view.state.selection instanceof CellSelection) return;
+	for (const tableView of liveTableViews) tableView.closeIfSelectionOpenedMenu();
 }
 
 /** Copy column widths from the row above into a just-appended last
