@@ -2175,6 +2175,21 @@
 										<span class="notes-menu-action-icon"><Icon name="eye" size={13} /></span>
 										<span class="notes-menu-action-copy"><span>Properties</span></span>
 									</button>
+									{#if onOpenNoteSplit}
+										<button
+											type="button"
+											role="menuitem"
+											class="notes-hide-embedded"
+											disabled={!selectedSummary}
+											onclick={() => {
+												closeToolbarMenus();
+												if (selectedSummary) onOpenNoteSplit(selectedSummary);
+											}}
+										>
+											<span class="notes-menu-action-icon"><Icon name="grid" size={13} /></span>
+											<span class="notes-menu-action-copy"><span>Open in split view</span></span>
+										</button>
+									{/if}
 									<button
 										type="button"
 										role="menuitemcheckbox"
