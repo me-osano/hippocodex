@@ -1423,6 +1423,11 @@ function renderTable(state: MarkdownSerializerState, node: PMNode) {
 			state.write(`\n| ${Array.from({ length: cols }, () => "---").join(" | ")} |`);
 		}
 	});
+	// Blank line after the table, ALWAYS: GFM tables are greedy — a
+	// following paragraph written tight against the last row (the
+	// serializer's default) is re-parsed as an extra table row on
+	// reopen, swallowing the unstyled line after the table into it.
+	state.write("\n\n");
 	state.ensureNewLine();
 }
 

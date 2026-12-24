@@ -66,6 +66,13 @@ check(
 );
 
 check(
+	"paragraph after table stays outside it",
+	"| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter the table.\n",
+	["| 1 | 2 |", "After the table."],
+	["| After the table."],
+);
+
+check(
 	"task list",
 	"- [ ] first task\n- [x] done task\n\n- plain item\n",
 	["- [ ] first task", "- [x] done task", "* plain item"],
