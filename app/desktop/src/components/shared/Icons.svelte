@@ -1,8 +1,11 @@
 <script lang="ts">
 	import {
 		AlignCenterHorizontal,
+		AlignCenterVertical,
+		AlignEndVertical,
 		AlignLeft,
 		AlignRight,
+		AlignStartVertical,
 		ArrowRight,
 		ArrowUpDown,
 		Bell,
@@ -74,9 +77,12 @@
 
 	export type IconName =
 		| "alert"
+		| "align-bottom"
 		| "align-center"
 		| "align-left"
+		| "align-middle"
 		| "align-right"
+		| "align-top"
 		| "arrow-right"
 		| "bell"
 		| "book"
@@ -168,9 +174,12 @@
 	// app's existing visual weight (Lucide defaults to 2).
 	const LUCIDE: Partial<Record<IconName, typeof TriangleAlert>> = {
 		alert: TriangleAlert,
+		"align-bottom": AlignEndVertical,
 		"align-center": AlignCenterHorizontal,
 		"align-left": AlignLeft,
+		"align-middle": AlignCenterVertical,
 		"align-right": AlignRight,
+		"align-top": AlignStartVertical,
 		"arrow-right": ArrowRight,
 		bell: Bell,
 		book: BookOpen,

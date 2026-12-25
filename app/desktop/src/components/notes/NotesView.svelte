@@ -49,7 +49,6 @@
 		goToNextCell,
 		isInTable,
 		selectedRect,
-		selectionCell,
 		CellSelection,
 		TableMap,
 		TableView,
@@ -1946,6 +1945,242 @@
 													<button type="button" role="menuitem" disabled={!inTableNow()} onclick={() => { closeToolbarMenus(); runCommand((st, di) => deleteTable(st, di)); }}>
 														<span class="notes-menu-action-icon"><Icon name="trash" size={14} /></span>
 														<span class="notes-menu-action-copy"><span>Delete table</span></span>
+													</button>
+													<div class="notes-menu-divider"></div>
+													<button type="button" role="menuitem" disabled={!inTableNow()} class="notes-table-align-toggle" aria-label="Align left"
+														onclick={() => { closeToolbarMenus(); runCommand((st, di) => {
+															const { selection } = st;
+															if (selection instanceof CellSelection) {
+																const fromPos = st.selection.$from;
+																let tableDepth = -1;
+																for (let d = fromPos.depth; d > 0; d--) {
+																	if (fromPos.node(d).type.spec.tableRole === "table") {
+																		tableDepth = d;
+																		break;
+																	}
+																}
+																if (tableDepth < 0) return true;
+																const tablePos = fromPos.start(tableDepth) - 1;
+																const table = fromPos.node(tableDepth);
+																if (table) {
+																	const map = TableMap.get(table);
+																	const rect = selectedRect(st);
+																	const tr = st.tr;
+																	const seen = new Set();
+																	for (const relPos of map.cellsInRect(rect)) {
+																		if (seen.has(relPos)) continue;
+																		seen.add(relPos);
+																		const cell = table.nodeAt(relPos);
+																		if (cell) {
+																			tr.setNodeMarkup(tablePos + 1 + relPos, undefined, {
+																				...cell.attrs,
+																				horizontalAlign: "start",
+																			});
+																		}
+																	}
+																	if (tr.steps.length) di(tr);
+																}
+															}
+															return true;
+														}); }}>
+														<span class="notes-menu-action-icon"><Icon name="align-left" size={13} /></span>
+														<span class="notes-menu-action-copy"><span>Align left</span></span>
+													</button>
+													<button type="button" role="menuitem" disabled={!inTableNow()} class="notes-table-align-toggle" aria-label="Align center"
+														onclick={() => { closeToolbarMenus(); runCommand((st, di) => {
+															const { selection } = st;
+															if (selection instanceof CellSelection) {
+																const fromPos = st.selection.$from;
+																let tableDepth = -1;
+																for (let d = fromPos.depth; d > 0; d--) {
+																	if (fromPos.node(d).type.spec.tableRole === "table") {
+																		tableDepth = d;
+																		break;
+																	}
+																}
+																if (tableDepth < 0) return true;
+																const tablePos = fromPos.start(tableDepth) - 1;
+																const table = fromPos.node(tableDepth);
+																if (table) {
+																	const map = TableMap.get(table);
+																	const rect = selectedRect(st);
+																	const tr = st.tr;
+																	const seen = new Set();
+																	for (const relPos of map.cellsInRect(rect)) {
+																		if (seen.has(relPos)) continue;
+																		seen.add(relPos);
+																		const cell = table.nodeAt(relPos);
+																		if (cell) {
+																			tr.setNodeMarkup(tablePos + 1 + relPos, undefined, {
+																				...cell.attrs,
+																				horizontalAlign: "center",
+																			});
+																		}
+																	}
+																	if (tr.steps.length) di(tr);
+																}
+															}
+															return true;
+														}); }}>
+														<span class="notes-menu-action-icon"><Icon name="align-center" size={13} /></span>
+														<span class="notes-menu-action-copy"><span>Align center</span></span>
+													</button>
+													<button type="button" role="menuitem" disabled={!inTableNow()} class="notes-table-align-toggle" aria-label="Align right"
+														onclick={() => { closeToolbarMenus(); runCommand((st, di) => {
+															const { selection } = st;
+															if (selection instanceof CellSelection) {
+																const fromPos = st.selection.$from;
+																let tableDepth = -1;
+																for (let d = fromPos.depth; d > 0; d--) {
+																	if (fromPos.node(d).type.spec.tableRole === "table") {
+																		tableDepth = d;
+																		break;
+																	}
+																}
+																if (tableDepth < 0) return true;
+																const tablePos = fromPos.start(tableDepth) - 1;
+																const table = fromPos.node(tableDepth);
+																if (table) {
+																	const map = TableMap.get(table);
+																	const rect = selectedRect(st);
+																	const tr = st.tr;
+																	const seen = new Set();
+																	for (const relPos of map.cellsInRect(rect)) {
+																		if (seen.has(relPos)) continue;
+																		seen.add(relPos);
+																		const cell = table.nodeAt(relPos);
+																		if (cell) {
+																			tr.setNodeMarkup(tablePos + 1 + relPos, undefined, {
+																				...cell.attrs,
+																				horizontalAlign: "end",
+																			});
+																		}
+																	}
+																	if (tr.steps.length) di(tr);
+																}
+															}
+															return true;
+														}); }}>
+														<span class="notes-menu-action-icon"><Icon name="align-right" size={13} /></span>
+														<span class="notes-menu-action-copy"><span>Align right</span></span>
+													</button>
+													<span class="notes-menu-divider notes-table-align-separator">|</span>
+													<button type="button" role="menuitem" disabled={!inTableNow()} class="notes-table-align-toggle" aria-label="Align top"
+														onclick={() => { closeToolbarMenus(); runCommand((st, di) => {
+															const { selection } = st;
+															if (selection instanceof CellSelection) {
+																const fromPos = st.selection.$from;
+																let tableDepth = -1;
+																for (let d = fromPos.depth; d > 0; d--) {
+																	if (fromPos.node(d).type.spec.tableRole === "table") {
+																		tableDepth = d;
+																		break;
+																	}
+																}
+																if (tableDepth < 0) return true;
+																const tablePos = fromPos.start(tableDepth) - 1;
+																const table = fromPos.node(tableDepth);
+																if (table) {
+																	const map = TableMap.get(table);
+																	const rect = selectedRect(st);
+																	const tr = st.tr;
+																	const seen = new Set();
+																	for (const relPos of map.cellsInRect(rect)) {
+																		if (seen.has(relPos)) continue;
+																		seen.add(relPos);
+																		const cell = table.nodeAt(relPos);
+																		if (cell) {
+																			tr.setNodeMarkup(tablePos + 1 + relPos, undefined, {
+																				...cell.attrs,
+																				verticalAlign: "top",
+																			});
+																		}
+																	}
+																	if (tr.steps.length) di(tr);
+																}
+															}
+															return true;
+														}); }}>
+														<span class="notes-menu-action-icon"><Icon name="align-top" size={13} /></span>
+														<span class="notes-menu-action-copy"><span>Align top</span></span>
+													</button>
+													<button type="button" role="menuitem" disabled={!inTableNow()} class="notes-table-align-toggle" aria-label="Align middle"
+														onclick={() => { closeToolbarMenus(); runCommand((st, di) => {
+															const { selection } = st;
+															if (selection instanceof CellSelection) {
+																const fromPos = st.selection.$from;
+																let tableDepth = -1;
+																for (let d = fromPos.depth; d > 0; d--) {
+																	if (fromPos.node(d).type.spec.tableRole === "table") {
+																		tableDepth = d;
+																		break;
+																	}
+																}
+																if (tableDepth < 0) return true;
+																const tablePos = fromPos.start(tableDepth) - 1;
+																const table = fromPos.node(tableDepth);
+																if (table) {
+																	const map = TableMap.get(table);
+																	const rect = selectedRect(st);
+																	const tr = st.tr;
+																	const seen = new Set();
+																	for (const relPos of map.cellsInRect(rect)) {
+																		if (seen.has(relPos)) continue;
+																		seen.add(relPos);
+																		const cell = table.nodeAt(relPos);
+																		if (cell) {
+																			tr.setNodeMarkup(tablePos + 1 + relPos, undefined, {
+																				...cell.attrs,
+																				verticalAlign: "middle",
+																			});
+																		}
+																	}
+																	if (tr.steps.length) di(tr);
+																}
+															}
+															return true;
+														}); }}>
+														<span class="notes-menu-action-icon"><Icon name="align-middle" size={13} /></span>
+														<span class="notes-menu-action-copy"><span>Align middle</span></span>
+													</button>
+													<button type="button" role="menuitem" disabled={!inTableNow()} class="notes-table-align-toggle" aria-label="Align bottom"
+														onclick={() => { closeToolbarMenus(); runCommand((st, di) => {
+															const { selection } = st;
+															if (selection instanceof CellSelection) {
+																const fromPos = st.selection.$from;
+																let tableDepth = -1;
+																for (let d = fromPos.depth; d > 0; d--) {
+																	if (fromPos.node(d).type.spec.tableRole === "table") {
+																		tableDepth = d;
+																		break;
+																	}
+																}
+																if (tableDepth < 0) return true;
+																const tablePos = fromPos.start(tableDepth) - 1;
+																const table = fromPos.node(tableDepth);
+																if (table) {
+																	const map = TableMap.get(table);
+																	const rect = selectedRect(st);
+																	const tr = st.tr;
+																	const seen = new Set();
+																	for (const relPos of map.cellsInRect(rect)) {
+																		if (seen.has(relPos)) continue;
+																		seen.add(relPos);
+																		const cell = table.nodeAt(relPos);
+																		if (cell) {
+																			tr.setNodeMarkup(tablePos + 1 + relPos, undefined, {
+																				...cell.attrs,
+																				verticalAlign: "bottom",
+																			});
+																		}
+																	}
+																	if (tr.steps.length) di(tr);
+																}
+															}
+															return true;
+														}); }}>
+														<span class="notes-menu-action-icon"><Icon name="align-bottom" size={13} /></span>
+														<span class="notes-menu-action-copy"><span>Align bottom</span></span>
 													</button>
 												</div>
 											{/if}
