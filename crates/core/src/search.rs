@@ -43,15 +43,25 @@ impl InMemorySearcher {
 }
 
 fn snippet(text: &str, start: usize, len: usize) -> String {
+    // `len` is the match length in chars. The match is wrapped in
+    // the same private-use markers as the FTS snippet() call
+    // (\u{E000}/\u{E001}) so the frontend's SearchSnippet
+    // highlights it identically everywhere.
     let chars: Vec<char> = text.chars().collect();
     let start_char = text[..start.min(text.len())].chars().count();
+    let match_end = (start_char + len).min(chars.len());
     let from = start_char.saturating_sub(40);
-    let to = (start_char + len + 40).min(chars.len());
-    let mut s: String = chars[from..to].iter().collect();
-    s = s.replace('\n', " ");
+    let to = (match_end + 40).min(chars.len());
+    let clean = |slice: &[char]| slice.iter().collect::<String>().replace('\n', " ");
+    let mut s = String::new();
     if from > 0 {
-        s.insert(0, '…');
+        s.push('…');
     }
+    s.push_str(&clean(&chars[from..start_char]));
+    s.push('\u{E000}');
+    s.push_str(&clean(&chars[start_char..match_end]));
+    s.push('\u{E001}');
+    s.push_str(&clean(&chars[match_end..to]));
     if to < chars.len() {
         s.push('…');
     }
@@ -77,7 +87,7 @@ impl DocumentSearch for InMemorySearcher {
                 hits.push(SearchHit {
                     page: page.page,
                     offset: at,
-                    snippet: snippet(&page.text, at, query.len()),
+                    snippet: snippet(&page.text, at, needle.chars().count()),
                 });
                 from = at + needle.len().max(1);
             }
@@ -117,6 +127,23 @@ mod tests {
     fn empty_query_and_no_match() {
         assert!(searcher().search("  ").is_empty());
         assert!(searcher().search("zebra").is_empty());
+    }
+
+    #[test]
+    fn snippet_marks_the_match() {
+        let hits = searcher().search("fox");
+        // Original case preserved inside the markers, one marked
+        // match per hit snippet.
+        assert!(hits[0].snippet.contains("\u{E000}Fox\u{E001}"), "{}", hits[0].snippet);
+        assert!(hits[1].snippet.contains("\u{E000}fox\u{E001}"), "{}", hits[1].snippet);
+        assert!(hits[3].snippet.contains("\u{E000}FOX\u{E001}"), "{}", hits[3].snippet);
+        // Stripping the markers yields the plain context snippet.
+        let plain: String = hits[0]
+            .snippet
+            .chars()
+            .filter(|c| *c != '\u{E000}' && *c != '\u{E001}')
+            .collect();
+        assert_eq!(plain, "The quick brown Fox jumps");
     }
 
     #[test]

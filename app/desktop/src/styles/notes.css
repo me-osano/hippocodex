@@ -454,6 +454,13 @@
 	color: var(--ink-faint);
 }
 
+.notes-row-preview mark {
+	border-radius: 3px;
+	background: var(--accent-soft);
+	color: var(--ink);
+	font-weight: 700;
+}
+
 .notes-row-meta {
 	display: flex;
 	align-items: center;

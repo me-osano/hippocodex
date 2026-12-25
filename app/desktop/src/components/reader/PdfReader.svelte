@@ -4,6 +4,7 @@
 	import TooltipButton from "../shared/TooltipButton.svelte";
 	import FocusModeButton from "../shared/FocusModeButton.svelte";
 	import MagnificationPill from "./MagnificationPill.svelte";
+	import SearchSnippet from "../shared/SearchSnippet.svelte";
 	import Thumbnails from "./Thumbnails.svelte";
 	import Viewer from "./Viewer.svelte";
 	import {
@@ -855,6 +856,26 @@
 		gotoPage(hits[hitIndex].page);
 	}
 
+	// Keep the active hit visible in the results pane while
+	// stepping (Prev/Next, repeated Enter, pager) — the pane is
+	// its own scroller, so adjust it directly instead of
+	// scrollIntoView (which would also yank the reader pane).
+	let searchResultsEl = $state<HTMLDivElement | null>(null);
+	$effect(() => {
+		void hitIndex;
+		void hits.length;
+		const container = searchResultsEl;
+		if (!container) return;
+		const active = container.querySelector<HTMLElement>(
+			`[data-hit-index="${hitIndex}"]`,
+		);
+		if (!active) return;
+		const cr = container.getBoundingClientRect();
+		const ar = active.getBoundingClientRect();
+		if (ar.top < cr.top) container.scrollTop -= cr.top - ar.top;
+		else if (ar.bottom > cr.bottom) container.scrollTop += ar.bottom - cr.bottom;
+	});
+
 	function savePosition(page: number, within: number) {
 		onPositionChange?.({ page, zoom: effectiveZoom, scroll_offset: within });
 		if (!managed) return;
@@ -1222,7 +1243,13 @@
 						class="search-form"
 						onsubmit={(event) => {
 							event.preventDefault();
-							void runSearch();
+							// Re-submitting the same query advances to
+							// the next hit (find-next), like browsers.
+							if (searchInput.trim() === searchQuery && hits.length > 0) {
+								stepHit(1);
+							} else {
+								void runSearch();
+							}
 						}}
 					>
 						<div class="search-field">
@@ -1253,7 +1280,7 @@
 							{searching ? "Searching…" : "Search"}
 						</button>
 					</form>
-					<div class="pane-scroll search-results">
+					<div class="pane-scroll search-results" bind:this={searchResultsEl}>
 						{#if searching}
 							<p class="pane-empty">Searching the text layer…</p>
 						{:else if searchQuery && hits.length === 0}
@@ -1265,6 +1292,7 @@
 						{#each hits as hit, index (`${hit.page}-${hit.offset}-${index}`)}
 							<button
 								type="button"
+								data-hit-index={index}
 								class={`search-hit ${index === hitIndex ? "is-active" : ""}`}
 								aria-current={index === hitIndex ? "location" : undefined}
 								onclick={() => {
@@ -1273,7 +1301,7 @@
 								}}
 							>
 								<span class="search-hit-page">Page {hit.page + 1}</span>
-								<span class="search-hit-snippet">{hit.snippet}</span>
+								<span class="search-hit-snippet"><SearchSnippet text={hit.snippet} /></span>
 							</button>
 						{/each}
 						{#if hits.length > 1}

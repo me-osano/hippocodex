@@ -296,7 +296,8 @@
 }
 
 /* Library search snippets follow the reader: teal marks in this theme. */
-:root[data-theme="hippocodex"] .library-hit-snippet mark {
+:root[data-theme="hippocodex"] .library-hit-snippet mark,
+:root[data-theme="hippocodex"] .notes-row-preview mark {
   background: var(--highlight);
   color: var(--ink);
 }
