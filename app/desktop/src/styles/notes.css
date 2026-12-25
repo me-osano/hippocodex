@@ -1753,12 +1753,17 @@
 	}
 }
 
-/* Typewriter mode: half a viewport of trailing space inside the
-   editor content, so the last/empty line can rest at mid-screen
-   instead of hugging the bottom edge while editing. Caret-line
-   centring while typing lives in NotesView.dispatchTransaction. */
+/* Typewriter mode: trailing space inside the editor content so
+   the last/empty line can rest at mid-screen (the editing line)
+   instead of hugging the bottom edge while editing. The scroll
+   container already contributes the normal-mode bottom padding
+   (--notes-bottom-padding, set inline in NotesView), so this
+   padding is 50vh MINUS that — total trailing space is exactly
+   50vh, letting the last line reach the centre line but never
+   rise above it at maximum scroll. Caret-line centring while
+   typing lives in NotesView (last-line gated). */
 .notes-workspace.is-typewriter .notes-rich .ProseMirror {
-	padding-bottom: 50vh;
+	padding-bottom: max(0px, calc(50vh - var(--notes-bottom-padding, 72px)));
 }
 
 /* Empty-line placeholder ("Start writing here…" on new empty

@@ -590,7 +590,7 @@
 		"google-sans": '"Google Sans", ui-sans-serif, system-ui, sans-serif',
 	};
 	const editorStyle = $derived(
-		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; padding-bottom: ${notesSettings.bottomPadding}px; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}; --note-table-line-height: ${compactLineHeight(notesSettings.lineHeight)}; --note-list-line-height: ${compactLineHeight(notesSettings.lineHeight)}; --note-table-radius: ${notesSettings.tableCornerRadius}px; --note-title-divider-color: ${notesSettings.showTitleDivider ? "var(--line)" : "transparent"}`,
+		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; padding-bottom: ${notesSettings.bottomPadding}px; --notes-bottom-padding: ${notesSettings.bottomPadding}px; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}; --note-table-line-height: ${compactLineHeight(notesSettings.lineHeight)}; --note-list-line-height: ${compactLineHeight(notesSettings.lineHeight)}; --note-table-radius: ${notesSettings.tableCornerRadius}px; --note-title-divider-color: ${notesSettings.showTitleDivider ? "var(--line)" : "transparent"}`,
 	);
 
 	const dirty = $derived(selectedId !== null && draft !== savedBody);
