@@ -134,9 +134,21 @@ mod tests {
         let hits = searcher().search("fox");
         // Original case preserved inside the markers, one marked
         // match per hit snippet.
-        assert!(hits[0].snippet.contains("\u{E000}Fox\u{E001}"), "{}", hits[0].snippet);
-        assert!(hits[1].snippet.contains("\u{E000}fox\u{E001}"), "{}", hits[1].snippet);
-        assert!(hits[3].snippet.contains("\u{E000}FOX\u{E001}"), "{}", hits[3].snippet);
+        assert!(
+            hits[0].snippet.contains("\u{E000}Fox\u{E001}"),
+            "{}",
+            hits[0].snippet
+        );
+        assert!(
+            hits[1].snippet.contains("\u{E000}fox\u{E001}"),
+            "{}",
+            hits[1].snippet
+        );
+        assert!(
+            hits[3].snippet.contains("\u{E000}FOX\u{E001}"),
+            "{}",
+            hits[3].snippet
+        );
         // Stripping the markers yields the plain context snippet.
         let plain: String = hits[0]
             .snippet
