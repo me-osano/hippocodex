@@ -1052,6 +1052,32 @@ export function verifyLibraryStorage(): Promise<StorageHealth> {
   return invoke<StorageHealth>("verify_library_storage");
 }
 
+export interface WorkspaceStorageUsage {
+  id: string;
+  active: boolean;
+  locked_vault: boolean;
+  total_bytes: number;
+  database_bytes: number;
+  blobs_bytes: number;
+  attachments_bytes: number;
+  /** Active unlocked workspace only; null otherwise. */
+  documents: number | null;
+}
+
+export interface StorageUsage {
+  total_bytes: number;
+  data_bytes: number;
+  cache_bytes: number;
+  other_bytes: number;
+  active_workspace_id: string;
+  data_dir: string;
+  workspaces: WorkspaceStorageUsage[];
+}
+
+export function getStorageUsage(): Promise<StorageUsage> {
+  return invoke<StorageUsage>("get_storage_usage");
+}
+
 export function listLibrary(): Promise<LibraryDocument[]> {
   return invoke<LibraryDocument[]>("list_library");
 }

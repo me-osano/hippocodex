@@ -590,6 +590,7 @@ pub fn run() {
             library::load_avatar,
             library::rebuild_search_index,
             library::verify_library_storage,
+            library::get_storage_usage,
             library::export_bundle,
             library::import_bundle,
             library::create_collection,

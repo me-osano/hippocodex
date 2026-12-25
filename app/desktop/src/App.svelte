@@ -59,6 +59,7 @@
 		pickAvatarDialog,
 		rebuildSearchIndex,
 		verifyLibraryStorage,
+		getStorageUsage,
 		switchWorkspace as switchWorkspaceCmd,
 		changeVaultPassphrase as changeVaultPassphraseCmd,
 		encryptCurrentWorkspace as encryptCurrentWorkspaceCmd,
@@ -699,6 +700,27 @@
 		if (changelogVersion) markChangelogSeen(changelogVersion);
 		changelogOpen = false;
 		changelogEntries = [];
+	}
+
+	/** Reopen the changelog wizard for the running version
+	 *  (Settings → About \u2192 What's new). */
+	async function showWhatsNew() {
+		let current = changelogVersion;
+		if (!current) {
+			try {
+				current = await getVersion();
+			} catch {
+				current = "0.3.6";
+			}
+		}
+		const entries = changelogSince(null, current);
+		if (!entries.length) {
+			showToast(`Hippocodex ${current} \u2014 no release highlights on file.`, "info");
+			return;
+		}
+		changelogVersion = current;
+		changelogEntries = entries;
+		changelogOpen = true;
 	}
 	let pendingNoteFocus = $state<{ id: string; nonce: number } | null>(null);
 
@@ -3456,6 +3478,8 @@
 		onSelectDefaultAvatar={selectDefaultAvatar}
 		onRebuildSearchIndex={async () => rebuildSearchIndex()}
 		onVerifyStorage={async () => verifyLibraryStorage()}
+		onGetStorageUsage={async () => getStorageUsage()}
+		onShowWhatsNew={() => void showWhatsNew()}
 		onAddWorkspaceRequest={() => (addWorkspaceOpen = true)}
 		onWorkspaceRename={async (id, name) => {
 			renameWorkspace(id, name);

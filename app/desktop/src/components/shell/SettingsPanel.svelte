@@ -24,7 +24,7 @@
 	import "../../styles/shortcuts.css";
 	import type { Appearance, NotesSettings } from "../../lib/theme";
 	import type { LocalIdentity, Workspace } from "../../lib/identity";
-	import type { StorageHealth, VaultStatus } from "../../lib/api";
+	import type { StorageHealth, StorageUsage, VaultStatus } from "../../lib/api";
 	import { formatBytes } from "../../lib/format";
 
 	const modKey =
@@ -86,7 +86,7 @@
 			id: "app",
 			label: "App",
 			icon: "gear",
-			keywords: "updates check download install startup launch login autostart tray close background"
+			keywords: "updates check download install startup launch login autostart tray close background storage database disk usage blobs cache search index verify workspace size"
 		},
 		{
 			id: "about",
@@ -189,6 +189,9 @@
 		onWorkspaceActivate: (id: string) => Promise<void>;
 		onRebuildSearchIndex?: () => Promise<number>;
 		onVerifyStorage?: () => Promise<StorageHealth>;
+		onGetStorageUsage?: () => Promise<StorageUsage>;
+		/** Reopen the post-update changelog wizard for this version (About tab). */
+		onShowWhatsNew?: () => void;
 		vaultStatus?: VaultStatus | null;
 		onLockVault?: () => Promise<void>;
 		onEncryptWorkspace?: (passphrase: string) => Promise<void>;
@@ -226,6 +229,8 @@
 		onWorkspaceActivate,
 		onRebuildSearchIndex,
 		onVerifyStorage,
+		onGetStorageUsage,
+		onShowWhatsNew,
 		vaultStatus = null,
 		onLockVault,
 		onEncryptWorkspace,
@@ -284,6 +289,53 @@
 	let busy = $state(false);
 	let rebuildResult = $state<string | null>(null);
 	let storageHealth = $state<StorageHealth | null>(null);
+	let storageUsage = $state<StorageUsage | null>(null);
+	let storageLoading = $state(false);
+	let storageError = $state<string | null>(null);
+
+	async function loadStorageUsage(force = false) {
+		if (!onGetStorageUsage || storageLoading) return;
+		if (storageUsage && !force) return;
+		storageLoading = true;
+		storageError = null;
+		try {
+			storageUsage = await onGetStorageUsage();
+		} catch (cause) {
+			storageError = cause instanceof Error ? cause.message : String(cause);
+		} finally {
+			storageLoading = false;
+		}
+	}
+
+	$effect(() => {
+		if (open && tab === "app") void loadStorageUsage();
+	});
+
+	const storageSegments = $derived.by(() => {
+		const u = storageUsage;
+		if (!u || u.total_bytes <= 0) return [];
+		const sum = (pick: (w: StorageUsage["workspaces"][number]) => number) =>
+			u.workspaces.reduce((acc, w) => acc + pick(w), 0);
+		return [
+			{ key: "db", label: "Databases", bytes: sum((w) => w.database_bytes), cls: "storage-seg-db" },
+			{ key: "blobs", label: "Library files", bytes: sum((w) => w.blobs_bytes), cls: "storage-seg-blobs" },
+			{ key: "att", label: "Attachments", bytes: sum((w) => w.attachments_bytes), cls: "storage-seg-att" },
+			{ key: "cache", label: "Page cache", bytes: u.cache_bytes, cls: "storage-seg-cache" },
+			{ key: "other", label: "Other app data", bytes: u.other_bytes, cls: "storage-seg-other" },
+		].filter((seg) => seg.bytes > 0);
+	});
+
+	function storageWsName(id: string): string {
+		return (
+			identity.workspaces.find((w) => w.id === id)?.name ??
+			(id === "default" ? "Default" : id)
+		);
+	}
+
+	function storagePct(bytes: number): number {
+		const total = storageUsage?.total_bytes ?? 0;
+		return total > 0 ? (bytes / total) * 100 : 0;
+	}
 
 	// App updates (Settings → App). Manual check always available;
 	// startup check only when appearance.autoUpdateCheck is on.
@@ -1435,6 +1487,170 @@
 								</button>
 							</div>
 								</div>
+
+								<div class="settings-group">
+									<h3 class="settings-group-title">Storage</h3>
+
+									<div class="storage-summary">
+										<div class="storage-total-row">
+											<div>
+												<span class="settings-row-label">On this device</span>
+												<p class="settings-help">
+													Databases, library files, attachments, and cache across
+													every workspace, measured from disk.
+												</p>
+											</div>
+											<div class="storage-total-side">
+												<span class="storage-total-value">
+													{storageUsage
+														? formatBytes(storageUsage.total_bytes)
+														: storageLoading
+															? "Measuring…"
+															: "—"}
+												</span>
+												<button
+													type="button"
+													class="tool-button"
+													disabled={storageLoading || !onGetStorageUsage}
+													onclick={() => void loadStorageUsage(true)}
+												>
+													{storageLoading ? "Measuring…" : "Refresh"}
+												</button>
+											</div>
+										</div>
+										{#if storageSegments.length > 0}
+											<div
+												class="storage-bar"
+												role="img"
+												aria-label={`Storage breakdown: ${storageSegments.map((seg) => `${seg.label} ${formatBytes(seg.bytes)}`).join(", ")}`}
+											>
+												{#each storageSegments as seg (seg.key)}
+													<span
+														class={`storage-seg ${seg.cls}`}
+														style={`width: ${storagePct(seg.bytes)}%`}
+														title={`${seg.label}: ${formatBytes(seg.bytes)}`}
+													></span>
+												{/each}
+											</div>
+											<ul class="storage-legend">
+												{#each storageSegments as seg (seg.key)}
+													<li>
+														<span class={`storage-dot ${seg.cls}`} aria-hidden="true"></span>
+														<span class="storage-legend-label">{seg.label}</span>
+														<span class="storage-legend-bytes">{formatBytes(seg.bytes)}</span>
+													</li>
+												{/each}
+											</ul>
+										{/if}
+										{#if storageError}
+											<p class="settings-help storage-error">
+												Could not measure storage: {storageError}
+											</p>
+										{:else if storageUsage}
+											<p class="settings-help storage-path" title={storageUsage.data_dir}>
+												{storageUsage.data_dir}
+											</p>
+										{/if}
+									</div>
+
+									{#if storageUsage}
+										<div class="storage-workspaces">
+											{#each storageUsage.workspaces as ws (ws.id)}
+												<div class="storage-ws-row">
+													<div class="storage-ws-head">
+														<span class="storage-ws-name">{storageWsName(ws.id)}</span>
+														{#if ws.active}
+															<span class="lo-version-badge">Active</span>
+														{/if}
+														{#if ws.locked_vault}
+															<span class="lo-version-badge">Locked vault</span>
+														{/if}
+														<span class="storage-ws-total">{formatBytes(ws.total_bytes)}</span>
+													</div>
+													<div class="storage-ws-bar" aria-hidden="true">
+														<span style={`width: ${storagePct(ws.total_bytes)}%`}></span>
+													</div>
+													<p class="settings-help storage-ws-sub">
+														Database {formatBytes(ws.database_bytes)} · Files {formatBytes(
+															ws.blobs_bytes,
+														)}{#if ws.attachments_bytes > 0}
+															· Attachments {formatBytes(ws.attachments_bytes)}{/if}{#if ws.documents !== null}
+															· {ws.documents} document{ws.documents === 1 ? "" : "s"}{/if}
+													</p>
+												</div>
+											{/each}
+										</div>
+									{/if}
+
+									{#if onRebuildSearchIndex}
+										<div class="settings-row">
+											<div>
+												<span class="settings-row-label">Search index</span>
+												<p class="settings-help">
+													Rebuilds the disposable full-text index from stored page texts and
+													notes. Safe to run any time; results are identical.
+													{#if rebuildResult} Last rebuild: {rebuildResult}.{/if}
+												</p>
+											</div>
+											<button
+												type="button"
+												class="tool-button"
+												disabled={busy}
+												onclick={async () => {
+													await run(async () => {
+														const rows = await onRebuildSearchIndex();
+														rebuildResult = `${rows} indexed rows`;
+													});
+													void loadStorageUsage(true);
+												}}
+											>
+												{busy ? "Rebuilding…" : "Rebuild"}
+											</button>
+										</div>
+									{/if}
+
+									{#if onVerifyStorage}
+										<div class="settings-row">
+											<div>
+												<span class="settings-row-label">Library storage</span>
+												<p class="settings-help">
+													Re-hashes every stored blob against its document id and reports
+													missing or corrupt copies and orphaned files in this workspace.
+													{#if storageHealth}
+														<br />
+														Checked {storageHealth.checked} documents: {storageHealth.ok} OK
+														{#if storageHealth.missing_count > 0}
+															· {storageHealth.missing_count} missing ({storageHealth.missing
+																.map((id) => id.slice(0, 8))
+																.join(", ")})
+														{/if}
+														{#if storageHealth.corrupt_count > 0}
+															· {storageHealth.corrupt_count} corrupt ({storageHealth.corrupt
+																.map((id) => id.slice(0, 8))
+																.join(", ")})
+														{/if}
+														{#if storageHealth.orphan_blobs > 0}
+															· {storageHealth.orphan_blobs} orphaned file(s)
+														{/if}
+													{/if}
+												</p>
+											</div>
+											<button
+												type="button"
+												class="tool-button"
+												disabled={busy}
+												onclick={async () => {
+													await run(async () => {
+														storageHealth = await onVerifyStorage();
+													});
+													void loadStorageUsage(true);
+												}}
+											>
+												{busy ? "Verifying…" : "Verify"}
+											</button>
+										</div>
+									{/if}
+								</div>
 							</section>
 {:else if tab === "tools"}
 							<section class="settings-section" aria-labelledby="settings-library-heading">
@@ -1604,86 +1820,54 @@
 								</p>
 							</section>
 {:else if tab === "about"}
-						<section class="settings-section" aria-labelledby="settings-about-heading">
+												<section class="settings-section" aria-labelledby="settings-about-heading">
 							<h2 id="settings-about-heading">About</h2>
-							<img class="settings-about-wordmark" src={wordmarkBanner} alt="Hippocodex — Read · Search · Explore" />
-							<p class="settings-lede">Hippocodex v2 — Offline-first document reader.</p>
-							<p class="settings-help">Read · Search · Explore.</p>
-							<p>Version {appVersion || "0.1.2"}</p>
-							<p class="settings-help">Built with Tauri, Svelte 5, and PDFium.</p>
-							<p class="settings-help">No telemetry. No network. Your data stays on your device.</p>
+							<div class="about-banner">
+								<img class="settings-about-wordmark" src={wordmarkBanner} alt="Hippocodex — Read · Search · Explore" />
+								<p class="about-intro">
+									Offline-first document reader with a local library, full-text
+									search, and rich-text notes. No telemetry — your data stays
+									on your device.
+								</p>
+							</div>
 
-							{#if onRebuildSearchIndex}
+							<div class="settings-group">
 								<div class="settings-row">
 									<div>
-										<span class="settings-row-label">Search index</span>
-										<p class="settings-help">
-											Rebuilds the disposable full-text index from stored page texts and
-											notes. Safe to run any time; results are identical.
-											{#if rebuildResult} Last rebuild: {rebuildResult}.{/if}
-										</p>
+										<span class="settings-row-label">Version</span>
+										<p class="settings-help">Running build on this device.</p>
 									</div>
-									<button
-										type="button"
-										class="tool-button"
-										disabled={busy}
-										onclick={async () => {
-											await run(async () => {
-												const rows = await onRebuildSearchIndex();
-												rebuildResult = `${rows} indexed rows`;
-											});
-										}}
-									>
-										{busy ? "Rebuilding…" : "Rebuild"}
-									</button>
+									<span class="about-info-value">{appVersion || "…"}</span>
 								</div>
-							{/if}
 
-							{#if onVerifyStorage}
+								{#if onShowWhatsNew}
+									<div class="settings-row">
+										<div>
+											<span class="settings-row-label">What's new</span>
+											<p class="settings-help">Highlights of this release.</p>
+										</div>
+										<button type="button" class="tool-button" onclick={onShowWhatsNew}>
+											View highlights
+										</button>
+									</div>
+								{/if}
+
 								<div class="settings-row">
 									<div>
-										<span class="settings-row-label">Library storage</span>
-										<p class="settings-help">
-											Re-hashes every stored blob against its document id and reports
-											missing or corrupt copies, orphaned files, and disk usage for
-											this workspace.
-											{#if storageHealth}
-												<br />
-												Checked {storageHealth.checked} documents: {storageHealth.ok} OK
-												{#if storageHealth.missing_count > 0}
-													· {storageHealth.missing_count} missing ({storageHealth.missing
-														.map((id) => id.slice(0, 8))
-														.join(", ")})
-												{/if}
-												{#if storageHealth.corrupt_count > 0}
-													· {storageHealth.corrupt_count} corrupt ({storageHealth.corrupt
-														.map((id) => id.slice(0, 8))
-														.join(", ")})
-												{/if}
-												{#if storageHealth.orphan_blobs > 0}
-													· {storageHealth.orphan_blobs} orphaned file(s)
-												{/if}
-												<br />
-												Database {formatBytes(storageHealth.db_bytes)} · blobs {formatBytes(
-													storageHealth.blobs_bytes,
-												)} · cache {formatBytes(storageHealth.cache_bytes)}
-											{/if}
-										</p>
+										<span class="settings-row-label">Built with</span>
+										<p class="settings-help">Desktop app and document engine.</p>
 									</div>
-									<button
-										type="button"
-										class="tool-button"
-										disabled={busy}
-										onclick={async () => {
-											await run(async () => {
-												storageHealth = await onVerifyStorage();
-											});
-										}}
-									>
-										{busy ? "Verifying…" : "Verify"}
-									</button>
+									<span class="about-info-value">Tauri · Svelte 5 · PDFium</span>
 								</div>
-							{/if}
+
+								<div class="settings-row">
+									<div>
+										<span class="settings-row-label">Privacy</span>
+										<p class="settings-help">Hippocodex runs entirely offline unless you check for updates.</p>
+									</div>
+									<span class="about-info-value">No telemetry</span>
+								</div>
+							</div>
 						</section>
 					{/if}
 				</div>
@@ -1904,18 +2088,46 @@
 		line-height: 1.6;
 	}
 
+	.about-banner {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		margin-bottom: 26px;
+		padding: 20px 18px 16px;
+		border: 1px solid var(--line);
+		border-radius: 14px;
+		background: var(--surface-elevated);
+	}
+
 	.settings-about-wordmark {
 		display: block;
 		width: 100%;
-		max-width: 520px;
+		max-width: 440px;
 		height: auto;
-		margin: 0 0 18px;
 		padding: 10px 18px;
 		border-radius: 12px;
 		/* The transparent wordmark's light lettering needs a dark ground
 		   in every theme; obsidian plum is the brand ground. */
 		background: #1b102b;
 		box-sizing: border-box;
+	}
+
+	.about-intro {
+		margin: 14px 0 0;
+		max-width: 460px;
+		text-align: center;
+		font-size: 12.5px;
+		line-height: 1.55;
+		color: var(--ink-muted);
+	}
+
+	.about-info-value {
+		flex: none;
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--ink);
+		text-align: right;
+		font-variant-numeric: tabular-nums;
 	}
 
 	.settings-group {
@@ -2025,6 +2237,171 @@
 	.settings-row.is-disabled .settings-row-label,
 	.settings-row.is-disabled .settings-help {
 		opacity: 0.55;
+	}
+
+	/* Storage summary (Settings → App): total, proportional
+	   breakdown bar + legend, and per-workspace rows. */
+	.storage-summary {
+		padding: 14px;
+		margin-bottom: 18px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--surface-elevated);
+	}
+
+	.storage-total-row {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 16px;
+	}
+
+	.storage-total-side {
+		display: flex;
+		flex: none;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 8px;
+	}
+
+	.storage-total-value {
+		font-family: var(--font-serif);
+		font-size: 22px;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.storage-bar {
+		display: flex;
+		height: 8px;
+		margin-top: 14px;
+		border-radius: 999px;
+		overflow: hidden;
+		background: var(--line);
+	}
+
+	.storage-seg {
+		display: block;
+		height: 100%;
+	}
+
+	.storage-seg-db {
+		background: var(--accent);
+	}
+
+	.storage-seg-blobs {
+		background: var(--success, var(--accent));
+	}
+
+	.storage-seg-att {
+		background: var(--highlight);
+	}
+
+	.storage-seg-cache {
+		background: var(--ink-faint);
+	}
+
+	.storage-seg-other {
+		background: var(--line-strong);
+	}
+
+	.storage-legend {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		margin: 12px 0 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.storage-legend li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 12px;
+		color: var(--ink-soft);
+	}
+
+	.storage-dot {
+		flex: none;
+		width: 9px;
+		height: 9px;
+		border-radius: 3px;
+	}
+
+	.storage-legend-label {
+		flex: 1;
+	}
+
+	.storage-legend-bytes {
+		color: var(--ink);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.storage-path {
+		margin-top: 12px;
+		font-family: var(--font-mono, monospace);
+		font-size: 11px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.storage-error {
+		margin-top: 12px;
+		color: var(--danger);
+	}
+
+	.storage-workspaces {
+		margin-bottom: 18px;
+	}
+
+	.storage-ws-row {
+		padding: 12px 2px;
+		border-bottom: 1px solid var(--line);
+	}
+
+	.storage-ws-row:last-child {
+		border-bottom: 0;
+	}
+
+	.storage-ws-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.storage-ws-name {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink);
+	}
+
+	.storage-ws-total {
+		margin-left: auto;
+		font-size: 13px;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.storage-ws-bar {
+		height: 4px;
+		margin-top: 8px;
+		border-radius: 999px;
+		background: var(--line);
+		overflow: hidden;
+	}
+
+	.storage-ws-bar span {
+		display: block;
+		height: 100%;
+		background: var(--accent);
+	}
+
+	.storage-ws-sub {
+		margin-top: 6px;
 	}
 
 	.lo-status-card {

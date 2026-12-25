@@ -1012,6 +1012,141 @@ pub async fn verify_library_storage(
     .map_err(|e| e.to_string())?
 }
 
+/// Per-workspace disk usage, measured from the filesystem (accurate
+/// for locked vaults too — encrypted bytes still occupy disk).
+#[derive(Clone, Serialize)]
+pub struct WorkspaceStorageUsage {
+    pub id: String,
+    pub active: bool,
+    pub locked_vault: bool,
+    /// Whole workspace directory, recursive.
+    pub total_bytes: u64,
+    /// hippocodex.db (+ -wal/-shm sidecars), which also holds the
+    /// disposable FTS search index tables.
+    pub database_bytes: u64,
+    /// Managed document copies (content-addressed blob store).
+    pub blobs_bytes: u64,
+    pub attachments_bytes: u64,
+    /// Library documents — known only for the active, unlocked
+    /// workspace (other workspaces' DBs are not opened just to
+    /// count rows; locked vaults cannot be opened at all).
+    pub documents: Option<usize>,
+}
+
+/// Whole-app storage on this device (Settings → App \u2192 Storage).
+#[derive(Clone, Serialize)]
+pub struct StorageUsage {
+    /// data_dir (all workspaces + app files) + page cache.
+    pub total_bytes: u64,
+    pub data_bytes: u64,
+    /// Regenerable rendered-page cache (app cache dir).
+    pub cache_bytes: u64,
+    /// data_dir bytes outside any workspace directory.
+    pub other_bytes: u64,
+    pub active_workspace_id: String,
+    pub data_dir: String,
+    pub workspaces: Vec<WorkspaceStorageUsage>,
+}
+
+fn workspace_storage_at(
+    ws_root: &Path,
+    id: &str,
+    active: bool,
+    locked_vault: bool,
+    documents: Option<usize>,
+) -> WorkspaceStorageUsage {
+    let database_bytes = ["hippocodex.db", "hippocodex.db-wal", "hippocodex.db-shm"]
+        .iter()
+        .map(|name| {
+            std::fs::metadata(ws_root.join(name))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        })
+        .fold(0u64, u64::saturating_add);
+    WorkspaceStorageUsage {
+        id: id.to_string(),
+        active,
+        locked_vault,
+        total_bytes: dir_bytes(ws_root),
+        database_bytes,
+        blobs_bytes: dir_bytes(&ws_root.join("blobs")),
+        attachments_bytes: dir_bytes(&ws_root.join("attachments")),
+        documents,
+    }
+}
+
+/// Accurate per-workspace + total disk usage for Settings → App.
+#[tauri::command]
+pub async fn get_storage_usage(state: State<'_, Arc<AppState>>) -> Result<StorageUsage, String> {
+    let state: Arc<AppState> = (*state).clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let active_id = state.workspace_id.lock().unwrap().clone();
+        let data_dir = state.data_dir.clone();
+        let root = data_dir.join("workspaces");
+        let mut ids: Vec<String> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if is_dir && crate::workspaces::valid_workspace_id(&name) {
+                    ids.push(name);
+                }
+            }
+        }
+        ids.sort();
+        if !ids.iter().any(|id| id == &active_id) {
+            ids.push(active_id.clone());
+        }
+        let active_unlocked = !crate::vault::vault_is_locked(&state);
+        let active_documents = if active_unlocked {
+            state
+                .storage
+                .lock()
+                .unwrap()
+                .list_library()
+                .map(|docs| docs.len())
+                .ok()
+        } else {
+            None
+        };
+        let mut workspaces: Vec<WorkspaceStorageUsage> = ids
+            .iter()
+            .map(|id| {
+                let ws_root = root.join(id);
+                let active = id == &active_id;
+                workspace_storage_at(
+                    &ws_root,
+                    id,
+                    active,
+                    crate::vault::vault_json_path(&data_dir, id).exists(),
+                    if active { active_documents } else { None },
+                )
+            })
+            .collect();
+        workspaces.sort_by(|a, b| {
+            b.active
+                .cmp(&a.active)
+                .then_with(|| b.total_bytes.cmp(&a.total_bytes))
+        });
+        let data_bytes = dir_bytes(&data_dir);
+        let cache_bytes = dir_bytes(&state.cache_pages_dir);
+        let workspaces_bytes = workspaces
+            .iter()
+            .fold(0u64, |acc, w| acc.saturating_add(w.total_bytes));
+        Ok(StorageUsage {
+            total_bytes: data_bytes.saturating_add(cache_bytes),
+            data_bytes,
+            cache_bytes,
+            other_bytes: data_bytes.saturating_sub(workspaces_bytes),
+            active_workspace_id: active_id.clone(),
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            workspaces,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Rebuild the disposable FTS5 search index from canonical rows
 /// (documents/page_texts + notes). Returns rows written.
 #[tauri::command]
@@ -1611,5 +1746,41 @@ pub(crate) fn resync_note_entry_hashes(state: &Arc<AppState>) {
             continue;
         }
         let _ = storage.set_document_content_hash(id, hash, body.len() as i64);
+    }
+}
+
+#[cfg(test)]
+mod storage_usage_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_storage_sums_categories_and_total() {
+        let unique = format!(
+            "hippo-storage-usage-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let root = std::env::temp_dir().join(unique);
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("blobs/ab")).unwrap();
+        std::fs::create_dir_all(root.join("attachments")).unwrap();
+        std::fs::write(root.join("hippocodex.db"), vec![0u8; 100]).unwrap();
+        std::fs::write(root.join("hippocodex.db-wal"), vec![0u8; 10]).unwrap();
+        std::fs::write(root.join("blobs/ab/blob.bin"), vec![0u8; 1000]).unwrap();
+        std::fs::write(root.join("attachments/a.png"), vec![0u8; 50]).unwrap();
+        std::fs::write(root.join("vault.json"), vec![0u8; 7]).unwrap();
+
+        let usage = workspace_storage_at(&root, "default", true, true, Some(3));
+        assert_eq!(usage.database_bytes, 110);
+        assert_eq!(usage.blobs_bytes, 1000);
+        assert_eq!(usage.attachments_bytes, 50);
+        assert_eq!(usage.total_bytes, 1167);
+        assert_eq!(usage.documents, Some(3));
+        assert!(usage.active && usage.locked_vault);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
