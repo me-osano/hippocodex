@@ -19,6 +19,10 @@ pub struct EngineStatus {
     pub compiled_with_pdfium: bool,
     /// Resolved libpdfium path the engine will use, if any.
     pub library_path: Option<String>,
+    /// Preferred PDF backend ("pdfium" default, "hayro" when
+    /// HIPPO_PDF_ENGINE=hayro; individual documents may route to
+    /// PDFium for appearance-less form widgets).
+    pub engine_name: String,
 }
 pub(crate) enum OpenAnyOutcome {
     Pdf(OpenResult),
@@ -172,6 +176,7 @@ pub fn engine_status(app: tauri::AppHandle, _state: State<'_, Arc<AppState>>) ->
         compiled_with_pdfium: cfg!(feature = "pdfium"),
         library_path: resolve_pdfium_path_in(resource_dir.as_deref())
             .map(|p| p.to_string_lossy().into_owned()),
+        engine_name: hippo_document::selected_engine_name().to_string(),
     }
 }
 

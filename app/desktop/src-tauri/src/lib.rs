@@ -50,7 +50,6 @@ pub(crate) use workspaces::workspace_paths;
 
 use engine::{SharedL1, SharedTileL1, WorkerHandle};
 use hippo_core::*;
-use hippo_document::PdfEngine;
 use hippo_storage::Storage;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -181,17 +180,17 @@ pub fn run() {
             startup_log("storage open");
             // Trash purge runs on a spawned thread after manage() below
             // (see the purge block there) so first paint never waits on it.
-            let mut pdf_engine = PdfEngine::new();
             let resource_dir = handle.path().resource_dir().ok();
-            if let Some(lib) = resolve_pdfium_path_in(resource_dir.as_deref()) {
-                pdf_engine = pdf_engine.with_library(lib);
-            }
+            let pdf_engine = hippo_document::AnyEngine::from_env(resolve_pdfium_path_in(
+                resource_dir.as_deref(),
+            ));
             #[cfg(feature = "ocr")]
             let tessdata_dir = resolve_tessdata_dir_in(resource_dir.as_deref());
             #[cfg(feature = "ocr")]
-            if let Some(dir) = &tessdata_dir {
-                pdf_engine = pdf_engine.with_tessdata(dir.clone());
-            }
+            let pdf_engine = match &tessdata_dir {
+                Some(dir) => pdf_engine.with_tessdata(dir.clone()),
+                None => pdf_engine,
+            };
             let l1: engine::SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(
                 engine::L1_BUDGET_BYTES,
             )));
@@ -1010,7 +1009,7 @@ mod file_tests {
             engine::TILE_L1_BUDGET_BYTES,
         )));
         let worker =
-            engine::spawn_worker(hippo_document::PdfEngine::new(), l1.clone(), cache.clone());
+            engine::spawn_worker(hippo_document::AnyEngine::new(), l1.clone(), cache.clone());
         Arc::new(AppState {
             worker,
             l1,

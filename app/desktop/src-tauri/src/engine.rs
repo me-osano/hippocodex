@@ -20,8 +20,8 @@
 //! Completed bitmaps go to a shared in-memory LRU and the on-disk cache.
 
 use hippo_core::*;
+use hippo_document::AnyEngine;
 use hippo_document::LruCache;
-use hippo_document::PdfEngine;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
@@ -409,7 +409,7 @@ pub fn parse_bucket_label(label: &str) -> Option<f32> {
 }
 
 /// Spawn the worker thread owning `engine`.
-pub fn spawn_worker(engine: PdfEngine, l1: SharedL1, cache_dir: PathBuf) -> WorkerHandle {
+pub fn spawn_worker(engine: AnyEngine, l1: SharedL1, cache_dir: PathBuf) -> WorkerHandle {
     let state = Arc::new((
         Mutex::new(QueueState {
             heap: BinaryHeap::new(),
@@ -473,7 +473,7 @@ struct IndexSession {
 }
 
 fn worker_loop(
-    mut engine: PdfEngine,
+    mut engine: AnyEngine,
     state: Arc<(Mutex<QueueState>, Condvar)>,
     l1: SharedL1,
     cache_dir: PathBuf,
@@ -813,7 +813,7 @@ fn drain_pending_key_result(
 }
 
 fn render_with_caches(
-    engine: &PdfEngine,
+    engine: &AnyEngine,
     l1: &SharedL1,
     cache_dir: &Path,
     key: &CacheKey,
@@ -856,6 +856,7 @@ pub fn doc_hash_of(document_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hippo_document::PdfEngine;
 
     /// Worker panic isolation: a panicking engine call surfaces as an
     /// `Err` reply string instead of killing the worker thread.
@@ -912,7 +913,7 @@ mod tests {
         );
         let pdf_path = dir.join("one-page.pdf");
         std::fs::write(&pdf_path, pdf).unwrap();
-        let engine = PdfEngine::new().with_library(lib);
+        let engine = AnyEngine::pdfium_with_library(lib);
         let l1: SharedL1 = Arc::new(Mutex::new(hippo_document::LruCache::new(L1_BUDGET_BYTES)));
         let worker = spawn_worker(engine, l1, dir.join("cache"));
         let outcome = worker
@@ -980,7 +981,7 @@ mod tests {
             .expect("direct tile");
         direct.close();
 
-        let engine = PdfEngine::new().with_library(
+        let engine = AnyEngine::pdfium_with_library(
             std::env::var_os("PDFIUM_LIB_PATH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {

@@ -42,6 +42,8 @@ webkit2gtk = "3.1"
 [features]
 default = ["pdfium"]
 pdfium = ["hippo-document/pdfium"]
+# Pure-Rust Hayro engine (HIPPO_PDF_ENGINE=hayro); not default yet.
+hayro = ["hippo-document/hayro"]
 # Native Tesseract OCR (statically linked; needs libclang at build
 # time for bindgen + tessdata at runtime). Opt-in: builds without it
 # are unchanged. See docs/OCR.md.

@@ -13,11 +13,13 @@
 //! Layout: [`engine`] (PdfEngine + trait impl + page helpers) and
 //! [`layout`] (char-box -> reading-order reconstruction).
 
+pub mod any_engine;
 pub mod engine;
 #[cfg(feature = "hayro")]
 pub mod hayro_engine;
 pub mod layout;
 
+pub use any_engine::{AnyEngine, selected_engine_name};
 pub use engine::{PdfEngine, TileRect, first_page_thumbnail_png};
 #[cfg(feature = "hayro")]
 pub use hayro_engine::HayroEngine;

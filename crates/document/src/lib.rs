@@ -31,6 +31,6 @@ pub use formats::{
 };
 #[cfg(feature = "hayro")]
 pub use pdf::HayroEngine;
-pub use pdf::{PdfEngine, TileRect};
+pub use pdf::{AnyEngine, PdfEngine, TileRect, selected_engine_name};
 pub use presentation::{model_slide_texts, model_word_blocks, parse_pptx_model};
 pub use scheduling::{LruCache, bucket_scale, capped_render_scale};
