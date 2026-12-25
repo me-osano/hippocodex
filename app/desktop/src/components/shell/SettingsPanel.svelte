@@ -56,7 +56,7 @@
 			id: "notes",
 			label: "Notes",
 			icon: "pencil",
-			keywords: "notes autosave delay milliseconds versions notelist note list title divider font family size default mode line spacing table corner radius formatting menu line numbers wrap tab size"
+			keywords: "notes autosave delay milliseconds versions notelist note list title divider font family size default mode line spacing bottom padding table corner radius formatting menu line numbers wrap tab size"
 		},
 		{
 			id: "reading",
@@ -853,6 +853,22 @@
 									onChange={(value) => onNotesSettingsChange({ ...notesSettings, lineHeight: value === "custom" ? 1.5 : Number(value) })}
 									label="Body line spacing"
 									align="right"
+								/>
+							</div>
+
+							<div class="settings-row">
+								<div>
+									<span class="settings-row-label">Editor bottom padding</span>
+									<p class="settings-help">Trailing space below the last line in note editors (px).</p>
+								</div>
+								<input
+									type="number"
+									min="0"
+									max="240"
+									value={notesSettings.bottomPadding}
+									onchange={(e) => onNotesSettingsChange({ ...notesSettings, bottomPadding: Number((e.target as HTMLInputElement).value) })}
+									class="settings-number-input"
+									aria-label="Editor bottom padding in pixels"
 								/>
 							</div>
 

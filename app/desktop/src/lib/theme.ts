@@ -155,6 +155,9 @@ export interface NotesSettings {
   fontFamily: NoteFontFamily;
   fontSize: number;
   lineHeight: number;
+  /** Trailing space below the last line in the note editor (px).
+   *  Typewriter mode adds its own half-viewport padding on top. */
+  bottomPadding: number;
   tableCornerRadius: number;
   defaultMode: NoteDefaultMode;
   tabSize: number;
@@ -176,6 +179,7 @@ export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
   fontFamily: "system",
   fontSize: 13,
   lineHeight: 1.5,
+  bottomPadding: 72,
   tableCornerRadius: 4,
   defaultMode: "editing",
   tabSize: 2,
@@ -234,6 +238,9 @@ export function readNotesSettings(): NotesSettings {
         : DEFAULT_NOTES_SETTINGS.fontFamily,
       fontSize: clampNumber(value.fontSize, DEFAULT_NOTES_SETTINGS.fontSize, 10, 24),
       lineHeight: clampNumber(value.lineHeight, DEFAULT_NOTES_SETTINGS.lineHeight, 1, 2.5),
+      bottomPadding: Math.round(
+        clampNumber(value.bottomPadding, DEFAULT_NOTES_SETTINGS.bottomPadding, 0, 240),
+      ),
       tableCornerRadius: Math.round(
         clampNumber(value.tableCornerRadius, DEFAULT_NOTES_SETTINGS.tableCornerRadius, 0, 20),
       ),

@@ -60,6 +60,22 @@ describe("readNotesSettings", () => {
 		expect(s.tableCornerRadius).toBe(4);
 		expect(s.autosaveDelayMs).toBe(1000);
 		expect(s.lineHeight).toBe(1.5);
+		expect(s.bottomPadding).toBe(72);
+	});
+
+	it("parses and clamps editor bottom padding", () => {
+		stubStorage({
+			[NOTES_SETTINGS_STORAGE_KEY]: JSON.stringify({ bottomPadding: 120 }),
+		});
+		expect(readNotesSettings().bottomPadding).toBe(120);
+		stubStorage({
+			[NOTES_SETTINGS_STORAGE_KEY]: JSON.stringify({ bottomPadding: 999 }),
+		});
+		expect(readNotesSettings().bottomPadding).toBe(240);
+		stubStorage({
+			[NOTES_SETTINGS_STORAGE_KEY]: JSON.stringify({ bottomPadding: -5 }),
+		});
+		expect(readNotesSettings().bottomPadding).toBe(0);
 	});
 
 	it("parses stored editor choices incl. handwriting and typewriter", () => {

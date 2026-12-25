@@ -42,6 +42,10 @@ export const CHANGELOG: ChangelogEntry[] = [
 				body: "List and table text now uses line spacing 0.2 tighter than body text, derived automatically from the body line-spacing setting.",
 			},
 			{
+				title: "Resizable editor bottom padding",
+				body: "The trailing space below the last line in the notes editor is now a setting (Settings → Editor), defaulting to 72px.",
+			},
+			{
 				title: "Typewriter mode polish",
 				body: "The caret now only jumps to centre while you edit the last line, and normal mode gains a little more trailing space below the text.",
 			},
