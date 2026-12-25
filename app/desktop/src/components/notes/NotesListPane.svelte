@@ -475,19 +475,6 @@ $effect(() => {
 										<span class="notes-menu-action-copy"><span>Open in split view</span></span>
 									</button>
 								{/if}
-								{#if note.document_id && onOpenDocumentSplit}
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => {
-											rowMenuId = null;
-											onOpenDocumentSplit?.(note.document_id as string);
-										}}
-									>
-										<span class="notes-menu-action-icon"><Icon name="grid" size={13} /></span>
-										<span class="notes-menu-action-copy"><span>Open in split view</span></span>
-									</button>
-								{/if}
 								<button
 									type="button"
 									role="menuitem"
