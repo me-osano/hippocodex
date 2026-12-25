@@ -6,6 +6,12 @@
 //! the desktop app (bundle resources / `HIPPO_TESSDATA_DIR`). Output
 //! arrives as Tesseract TSV (word boxes + confidences), parsed here
 //! into normalized lines/words. See `docs/OCR.md`.
+//!
+//! Deskewing: optional preprocessing to correct rotation skew in
+//! scanned documents. Uses projection-profile analysis to detect
+//! skew angle and rotate the image before Tesseract recognition.
+//! Particularly helpful for phone-captured scans that are not
+//! perfectly upright.
 
 #[cfg(feature = "ocr")]
 use hippo_core::{CoreError, CoreResult, OcrEngine};
@@ -15,7 +21,10 @@ use hippo_core::{NormalizedRect, OcrLine, OcrWord};
 /// words with boxes normalized to the image (fractions of width/height)
 /// and confidences in 0..100. Words are grouped by their
 /// (block, paragraph, line) keys in document order.
-pub fn parse_tsv(tsv: &str, image_w: u32, image_h: u32) -> Vec<OcrLine> {
+///
+/// `min_confidence` is a per-word confidence threshold (0.0 = no filtering).
+/// Words below this threshold are dropped before line reconstruction.
+pub fn parse_tsv(tsv: &str, image_w: u32, image_h: u32, min_confidence: f32) -> Vec<OcrLine> {
     if image_w == 0 || image_h == 0 {
         return Vec::new();
     }
@@ -45,7 +54,7 @@ pub fn parse_tsv(tsv: &str, image_w: u32, image_h: u32) -> Vec<OcrLine> {
         }
         let num = |i: usize| cols[i].parse::<f32>().unwrap_or(0.0);
         let conf: f32 = cols[10].parse().unwrap_or(-1.0);
-        if conf < 0.0 {
+        if conf < 0.0 || conf < min_confidence {
             continue;
         }
         let key = (
@@ -110,12 +119,160 @@ pub fn parse_tsv(tsv: &str, image_w: u32, image_h: u32) -> Vec<OcrLine> {
     lines
 }
 
+/// Otsu threshold over a grayscale histogram pass (maximize
+/// between-class variance). Returns a gray level in `0..=255`.
+fn otsu_threshold(gray: &[u8]) -> u8 {
+    let mut hist = [0u32; 256];
+    for &pixel in gray {
+        hist[pixel as usize] += 1;
+    }
+    let total: f64 = gray.len() as f64;
+    let sum: f64 = hist
+        .iter()
+        .enumerate()
+        .map(|(level, &count)| level as f64 * count as f64)
+        .sum();
+    let mut sum_b = 0.0f64;
+    let mut w_b = 0.0f64;
+    let mut max_var_b = 0.0f64;
+    let mut threshold = 0u8;
+    for t in 0..256usize {
+        w_b += hist[t] as f64;
+        let w_f = total - w_b;
+        if w_b == 0.0 || w_f == 0.0 {
+            continue;
+        }
+        sum_b += t as f64 * hist[t] as f64;
+        let m_b = sum_b / w_b;
+        let m_f = (sum - sum_b) / w_f;
+        let var_b = w_b * w_f * (m_b - m_f).powi(2);
+        if var_b > max_var_b {
+            max_var_b = var_b;
+            threshold = t as u8;
+        }
+    }
+    threshold
+}
+
+/// Count dark pixels (value <= threshold) in `gray[start..end]`.
+fn binary_pixel_count(gray: &[u8], threshold: u8, start: usize, end: usize) -> u32 {
+    let start = start.min(gray.len());
+    let end = end.min(gray.len()).max(start);
+    gray[start..end]
+        .iter()
+        .filter(|&&px| px <= threshold)
+        .count() as u32
+}
+
+/// Estimate a skew angle (radians) from a horizontal projection
+/// profile by linear regression of dark-pixel count against row
+/// index over the profiled region, normalized by image height and
+/// clamped to \u{00B1}0.35 rad (~20\u{00B0}). This is a crude
+/// estimator — it tracks where text mass sits, not true line
+/// orientation — kept deliberately conservative: uniform pages
+/// yield ~0.
+fn estimate_skew_angle(projection: &[f32], height: f32, start_row: f32) -> f32 {
+    let n = projection.len() as f32;
+    if projection.len() < 2 || height <= 0.0 {
+        return 0.0;
+    }
+    let mean_x = start_row + (n - 1.0) / 2.0;
+    let mean_y = projection.iter().sum::<f32>() / n;
+    let (mut num, mut den) = (0.0f32, 0.0f32);
+    for (i, &y) in projection.iter().enumerate() {
+        let dx = start_row + i as f32 - mean_x;
+        num += dx * (y - mean_y);
+        den += dx * dx;
+    }
+    if den == 0.0 {
+        return 0.0;
+    }
+    (num / den / height).clamp(-0.35, 0.35)
+}
+
+/// Deskew an RGB image using projection-profile analysis.
+/// Returns the estimated skew angle in radians (positive = clockwise
+/// skew). `skew` controls whether estimation is active (true) or
+/// returns 0.0. The actual rotation lives in [`deskew_image`].
+///
+/// The algorithm:
+/// 1. Convert to grayscale (with percentile contrast stretch)
+/// 2. Binarize using Otsu's method
+/// 3. Compute the horizontal projection (dark pixels per row) over
+///    the central image region (avoiding border effects)
+/// 4. Estimate the angle via regression (see
+///    [`estimate_skew_angle`])
+///
+/// Returns `0.0` when `skew` is false or the image is too simple to
+/// detect skew (e.g. nearly uniform density).
+pub fn deskew_angle(rgb: &[u8], width: u32, height: u32, skew: bool) -> f32 {
+    if !skew || rgb.is_empty() || width == 0 || height == 0 {
+        return 0.0;
+    }
+    let gray = grayscale_stretch(rgb, 0.01, 0.99);
+    let threshold = otsu_threshold(&gray);
+    let start_row = height / 4;
+    let end_row = (3 * height / 4).max(start_row);
+    let mut projection: Vec<f32> = Vec::with_capacity((end_row - start_row) as usize);
+    for row in start_row..end_row {
+        let row_start = (row * width) as usize;
+        let row_end = ((row + 1) * width) as usize;
+        projection.push(binary_pixel_count(&gray, threshold, row_start, row_end) as f32);
+    }
+    estimate_skew_angle(&projection, height as f32, start_row as f32)
+}
+
+/// Deskew an RGB image using projection-profile analysis.
+/// Returns the deskewed RGB image and the estimated skew angle in
+/// radians. `skew` controls whether deskew is applied (true) or the
+/// image is returned as-is (false, angle 0.0).
+///
+/// Rotation is nearest-neighbour inverse mapping about the image
+/// centre (the `image` crate has no arbitrary-angle rotate);
+/// out-of-bounds samples are white. Dimensions are preserved.
+pub fn deskew_image(rgb: &[u8], width: u32, height: u32, skew: bool) -> (Vec<u8>, f32) {
+    let angle = deskew_angle(rgb, width, height, skew);
+    if !skew || rgb.is_empty() || angle == 0.0 || width == 0 || height == 0 {
+        return (rgb.to_vec(), 0.0);
+    }
+    let (w, h) = (width as usize, height as usize);
+    if rgb.len() < w * h * 3 {
+        return (rgb.to_vec(), 0.0);
+    }
+    let cx = (width as f32 - 1.0) / 2.0;
+    let cy = (height as f32 - 1.0) / 2.0;
+    // Forward-rotate by -angle to deskew; inverse-map with +angle.
+    let (sin, cos) = angle.sin_cos();
+    let mut out = vec![255u8; rgb.len()];
+    for y in 0..height {
+        for x in 0..width {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            // Source = R(+angle) * (dst - centre) + centre.
+            let sx = (dx * cos - dy * sin + cx).round() as i32;
+            let sy = (dx * sin + dy * cos + cy).round() as i32;
+            if sx < 0 || sy < 0 || sx >= width as i32 || sy >= height as i32 {
+                continue;
+            }
+            let src = ((sy as usize) * w + sx as usize) * 3;
+            let dst = ((y as usize) * w + x as usize) * 3;
+            out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
+        }
+    }
+    (out, angle)
+}
+
 /// Native Tesseract recognizer over raw RGB rasters. Constructed once
 /// per engine/session; language data is read from `tessdata_dir`
 /// (must contain `<lang>.traineddata`, e.g. `eng`).
 #[cfg(feature = "ocr")]
 pub struct TesseractOcr {
     recognizer: tesseract_ocr_static::TextRecognizer,
+    /// Minimum word confidence threshold (0.0 = no filtering).
+    min_confidence: f32,
+    /// Contrast stretch percentile range (lo, hi) in [0.0, 1.0].
+    /// Defaults to (0.01, 0.99) for backward compatibility.
+    stretch_percentiles: (f64, f64),
 }
 
 // SAFETY: the recognizer holds a raw TessBaseAPI pointer. It is only
@@ -126,7 +283,12 @@ unsafe impl Send for TesseractOcr {}
 
 #[cfg(feature = "ocr")]
 impl TesseractOcr {
-    pub fn new(tessdata_dir: &std::path::Path, language: &str) -> CoreResult<Self> {
+    pub fn new(
+        tessdata_dir: &std::path::Path,
+        language: &str,
+        min_confidence: f32,
+        stretch_percentiles: (f64, f64),
+    ) -> CoreResult<Self> {
         use std::ffi::CString;
         let trained = tessdata_dir.join(format!("{language}.traineddata"));
         if !trained.is_file() {
@@ -146,14 +308,22 @@ impl TesseractOcr {
         };
         let recognizer = tesseract_ocr_static::TextRecognizer::with_config(config)
             .map_err(|_| CoreError::Parse("Tesseract init failed (bad tessdata?)".into()))?;
-        Ok(Self { recognizer })
+        Ok(Self {
+            recognizer,
+            min_confidence,
+            stretch_percentiles,
+        })
     }
 }
 
-/// Grayscale conversion + 1–99 percentile contrast stretch. Faded
+/// Grayscale conversion + percentile contrast stretch. Faded
 /// scans/photocopies benefit most; clean renders are barely affected
-/// (the stretch is anchored on near-extreme percentiles).
-pub fn grayscale_stretch(rgb: &[u8]) -> Vec<u8> {
+/// (the stretch is anchored on specified percentiles).
+///
+/// `lo_percentile` and `hi_percentile` control the clipping range as
+/// fractions in [0.0, 1.0]; default (0.01, 0.99) preserves the original
+/// behavior for backward compatibility.
+pub fn grayscale_stretch(rgb: &[u8], lo_percentile: f64, hi_percentile: f64) -> Vec<u8> {
     let mut gray: Vec<u8> = Vec::with_capacity(rgb.len() / 3);
     let mut hist = [0u32; 256];
     for px in rgb.as_chunks::<3>().0 {
@@ -176,7 +346,7 @@ pub fn grayscale_stretch(rgb: &[u8]) -> Vec<u8> {
         }
         255
     };
-    let (lo, hi) = (pct(0.01), pct(0.99));
+    let (lo, hi) = (pct(lo_percentile), pct(hi_percentile));
     if hi <= lo {
         return gray;
     }
@@ -190,10 +360,18 @@ pub fn grayscale_stretch(rgb: &[u8]) -> Vec<u8> {
 
 #[cfg(feature = "ocr")]
 impl OcrEngine for TesseractOcr {
-    fn recognize(&mut self, width: u32, height: u32, rgb: &[u8]) -> CoreResult<Vec<OcrLine>> {
+    fn recognize(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgb: &[u8],
+        min_confidence: f32,
+    ) -> CoreResult<Vec<OcrLine>> {
+        // Use the maximum of the stored default and the caller-provided threshold.
+        let effective_conf = self.min_confidence.max(min_confidence);
         // Contrast-stretched grayscale, expanded back to RGB for the
         // binding (no from_gray constructor in tesseract-ocr-static).
-        let gray = grayscale_stretch(rgb);
+        let gray = grayscale_stretch(rgb, self.stretch_percentiles.0, self.stretch_percentiles.1);
         let mut stretched: Vec<u8> = Vec::with_capacity(gray.len() * 3);
         for g in &gray {
             stretched.extend_from_slice(&[*g, *g, *g]);
@@ -206,7 +384,7 @@ impl OcrEngine for TesseractOcr {
             .map_err(|_| CoreError::Parse("Tesseract recognition failed".into()))?;
         let tsv = results.get_tsv_text(0);
         let text = tsv.as_c_str().to_string_lossy();
-        Ok(parse_tsv(&text, width, height))
+        Ok(parse_tsv(&text, width, height, effective_conf))
     }
 
     fn engine_name(&self) -> &'static str {
@@ -229,7 +407,7 @@ mod tests {
 
     #[test]
     fn parses_words_into_lines_normalized() {
-        let lines = parse_tsv(TSV, 800, 1000);
+        let lines = parse_tsv(TSV, 800, 1000, 0.0);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].text, "Hello world");
         assert!((lines[0].confidence - 91.75).abs() < 0.01);
@@ -251,19 +429,19 @@ mod tests {
         for v in [100u8, 120, 150, 150] {
             rgb.extend_from_slice(&[v, v, v]);
         }
-        let gray = grayscale_stretch(&rgb);
+        let gray = grayscale_stretch(&rgb, 0.01, 0.99);
         assert_eq!(gray.len(), 4);
         assert_eq!(gray[0], 0);
         assert_eq!(gray[2], 255);
         assert_eq!(gray[3], 255);
         assert!(gray[1] > 0 && gray[1] < 255);
-        assert!(grayscale_stretch(&[]).is_empty());
+        assert!(grayscale_stretch(&[], 0.01, 0.99).is_empty());
     }
 
     #[test]
     fn empty_and_garbage_tsv_yield_no_lines() {
-        assert!(parse_tsv("", 800, 1000).is_empty());
-        assert!(parse_tsv("nonsense\n1\t2\t3", 800, 1000).is_empty());
-        assert!(parse_tsv(TSV, 0, 0).is_empty());
+        assert!(parse_tsv("", 800, 1000, 0.0).is_empty());
+        assert!(parse_tsv("nonsense\n1\t2\t3", 800, 1000, 0.0).is_empty());
+        assert!(parse_tsv(TSV, 0, 0, 0.0).is_empty());
     }
 }

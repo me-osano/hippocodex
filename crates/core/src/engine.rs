@@ -61,8 +61,17 @@ pub trait DocumentRenderer: Send {
 /// and must honour an internal timeout rather than hang forever.
 /// Returned boxes are normalized to the image (== display page
 /// fractions when the raster is a full-page render).
+///
+/// `min_confidence` is a per-word confidence threshold (0.0 = no filtering);
+/// words below this threshold are dropped before line reconstruction.
 pub trait OcrEngine: Send {
-    fn recognize(&mut self, width: u32, height: u32, rgb: &[u8]) -> CoreResult<Vec<OcrLine>>;
+    fn recognize(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgb: &[u8],
+        min_confidence: f32,
+    ) -> CoreResult<Vec<OcrLine>>;
     /// Engine identifier stamped into provenance logs (e.g. "tesseract").
     fn engine_name(&self) -> &'static str {
         "ocr"

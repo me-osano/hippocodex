@@ -44,6 +44,13 @@ pub struct PdfEngine {
     tessdata_dir: Option<PathBuf>,
     #[cfg(feature = "ocr")]
     ocr_language: std::sync::Mutex<String>,
+    /// Minimum word confidence threshold for OCR (0.0 = no filtering).
+    #[cfg(feature = "ocr")]
+    ocr_min_confidence: f32,
+    /// Contrast stretch percentile range for OCR (lo, hi) in [0.0, 1.0].
+    /// Defaults to (0.01, 0.99) for backward compatibility.
+    #[cfg(feature = "ocr")]
+    ocr_stretch_percentiles: (f64, f64),
     #[cfg(feature = "ocr")]
     ocr_recognizer: std::sync::Mutex<Option<(String, crate::ocr::TesseractOcr)>>,
     #[cfg(feature = "ocr")]
@@ -93,6 +100,10 @@ impl PdfEngine {
             tessdata_dir: None,
             #[cfg(feature = "ocr")]
             ocr_language: std::sync::Mutex::new("eng".to_string()),
+            #[cfg(feature = "ocr")]
+            ocr_min_confidence: 0.0,
+            #[cfg(feature = "ocr")]
+            ocr_stretch_percentiles: (0.01, 0.99),
             #[cfg(feature = "ocr")]
             ocr_recognizer: std::sync::Mutex::new(None),
             #[cfg(feature = "ocr")]
@@ -374,14 +385,20 @@ impl PdfEngine {
         if guard.as_ref().map(|(lang, _)| lang.as_str()) != Some(language.as_str()) {
             *guard = Some((
                 language.clone(),
-                crate::ocr::TesseractOcr::new(&dir, &language)?,
+                crate::ocr::TesseractOcr::new(
+                    &dir,
+                    &language,
+                    self.ocr_min_confidence,
+                    self.ocr_stretch_percentiles,
+                )?,
             ));
         }
-        guard
-            .as_mut()
-            .expect("just initialized")
-            .1
-            .recognize(width, height, rgb)
+        guard.as_mut().expect("just initialized").1.recognize(
+            width,
+            height,
+            rgb,
+            self.ocr_min_confidence,
+        )
     }
 
     /// OCR one scanned page (feature `ocr`): render at 300 dpi
@@ -404,13 +421,19 @@ impl PdfEngine {
         if guard.as_ref().map(|(lang, _)| lang.as_str()) != Some(language.as_str()) {
             *guard = Some((
                 language.clone(),
-                crate::ocr::TesseractOcr::new(&dir, &language)?,
+                crate::ocr::TesseractOcr::new(
+                    &dir,
+                    &language,
+                    self.ocr_min_confidence,
+                    self.ocr_stretch_percentiles,
+                )?,
             ));
         }
         let lines = guard.as_mut().expect("just initialized").1.recognize(
             rgb.width(),
             rgb.height(),
             rgb.as_raw(),
+            self.ocr_min_confidence,
         )?;
         drop(guard);
         self.ocr_cache.lock().unwrap().insert(page, lines.clone());
