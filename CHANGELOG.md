@@ -27,6 +27,12 @@ into the release description.
 - **Post-update changelog wizard**: the first launch after an update
   walks through what changed, one page per skipped release.
 
+### Changed
+
+- **List and table line spacing**: lists and tables now sit 0.2
+  tighter than the (renamed) body line spacing setting, derived
+  automatically from it.
+
 ### Fixed
 
 - **Table reopen**: the paragraph after a table is no longer absorbed

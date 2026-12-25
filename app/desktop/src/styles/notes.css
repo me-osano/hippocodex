@@ -2396,6 +2396,10 @@
 
 .notes-rich .ProseMirror ul,
 .notes-rich .ProseMirror ol {
+	/* Lists sit 0.2 tighter than the body line spacing
+	   (--note-list-line-height derives from the body setting in
+	   NotesView; fallback matches the 1.5 default body). */
+	line-height: var(--note-list-line-height, 1.3);
 	padding-left: 1.5em;
 	margin: 0 0 0.75em;
 }
@@ -2630,7 +2634,9 @@
 	   inline style/data attrs): vertically centred, start-aligned. */
 	vertical-align: middle;
 	text-align: left;
-	line-height: var(--note-table-line-height, 1.5);
+	/* Tables sit 0.2 tighter than the body line spacing (derived
+	   in NotesView; fallback matches the 1.5 default body). */
+	line-height: var(--note-table-line-height, 1.3);
 	border: 0;
 	border-top: 1px solid var(--line);
 	border-left: 1px solid var(--line);

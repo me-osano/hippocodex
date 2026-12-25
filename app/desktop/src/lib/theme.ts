@@ -184,6 +184,16 @@ export const DEFAULT_NOTES_SETTINGS: NotesSettings = {
   sheetDocumentTheme: "light",
 };
 
+/** Lists and tables sit this much tighter than the body line
+ *  spacing (the user-facing `lineHeight` setting, which is the
+ *  default body spacing). Floored at 1 so a tight body setting
+ *  never crushes list/table text. */
+export const COMPACT_LINE_HEIGHT_DELTA = 0.2;
+
+export function compactLineHeight(bodyLineHeight: number): number {
+	return Math.round(Math.max(1, bodyLineHeight - COMPACT_LINE_HEIGHT_DELTA) * 100) / 100;
+}
+
 function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
   const n = typeof value === "number" && Number.isFinite(value) ? value : fallback;
   return Math.min(max, Math.max(min, n));

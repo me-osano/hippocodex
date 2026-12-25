@@ -4,6 +4,7 @@ import {
 	readAppearance,
 	readNotesSettings,
 	NOTES_SETTINGS_STORAGE_KEY,
+	compactLineHeight,
 } from "./theme";
 
 function stubStorage(initial: Record<string, string> = {}) {
@@ -30,6 +31,20 @@ describe("normalizeThemeId", () => {
 		expect(normalizeThemeId("amoled")).toBe("matte-lavish");
 		expect(normalizeThemeId("bogus")).toBe("dark");
 		expect(normalizeThemeId(undefined)).toBe("dark");
+	});
+});
+
+describe("compactLineHeight", () => {
+	it("sits 0.2 below the body line height", () => {
+		expect(compactLineHeight(1.5)).toBe(1.3);
+		expect(compactLineHeight(1.8)).toBe(1.6);
+		expect(compactLineHeight(2.5)).toBe(2.3);
+	});
+
+	it("floors at 1 and rounds away float noise", () => {
+		expect(compactLineHeight(1.1)).toBe(1);
+		expect(compactLineHeight(1)).toBe(1);
+		expect(compactLineHeight(1.65)).toBe(1.45);
 	});
 });
 

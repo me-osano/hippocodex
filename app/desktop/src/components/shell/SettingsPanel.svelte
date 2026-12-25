@@ -844,14 +844,14 @@
 
 							<div class="settings-row">
 								<div>
-									<span class="settings-row-label">Line spacing</span>
-									<p class="settings-help">Vertical spacing between lines in note editors, including inside tables.</p>
+									<span class="settings-row-label">Body line spacing</span>
+									<p class="settings-help">Vertical spacing between lines of body text in note editors. Lists and tables sit 0.2 tighter.</p>
 								</div>
 								<MenuSelect
 									value={String(notesSettings.lineHeight)}
 									options={NOTE_LINE_HEIGHT_OPTIONS}
 									onChange={(value) => onNotesSettingsChange({ ...notesSettings, lineHeight: value === "custom" ? 1.5 : Number(value) })}
-									label="Line spacing"
+									label="Body line spacing"
 									align="right"
 								/>
 							</div>

@@ -102,7 +102,7 @@
 		setNoteTags,
 		type NoteSummary,
 	} from "../../lib/api";
-	import { READING_WIDTHS, type NotesSettings } from "../../lib/theme";
+	import { READING_WIDTHS, compactLineHeight, type NotesSettings } from "../../lib/theme";
 	import { notesNodeViews } from "../../lib/notesNodeViews";
 	import NotesListPane from "./NotesListPane.svelte";
 	import { formatDateOnly, formatWhen } from "../../lib/format";
@@ -590,7 +590,7 @@
 		"google-sans": '"Google Sans", ui-sans-serif, system-ui, sans-serif',
 	};
 	const editorStyle = $derived(
-		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}; --note-table-line-height: ${notesSettings.lineHeight}; --note-table-radius: ${notesSettings.tableCornerRadius}px; --note-title-divider-color: ${notesSettings.showTitleDivider ? "var(--line)" : "transparent"}`,
+		`font-family: ${FONT_FAMILIES[notesSettings.fontFamily]}; font-size: ${notesSettings.fontSize}px; line-height: ${notesSettings.lineHeight}; --notes-reading-width: ${READING_WIDTHS[notesSettings.readingWidth]}; --note-table-line-height: ${compactLineHeight(notesSettings.lineHeight)}; --note-list-line-height: ${compactLineHeight(notesSettings.lineHeight)}; --note-table-radius: ${notesSettings.tableCornerRadius}px; --note-title-divider-color: ${notesSettings.showTitleDivider ? "var(--line)" : "transparent"}`,
 	);
 
 	const dirty = $derived(selectedId !== null && draft !== savedBody);
