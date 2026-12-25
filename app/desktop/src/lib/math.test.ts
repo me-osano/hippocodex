@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	MATH_SNIPPETS,
 	insertMathSnippet,
 	normalizeMathLatex,
 	renderMath,
@@ -74,6 +75,22 @@ describe("unknownCommands", () => {
 describe("normalizeMathLatex", () => {
 	it("collapses newlines to single spaces and trims", () => {
 		expect(normalizeMathLatex("  \\frac{a}{b}\n + x^2 \n")).toBe("\\frac{a}{b} + x^2");
+	});
+});
+
+describe("MATH_SNIPPETS", () => {
+	it("places ≥ beside ≤, offers sin/cos/tan, and has no Pi toggle", () => {
+		const labels = MATH_SNIPPETS.map((s) => s.label);
+		expect(labels).not.toContain("π");
+		expect(labels.indexOf("≥")).toBe(labels.indexOf("≤") + 1);
+		// Binomial sits immediately before Matrix, at the palette's end.
+		expect(labels.indexOf("(ₙₖ)")).toBe(labels.indexOf("▦") - 1);
+		for (const fn of ["sin", "cos", "tan"]) {
+			const snippet = MATH_SNIPPETS.find((s) => s.label === fn);
+			expect(snippet, fn).toBeDefined();
+			expect(renderMath(snippet!.insert)).toContain("math-func");
+		}
+		expect(renderMath("\\ge")).toContain("≥");
 	});
 });
 

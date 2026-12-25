@@ -2247,9 +2247,8 @@
 	font-size: 1.15em;
 }
 
-.math-editor-preview-empty {
-	color: var(--ink-faint);
-	font-style: italic;
+.math-editor-preview[hidden] {
+	display: none;
 }
 
 .math-editor-warn {
@@ -2282,6 +2281,85 @@
 
 .math-editor-snippet:hover {
 	background: var(--accent-soft);
+}
+
+/* Plain-DOM twin of the app tooltip (shared/Tooltip.svelte .app-tooltip)
+   for snippet buttons inside the ProseMirror node view. */
+.math-snippet-tooltip {
+	position: fixed;
+	z-index: 990;
+	display: none;
+	align-items: center;
+	gap: 7px;
+	max-width: 280px;
+	padding: 6px 9px;
+	border: 1px solid var(--line-strong);
+	border-radius: 7px;
+	background: var(--bg-elevated);
+	color: var(--ink);
+	box-shadow: var(--shadow-float);
+	font-family: var(--font-ui);
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.35;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.math-snippet-tooltip.is-visible {
+	display: inline-flex;
+}
+
+.math-snippet-tooltip.is-bottom {
+	animation: math-tooltip-in-bottom 110ms ease-out;
+}
+
+.math-snippet-tooltip.is-top {
+	animation: math-tooltip-in-top 110ms ease-out;
+}
+
+.math-snippet-tooltip::after {
+	position: absolute;
+	left: var(--tooltip-arrow-x, 50%);
+	width: 7px;
+	height: 7px;
+	background: var(--bg-elevated);
+	content: "";
+	transform: translateX(-50%) rotate(45deg);
+}
+
+.math-snippet-tooltip.is-bottom::after {
+	top: -4px;
+	border-top: 1px solid var(--line-strong);
+	border-left: 1px solid var(--line-strong);
+}
+
+.math-snippet-tooltip.is-top::after {
+	bottom: -4px;
+	border-right: 1px solid var(--line-strong);
+	border-bottom: 1px solid var(--line-strong);
+}
+
+@keyframes math-tooltip-in-bottom {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+@keyframes math-tooltip-in-top {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
 }
 
 .math-editor-footer {

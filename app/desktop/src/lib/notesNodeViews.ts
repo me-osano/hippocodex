@@ -220,6 +220,8 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 		const preview = document.createElement("span");
 		preview.className = "math-editor-preview";
 		preview.setAttribute("aria-hidden", "true");
+		// Shown only while the source has input (no empty placeholder).
+		preview.hidden = true;
 
 		const warn = document.createElement("span");
 		warn.className = "math-editor-warn";
@@ -229,6 +231,62 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 		snippets.className = "math-editor-snippets";
 		snippets.setAttribute("role", "group");
 		snippets.setAttribute("aria-label", "Insert math symbol");
+
+		// Snippet tooltips mirror the app-wide Tooltip component
+		// (shared/Tooltip.svelte): same box, arrow, flip and clamp,
+		// reimplemented for plain DOM since a node view can't mount
+		// Svelte. Native `title` is avoided — its style/timing differ.
+		const tooltip = document.createElement("span");
+		tooltip.className = "math-snippet-tooltip";
+		tooltip.id = `math-tooltip-${Math.random().toString(36).slice(2)}`;
+		tooltip.setAttribute("role", "tooltip");
+		let tooltipTrigger: HTMLButtonElement | null = null;
+		const hideTooltip = () => {
+			tooltip.classList.remove("is-visible", "is-bottom", "is-top");
+			if (tooltipTrigger) {
+				tooltipTrigger.removeAttribute("aria-describedby");
+				tooltipTrigger = null;
+			}
+			window.removeEventListener("scroll", hideTooltip, true);
+		};
+		const showTooltip = (trigger: HTMLButtonElement, label: string) => {
+			if (tooltipTrigger) tooltipTrigger.removeAttribute("aria-describedby");
+			tooltipTrigger = trigger;
+			trigger.setAttribute("aria-describedby", tooltip.id);
+			tooltip.textContent = label;
+			tooltip.classList.remove("is-bottom", "is-top");
+			tooltip.style.visibility = "hidden";
+			tooltip.classList.add("is-visible");
+			const size = tooltip.getBoundingClientRect();
+			const width = size.width || 88;
+			const height = size.height || 28;
+			const rect = trigger.getBoundingClientRect();
+			const clamp = (v: number, min: number, max: number) =>
+				Math.min(Math.max(v, min), Math.max(min, max));
+			const GAP = 8;
+			const EDGE = 8;
+			const left = clamp(
+				rect.left + rect.width / 2 - width / 2,
+				EDGE,
+				Math.max(EDGE, window.innerWidth - width - EDGE),
+			);
+			const spaceBelow = window.innerHeight - rect.bottom - GAP;
+			const below = spaceBelow >= height || spaceBelow >= rect.top - GAP;
+			const top = clamp(
+				below ? rect.bottom + GAP : rect.top - GAP - height,
+				EDGE,
+				Math.max(EDGE, window.innerHeight - height - EDGE),
+			);
+			tooltip.classList.add(below ? "is-bottom" : "is-top");
+			tooltip.style.setProperty(
+				"--tooltip-arrow-x",
+				`${clamp(rect.left + rect.width / 2 - left, 12, Math.max(12, width - 12))}px`,
+			);
+			tooltip.style.left = `${left}px`;
+			tooltip.style.top = `${top}px`;
+			tooltip.style.visibility = "visible";
+			window.addEventListener("scroll", hideTooltip, true);
+		};
 
 		const footer = document.createElement("span");
 		footer.className = "math-editor-footer";
@@ -253,8 +311,11 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 			b.type = "button";
 			b.className = "math-editor-snippet";
 			b.textContent = snippet.label;
-			b.title = snippet.title;
 			b.setAttribute("aria-label", `Insert ${snippet.title.toLowerCase()}`);
+			b.addEventListener("mouseenter", () => showTooltip(b, snippet.title));
+			b.addEventListener("mouseleave", hideTooltip);
+			b.addEventListener("focus", () => showTooltip(b, snippet.title));
+			b.addEventListener("blur", hideTooltip);
 			b.addEventListener("click", () => {
 				const start = textarea.selectionStart ?? textarea.value.length;
 				const end = textarea.selectionEnd ?? start;
@@ -268,7 +329,7 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 		}
 
 		editor.append(textarea, preview, warn, snippets, footer);
-		dom.append(renderEl, editor);
+		dom.append(renderEl, editor, tooltip);
 
 		let current = node;
 		let editorOpen = false;
@@ -286,9 +347,9 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 
 		const updatePreview = () => {
 			const draft = textarea.value;
-			preview.innerHTML = draft.trim()
-				? renderMath(draft)
-				: '<span class="math-editor-preview-empty">Live preview</span>';
+			const hasInput = draft.trim() !== "";
+			preview.hidden = !hasInput;
+			preview.innerHTML = hasInput ? renderMath(draft) : "";
 			const unknown = unknownCommands(draft);
 			warn.hidden = unknown.length === 0;
 			if (unknown.length) {
@@ -325,6 +386,7 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 		const closeEditor = () => {
 			editorOpen = false;
 			clickStage = 0;
+			hideTooltip();
 			dom.classList.remove("is-editing");
 		};
 
@@ -408,6 +470,7 @@ export const notesNodeViews: Record<string, NodeViewConstructor> = {
 			dom,
 			destroy() {
 				dom.removeEventListener("math:open", openFromKey);
+				hideTooltip();
 			},
 			stopEvent(event) {
 				return editor.contains(event.target as Node);

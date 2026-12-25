@@ -2430,13 +2430,11 @@
 					placeholder={"LaTeX, e.g. \\frac{a}{b} + x^2"}
 					aria-label="LaTeX source"
 				></textarea>
-				<div class="math-popup-preview" aria-hidden="true">
-					{#if mathDraft.trim()}
+				{#if mathDraft.trim()}
+					<div class="math-popup-preview" aria-hidden="true">
 						{@html renderMath(mathDraft)}
-					{:else}
-						<span class="math-editor-preview-empty">Live preview</span>
-					{/if}
-				</div>
+					</div>
+				{/if}
 				{#if unknownCommands(mathDraft).length}
 					<div class="math-editor-warn" role="status">
 						Unsupported: {unknownCommands(mathDraft).map((n) => `\\${n}`).join(", ")}
@@ -2444,24 +2442,12 @@
 				{/if}
 				<div class="math-editor-snippets" role="group" aria-label="Insert math symbol">
 					{#each MATH_SNIPPETS as snippet (snippet.insert)}
-						<button
-							type="button"
+						<TooltipButton
+							label={snippet.title}
 							class="math-editor-snippet"
-							title={snippet.title}
 							aria-label={`Insert ${snippet.title.toLowerCase()}`}
-							onclick={() => insertMathPopupSnippet(snippet)}>{snippet.label}</button>
+							onclick={() => insertMathPopupSnippet(snippet)}>{snippet.label}</TooltipButton>
 					{/each}
-				</div>
-				<div class="math-editor-footer">
-					<span class="math-editor-hint">Enter ↵ insert · Esc cancel</span>
-					<span class="math-editor-actions">
-						<button type="button" class="math-editor-btn" onclick={cancelMathPopup}>Cancel</button>
-						<button
-							type="button"
-							class="math-editor-btn math-editor-btn-primary"
-							disabled={!mathDraft.trim()}
-							onclick={() => confirmMathPopup()}>Insert math</button>
-					</span>
 				</div>
 			</div>
 		{/if}

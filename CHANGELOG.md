@@ -29,6 +29,11 @@ into the release description.
 
 ### Changed
 
+- **Math popup**: added sin/cos/tan function snippets and ≥ beside ≤,
+  removed the Insert/Cancel footer (Enter/Esc and click-away still
+  apply), snippet hints now use the standard app tooltip, the preview
+  only appears once LaTeX is typed, and the Pi snippet is gone
+  (Binomial now sits beside Matrix).
 - **List and table line spacing**: lists and tables now sit 0.2
   tighter than the (renamed) body line spacing setting, derived
   automatically from it.
