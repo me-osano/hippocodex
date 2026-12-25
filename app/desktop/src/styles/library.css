@@ -617,19 +617,22 @@
 
 /* Row/card checkboxes: hidden until hover/focus, always visible once
    anything is selected (previous-build parity). Space stays reserved,
-   so rows never shift. */
+   so rows never shift. Visibility is driven only by state classes
+   (.is-selection-active) and hover/focus — deliberately NOT by the
+   native :checked pseudo-state (the DOM checkedness can diverge
+   from state after programmatic clears, leaving ghost boxes) and
+   with no opacity transition (WebKitGTK leaves transitioned boxes
+   painted after a bulk action clears the selection until the next
+   hover repaint). */
 .library-row-select,
 .library-card-select {
   opacity: 0;
-  transition: opacity 120ms ease;
 }
 
 .library-row:hover .library-row-select,
 .library-row:focus-within .library-row-select,
 .library-card:hover .library-card-select,
 .library-card:focus-within .library-card-select,
-.library-row-select:checked,
-.library-card-select:checked,
 .library-list.is-selection-active .library-row-select,
 .library-grid.is-selection-active .library-card-select {
   opacity: 1;

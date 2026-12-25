@@ -405,8 +405,12 @@
 
 	async function bulkAdd(kind: "collection" | "tag", labelId: string) {
 		if (!onBulkAddLabel || !labelId) return;
-		await onBulkAddLabel([...checkedIds], kind, labelId);
+		// Clear synchronously before awaiting (like the other bulk
+		// paths): the selection — and its checkboxes — must not
+		// linger across the action's refresh re-render.
+		const ids = [...checkedIds];
 		checkedIds = new Set();
+		await onBulkAddLabel(ids, kind, labelId);
 	}
 
 	const collectionCounts = $derived.by(() => {
