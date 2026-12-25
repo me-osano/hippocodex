@@ -11,6 +11,9 @@ default = []
 # reports EngineUnavailable, so scheduling/storage/UI still build and test
 # on machines without the native library.
 pdfium = ["dep:pdfium-render", "lopdf"]
+# Pure-Rust rendering via Hayro (Phase 0 spike: dual-engine alongside
+# PDFium, not yet the default). See docs/research/HAYRO-SPIKE.md.
+hayro = ["dep:hayro", "lopdf"]
 # lopdf text extraction (`lopdf_text` module) without PDFium rendering.
 lopdf = ["dep:lopdf"]
 # Native Tesseract OCR (statically linked prebuilt leptonica+tesseract,
@@ -26,12 +29,17 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 quick-xml = "0.41"
 pdfium-render = { version = "0.8", optional = true }
+hayro = { version = "0.10", optional = true }
 lopdf = { version = "0.42", optional = true }
 tesseract-ocr-static = { version = "0.1.2", optional = true }
 
 [[example]]
 name = "smoke"
 required-features = ["pdfium"]
+
+[[example]]
+name = "hayro-spike"
+required-features = ["pdfium", "hayro"]
 
 [lints]
 workspace = true

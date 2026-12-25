@@ -432,6 +432,34 @@ fn err_string(e: CoreError) -> String {
     e.to_string()
 }
 
+/// Panic payload -> message (worker jobs must never unwind past the loop:
+/// a panicking engine call previously killed the worker thread and left
+/// every queued reply unsent. C++ segfaults (PDFium) cannot be caught
+/// this way — Hayro panics can, which is one of its Phase 1 advantages.)
+fn panic_message(label: &str, payload: &Box<dyn std::any::Any + Send>) -> String {
+    let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        // Fallback for non-string payloads (downcast the Box, not a
+        // `dyn Any` reference — the latter loses the concrete type).
+        format!("{payload:?}")
+    };
+    eprintln!("[worker] engine panic in {label}: {msg}");
+    format!("engine panic in {label}: {msg}")
+}
+
+/// Run an engine call behind `catch_unwind`, mapping errors to strings
+/// (the worker's reply currency).
+fn guard<T>(label: &str, f: impl FnOnce() -> Result<T, CoreError>) -> Result<T, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(err_string(e)),
+        Err(payload) => Err(panic_message(label, &payload)),
+    }
+}
+
 fn debug_log() -> bool {
     std::env::var_os("HIPPO_DEBUG_LOG").is_some()
 }
@@ -486,7 +514,8 @@ fn worker_loop(
                 let end = (start + INDEX_CHUNK_PAGES).min(sess.total);
                 let mut pages = Vec::with_capacity((end - start) as usize);
                 for page in start..end {
-                    let text = engine.page_text(page).unwrap_or_default();
+                    let text =
+                        guard("index-page-text", || engine.page_text(page)).unwrap_or_default();
                     let ocr_lines = if engine.page_was_ocrd(page) {
                         sess.ocrd_any = true;
                         #[cfg(all(feature = "ocr", feature = "pdfium"))]
@@ -541,10 +570,11 @@ fn worker_loop(
                 index_session = None;
                 lines_cache.clear();
                 let t0 = std::time::Instant::now();
-                let outcome = engine.open(&path, password.as_deref()).map(|info| {
-                    current_doc_hash = Some(doc_hash_of(&info.id));
-                    OpenOutcome { info }
-                });
+                let outcome =
+                    guard("open", || engine.open(&path, password.as_deref())).map(|info| {
+                        current_doc_hash = Some(doc_hash_of(&info.id));
+                        OpenOutcome { info }
+                    });
                 match &outcome {
                     Ok(out) => {
                         drain_pending_foreign(&state, &doc_hash_of(&out.info.id));
@@ -561,7 +591,7 @@ fn worker_loop(
                         current_doc_hash = None;
                     }
                 }
-                let _ = reply.send(outcome.map_err(err_string));
+                let _ = reply.send(outcome);
             }
             Job::Close { reply } => {
                 engine.close();
@@ -601,7 +631,12 @@ fn worker_loop(
                     drain_pending_key(&state, &key, "cancelled: document changed");
                     continue;
                 }
-                let result = render_with_caches(&engine, &l1, &cache_dir, &key);
+                let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    render_with_caches(&engine, &l1, &cache_dir, &key)
+                })) {
+                    Ok(r) => r,
+                    Err(payload) => Err(panic_message("render", &payload)),
+                };
                 drain_pending_key_result(&state, &key, result);
             }
             Job::RenderRgb { key, epoch, reply } => {
@@ -620,9 +655,9 @@ fn worker_loop(
                 let result = if current_doc_hash.as_deref() != Some(key.doc_hash.as_str()) {
                     Err("cancelled: document changed".to_string())
                 } else {
-                    engine
-                        .render_page_rgb(key.page, key.bucket_scale(), key.rotation)
-                        .map_err(err_string)
+                    guard("render_rgb", || {
+                        engine.render_page_rgb(key.page, key.bucket_scale(), key.rotation)
+                    })
                 };
                 let _ = reply.send(result);
             }
@@ -650,9 +685,9 @@ fn worker_loop(
                 let result = if current_doc_hash.as_deref() != Some(key.cache.doc_hash.as_str()) {
                     Err("cancelled: document changed".to_string())
                 } else {
-                    engine
-                        .render_tile_rgb(key.cache.page, rect, scale, key.cache.rotation)
-                        .map_err(err_string)
+                    guard("render_tile", || {
+                        engine.render_tile_rgb(key.cache.page, rect, scale, key.cache.rotation)
+                    })
                 };
                 let _ = reply.send(result);
             }
@@ -661,21 +696,23 @@ fn worker_loop(
                     let _ = reply.send(Ok(lines.clone()));
                     continue;
                 }
-                match engine.page_text_lines(page) {
+                match guard("text_lines", || engine.page_text_lines(page)) {
                     Ok(lines) => {
                         lines_cache.insert(page, lines.clone());
                         let _ = reply.send(Ok(lines));
                     }
                     Err(e) => {
-                        let _ = reply.send(Err(err_string(e)));
+                        let _ = reply.send(Err(e));
                     }
                 }
             }
             Job::Outline { reply } => {
-                let _ = reply.send(engine.outline().map_err(err_string));
+                let _ = reply.send(guard("outline", || engine.outline()));
             }
             Job::EmbeddedAnnotations { reply } => {
-                let _ = reply.send(engine.embedded_annotations().map_err(err_string));
+                let _ = reply.send(guard("embedded_annotations", || {
+                    engine.embedded_annotations()
+                }));
             }
             Job::SetOcrLanguage { language, reply } => {
                 let _ = &language; // used only in ocr builds below
@@ -690,13 +727,14 @@ fn worker_loop(
                 reply,
             } => {
                 #[cfg(feature = "ocr")]
-                let result = engine.recognize_raster(width, height, &rgb);
+                let result = guard("ocr_raster", || {
+                    engine.recognize_raster(width, height, &rgb)
+                });
                 #[cfg(not(feature = "ocr"))]
-                let result: Result<Vec<OcrLine>, CoreError> = Err(CoreError::EngineUnavailable(
-                    "OCR is not compiled into this build".into(),
-                ));
+                let result: Result<Vec<OcrLine>, String> =
+                    Err("OCR is not compiled into this build".to_string());
                 let _ = (width, height, &rgb);
-                let _ = reply.send(result.map_err(err_string));
+                let _ = reply.send(result);
             }
         }
     }
@@ -818,6 +856,16 @@ pub fn doc_hash_of(document_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Worker panic isolation: a panicking engine call surfaces as an
+    /// `Err` reply string instead of killing the worker thread.
+    #[test]
+    fn guard_converts_panic_to_error() {
+        let err = guard::<()>("test-panic", || panic!("boom")).unwrap_err();
+        assert!(err.contains("engine panic in test-panic: boom"), "{err}");
+        let ok: Result<u32, String> = guard("test-ok", || Ok(7));
+        assert_eq!(ok.unwrap(), 7);
+    }
 
     #[test]
     fn queue_orders_by_priority_then_seq() {

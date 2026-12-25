@@ -65,6 +65,12 @@ jobs:
         run: cargo test -p hippo-document --features pdfium,ocr
       - name: Clippy hippo-document with OCR
         run: cargo clippy -p hippo-document --features pdfium,ocr --all-targets
+      # Phase 0 Hayro spike (pure Rust; no native libs needed):
+      # tests/fixtures encrypted samples run without libpdfium.
+      - name: Test hippo-document with Hayro
+        run: cargo test -p hippo-document --features hayro
+      - name: Clippy hippo-document with Hayro
+        run: cargo clippy -p hippo-document --features hayro --all-targets
 
   frontend:
     name: Frontend (check + build)

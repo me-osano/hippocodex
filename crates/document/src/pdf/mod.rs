@@ -14,7 +14,11 @@
 //! [`layout`] (char-box -> reading-order reconstruction).
 
 pub mod engine;
+#[cfg(feature = "hayro")]
+pub mod hayro_engine;
 pub mod layout;
 
 pub use engine::{PdfEngine, TileRect, first_page_thumbnail_png};
+#[cfg(feature = "hayro")]
+pub use hayro_engine::HayroEngine;
 pub use layout::ocr_line_chars;
