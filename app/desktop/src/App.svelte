@@ -772,7 +772,6 @@
 			activeNoteTabId = tid;
 			return;
 		}
-		ensureTabsEnabled();
 		noteTabs = [...noteTabs, { id: tid, noteId, label }];
 		activeNoteTabId = tid;
 	}
@@ -967,7 +966,8 @@
 		if (isSection(entered)) {
 			if (entered === firstTabSection) {
 				// Already the first tab's section: just activate it.
-				ensureTabsEnabled();
+				// (No force-reveal: plain navigation must not show
+				// the strip when the setting is disabled.)
 				return;
 			}
 			if (suppress) {
@@ -1000,7 +1000,9 @@
 			} else if (!visitedSections.includes(entered)) {
 				visitedSections = [...visitedSections, entered];
 			}
-			ensureTabsEnabled();
+			// No force-reveal here either: arriving at a section
+			// updates the tab model, but the strip only shows when
+			// the setting (or an explicit tab action) allows it.
 		} else if (entered === "home" && !suppress) {
 			if (prevSection && prevSection === firstTabSection) {
 				// The first tab changes back to Home.
@@ -1111,7 +1113,9 @@
 	/** Explicit "Open in new tab" / "Open in split view" actions reveal
 	 *  the tab strip (session-only) so the resulting tab is visible and
 	 *  reachable — without flipping the persisted setting, whose
-	 *  default stays disabled. */
+	 *  default stays disabled. Passive navigation (opening views,
+	 *  selecting/opening notes or documents) must NOT call this: the
+	 *  persisted setting stays authoritative there. */
 	function ensureTabsEnabled() {
 		tabsForceVisible = true;
 	}
