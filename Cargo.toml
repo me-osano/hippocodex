@@ -12,6 +12,12 @@ rust-version = "1.94"
 [workspace.lints.rust]
 unsafe_code = "deny"
 
+# Vendored fork (ADR-0001 amendment): gpui-pdf 0.8.3 + hayro 0.10 bump.
+# Diffs vs upstream are kept minimal: hayro dep 0.9->0.10 (Cargo.toml) and
+# Device::push_transparency_group signature (src/text.rs) — 2 lines total.
+[patch.crates-io]
+gpui-pdf = { path = "vendor/gpui-pdf" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
