@@ -8,10 +8,33 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{div, App, Context, Entity, Render, Window, WindowOptions};
-use gpui_pdf::{PdfStyle, PdfView};
+use gpui_pdf::{PdfEvent, PdfStyle, PdfView};
 
 struct Root {
     pdf: Entity<PdfView>,
+}
+
+impl Root {
+    fn new(pdf: Entity<PdfView>, cx: &mut Context<Self>) -> Self {
+        // G4: drive the locked-state flow. A real host renders a password
+        // prompt here; the spike auto-unlocks with SPIKE_PDF_PASSWORD
+        // (default "spike", the corpus password) when LockChanged fires.
+        let password = std::env::var("SPIKE_PDF_PASSWORD").unwrap_or_else(|_| "spike".into());
+        let weak = pdf.downgrade();
+        cx.subscribe(&pdf, move |_, _, event, cx| {
+            if matches!(event, PdfEvent::LockChanged) {
+                if let Some(pdf) = weak.upgrade() {
+                    pdf.update(cx, |view, cx| {
+                        if view.is_locked() {
+                            view.unlock(password.clone(), cx);
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+        Self { pdf }
+    }
 }
 
 impl Render for Root {
@@ -37,7 +60,7 @@ fn main() {
         });
 
         cx.open_window(WindowOptions::default(), |_window, cx| {
-            cx.new(|_cx| Root { pdf })
+            cx.new(|cx| Root::new(pdf, cx))
         })
         .expect("failed to open spike window");
     });
