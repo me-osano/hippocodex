@@ -73,11 +73,11 @@ impl Render for Root {
                     .flex()
                     .gap_2()
                     .p_2()
-                    .child(div().cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                    .child(div().id("open-tab").cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
                         this.add_tab(cx);
                         cx.notify();
                     })).child("Open tab"))
-                    .child(div().cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
+                    .child(div().id("close-tab").cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
                         this.close_tab(window, cx);
                     })).child("Close tab")),
             );
