@@ -1,0 +1,19 @@
+[package]
+name = "hippo-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hippo-core = { path = "../hippo-core" }
+# Vendored fork via workspace patch (ADR-0001 amendment): low-level parse,
+# text Device, forms normalisation, outline/links.
+gpui-pdf = { version = "0.8", features = ["markup", "search", "forms"] }
+# Direct Hayro for raw-bitmap rendering (no GPUI types in this crate's API).
+hayro = "0.10"
+thiserror = "2"
