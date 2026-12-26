@@ -1,7 +1,11 @@
-//! M0 spike host (docs/SPIKE_GPUI_PDF.md, Day 1 gate):
-//! stock GPUI-pre 0.3.12 window hosting one gpui-pdf `PdfView`.
+//! M0 spike host (docs/SPIKE_GPUI_PDF.md):
+//! stock GPUI-pre 0.3.12 window hosting gpui-pdf `PdfView`(s).
 //! Usage: gpui-pdf-eval <file.pdf>
-//! Day-1 pass = builds unmodified + window opens + document scrolls.
+//!
+//! G9 harness: toolbar buttons open extra PdfView tabs (same file) and
+//! close the top one via `PdfView::release(window, cx)` before drop.
+//! Manual protocol: open/close tabs repeatedly while watching RSS —
+//! textures must be freed on close, not leaked per cycle.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -11,14 +15,27 @@ use gpui::{div, App, Context, Entity, Render, Window, WindowOptions};
 use gpui_pdf::{PdfEvent, PdfStyle, PdfView};
 
 struct Root {
-    pdf: Entity<PdfView>,
+    tabs: Vec<Entity<PdfView>>,
+    path: PathBuf,
 }
 
 impl Root {
-    fn new(pdf: Entity<PdfView>, cx: &mut Context<Self>) -> Self {
-        // G4: drive the locked-state flow. A real host renders a password
-        // prompt here; the spike auto-unlocks with SPIKE_PDF_PASSWORD
-        // (default "spike", the corpus password) when LockChanged fires.
+    fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        let mut root = Self { tabs: Vec::new(), path };
+        root.add_tab(cx);
+        root
+    }
+
+    fn add_tab(&mut self, cx: &mut Context<Self>) {
+        let pdf = cx.new(|cx| {
+            PdfView::new(
+                self.path.clone(),
+                Rc::new(PdfStyle::default),
+                Rc::new(|| 1.0),
+                cx,
+            )
+        });
+        // G4: auto-unlock on LockChanged (spike password; real hosts prompt).
         let password = std::env::var("SPIKE_PDF_PASSWORD").unwrap_or_else(|_| "spike".into());
         let weak = pdf.downgrade();
         cx.subscribe(&pdf, move |_, _, event, cx| {
@@ -33,13 +50,42 @@ impl Root {
             }
         })
         .detach();
-        Self { pdf }
+        self.tabs.push(pdf);
+    }
+
+    fn close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() > 1 {
+            let view = self.tabs.pop().expect("len checked");
+            view.update(cx, |view, cx| view.release(window, cx));
+            cx.notify();
+        }
     }
 }
 
 impl Render for Root {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.pdf.clone())
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .p_2()
+                    .child(div().cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                        this.add_tab(cx);
+                        cx.notify();
+                    })).child("Open tab"))
+                    .child(div().cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
+                        this.close_tab(window, cx);
+                    })).child("Close tab")),
+            );
+        col = match self.tabs.last() {
+            Some(pdf) => col.child(div().flex_1().child(pdf.clone())),
+            None => col.child(div().child("no tabs")),
+        };
+        col
     }
 }
 
@@ -50,17 +96,8 @@ fn main() {
     };
 
     gpui_platform::application().run(move |cx: &mut App| {
-        let pdf = cx.new(|cx| {
-            PdfView::new(
-                path.clone(),
-                Rc::new(PdfStyle::default),
-                Rc::new(|| 1.0),
-                cx,
-            )
-        });
-
         cx.open_window(WindowOptions::default(), |_window, cx| {
-            cx.new(|cx| Root::new(pdf, cx))
+            cx.new(|cx| Root::new(path.clone(), cx))
         })
         .expect("failed to open spike window");
     });
