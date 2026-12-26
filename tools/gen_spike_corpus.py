@@ -117,4 +117,61 @@ for off in offsets:
 pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
 (OUT / "05-form.pdf").write_bytes(bytes(pdf))
 
+# --- 07 many-pages: 800 pages (virtualisation / extract-all timing) ---
+c = canvas.Canvas(str(OUT / "07-many-pages.pdf"), pagesize=LETTER)
+for i in range(800):
+    c.setFont("Helvetica", 11)
+    c.drawString(72, 720, f"Page {i + 1} of 800 needle-spike-42")
+    c.showPage()
+c.save()
+
+# --- 08 RTL: Arabic text page (Noto Naskh) + ascii needle line ---
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+pdfmetrics.registerFont(TTFont("Naskh", "/usr/share/fonts/noto/NotoSansArabic-Regular.ttf"))
+c = canvas.Canvas(str(OUT / "08-rtl-arabic.pdf"), pagesize=LETTER)
+c.setFont("Naskh", 20)
+c.drawString(72, 700, "مرحبا بالعالم")
+c.setFont("Helvetica", 12)
+c.drawString(72, 660, "needle-spike-42 rtl-fixture")
+c.showPage(); c.save()
+
+# --- 09 malformed: truncated 01 + garbage bytes ---
+data = (OUT / "01-text-outline.pdf").read_bytes()
+(OUT / "09-malformed-truncated.pdf").write_bytes(data[: int(len(data) * 0.4)])
+(OUT / "09-garbage.pdf").write_bytes(b"this is not a pdf at all\n" * 20)
+
+# --- 10 encryption variants of 01 (password: spike) ---
+for name, algo in [("10-encrypted-aes256.pdf", "AES-256-R5"), ("10-encrypted-rc4.pdf", "RC4-128")]:
+    w = PdfWriter()
+    for page in PdfReader(str(OUT / "01-text-outline.pdf")).pages:
+        w.add_page(page)
+    w.encrypt(user_password="spike", owner_password="spike-owner", algorithm=algo)
+    with open(OUT / name, "wb") as f:
+        w.write(f)
+
+# --- 11 NeedAppearances-only form: text widget, /V set, NO /AP stream ---
+objs2 = []
+objs2.append(b"<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>")
+objs2.append(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+objs2.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+             b"/Resources << /Font << /Helv 6 0 R >> >> /Annots [4 0 R] /Contents 7 0 R >>")
+objs2.append(b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (preset-value) "
+             b"/Rect [100 700 320 722] /F 4 /DA (/Helv 12 Tf 0 g) >>")  # <-- no /AP
+objs2.append(b"<< /Fields [4 0 R] /NeedAppearances true >>")
+objs2.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+content2 = b"BT /Helv 14 Tf 72 750 Td (Spike form 11 NeedAppearances) Tj ET"
+objs2.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content2), content2))
+pdf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+offsets = []
+for i, body in enumerate(objs2, start=1):
+    offsets.append(len(pdf))
+    pdf += b"%d 0 obj\n%s\nendobj\n" % (i, body)
+xref = len(pdf)
+pdf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs2) + 1)
+for off in offsets:
+    pdf += b"%010d 00000 n \n" % off
+pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs2) + 1, xref)
+(OUT / "11-form-needappearances.pdf").write_bytes(bytes(pdf))
+
 print("wrote:", sorted(p.name for p in OUT.glob("*.pdf")))
