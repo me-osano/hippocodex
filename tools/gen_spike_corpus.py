@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Generate the M0 spike corpus v0 (tests/fixtures/pdf/spike/).
+
+Fresh fixtures (never copied from Kitab/AGPL). Deps: reportlab, pypdf, Pillow.
+Usage: python3 tools/gen_spike_corpus.py [outdir]
+"""
+import io, sys, zlib
+from pathlib import Path
+
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("tests/fixtures/pdf/spike")
+OUT.mkdir(parents=True, exist_ok=True)
+
+# --- 01 text + outline + needle (reportlab) ---
+from reportlab.pdfgen import canvas
+from reportlab.lib.pagesizes import LETTER
+
+p = OUT / "01-text-outline.pdf"
+c = canvas.Canvas(str(p), pagesize=LETTER)
+c.setTitle("Spike text outline")
+for i in range(3):
+    c.setFont("Helvetica", 12)
+    c.drawString(72, 720, f"Spike page {i + 1}")
+    c.drawString(72, 690, "needle-spike-42 " * 4)
+    key = f"p{i}"
+    c.bookmarkPage(key)
+    c.addOutlineEntry(f"Chapter {i + 1}", key, level=0)
+    c.showPage()
+c.save()
+
+# --- 02 rotated: first page of 01 with /Rotate 90 (pypdf) ---
+from pypdf import PdfReader, PdfWriter
+
+r = PdfReader(str(OUT / "01-text-outline.pdf"))
+w = PdfWriter()
+w.add_page(r.pages[0])
+w.pages[0].rotate(90)
+with open(OUT / "02-rotated.pdf", "wb") as f:
+    w.write(f)
+
+# --- 04 encrypted copy of 01 (user password: spike) ---
+w = PdfWriter()
+for page in PdfReader(str(OUT / "01-text-outline.pdf")).pages:
+    w.add_page(page)
+try:
+    w.encrypt(user_password="spike", owner_password="spike-owner", algorithm="AES-256-R6")
+    algo = "AES-256-R6"
+except Exception:
+    w.encrypt(user_password="spike", owner_password="spike-owner", algorithm="AES-128")
+    algo = "AES-128"
+with open(OUT / "04-encrypted.pdf", "wb") as f:
+    w.write(f)
+print("encrypted algorithm:", algo)
+
+# --- 03 scanned: image-only page, no text layer (Pillow + reportlab) ---
+from PIL import Image, ImageDraw
+from reportlab.lib.utils import ImageReader
+img = Image.new("RGB", (1240, 1754), "white")
+d = ImageDraw.Draw(img)
+d.text((80, 80), "Scanned page (image only, no text layer)", fill="black")
+d.rectangle([80, 140, 900, 300], outline="black", width=4)
+buf = io.BytesIO(); img.save(buf, format="PNG")
+c = canvas.Canvas(str(OUT / "03-scanned.pdf"), pagesize=LETTER)
+c.drawImage(ImageReader(io.BytesIO(buf.getvalue())), 0, 0, width=LETTER[0], height=LETTER[1])
+c.showPage(); c.save()
+
+# --- 05 AcroForm: text field (pre-filled, /AP) + checkbox state-dict /AP ---
+def stream(data: bytes) -> bytes:
+    return b"<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream" % (
+        len(zlib.compress(data)), zlib.compress(data))
+
+objs = []
+objs.append(b"<< /Type /Catalog /Pages 2 0 R /AcroForm 6 0 R >>")                       # 1
+objs.append(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")                               # 2
+objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /Helv 7 0 R >> >> /Annots [4 0 R 5 0 R] "
+            b"/Contents 8 0 R >>")                                                       # 3
+objs.append(b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (preset-value) "
+            b"/Rect [100 700 320 722] /F 4 /DA (/Helv 12 Tf 0 g) /AP << /N 9 0 R >> >>")  # 4 text widget
+objs.append(b"<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /V /Yes /AS /Yes "
+            b"/Rect [100 660 120 680] /F 4 /AP << /N << /Yes 10 0 R /Off 11 0 R >> >> >>")# 5 checkbox (state dict)
+objs.append(b"<< /Fields [4 0 R 5 0 R] /DA (/Helv 0 Tf 0 g) /NeedAppearances true >>")   # 6 AcroForm
+objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")  # 7
+content = b"BT /Helv 14 Tf 72 750 Td (Spike form 05) Tj ET"
+objs.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content))       # 8
+objs.append(stream(b"0 0 220 22 re S BT /Helv 12 Tf 4 6 Td (preset-value) Tj ET"))       # 9 text AP
+objs.append(stream(b"2 2 16 16 re f"))                                                   # 10 /Yes AP
+objs.append(stream(b"2 2 16 16 re S"))                                                   # 11 /Off AP
+
+pdf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+offsets = []
+for i, body in enumerate(objs, start=1):
+    offsets.append(len(pdf))
+    pdf += b"%d 0 obj\n%s\nendobj\n" % (i, body)
+xref = len(pdf)
+pdf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+for off in offsets:
+    pdf += b"%010d 00000 n \n" % off
+pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+(OUT / "05-form.pdf").write_bytes(bytes(pdf))
+
+print("wrote:", sorted(p.name for p in OUT.glob("*.pdf")))
