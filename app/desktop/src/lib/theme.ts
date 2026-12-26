@@ -94,7 +94,7 @@ export interface Appearance {
   tabContainers: TabContainerMode;
   tabBorders: TabBorderMode;
   resumeReading: boolean;
-  /** OCR language code (tessdata stem, e.g. "eng"); see docs/OCR.md. */
+  /** OCR language code (tessdata stem, e.g. "eng"); displayed as "English (en-US)" in UI. See docs/OCR.md. */
   ocrLanguage: string;
   /** Check for app updates on startup (default off: offline-first). */
   autoUpdateCheck: boolean;

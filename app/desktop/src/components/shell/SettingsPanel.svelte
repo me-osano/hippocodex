@@ -502,6 +502,13 @@
 			requestAnimationFrame(() => closeRef?.focus());
 		}
 	});
+
+	// Map OCR language codes to user-friendly display names.
+	// Internal codes (e.g. "eng") are passed to Tesseract;
+	// display names are shown in the UI.
+	const ocrLanguageLabels: Record<string, string> = {
+		eng: "English (en-US)",
+	};
 </script>
 
 {#if open}
@@ -1046,7 +1053,10 @@
 								<MenuSelect
 									value={appearance.ocrLanguage}
 									options={(ocrLanguages.length > 0 ? ocrLanguages : [appearance.ocrLanguage]).map(
-										(lang) => ({ value: lang, label: lang }),
+										(lang) => ({
+											value: lang,
+											label: ocrLanguageLabels[lang] ?? lang,
+										}),
 									)}
 									disabled={ocrLanguages.length === 0}
 									onChange={(v) => onAppearanceChange({ ...appearance, ocrLanguage: v })}
