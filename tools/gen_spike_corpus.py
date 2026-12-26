@@ -63,6 +63,24 @@ c = canvas.Canvas(str(OUT / "03-scanned.pdf"), pagesize=LETTER)
 c.drawImage(ImageReader(io.BytesIO(buf.getvalue())), 0, 0, width=LETTER[0], height=LETTER[1])
 c.showPage(); c.save()
 
+# --- 06 large-format: 40x30in map-like page (2880x2160pt) + normal page ---
+c = canvas.Canvas(str(OUT / "06-large-format.pdf"), pagesize=(2880, 2160))
+c.setFont("Helvetica", 48)
+c.drawString(120, 2000, "Large format spike map")
+c.setLineWidth(2)
+for x in range(0, 2881, 180):
+    c.line(x, 0, x, 2160)
+for y in range(0, 2161, 180):
+    c.line(0, y, 2880, y)
+c.setFont("Helvetica", 28)
+for i in range(12):
+    c.drawString(140 + i * 220, 1800 - i * 120, f"grid-{i} needle-spike-42")
+c.showPage()
+c.setPageSize(LETTER)
+c.setFont("Helvetica", 12)
+c.drawString(72, 720, "normal page after large-format")
+c.showPage(); c.save()
+
 # --- 05 AcroForm: text field (pre-filled, /AP) + checkbox state-dict /AP ---
 def stream(data: bytes, bbox: bytes) -> bytes:
     c = zlib.compress(data)
