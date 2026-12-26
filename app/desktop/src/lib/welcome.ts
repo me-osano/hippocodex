@@ -1,4 +1,4 @@
-import welcomeMarkdown from "../../../../Welcome.md?raw";
+import welcomeMarkdown from "../../../../docs/Welcome.md?raw";
 
 /**
  * The welcome note shipped with every workspace: the repo-root
