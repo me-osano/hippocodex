@@ -4,10 +4,10 @@ Canonical design: [`docs/`](docs/README.md) · Phases: [`ROADMAP.md`](ROADMAP.md
 
 ## M0 — Spike (do first)
 
-- [ ] Create throwaway spike crate; try `gpui-pdf` 0.8.3 on a **stock pinned GPUI line** (`gpui-pre 0.3` per its requirement vs crates.io `gpui 0.2.2`) — record build friction on Linux + one other platform
-- [ ] Assemble 20-PDF evaluation corpus (text, scanned, encrypted RC4/AES-128/AES-256, bare-widget + NeedAppearances forms, map, 800-page, rotated, CJK/RTL, malformed) under `tests/fixtures/` plan — generate fresh, do not copy Kitab fixtures (AGPL)
-- [ ] Answer SPIKE_GPUI_PDF.md Q1–Q6 with evidence (corpus pass rate, selection-geometry fit, perf vs budgets, fork cost)
-- [ ] Record decision: adopt dependency / fork-vendor / own adapter (reference-only) as amendment to `docs/adr/0001-stack.md`
+- [x] Create throwaway spike crate; try `gpui-pdf` 0.8.3 on a **stock pinned GPUI line** (`gpui-pre 0.3.12` + `gpui-pre-platform`, nightly build ✅ recorded; stable retest in progress) — Linux only so far, second platform owed
+- [x] Assemble spike corpus v0 (01 text+outline, 02 rotated, 03 scanned, 04 encrypted AES-128, 05 AcroForm incl. state-dict checkbox, 06 large-format) — generate fresh, do not copy Kitab fixtures (AGPL). Remaining for full 20: 800-page, CJK/RTL, malformed, RC4/AES-256, NeedAppearances-only
+- [x] Answer most of SPIKE_GPUI_PDF.md Q1–Q6 in scorecard G1–G10 (G9 lifecycle harness built, run owed; G6 large-format timing owed)
+- [ ] Record final decision: adopt dependency / fork-vendor / own adapter (reference-only) as amendment to `docs/adr/0001-stack.md` — draft ready (`docs/adr/0001-amendment-draft.md`, fork path), finalise at gate close
 
 ## M1 — Reader skeleton
 
