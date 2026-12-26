@@ -64,9 +64,10 @@ c.drawImage(ImageReader(io.BytesIO(buf.getvalue())), 0, 0, width=LETTER[0], heig
 c.showPage(); c.save()
 
 # --- 05 AcroForm: text field (pre-filled, /AP) + checkbox state-dict /AP ---
-def stream(data: bytes) -> bytes:
-    return b"<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream" % (
-        len(zlib.compress(data)), zlib.compress(data))
+def stream(data: bytes, bbox: bytes) -> bytes:
+    c = zlib.compress(data)
+    return (b"<< /Type /XObject /Subtype /Form /BBox %s /Length %d /Filter /FlateDecode >>"
+            b"\nstream\n%s\nendstream" % (bbox, len(c), c))
 
 objs = []
 objs.append(b"<< /Type /Catalog /Pages 2 0 R /AcroForm 6 0 R >>")                       # 1
@@ -82,9 +83,9 @@ objs.append(b"<< /Fields [4 0 R 5 0 R] /DA (/Helv 0 Tf 0 g) /NeedAppearances tru
 objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")  # 7
 content = b"BT /Helv 14 Tf 72 750 Td (Spike form 05) Tj ET"
 objs.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content))       # 8
-objs.append(stream(b"0 0 220 22 re S BT /Helv 12 Tf 4 6 Td (preset-value) Tj ET"))       # 9 text AP
-objs.append(stream(b"2 2 16 16 re f"))                                                   # 10 /Yes AP
-objs.append(stream(b"2 2 16 16 re S"))                                                   # 11 /Off AP
+objs.append(stream(b"0 0 220 22 re S BT /Helv 12 Tf 4 6 Td (preset-value) Tj ET", b"[0 0 220 22]"))  # 9 text AP
+objs.append(stream(b"2 2 16 16 re f", b"[0 0 20 20]"))                                                   # 10 /Yes AP
+objs.append(stream(b"2 2 16 16 re S", b"[0 0 20 20]"))                                                   # 11 /Off AP
 
 pdf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
 offsets = []
