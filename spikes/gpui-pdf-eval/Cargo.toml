@@ -1,0 +1,18 @@
+# Throwaway M0 spike (docs/SPIKE_GPUI_PDF.md) — evaluated as-is, pins frozen.
+# Not part of the future workspace; excluded by living under spikes/.
+[package]
+name = "gpui-pdf-eval"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# Exact pins: the spike must test one reproducible GPUI snapshot line.
+gpui = { package = "gpui-pre", version = "=0.3.12" }
+# NOTE: platform crate for the gpui-pre line is `gpui-pre-platform` (per
+# packetThrower's Zorite app) — crates.io `gpui_platform` 0.3.0 belongs to the
+# separate `gpui` 0.3.0 crate and its types do NOT unify with gpui-pre.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+gpui-pdf = { version = "=0.8.3", features = ["markup", "search", "forms"] }
