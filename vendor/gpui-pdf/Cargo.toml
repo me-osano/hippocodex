@@ -64,7 +64,9 @@ path = "examples/forms_check.rs"
 required-features = ["forms"]
 
 [dependencies.gpui]
-version = "0.3.12"
+# Exact pin (fork diff #3): caret resolved to 0.3.16, which needs Rust 1.100
+# features and fails on stable 1.99. Spike-proven line is 0.3.12.
+version = "=0.3.12"
 package = "gpui-pre"
 
 [dependencies.hayro]
