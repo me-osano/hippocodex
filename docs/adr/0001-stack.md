@@ -1,7 +1,8 @@
 # ADR-0001: GPUI + Hayro (read) / lopdf (write)
 
-Status: **accepted, pending spike amendment** (org: the gpui-pdf adoption
-question in SPIKE_GPUI_PDF.md may amend the GPUI-version half of this ADR).
+Status: **accepted, amended** by
+[0001-amendment-fork-path.md](0001-amendment-fork-path.md) (2026-12-26,
+M0 gate close: fork gpui-pdf low-level layer + own GPUI viewport).
 
 ## Decision
 

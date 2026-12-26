@@ -1,7 +1,11 @@
-# ADR-0001 amendment (DRAFT — pending M0 gate close)
+# ADR-0001 amendment: fork gpui-pdf low-level layer, own viewport
 
-Status: **draft**. Finalise when G9 + G6-large + stable-build gates close
-(evidence in `docs/SPIKE_GPUI_PDF.md`).
+Status: **accepted 2026-12-26** (M0 gate close; evidence in
+`docs/SPIKE_GPUI_PDF.md` scorecard G1–G10: stable+nightly builds pass,
+corpus fidelity/forms/lock pass, G6 requires tiling, G9 lifecycle passes
+in automated open/close cycles once the host constrains viewport height,
+G10 hayro upgrade = 1-line fork fix). Second-platform build remains an
+M1 CI item, not a decision blocker.
 
 ## Proposed amendment
 
@@ -15,9 +19,11 @@ Fork obligations (if adopted):
 1. **Minimal-diff vendoring.** Fork at a recorded upstream rev; keep our
    diffs as small named commits on top (hayro/GPUI bumps, rotation fixes,
    per-char offsets). Never silently diverge.
-2. **Split the monolith.** Upstream `lib.rs` is 126 KB in one file; when
-   vendoring, split by module (`text`, `forms`, `outline` already are;
-   viewer internals stay out — we write our own viewport).
+2. **Split the monolith before depending on viewer internals.** Upstream
+   `lib.rs` is 126 KB in one file; `text`, `forms`, `outline` already are
+   separate modules. The viewport internals stay unused until our own
+   viewport replaces them — splitting is owed before `hippo-ui` leans on
+   fork internals, not necessarily on day one of vendoring.
 3. **MIT attribution retained** (LICENSE/NOTICE) per upstream licence.
 4. **Upgrade rehearsals.** Bump hayro/GPUI in the fork on our schedule,
    measured against the oracle corpus (G10 showed hayro 0.10 = 1-line
