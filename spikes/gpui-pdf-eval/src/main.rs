@@ -20,9 +20,34 @@ struct Root {
 }
 
 impl Root {
-    fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+    fn new(path: PathBuf, window: &Window, cx: &mut Context<Self>) -> Self {
         let mut root = Self { tabs: Vec::new(), path };
         root.add_tab(cx);
+        // G9 automation: SPIKE_AUTO_CYCLES=N repeatedly opens then closes a
+        // tab (release() before drop) so an external RSS sampler can watch
+        // for texture leaks without manual clicks.
+        if let Ok(n) = std::env::var("SPIKE_AUTO_CYCLES") {
+            if let Ok(cycles) = n.parse::<usize>() {
+                cx.spawn_in(window, async move |this, cx| {
+                    for _ in 0..cycles {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(700))
+                            .await;
+                        let _ = this.update_in(cx, |this, _window, cx| {
+                            this.add_tab(cx);
+                            cx.notify();
+                        });
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(700))
+                            .await;
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.close_tab(window, cx);
+                        });
+                    }
+                })
+                .detach();
+            }
+        }
         root
     }
 
@@ -64,6 +89,12 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Diagnostic: SPIKE_RAW_LAYOUT=1 skips toolbar/flex wrapper (Day-1 layout).
+        if std::env::var_os("SPIKE_RAW_LAYOUT").is_some() {
+            if let Some(pdf) = self.tabs.first() {
+                return div().size_full().child(pdf.clone());
+            }
+        }
         let mut col = div()
             .flex()
             .flex_col()
@@ -82,7 +113,13 @@ impl Render for Root {
                     })).child("Close tab")),
             );
         col = match self.tabs.last() {
-            Some(pdf) => col.child(div().flex_1().child(pdf.clone())),
+            Some(pdf) => col.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(pdf.clone()),
+            ),
             None => col.child(div().child("no tabs")),
         };
         col
@@ -96,8 +133,8 @@ fn main() {
     };
 
     gpui_platform::application().run(move |cx: &mut App| {
-        cx.open_window(WindowOptions::default(), |_window, cx| {
-            cx.new(|cx| Root::new(path.clone(), cx))
+        cx.open_window(WindowOptions::default(), |window, cx| {
+            cx.new(|cx| Root::new(path.clone(), window, cx))
         })
         .expect("failed to open spike window");
     });
