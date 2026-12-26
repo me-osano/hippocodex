@@ -2044,7 +2044,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hippo-core"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -2052,7 +2052,7 @@ dependencies = [
 
 [[package]]
 name = "hippo-document"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "hayro",
  "hippo-core",
@@ -2066,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "hippo-storage"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "hippo-tools"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "flate2",
  "hippo-core",
@@ -2098,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "hippocodex-desktop"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "hippo-core",

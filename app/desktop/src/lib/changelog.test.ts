@@ -3,8 +3,8 @@ import { CHANGELOG, changelogSince, compareVersions } from "./changelog";
 
 describe("compareVersions", () => {
 	it("compares dotted numerics segment by segment", () => {
-		expect(compareVersions("0.3.7", "0.3.6")).toBeGreaterThan(0);
-		expect(compareVersions("0.3.6", "0.3.7")).toBeLessThan(0);
+		expect(compareVersions("0.4.0", "0.3.6")).toBeGreaterThan(0);
+		expect(compareVersions("0.3.6", "0.4.0")).toBeLessThan(0);
 		expect(compareVersions("0.3.6", "0.3.6")).toBe(0);
 		expect(compareVersions("1.0.0", "0.9.9")).toBeGreaterThan(0);
 	});
@@ -22,8 +22,8 @@ describe("changelogSince", () => {
 	});
 
 	it("shows every entry after the seen version, newest first", () => {
-		expect(changelogSince("0.3.5", "0.3.7").map((e) => e.version)).toEqual([
-			"0.3.7",
+		expect(changelogSince("0.3.5", "0.4.0").map((e) => e.version)).toEqual([
+			"0.4.0",
 			"0.3.6",
 		]);
 		expect(changelogSince("0.3.4", "0.3.6").map((e) => e.version)).toEqual([
@@ -34,7 +34,7 @@ describe("changelogSince", () => {
 
 	it("shows nothing when up to date or downgrading", () => {
 		expect(changelogSince("0.3.6", "0.3.6")).toEqual([]);
-		expect(changelogSince("0.3.7", "0.3.6")).toEqual([]);
+		expect(changelogSince("0.4.0", "0.3.6")).toEqual([]);
 	});
 
 	it("shows nothing for a version with no entry", () => {

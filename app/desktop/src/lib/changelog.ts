@@ -23,7 +23,8 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
 	{
-		version: "0.3.7",
+		version: "0.4.0",
+		date: "2026-12-26",
 		items: [
 			{
 				title: "Notes split view",
@@ -52,6 +53,14 @@ export const CHANGELOG: ChangelogEntry[] = [
 			{
 				title: "Table reopen fix",
 				body: "Fixed the line after a table being absorbed into the table as an extra row when a note was reopened.",
+			},
+			{
+				title: "Storage settings",
+				body: "Settings → App now shows total on-device storage with a per-workspace breakdown (databases, library files, attachments, cache), plus the search-index rebuild and library verification tools.",
+			},
+			{
+				title: "OCR improvements",
+				body: "Optional minimum-confidence filtering and configurable contrast stretch for scanned pages, with friendlier language names (\u201cEnglish (en-US)\u201d) in Settings.",
 			},
 			{
 				title: "New note button",

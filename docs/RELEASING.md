@@ -1,6 +1,6 @@
 # Releasing Hippocodex
 
-> Current version: **0.3.6** (Cargo workspace crates, `tauri.conf.json`,
+> Current version: **0.4.0** (Cargo workspace crates, `tauri.conf.json`,
 > `app/desktop/package.json`, and the fuzz manifest all carry it; keep
 > them in sync when bumping). Databases are created fresh at the
 > current schema and older ones migrate in place on open (see
@@ -11,7 +11,7 @@
 Desktop builds can update themselves via signed GitHub Releases
 (`tauri-plugin-updater`, same setup as Paperwren):
 
-- **Check**: Settings → About → *Check for updates* (manual, always
+- **Check**: Settings → App → *Check for updates* (manual, always
   available). With *Check for updates on startup* enabled (default
   **off** — offline-first), one check runs a few seconds after launch
   and a found update arrives as a toast + bell notification.
@@ -133,7 +133,7 @@ To ship a release: bump versions, add the new section to
 for release notes), commit, tag `vX.Y.Z`, push the tag. Copy that
 version's changelog section into the GitHub release description.
 Verify the release page has the AppImage, `.sig`, and `latest.json`;
-then confirm in-app: Settings → About → *Check for updates* on the
+then confirm in-app: Settings → App → *Check for updates* on the
 previous build finds it.
 
 ## Versioning policy (pre-1.0)

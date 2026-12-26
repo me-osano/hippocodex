@@ -681,7 +681,7 @@
 			current = await getVersion();
 		} catch {
 			// Non-Tauri preview: mirror tauri.conf's version.
-			current = "0.3.6";
+			current = "0.4.0";
 		}
 		if (!current) return;
 		changelogVersion = current;
@@ -710,7 +710,7 @@
 			try {
 				current = await getVersion();
 			} catch {
-				current = "0.3.6";
+				current = "0.4.0";
 			}
 		}
 		const entries = changelogSince(null, current);

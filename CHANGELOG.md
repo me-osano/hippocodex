@@ -9,7 +9,7 @@ This file is the source of truth for release notes: when publishing a
 GitHub release for a `vX.Y.Z` tag, copy that version's section below
 into the release description.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-26
 
 ### Added
 
@@ -26,6 +26,20 @@ into the release description.
   the selected cells' current values.
 - **Post-update changelog wizard**: the first launch after an update
   walks through what changed, one page per skipped release.
+- **Storage settings**: Settings → App gains a Storage group with
+  accurate on-device totals (databases, library files, attachments,
+  page cache) and a per-workspace breakdown; the search-index rebuild
+  and library-storage verification moved here from About. The About
+  tab is redesigned around the brand banner with structured info rows
+  and a “What's new” shortcut.
+- **Adjustable editor bottom padding**: trailing space below the last
+  line in the notes editor is now a setting (default 72px);
+  typewriter mode's trailing space totals exactly 50vh including it.
+- **OCR quality controls (engine)**: minimum word-confidence filtering
+  and configurable contrast-stretch percentiles for scanned pages,
+  plus projection-profile deskew estimation/rotation helpers.
+- **PDF engine**: Hayro dual-engine groundwork (tiles, text geometry)
+  wired into the desktop worker behind the hybrid engine selector.
 
 ### Changed
 
@@ -37,6 +51,16 @@ into the release description.
 - **List and table line spacing**: lists and tables now sit 0.2
   tighter than the (renamed) body line spacing setting, derived
   automatically from it.
+- **OCR language label**: Settings → Reading now displays
+  “English (en-US)” instead of the internal `eng` code (preserved
+  for Tesseract compatibility).
+- **Search highlighting**: PDF find results now highlight matched
+  text like library search, the active hit stays in view while
+  stepping (repeated Enter advances), and note-list previews use
+  themed match highlighting.
+- **Documentation layout**: root markdown documents moved into
+  `docs/` (README, CHANGELOG, and the release flow stay put);
+  the welcome note import follows.
 
 ### Fixed
 
@@ -48,6 +72,11 @@ into the release description.
 - **New note button**: its themed solid background (white in dark
   themes, black in light themes) applies again in the notes list
   header.
+- **Document tabs setting**: opening views (sections, notes) no
+  longer forces the tab strip on when “Show document tabs” is
+  disabled; only explicit new-tab/split actions reveal it.
+- **Library checkboxes**: ghost selection checkboxes no longer
+  linger on list entries after bulk actions complete.
 
 ## [0.3.6] - 2026-12-23
 
