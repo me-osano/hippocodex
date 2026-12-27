@@ -114,11 +114,16 @@ impl ReaderView {
         let LoadState::Ready(doc) = &self.state else {
             return;
         };
-        let Some((pt_w, _pt_h)) = doc.page_dims().get(ix).copied() else {
+        let Some((pt_w, pt_h)) = doc.page_dims().get(ix).copied() else {
             return;
         };
-        // Bitmap pixels across the column at display pixel ratio.
-        let scale = (self.page_width * window.scale_factor()) / pt_w.max(1.0);
+        // Bitmap pixels across the column at display pixel ratio, capped so
+        // huge pages stay under hippo-pdf's MAX_PIXELS whole-page limit.
+        // Capped results are soft previews (stretched on paint); sharp
+        // deep-zoom comes from the tile grid (follow-up piece).
+        let want_scale = (self.page_width * window.scale_factor()) / pt_w.max(1.0);
+        let cap_scale = (hippo_pdf::MAX_PIXELS as f32 / (pt_w.max(1.0) * pt_h.max(1.0))).sqrt();
+        let scale = want_scale.min(cap_scale);
         let job_width = self.page_width;
         let doc = doc.clone();
         self.in_flight.insert(ix);
