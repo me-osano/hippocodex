@@ -1,0 +1,251 @@
+//! Own PDF viewport (ADR-0001 amendment): GPUI `list` virtualisation over
+//! `hippo-pdf` raw bitmaps. Deliberately not gpui-pdf's ready-made
+//! `PdfView` — this shell owns scroll, chrome, and texture lifecycle.
+//!
+//! Lessons baked in from the spike (G9): the list is always height-
+//! constrained by its window (never content-sized), evicted bitmaps go
+//! through `Window::drop_image`, and raster jobs run off-thread with
+//! stale-scale results discarded on zoom/width change.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, Context, ListAlignment, ListState, Render, RenderImage, Window, div, img, list, px,
+};
+use hippo_pdf::{PdfDocument, PdfError, RawBitmap};
+use image::{Frame, RgbaImage};
+
+const MAX_COLUMN_WIDTH: f32 = 1024.0;
+const COLUMN_MARGIN: f32 = 48.0;
+const KEEP_ABOVE: usize = 3;
+const KEEP_BELOW: usize = 12;
+
+enum LoadState {
+    Loading,
+    Ready(Arc<PdfDocument>),
+    Locked,
+    Failed(String),
+}
+
+pub struct ReaderView {
+    state: LoadState,
+    list: ListState,
+    /// Rasterized pages by index (GPU textures freed on eviction).
+    pages: HashMap<usize, Arc<RenderImage>>,
+    in_flight: HashSet<usize>,
+    failed: HashSet<usize>,
+    /// Column width used for the currently cached bitmaps.
+    page_width: f32,
+}
+
+impl ReaderView {
+    pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = Arc::new(std::fs::read(&path).map_err(|e| e.to_string())?);
+                    let password = std::env::var("SPIKE_PDF_PASSWORD").unwrap_or_default();
+                    PdfDocument::open_with_password(bytes, &password).map_err(|e| match e {
+                        PdfError::Locked => "locked".to_string(),
+                        other => other.to_string(),
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |this, _cx| match loaded {
+                Ok(doc) => {
+                    let count = doc.page_count();
+                    this.list.reset(count);
+                    this.state = LoadState::Ready(Arc::new(doc));
+                }
+                Err(e) if e == "locked" => this.state = LoadState::Locked,
+                Err(e) => this.state = LoadState::Failed(e),
+                // std::fs read errors arrive as Err(String) via map_err above;
+                // the "locked" sentinel distinguishes PdfError::Locked.
+            });
+        })
+        .detach();
+
+        Self {
+            state: LoadState::Loading,
+            list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            pages: HashMap::new(),
+            in_flight: HashSet::new(),
+            failed: HashSet::new(),
+            page_width: 0.0,
+        }
+    }
+
+    fn column_width(&self, window: &Window) -> f32 {
+        let w = f32::from(window.bounds().size.width);
+        (w - COLUMN_MARGIN).clamp(200.0, MAX_COLUMN_WIDTH)
+    }
+
+    fn ensure_render(&mut self, ix: usize, window: &Window, cx: &mut Context<Self>) {
+        if self.pages.contains_key(&ix) || self.in_flight.contains(&ix) || self.failed.contains(&ix)
+        {
+            return;
+        }
+        let LoadState::Ready(doc) = &self.state else {
+            return;
+        };
+        let Some((pt_w, _pt_h)) = doc.page_dims().get(ix).copied() else {
+            return;
+        };
+        // Bitmap pixels across the column at display pixel ratio.
+        let scale = (self.page_width * window.scale_factor()) / pt_w.max(1.0);
+        let job_width = self.page_width;
+        let doc = doc.clone();
+        self.in_flight.insert(ix);
+        cx.spawn(async move |this, cx| {
+            let rendered = cx
+                .background_executor()
+                .spawn(async move { doc.render_page(ix as u32, scale) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.in_flight.remove(&ix);
+                if (job_width - this.page_width).abs() > 1.0 {
+                    return; // stale width; a fresh job will be issued on paint
+                }
+                match rendered {
+                    Ok(bmp) => {
+                        if let Some(image) = to_render_image(bmp) {
+                            this.pages.insert(ix, image);
+                        } else {
+                            this.failed.insert(ix);
+                        }
+                    }
+                    Err(_) => {
+                        this.failed.insert(ix);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn page_element(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let LoadState::Ready(doc) = &self.state else {
+            return div().into_any();
+        };
+        let Some((pt_w, pt_h)) = doc.page_dims().get(ix).copied() else {
+            return div().into_any();
+        };
+        let page_w = self.page_width;
+        let page_h = page_w * (pt_h / pt_w.max(1.0));
+        self.ensure_render(ix, window, cx);
+        let inner: AnyElement = match self.pages.get(&ix) {
+            Some(image) => img(image.clone()).w(px(page_w)).h(px(page_h)).into_any(),
+            None => div()
+                .w(px(page_w))
+                .h(px(page_h))
+                .bg(gpui::white())
+                .text_color(gpui::black())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(if self.failed.contains(&ix) {
+                    format!("Page {} could not be rendered", ix + 1)
+                } else {
+                    format!("Page {}", ix + 1)
+                })
+                .into_any(),
+        };
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .py_4()
+            .child(inner)
+            .into_any()
+    }
+}
+
+fn to_render_image(bmp: RawBitmap) -> Option<Arc<RenderImage>> {
+    let buf = RgbaImage::from_raw(bmp.width, bmp.height, bmp.bgra)?;
+    Some(Arc::new(RenderImage::new(vec![Frame::new(buf)])))
+}
+
+impl Render for ReaderView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.state {
+            LoadState::Loading => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(gpui::white())
+                .child("Loading PDF...")
+                .into_any(),
+            LoadState::Locked => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(gpui::white())
+                .child("Password required")
+                .into_any(),
+            LoadState::Failed(msg) => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(gpui::white())
+                .child(msg.clone())
+                .into_any(),
+            LoadState::Ready(_) => {
+                let want_w = self.column_width(window);
+                if (want_w - self.page_width).abs() > 1.0 {
+                    // Width changed: cached bitmaps are stale-scaled.
+                    let stale: Vec<Arc<RenderImage>> = self.pages.drain().map(|(_, v)| v).collect();
+                    for img in stale {
+                        let _ = window.drop_image(img);
+                    }
+                    self.in_flight.clear();
+                    self.failed.clear();
+                    self.page_width = want_w;
+                    self.list.remeasure();
+                }
+                // Evict textures outside the keep range (frees GPU atlas).
+                let top = self.list.logical_scroll_top().item_ix;
+                let lo = top.saturating_sub(KEEP_ABOVE);
+                let hi = top + KEEP_BELOW;
+                let evict: Vec<usize> = self
+                    .pages
+                    .keys()
+                    .copied()
+                    .filter(|&ix| !(lo..=hi).contains(&ix))
+                    .collect();
+                for ix in evict {
+                    if let Some(img) = self.pages.remove(&ix) {
+                        let _ = window.drop_image(img);
+                    }
+                }
+
+                let weak = cx.weak_entity();
+                let list_state = self.list.clone();
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        list(list_state, move |ix, window, cx| {
+                            weak.update(cx, |this, cx| this.page_element(ix, window, cx))
+                                .unwrap_or_else(|_| div().into_any())
+                        })
+                        .flex_1(),
+                    )
+                    .into_any()
+            }
+        }
+    }
+}

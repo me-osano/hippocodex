@@ -1,0 +1,20 @@
+[package]
+name = "hippo-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hippo-core = { path = "../hippo-core" }
+hippo-pdf = { path = "../hippo-pdf" }
+# Exact spike-proven snapshot line (see vendor/gpui-pdf pin note). The
+# crates.io `gpui` 0.2.2 line is a different API graph — do not mix.
+gpui = { package = "gpui-pre", version = "=0.3.12" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+# Pin to gpui's image minor so Frame unifies with RenderImage::new.
+image = "=0.25"
