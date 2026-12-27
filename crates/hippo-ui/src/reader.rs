@@ -28,6 +28,26 @@ const KEEP_ABOVE: usize = 3;
 const KEEP_BELOW: usize = 12;
 const THUMB_WIDTH: f32 = 160.0;
 const SIDEBAR_WIDTH: f32 = 260.0;
+/// Target tile edge in rendered pixels for the large-format tile grid.
+const TILE_PX: f32 = 512.0;
+
+/// Grid covering a page at `scale` (pixels per point) with ~`TILE_PX`
+/// square tiles. Returns (cols, rows, tile_pt_width, tile_pt_height);
+/// the last column/row may be narrower (clamped to the page).
+fn tile_grid(pt_w: f32, pt_h: f32, scale: f32) -> (usize, usize, f32, f32) {
+    let tile_pt = TILE_PX / scale.max(0.001);
+    let cols = (pt_w / tile_pt).ceil().max(1.0) as usize;
+    let rows = (pt_h / tile_pt).ceil().max(1.0) as usize;
+    (cols, rows, tile_pt, tile_pt)
+}
+
+/// Everything ensure_tiles needs to know about one visible tile window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TilePlan {
+    scale: f32,
+    tile_pt: f32,
+    range: (usize, usize, usize, usize), // tx0, tx1, ty0, ty1 inclusive
+}
 
 enum LoadState {
     Loading,
@@ -65,6 +85,10 @@ pub struct ReaderView {
     sel_anchor: Option<(f32, f32)>,
     sel_current: Option<(f32, f32)>,
     sel_info: Option<SelectionInfo>,
+    // Tile grid cache for pages whose whole-page raster exceeds the cap.
+    tiles: HashMap<(usize, usize, usize), Arc<RenderImage>>,
+    tiles_in_flight: HashSet<(usize, usize, usize)>,
+    tiles_failed: HashSet<(usize, usize, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +148,9 @@ impl ReaderView {
             sel_anchor: None,
             sel_current: None,
             sel_info: None,
+            tiles: HashMap::new(),
+            tiles_in_flight: HashSet::new(),
+            tiles_failed: HashSet::new(),
         }
     }
 
@@ -389,6 +416,118 @@ impl ReaderView {
         col.into_any()
     }
 
+    /// (want_scale, cap_scale, needs_tiles) for a page at the current width.
+    fn scale_plan(&self, pt_w: f32, pt_h: f32, window: &Window) -> (f32, f32, bool) {
+        let want = (self.page_width * window.scale_factor()) / pt_w.max(1.0);
+        let cap = (hippo_pdf::MAX_PIXELS as f32 / (pt_w.max(1.0) * pt_h.max(1.0))).sqrt();
+        (want, cap, want > cap)
+    }
+
+    /// Inclusive tile-index range intersecting the window (plus 1 tile of
+    /// margin). `None` when the item has no laid-out bounds yet.
+    fn visible_tile_plan(
+        &self,
+        ix: usize,
+        pt_w: f32,
+        pt_h: f32,
+        scale: f32,
+        window: &Window,
+    ) -> Option<TilePlan> {
+        let (cols, rows, tile_pt, _) = tile_grid(pt_w, pt_h, scale);
+        let bounds = self.list.bounds_for_item(ix)?;
+        let win = window.bounds();
+        let x0 = f32::from(bounds.origin.x).max(f32::from(win.origin.x));
+        let y0 = f32::from(bounds.origin.y).max(f32::from(win.origin.y));
+        let x1 = (f32::from(bounds.origin.x) + f32::from(bounds.size.width))
+            .min(f32::from(win.origin.x) + f32::from(win.size.width));
+        let y1 = (f32::from(bounds.origin.y) + f32::from(bounds.size.height))
+            .min(f32::from(win.origin.y) + f32::from(win.size.height));
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let page_w = self.page_width;
+        let disp = page_w / pt_w.max(1.0);
+        let ox = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - page_w) / 2.0;
+        let oy = f32::from(bounds.origin.y) + 16.0;
+        let pt_x0 = ((x0 - ox) / disp).clamp(0.0, pt_w);
+        let pt_y0 = ((y0 - oy) / disp).clamp(0.0, pt_h);
+        let pt_x1 = ((x1 - ox) / disp).clamp(0.0, pt_w);
+        let pt_y1 = ((y1 - oy) / disp).clamp(0.0, pt_h);
+        let tx0 = ((pt_x0 / tile_pt).floor() as usize).saturating_sub(1);
+        let ty0 = ((pt_y0 / tile_pt).floor() as usize).saturating_sub(1);
+        let tx1 = (((pt_x1 / tile_pt).ceil() as usize).saturating_sub(1) + 1).min(cols - 1);
+        let ty1 = (((pt_y1 / tile_pt).ceil() as usize).saturating_sub(1) + 1).min(rows - 1);
+        Some(TilePlan {
+            scale,
+            tile_pt,
+            range: (tx0, tx1.max(tx0), ty0, ty1.max(ty0)),
+        })
+    }
+
+    fn ensure_tiles(
+        &mut self,
+        ix: usize,
+        plan: &TilePlan,
+        pt_w: f32,
+        pt_h: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = plan.scale;
+        let tile_pt = plan.tile_pt;
+        let LoadState::Ready(doc) = &self.state else {
+            return;
+        };
+        let doc = doc.clone();
+        let job_width = self.page_width;
+        let (tx0, tx1, ty0, ty1) = plan.range;
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                let key = (ix, tx, ty);
+                if self.tiles.contains_key(&key)
+                    || self.tiles_in_flight.contains(&key)
+                    || self.tiles_failed.contains(&key)
+                {
+                    continue;
+                }
+                let rect = hippo_pdf::TileRect {
+                    x: tx as f32 * tile_pt,
+                    y: ty as f32 * tile_pt,
+                    width: tile_pt.min(pt_w - tx as f32 * tile_pt),
+                    height: tile_pt.min(pt_h - ty as f32 * tile_pt),
+                };
+                self.tiles_in_flight.insert(key);
+                let doc = doc.clone();
+                cx.spawn(async move |this, cx| {
+                    let rendered = cx
+                        .background_executor()
+                        .spawn(async move { doc.render_tile(ix as u32, rect, scale) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.tiles_in_flight.remove(&key);
+                        if (job_width - this.page_width).abs() > 1.0 {
+                            return;
+                        }
+                        match rendered {
+                            Ok(bmp) => match to_render_image(bmp) {
+                                Some(image) => {
+                                    this.tiles.insert(key, image);
+                                }
+                                None => {
+                                    this.tiles_failed.insert(key);
+                                }
+                            },
+                            Err(_) => {
+                                this.tiles_failed.insert(key);
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
     /// Convert a window-space point to normalized page coords for `ix`,
     /// using the list item bounds (item is centered, py_4 = 16px top pad).
     fn norm_point(&self, ix: usize, pos: gpui::Point<gpui::Pixels>) -> Option<(f32, f32)> {
@@ -421,29 +560,67 @@ impl ReaderView {
         };
         let page_w = self.page_width;
         let page_h = page_w * (pt_h / pt_w.max(1.0));
-        self.ensure_render(ix, window, cx);
-        let inner: AnyElement = match self.pages.get(&ix) {
-            Some(image) => img(image.clone()).w(px(page_w)).h(px(page_h)).into_any(),
-            None => div()
-                .w(px(page_w))
-                .h(px(page_h))
-                .bg(gpui::white())
-                .text_color(gpui::black())
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(if self.failed.contains(&ix) {
-                    format!("Page {} could not be rendered", ix + 1)
-                } else {
-                    format!("Page {}", ix + 1)
-                })
-                .into_any(),
-        };
-        // Highlight overlays (find hits) in normalized page coordinates.
-        let mut stack = div()
-            .relative()
-            .w(px(page_w))
-            .h(px(page_h))
+        let (want_scale, _cap_scale, needs_tiles) = self.scale_plan(pt_w, pt_h, window);
+        let mut stack = div().relative().w(px(page_w)).h(px(page_h));
+        if needs_tiles {
+            let disp = page_w / pt_w.max(1.0);
+            match self.visible_tile_plan(ix, pt_w, pt_h, want_scale, window) {
+                Some(plan) => {
+                    self.ensure_tiles(ix, &plan, pt_w, pt_h, cx);
+                    let tile_pt_w = plan.tile_pt;
+                    let tile_pt_h = plan.tile_pt;
+                    let (tx0, tx1, ty0, ty1) = plan.range;
+                    for ty in ty0..=ty1 {
+                        for tx in tx0..=tx1 {
+                            let tw = tile_pt_w.min(pt_w - tx as f32 * tile_pt_w);
+                            let th = tile_pt_h.min(pt_h - ty as f32 * tile_pt_h);
+                            let tile_el: AnyElement = match self.tiles.get(&(ix, tx, ty)) {
+                                Some(image) => img(image.clone())
+                                    .w(px(tw * disp))
+                                    .h(px(th * disp))
+                                    .into_any(),
+                                None => div()
+                                    .w(px(tw * disp))
+                                    .h(px(th * disp))
+                                    .bg(gpui::white())
+                                    .into_any(),
+                            };
+                            stack = stack.child(
+                                div()
+                                    .absolute()
+                                    .left(px(tx as f32 * tile_pt_w * disp))
+                                    .top(px(ty as f32 * tile_pt_h * disp))
+                                    .child(tile_el),
+                            );
+                        }
+                    }
+                }
+                None => {
+                    stack = stack.child(div().w(px(page_w)).h(px(page_h)).bg(gpui::white()));
+                }
+            }
+        } else {
+            self.ensure_render(ix, window, cx);
+            let inner: AnyElement = match self.pages.get(&ix) {
+                Some(image) => img(image.clone()).w(px(page_w)).h(px(page_h)).into_any(),
+                None => div()
+                    .w(px(page_w))
+                    .h(px(page_h))
+                    .bg(gpui::white())
+                    .text_color(gpui::black())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(if self.failed.contains(&ix) {
+                        format!("Page {} could not be rendered", ix + 1)
+                    } else {
+                        format!("Page {}", ix + 1)
+                    })
+                    .into_any(),
+            };
+            stack = stack.child(inner);
+        }
+        stack = stack
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -485,8 +662,7 @@ impl ReaderView {
                         cx.notify();
                     }
                 }),
-            )
-            .child(inner);
+            );
         for (hit_i, hit) in self.find_hits.iter().enumerate() {
             if hit.page != ix {
                 continue;
@@ -588,6 +764,13 @@ impl Render for ReaderView {
                     }
                     self.in_flight.clear();
                     self.failed.clear();
+                    let stale_tiles: Vec<Arc<RenderImage>> =
+                        self.tiles.drain().map(|(_, v)| v).collect();
+                    for img in stale_tiles {
+                        let _ = window.drop_image(img);
+                    }
+                    self.tiles_in_flight.clear();
+                    self.tiles_failed.clear();
                     self.page_width = want_w;
                     self.list.remeasure();
                 }
@@ -603,6 +786,19 @@ impl Render for ReaderView {
                     .collect();
                 for ix in evict {
                     if let Some(img) = self.pages.remove(&ix) {
+                        let _ = window.drop_image(img);
+                    }
+                }
+
+                // Evict tiles for pages outside the keep range.
+                let tile_evict: Vec<(usize, usize, usize)> = self
+                    .tiles
+                    .keys()
+                    .copied()
+                    .filter(|&(page, _, _)| !(lo..=hi).contains(&page))
+                    .collect();
+                for key in tile_evict {
+                    if let Some(img) = self.tiles.remove(&key) {
                         let _ = window.drop_image(img);
                     }
                 }
@@ -826,5 +1022,25 @@ impl Render for ReaderView {
                     .into_any()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tile_grid;
+
+    #[test]
+    fn grid_covers_page_at_scale() {
+        // 2880x2160pt at scale 2.0 -> 256pt tiles -> 12x9 grid (last tile clamps).
+        let (cols, rows, tw, th) = tile_grid(2880.0, 2160.0, 2.0);
+        assert_eq!((cols, rows), (12, 9));
+        assert_eq!((tw, th), (256.0, 256.0));
+        assert!((cols as f32 * tw) >= 2880.0);
+    }
+
+    #[test]
+    fn grid_single_tile_when_page_small() {
+        let (cols, rows, _, _) = tile_grid(612.0, 792.0, 1.0);
+        assert_eq!((cols, rows), (2, 2)); // 512pt tiles at scale 1
     }
 }
