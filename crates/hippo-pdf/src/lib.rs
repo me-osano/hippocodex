@@ -294,7 +294,10 @@ impl PdfDocument {
         to: (f32, f32),
     ) -> Option<SelectionInfo> {
         let t = gpui_pdf::extract_page_text(&self.inner, page as usize)?;
-        let p_from = gpui_pdf::NormPoint { x: from.0, y: from.1 };
+        let p_from = gpui_pdf::NormPoint {
+            x: from.0,
+            y: from.1,
+        };
         let p_to = gpui_pdf::NormPoint { x: to.0, y: to.1 };
         let text = t.selected_text(p_from, p_to);
         let sel = t.select(p_from, p_to)?;
