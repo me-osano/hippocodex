@@ -104,6 +104,96 @@ fn large_format_pixel_cap() {
     assert!(doc.render_page(0, 1.0).is_ok());
 }
 
+fn assert_tile_matches_crop(doc: &PdfDocument, page: u32, rect: hippo_pdf::TileRect, scale: f32) {
+    let whole = doc.render_page(page, scale).unwrap();
+    let tile = doc.render_tile(page, rect, scale).unwrap();
+    assert_eq!(tile.width, (rect.width * scale).round() as u32);
+    assert_eq!(tile.height, (rect.height * scale).round() as u32);
+    let ox = (rect.x * scale) as usize;
+    let oy = (rect.y * scale) as usize;
+    let tw = tile.width as usize;
+    for row in 0..tile.height as usize {
+        let src = &whole.bgra[((oy + row) * whole.width as usize + ox) * 4
+            ..((oy + row) * whole.width as usize + ox + tw) * 4];
+        let dst = &tile.bgra[row * tw * 4..(row + 1) * tw * 4];
+        assert_eq!(dst, src, "row {row} differs");
+    }
+}
+
+#[test]
+fn tile_matches_whole_page_crop() {
+    let doc = PdfDocument::open(bytes("01-text-outline.pdf")).unwrap();
+    let rect = hippo_pdf::TileRect {
+        x: 72.0,
+        y: 100.0,
+        width: 200.0,
+        height: 150.0,
+    };
+    assert_tile_matches_crop(&doc, 0, rect, 1.0);
+    assert_tile_matches_crop(&doc, 0, rect, 2.0);
+}
+
+#[test]
+fn tile_on_rotated_page_matches_crop() {
+    let doc = PdfDocument::open(bytes("02-rotated.pdf")).unwrap();
+    let rect = hippo_pdf::TileRect {
+        x: 100.0,
+        y: 50.0,
+        width: 200.0,
+        height: 100.0,
+    };
+    assert_tile_matches_crop(&doc, 0, rect, 1.0);
+}
+
+#[test]
+fn tile_large_format_and_caps() {
+    let doc = PdfDocument::open(bytes("06-large-format.pdf")).unwrap();
+    let tile = doc
+        .render_tile(
+            0,
+            hippo_pdf::TileRect {
+                x: 1000.0,
+                y: 1000.0,
+                width: 500.0,
+                height: 500.0,
+            },
+            2.0,
+        )
+        .unwrap();
+    assert_eq!((tile.width, tile.height), (1000, 1000));
+    // Grid lines are non-white somewhere in the tile.
+    assert!(tile.bgra.as_chunks::<4>().0.iter().any(|p| p[0] < 250));
+
+    // Whole-page-sized tile at scale 4 exceeds the pixel cap.
+    assert!(matches!(
+        doc.render_tile(
+            0,
+            hippo_pdf::TileRect {
+                x: 0.0,
+                y: 0.0,
+                width: 2880.0,
+                height: 2160.0
+            },
+            4.0
+        ),
+        Err(PdfError::TooLarge { .. })
+    ));
+    // Outside the page is a typed error, not a panic/clamp surprise.
+    assert!(matches!(
+        doc.render_tile(
+            0,
+            hippo_pdf::TileRect {
+                x: 2800.0,
+                y: 0.0,
+                width: 200.0,
+                height: 100.0
+            },
+            1.0
+        ),
+        Err(PdfError::Invalid(_))
+    ));
+}
+
 #[test]
 fn many_pages_metadata_is_cheap() {
     let doc = PdfDocument::open(bytes("07-many-pages.pdf")).unwrap();

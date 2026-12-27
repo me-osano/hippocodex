@@ -71,6 +71,15 @@ pub struct PdfLinkInfo {
     pub target: LinkTarget,
 }
 
+/// Rectangle in rendered-page points (top-left origin, rotation applied).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 /// Raw BGRA bitmap, row-major, fully opaque (composited onto white).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RawBitmap {
@@ -173,26 +182,86 @@ impl PdfDocument {
             .into_iter()
             .next()
             .ok_or_else(|| PdfError::Render("empty render".into()))?;
-        let (width, height) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
-        let src = pixmap.data_as_u8_slice(); // premultiplied RGBA8, row-major
-        let mut bgra = vec![0u8; src.len()];
-        for (out, p) in bgra
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(src.as_chunks::<4>().0)
-        {
-            let add = 255 - p[3];
-            out[0] = p[2].saturating_add(add);
-            out[1] = p[1].saturating_add(add);
-            out[2] = p[0].saturating_add(add);
-            out[3] = 255;
+        Ok(pixmap_to_bgra(pixmap))
+    }
+
+    /// Rasterize only a tile of a page: `rect` is in rendered-page points
+    /// (top-left origin of the rotated page, as in `page_dims`), `scale` is
+    /// pixels per point. Correct for rotated pages (the offset is applied
+    /// in device space, after the page's initial transform).
+    ///
+    /// This is the deep-zoom path for large-format pages whose whole-page
+    /// raster would exceed [`MAX_PIXELS`].
+    pub fn render_tile(
+        &self,
+        page: PageIndex,
+        rect: TileRect,
+        scale: f32,
+    ) -> Result<RawBitmap, PdfError> {
+        use hayro::hayro_interpret::util::TransformExt;
+
+        let Some((page_w, page_h)) = self.dims.get(page as usize).copied() else {
+            return Err(PdfError::Invalid(format!("page {page} out of range")));
+        };
+        if rect.width <= 0.0 || rect.height <= 0.0 || rect.x < 0.0 || rect.y < 0.0 {
+            return Err(PdfError::Invalid("tile rect must be positive".into()));
         }
-        Ok(RawBitmap {
-            width,
-            height,
-            bgra,
-        })
+        if rect.x + rect.width > page_w || rect.y + rect.height > page_h {
+            return Err(PdfError::Invalid(format!(
+                "tile rect {rect:?} outside page {page_w}x{page_h}"
+            )));
+        }
+        let out_w = (rect.width * scale).round() as u64;
+        let out_h = (rect.height * scale).round() as u64;
+        if out_w == 0
+            || out_h == 0
+            || out_w * out_h > MAX_PIXELS
+            || out_w > u64::from(u16::MAX)
+            || out_h > u64::from(u16::MAX)
+        {
+            return Err(PdfError::TooLarge {
+                page,
+                scale,
+                pixels: out_w * out_h,
+            });
+        }
+
+        let page_obj = self
+            .inner
+            .pages()
+            .get(page as usize)
+            .ok_or_else(|| PdfError::Invalid(format!("page {page} out of range")))?;
+
+        let cache = hayro::RenderCache::new();
+        let mut ctx = hayro::vello_cpu::RenderContext::new(out_w as u16, out_h as u16);
+        let base = hayro::kurbo::Affine::scale_non_uniform(f64::from(scale), f64::from(scale))
+            * page_obj.initial_transform(true).to_kurbo();
+        let transform = hayro::kurbo::Affine::translate((
+            -(f64::from(rect.x * scale)),
+            -(f64::from(rect.y * scale)),
+        )) * base;
+        hayro::render_into(
+            page_obj,
+            &cache,
+            &hayro::hayro_interpret::InterpreterSettings::default(),
+            &hayro::RenderSettings::default(),
+            &mut ctx,
+            transform,
+        );
+        ctx.flush();
+        let mut pixmap = hayro::vello_cpu::Pixmap::new(ctx.width(), ctx.height());
+        let mut resources = hayro::vello_cpu::Resources::default();
+        ctx.render_with(
+            &mut pixmap,
+            &mut resources,
+            hayro::vello_cpu::RasterizerSettings {
+                target_init: hayro::vello_cpu::TargetInit::Clear(
+                    hayro::vello_cpu::color::palette::css::WHITE,
+                ),
+                ..Default::default()
+            },
+        );
+        Ok(pixmap_to_bgra(pixmap))
     }
 
     /// Extracted text layer for one page (reconstructed reading text).
@@ -234,6 +303,31 @@ impl PdfDocument {
             occurrence: sel.occurrence as u32,
             rects: sel.rects.into_iter().map(to_core_rect).collect(),
         })
+    }
+}
+
+/// Convert a Hayro pixmap (premultiplied RGBA8) to opaque BGRA over white.
+fn pixmap_to_bgra(pixmap: hayro::vello_cpu::Pixmap) -> RawBitmap {
+    let width = u32::from(pixmap.width());
+    let height = u32::from(pixmap.height());
+    let src = pixmap.data_as_u8_slice();
+    let mut bgra = vec![0u8; src.len()];
+    for (out, p) in bgra
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<4>().0)
+    {
+        let add = 255 - p[3];
+        out[0] = p[2].saturating_add(add);
+        out[1] = p[1].saturating_add(add);
+        out[2] = p[0].saturating_add(add);
+        out[3] = 255;
+    }
+    RawBitmap {
+        width,
+        height,
+        bgra,
     }
 }
 
