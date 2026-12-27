@@ -14,11 +14,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, FocusHandle, KeyDownEvent, ListAlignment, ListState, Render, RenderImage,
-    ScrollHandle, Window, div, img, list, px,
+    AnyElement, Context, FocusHandle, KeyDownEvent, ListAlignment, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, RenderImage, ScrollHandle, Window, div,
+    img, list, px,
 };
 use hippo_core::NormRect;
-use hippo_pdf::{PdfDocument, PdfError, RawBitmap};
+use hippo_pdf::{PdfDocument, PdfError, RawBitmap, SelectionInfo};
 use image::{Frame, RgbaImage};
 
 const MAX_COLUMN_WIDTH: f32 = 1024.0;
@@ -59,6 +60,11 @@ pub struct ReaderView {
     find_index: usize,
     find_searching: bool,
     find_gen: Arc<AtomicU64>,
+    // Text selection (drag on a page; normalized page coordinates).
+    sel_page: Option<usize>,
+    sel_anchor: Option<(f32, f32)>,
+    sel_current: Option<(f32, f32)>,
+    sel_info: Option<SelectionInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,6 +120,10 @@ impl ReaderView {
             find_index: 0,
             find_searching: false,
             find_gen: Arc::new(AtomicU64::new(0)),
+            sel_page: None,
+            sel_anchor: None,
+            sel_current: None,
+            sel_info: None,
         }
     }
 
@@ -379,6 +389,24 @@ impl ReaderView {
         col.into_any()
     }
 
+    /// Convert a window-space point to normalized page coords for `ix`,
+    /// using the list item bounds (item is centered, py_4 = 16px top pad).
+    fn norm_point(&self, ix: usize, pos: gpui::Point<gpui::Pixels>) -> Option<(f32, f32)> {
+        let LoadState::Ready(doc) = &self.state else {
+            return None;
+        };
+        let (pt_w, pt_h) = doc.page_dims().get(ix).copied()?;
+        let bounds = self.list.bounds_for_item(ix)?;
+        let page_w = self.page_width;
+        let page_h = page_w * (pt_h / pt_w.max(1.0));
+        let origin_x = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - page_w) / 2.0;
+        let origin_y = f32::from(bounds.origin.y) + 16.0;
+        Some((
+            ((f32::from(pos.x) - origin_x) / page_w).clamp(0.0, 1.0),
+            ((f32::from(pos.y) - origin_y) / page_h).clamp(0.0, 1.0),
+        ))
+    }
+
     fn page_element(
         &mut self,
         ix: usize,
@@ -412,7 +440,53 @@ impl ReaderView {
                 .into_any(),
         };
         // Highlight overlays (find hits) in normalized page coordinates.
-        let mut stack = div().relative().w(px(page_w)).h(px(page_h)).child(inner);
+        let mut stack = div()
+            .relative()
+            .w(px(page_w))
+            .h(px(page_h))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if let Some(p) = this.norm_point(ix, event.position) {
+                        this.sel_page = Some(ix);
+                        this.sel_anchor = Some(p);
+                        this.sel_current = Some(p);
+                        this.sel_info = None;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button == Some(MouseButton::Left)
+                    && this.sel_page == Some(ix)
+                    && let Some(p) = this.norm_point(ix, event.position)
+                {
+                    this.sel_current = Some(p);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _event: &MouseUpEvent, _, cx| {
+                    if this.sel_page == Some(ix) {
+                        if let (Some(a), Some(b)) = (this.sel_anchor, this.sel_current) {
+                            let dragged = (a.0 - b.0).abs().max((a.1 - b.1).abs()) > 0.002;
+                            this.sel_info = if dragged {
+                                match &this.state {
+                                    LoadState::Ready(doc) => doc.select(ix as u32, a, b),
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
+                        }
+                        this.sel_anchor = None;
+                        this.sel_current = None;
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(inner);
         for (hit_i, hit) in self.find_hits.iter().enumerate() {
             if hit.page != ix {
                 continue;
@@ -431,6 +505,34 @@ impl ReaderView {
                         } else {
                             gpui::hsla(0.16, 1.0, 0.65, 0.35)
                         }),
+                );
+            }
+        }
+        // Selection overlay: live drag bbox, then resolved quote rects.
+        if self.sel_page == Some(ix) {
+            if let Some(sel) = &self.sel_info {
+                for rect in &sel.rects {
+                    stack = stack.child(
+                        div()
+                            .absolute()
+                            .left(px(rect.x * page_w))
+                            .top(px(rect.y * page_h))
+                            .w(px(rect.w * page_w))
+                            .h(px(rect.h * page_h))
+                            .bg(gpui::hsla(0.58, 0.8, 0.6, 0.35)),
+                    );
+                }
+            } else if let (Some(a), Some(b)) = (self.sel_anchor, self.sel_current) {
+                let x = a.0.min(b.0);
+                let y = a.1.min(b.1);
+                stack = stack.child(
+                    div()
+                        .absolute()
+                        .left(px(x * page_w))
+                        .top(px(y * page_h))
+                        .w(px((a.0 - b.0).abs() * page_w))
+                        .h(px((a.1 - b.1).abs() * page_h))
+                        .bg(gpui::hsla(0.58, 0.8, 0.6, 0.25)),
                 );
             }
         }
@@ -559,6 +661,12 @@ impl Render for ReaderView {
                             }
                             return;
                         }
+                        if !modified && ks.key == "escape" && this.sel_info.is_some() {
+                            this.sel_info = None;
+                            this.sel_page = None;
+                            cx.notify();
+                            return;
+                        }
                         if modified {
                             match ks.key.as_str() {
                                 "=" | "+" => {
@@ -573,6 +681,13 @@ impl Render for ReaderView {
                                 "f" => {
                                     this.find_open = true;
                                     cx.notify();
+                                }
+                                "c" => {
+                                    if let Some(sel) = &this.sel_info {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            sel.text.clone(),
+                                        ));
+                                    }
                                 }
                                 _ => {}
                             }
