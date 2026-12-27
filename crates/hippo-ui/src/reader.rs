@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, ListAlignment, ListState, Render, RenderImage, Window, div, img, list, px,
+    AnyElement, Context, FocusHandle, KeyDownEvent, ListAlignment, ListState, Render, RenderImage,
+    Window, div, img, list, px,
 };
 use hippo_pdf::{PdfDocument, PdfError, RawBitmap};
 use image::{Frame, RgbaImage};
@@ -32,6 +33,9 @@ enum LoadState {
 
 pub struct ReaderView {
     state: LoadState,
+    focus: FocusHandle,
+    /// Multiplier on the fit-width column width (1.0 = fit).
+    zoom: f32,
     list: ListState,
     /// Rasterized pages by index (GPU textures freed on eviction).
     pages: HashMap<usize, Arc<RenderImage>>,
@@ -71,6 +75,8 @@ impl ReaderView {
 
         Self {
             state: LoadState::Loading,
+            focus: cx.focus_handle(),
+            zoom: 1.0,
             list: ListState::new(0, ListAlignment::Top, px(600.0)),
             pages: HashMap::new(),
             in_flight: HashSet::new(),
@@ -79,9 +85,25 @@ impl ReaderView {
         }
     }
 
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        let zoom = zoom.clamp(0.25, 4.0);
+        if (zoom - self.zoom).abs() > f32::EPSILON {
+            self.zoom = zoom;
+            cx.notify();
+        }
+    }
+
     fn column_width(&self, window: &Window) -> f32 {
         let w = f32::from(window.bounds().size.width);
-        (w - COLUMN_MARGIN).clamp(200.0, MAX_COLUMN_WIDTH)
+        (w - COLUMN_MARGIN).clamp(200.0, MAX_COLUMN_WIDTH) * self.zoom
     }
 
     fn ensure_render(&mut self, ix: usize, window: &Window, cx: &mut Context<Self>) {
@@ -237,6 +259,65 @@ impl Render for ReaderView {
                     .size_full()
                     .flex()
                     .flex_col()
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                        let ks = &event.keystroke;
+                        if ks.modifiers.control || ks.modifiers.platform {
+                            match ks.key.as_str() {
+                                "=" | "+" => {
+                                    let z = this.zoom * 1.25;
+                                    this.set_zoom(z, cx);
+                                }
+                                "-" | "_" => {
+                                    let z = this.zoom / 1.25;
+                                    this.set_zoom(z, cx);
+                                }
+                                "0" => this.set_zoom(1.0, cx),
+                                _ => {}
+                            }
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .p_2()
+                            .text_color(gpui::white())
+                            .child(
+                                div()
+                                    .id("zoom-out")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let z = this.zoom / 1.25;
+                                        this.set_zoom(z, cx);
+                                    }))
+                                    .child("−"),
+                            )
+                            .child(format!("{:.0}%", self.zoom * 100.0))
+                            .child(
+                                div()
+                                    .id("zoom-in")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let z = this.zoom * 1.25;
+                                        this.set_zoom(z, cx);
+                                    }))
+                                    .child("+"),
+                            )
+                            .child(
+                                div()
+                                    .id("zoom-reset")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_zoom(1.0, cx);
+                                    }))
+                                    .child("Fit"),
+                            ),
+                    )
                     .child(
                         list(list_state, move |ix, window, cx| {
                             weak.update(cx, |this, cx| this.page_element(ix, window, cx))

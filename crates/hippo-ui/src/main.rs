@@ -14,8 +14,11 @@ fn main() {
     };
 
     gpui_platform::application().run(move |cx: &mut App| {
-        cx.open_window(WindowOptions::default(), |_window, cx| {
-            cx.new(|cx| ReaderView::new(path.clone(), cx))
+        cx.open_window(WindowOptions::default(), |window, cx| {
+            let view = cx.new(|cx| ReaderView::new(path.clone(), cx));
+            let focus = view.read(cx).focus_handle();
+            window.focus(&focus, cx);
+            view
         })
         .expect("failed to open window");
     });
