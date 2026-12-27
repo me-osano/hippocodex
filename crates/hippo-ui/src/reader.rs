@@ -10,12 +10,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, FocusHandle, KeyDownEvent, ListAlignment, ListState, Render, RenderImage,
     ScrollHandle, Window, div, img, list, px,
 };
+use hippo_core::NormRect;
 use hippo_pdf::{PdfDocument, PdfError, RawBitmap};
 use image::{Frame, RgbaImage};
 
@@ -49,6 +51,20 @@ pub struct ReaderView {
     thumbs: HashMap<usize, Arc<RenderImage>>,
     thumbs_in_flight: HashSet<usize>,
     thumbs_failed: HashSet<usize>,
+    // Find-in-document (text is captured by the view's key handler while the
+    // bar is open — a full GPUI text input is M3 editor work).
+    find_open: bool,
+    find_query: String,
+    find_hits: Vec<FindHit>,
+    find_index: usize,
+    find_searching: bool,
+    find_gen: Arc<AtomicU64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct FindHit {
+    page: usize,
+    rects: Vec<NormRect>,
 }
 
 impl ReaderView {
@@ -92,6 +108,12 @@ impl ReaderView {
             thumbs: HashMap::new(),
             thumbs_in_flight: HashSet::new(),
             thumbs_failed: HashSet::new(),
+            find_open: false,
+            find_query: String::new(),
+            find_hits: Vec::new(),
+            find_index: 0,
+            find_searching: false,
+            find_gen: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -163,6 +185,62 @@ impl ReaderView {
             });
         })
         .detach();
+    }
+
+    fn schedule_find(&mut self, cx: &mut Context<Self>) {
+        let generation = self.find_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.find_query.is_empty() {
+            self.find_hits.clear();
+            self.find_index = 0;
+            self.find_searching = false;
+            cx.notify();
+            return;
+        }
+        let LoadState::Ready(doc) = &self.state else {
+            return;
+        };
+        let doc = doc.clone();
+        let query = self.find_query.clone();
+        let counter = self.find_gen.clone();
+        self.find_searching = true;
+        cx.spawn(async move |this, cx| {
+            let hits = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut hits = Vec::new();
+                    for page in 0..doc.page_count() {
+                        if counter.load(Ordering::SeqCst) != generation {
+                            return hits; // superseded by a newer query
+                        }
+                        for rects in doc.find(page as u32, &query) {
+                            hits.push(FindHit { page, rects });
+                        }
+                    }
+                    hits
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.find_gen.load(Ordering::SeqCst) == generation {
+                    this.find_hits = hits;
+                    this.find_index = 0;
+                    this.find_searching = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn find_step(&mut self, delta: i32, cx: &mut Context<Self>) {
+        if self.find_hits.is_empty() {
+            return;
+        }
+        let len = self.find_hits.len() as i32;
+        let next = (self.find_index as i32 + delta).rem_euclid(len);
+        self.find_index = next as usize;
+        let page = self.find_hits[self.find_index].page;
+        self.list.scroll_to_reveal_item(page);
+        cx.notify();
     }
 
     fn scroll_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
@@ -333,12 +411,35 @@ impl ReaderView {
                 })
                 .into_any(),
         };
+        // Highlight overlays (find hits) in normalized page coordinates.
+        let mut stack = div().relative().w(px(page_w)).h(px(page_h)).child(inner);
+        for (hit_i, hit) in self.find_hits.iter().enumerate() {
+            if hit.page != ix {
+                continue;
+            }
+            let current = hit_i == self.find_index;
+            for rect in &hit.rects {
+                stack = stack.child(
+                    div()
+                        .absolute()
+                        .left(px(rect.x * page_w))
+                        .top(px(rect.y * page_h))
+                        .w(px(rect.w * page_w))
+                        .h(px(rect.h * page_h))
+                        .bg(if current {
+                            gpui::hsla(0.12, 1.0, 0.55, 0.55)
+                        } else {
+                            gpui::hsla(0.16, 1.0, 0.65, 0.35)
+                        }),
+                );
+            }
+        }
         div()
             .w_full()
             .flex()
             .justify_center()
             .py_4()
-            .child(inner)
+            .child(stack)
             .into_any()
     }
 }
@@ -429,7 +530,36 @@ impl Render for ReaderView {
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                         let ks = &event.keystroke;
-                        if ks.modifiers.control || ks.modifiers.platform {
+                        let modified = ks.modifiers.control || ks.modifiers.platform;
+                        if this.find_open {
+                            match ks.key.as_str() {
+                                "escape" => {
+                                    this.find_open = false;
+                                    this.find_hits.clear();
+                                    this.find_index = 0;
+                                    this.find_gen.fetch_add(1, Ordering::SeqCst);
+                                    this.find_searching = false;
+                                    cx.notify();
+                                }
+                                "enter" => {
+                                    let delta = if ks.modifiers.shift { -1 } else { 1 };
+                                    this.find_step(delta, cx);
+                                }
+                                "backspace" => {
+                                    if this.find_query.pop().is_some() {
+                                        this.schedule_find(cx);
+                                    }
+                                }
+                                _ => {
+                                    if !modified && let Some(chars) = &ks.key_char {
+                                        this.find_query.push_str(chars);
+                                        this.schedule_find(cx);
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                        if modified {
                             match ks.key.as_str() {
                                 "=" | "+" => {
                                     let z = this.zoom * 1.25;
@@ -440,6 +570,10 @@ impl Render for ReaderView {
                                     this.set_zoom(z, cx);
                                 }
                                 "0" => this.set_zoom(1.0, cx),
+                                "f" => {
+                                    this.find_open = true;
+                                    cx.notify();
+                                }
                                 _ => {}
                             }
                         }
@@ -491,8 +625,81 @@ impl Render for ReaderView {
                                                 this.set_zoom(1.0, cx);
                                             }))
                                             .child("Fit"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("find-open")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.find_open = true;
+                                                cx.notify();
+                                            }))
+                                            .child("Find"),
                                     ),
                             )
+                            .child(if self.find_open {
+                                let count_text = if self.find_searching {
+                                    "Searching…".to_string()
+                                } else if self.find_hits.is_empty() {
+                                    "No results".to_string()
+                                } else {
+                                    format!("{} / {}", self.find_index + 1, self.find_hits.len())
+                                };
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .p_2()
+                                    .text_color(gpui::white())
+                                    .child("Find:")
+                                    .child(
+                                        div()
+                                            .min_w(px(200.0))
+                                            .px_2()
+                                            .bg(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                                            .child(self.find_query.clone()),
+                                    )
+                                    .child(count_text)
+                                    .child(
+                                        div()
+                                            .id("find-prev")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.find_step(-1, cx);
+                                            }))
+                                            .child("Prev"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("find-next")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.find_step(1, cx);
+                                            }))
+                                            .child("Next"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("find-close")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.find_open = false;
+                                                this.find_hits.clear();
+                                                this.find_index = 0;
+                                                this.find_gen.fetch_add(1, Ordering::SeqCst);
+                                                this.find_searching = false;
+                                                cx.notify();
+                                            }))
+                                            .child("Close"),
+                                    )
+                                    .into_any()
+                            } else {
+                                div().into_any()
+                            })
                             .child(
                                 list(list_state, move |ix, window, cx| {
                                     weak.update(cx, |this, cx| this.page_element(ix, window, cx))
