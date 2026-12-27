@@ -14,7 +14,7 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, FocusHandle, KeyDownEvent, ListAlignment, ListState, Render, RenderImage,
-    Window, div, img, list, px,
+    ScrollHandle, Window, div, img, list, px,
 };
 use hippo_pdf::{PdfDocument, PdfError, RawBitmap};
 use image::{Frame, RgbaImage};
@@ -23,6 +23,8 @@ const MAX_COLUMN_WIDTH: f32 = 1024.0;
 const COLUMN_MARGIN: f32 = 48.0;
 const KEEP_ABOVE: usize = 3;
 const KEEP_BELOW: usize = 12;
+const THUMB_WIDTH: f32 = 160.0;
+const SIDEBAR_WIDTH: f32 = 260.0;
 
 enum LoadState {
     Loading,
@@ -43,6 +45,10 @@ pub struct ReaderView {
     failed: HashSet<usize>,
     /// Column width used for the currently cached bitmaps.
     page_width: f32,
+    sidebar_scroll: ScrollHandle,
+    thumbs: HashMap<usize, Arc<RenderImage>>,
+    thumbs_in_flight: HashSet<usize>,
+    thumbs_failed: HashSet<usize>,
 }
 
 impl ReaderView {
@@ -82,6 +88,10 @@ impl ReaderView {
             in_flight: HashSet::new(),
             failed: HashSet::new(),
             page_width: 0.0,
+            sidebar_scroll: ScrollHandle::new(),
+            thumbs: HashMap::new(),
+            thumbs_in_flight: HashSet::new(),
+            thumbs_failed: HashSet::new(),
         }
     }
 
@@ -153,6 +163,142 @@ impl ReaderView {
             });
         })
         .detach();
+    }
+
+    fn scroll_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.list.scroll_to_reveal_item(page);
+        cx.notify();
+    }
+
+    fn ensure_thumb(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.thumbs.contains_key(&ix)
+            || self.thumbs_in_flight.contains(&ix)
+            || self.thumbs_failed.contains(&ix)
+        {
+            return;
+        }
+        let LoadState::Ready(doc) = &self.state else {
+            return;
+        };
+        let Some((pt_w, _pt_h)) = doc.page_dims().get(ix).copied() else {
+            return;
+        };
+        let scale = THUMB_WIDTH / pt_w.max(1.0);
+        let doc = doc.clone();
+        self.thumbs_in_flight.insert(ix);
+        cx.spawn(async move |this, cx| {
+            let rendered = cx
+                .background_executor()
+                .spawn(async move { doc.render_page(ix as u32, scale) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.thumbs_in_flight.remove(&ix);
+                match rendered {
+                    Ok(bmp) => match to_render_image(bmp) {
+                        Some(image) => {
+                            this.thumbs.insert(ix, image);
+                        }
+                        None => {
+                            this.thumbs_failed.insert(ix);
+                        }
+                    },
+                    Err(_) => {
+                        this.thumbs_failed.insert(ix);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Sidebar: outline (click-to-page) + thumbnails for pages around the
+    /// current read position. Thumbnail jobs are only issued for that window,
+    /// so an 800-page document does not rasterize every thumbnail up front.
+    fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let LoadState::Ready(doc) = &self.state else {
+            return div().into_any();
+        };
+        let doc = doc.clone();
+        let top = self.list.logical_scroll_top().item_ix;
+
+        let mut col = div()
+            .id("reader-sidebar")
+            .w(px(SIDEBAR_WIDTH))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .text_color(gpui::white())
+            .overflow_y_scroll()
+            .track_scroll(&self.sidebar_scroll);
+
+        if doc.outline().is_empty() {
+            col = col.child("No contents");
+        } else {
+            col = col.child("Contents");
+            for (i, entry) in doc.outline().iter().enumerate() {
+                let indent = 8.0 + entry.level as f32 * 16.0;
+                let row = div()
+                    .id(format!("outline-{i}"))
+                    .pl(px(indent))
+                    .child(entry.title.clone());
+                col = if let Some(page) = entry.page {
+                    let row = row
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.scroll_to_page(page as usize, cx);
+                        }));
+                    col.child(row)
+                } else {
+                    col.child(row.text_color(gpui::rgb(0x888888)))
+                };
+            }
+        }
+
+        col = col.child("Pages");
+        let count = doc.page_count();
+        if count > 0 {
+            let start = top.saturating_sub(2);
+            let end = (top + 10).min(count - 1);
+            for ix in start..=end {
+                self.ensure_thumb(ix, cx);
+                let Some((pt_w, pt_h)) = doc.page_dims().get(ix).copied() else {
+                    continue;
+                };
+                let thumb_h = THUMB_WIDTH * (pt_h / pt_w.max(1.0));
+                let thumb: AnyElement = match self.thumbs.get(&ix) {
+                    Some(image) => img(image.clone())
+                        .w(px(THUMB_WIDTH))
+                        .h(px(thumb_h))
+                        .into_any(),
+                    None => div()
+                        .w(px(THUMB_WIDTH))
+                        .h(px(thumb_h))
+                        .bg(gpui::white())
+                        .text_color(gpui::black())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(format!("{}", ix + 1))
+                        .into_any(),
+                };
+                let row = div()
+                    .id(format!("thumb-{ix}"))
+                    .cursor_pointer()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(thumb)
+                    .child(format!("Page {}", ix + 1));
+                col = col.child(row.on_click(cx.listener(move |this, _, _, cx| {
+                    this.scroll_to_page(ix, cx);
+                })));
+            }
+        }
+        col.into_any()
     }
 
     fn page_element(
@@ -258,12 +404,28 @@ impl Render for ReaderView {
                     }
                 }
 
+                // Evict thumbnails outside the sidebar window.
+                let tlo = top.saturating_sub(2);
+                let thi = top + 10;
+                let thumb_evict: Vec<usize> = self
+                    .thumbs
+                    .keys()
+                    .copied()
+                    .filter(|&ix| !(tlo..=thi).contains(&ix))
+                    .collect();
+                for ix in thumb_evict {
+                    if let Some(img) = self.thumbs.remove(&ix) {
+                        let _ = window.drop_image(img);
+                    }
+                }
+
+                let sidebar = self.sidebar(cx);
                 let weak = cx.weak_entity();
                 let list_state = self.list.clone();
                 div()
                     .size_full()
                     .flex()
-                    .flex_col()
+                    .flex_row()
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                         let ks = &event.keystroke;
@@ -282,53 +444,62 @@ impl Render for ReaderView {
                             }
                         }
                     }))
+                    .child(sidebar)
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
                             .flex()
-                            .items_center()
-                            .gap_2()
-                            .p_2()
-                            .text_color(gpui::white())
+                            .flex_col()
                             .child(
                                 div()
-                                    .id("zoom-out")
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let z = this.zoom / 1.25;
-                                        this.set_zoom(z, cx);
-                                    }))
-                                    .child("−"),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .p_2()
+                                    .text_color(gpui::white())
+                                    .child(
+                                        div()
+                                            .id("zoom-out")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let z = this.zoom / 1.25;
+                                                this.set_zoom(z, cx);
+                                            }))
+                                            .child("−"),
+                                    )
+                                    .child(format!("{:.0}%", self.zoom * 100.0))
+                                    .child(
+                                        div()
+                                            .id("zoom-in")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let z = this.zoom * 1.25;
+                                                this.set_zoom(z, cx);
+                                            }))
+                                            .child("+"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("zoom-reset")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.set_zoom(1.0, cx);
+                                            }))
+                                            .child("Fit"),
+                                    ),
                             )
-                            .child(format!("{:.0}%", self.zoom * 100.0))
                             .child(
-                                div()
-                                    .id("zoom-in")
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let z = this.zoom * 1.25;
-                                        this.set_zoom(z, cx);
-                                    }))
-                                    .child("+"),
-                            )
-                            .child(
-                                div()
-                                    .id("zoom-reset")
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.set_zoom(1.0, cx);
-                                    }))
-                                    .child("Fit"),
+                                list(list_state, move |ix, window, cx| {
+                                    weak.update(cx, |this, cx| this.page_element(ix, window, cx))
+                                        .unwrap_or_else(|_| div().into_any())
+                                })
+                                .flex_1(),
                             ),
-                    )
-                    .child(
-                        list(list_state, move |ix, window, cx| {
-                            weak.update(cx, |this, cx| this.page_element(ix, window, cx))
-                                .unwrap_or_else(|_| div().into_any())
-                        })
-                        .flex_1(),
                     )
                     .into_any()
             }
