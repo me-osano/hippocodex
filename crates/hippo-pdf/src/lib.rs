@@ -90,7 +90,10 @@ pub struct RawBitmap {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectionInfo {
+    /// Single-line joined quote (storage/matching form).
     pub quote: String,
+    /// Selected text with line breaks kept (clipboard form).
+    pub text: String,
     pub occurrence: u32,
     pub rects: Vec<NormRect>,
 }
@@ -291,15 +294,14 @@ impl PdfDocument {
         to: (f32, f32),
     ) -> Option<SelectionInfo> {
         let t = gpui_pdf::extract_page_text(&self.inner, page as usize)?;
-        let sel = t.select(
-            gpui_pdf::NormPoint {
-                x: from.0,
-                y: from.1,
-            },
-            gpui_pdf::NormPoint { x: to.0, y: to.1 },
-        )?;
+        let p_from = gpui_pdf::NormPoint { x: from.0, y: from.1 };
+        let p_to = gpui_pdf::NormPoint { x: to.0, y: to.1 };
+        let text = t.selected_text(p_from, p_to);
+        let sel = t.select(p_from, p_to)?;
+        let text = text.unwrap_or_else(|| sel.quote.clone());
         Some(SelectionInfo {
             quote: sel.quote,
+            text,
             occurrence: sel.occurrence as u32,
             rects: sel.rects.into_iter().map(to_core_rect).collect(),
         })

@@ -33,6 +33,7 @@ fn text_outline_and_needle() {
 
     let sel = doc.select(0, (0.05, 0.05), (0.9, 0.2)).unwrap();
     assert!(sel.quote.contains("Spike page 1"), "quote: {}", sel.quote);
+    assert!(sel.text.contains('\n'), "copy text keeps line breaks: {:?}", sel.text);
 
     let bmp = doc.render_page(0, 1.0).unwrap();
     assert_eq!((bmp.width, bmp.height), (612, 792));
