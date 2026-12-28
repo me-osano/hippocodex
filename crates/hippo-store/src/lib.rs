@@ -3,10 +3,12 @@
 //! Design: `docs/DATA_MODEL.md`, ADR-0003.
 
 pub mod blob;
+pub mod bundle;
 pub mod schema;
 pub mod store;
 
 pub use blob::BlobStore;
+pub use bundle::BundleReport;
 pub use schema::{SCHEMA_VERSION, current_version};
 pub use store::{
     BookmarkRecord, DocumentRecord, ImportMeta, MAX_BODY_JSON_BYTES, MarkRecord, NoteHit,

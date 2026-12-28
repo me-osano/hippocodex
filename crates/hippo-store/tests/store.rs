@@ -296,3 +296,129 @@ fn marks_and_bookmarks() {
     assert!(store.list_bookmarks(doc.id).unwrap().is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn rewrite_zip(src: &std::path::Path, dst: &std::path::Path, tamper: impl Fn(&str, &mut Vec<u8>)) {
+    use std::io::{Read, Write};
+    let mut archive = zip::ZipArchive::new(fs::File::open(src).unwrap()).unwrap();
+    let mut out = zip::ZipWriter::new(fs::File::create(dst).unwrap());
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).unwrap();
+        let name = entry.name().to_string();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        tamper(&name, &mut bytes);
+        out.start_file(name, options).unwrap();
+        out.write_all(&bytes).unwrap();
+    }
+    out.finish().unwrap();
+}
+
+#[test]
+fn bundle_roundtrip_preserves_library() {
+    let dir_a = temp_workspace("bundle-a");
+    let bundle = dir_a.join("bundle.zip");
+    let (doc_id, blob) = {
+        let mut a = Store::open(&dir_a).unwrap();
+        let doc = a.import_bytes(b"bundle-payload", meta()).unwrap();
+        let note = a
+            .create_note(
+                Some(doc.id),
+                Some("N"),
+                r#"{"type":"doc","content":[]}"#,
+                "findme text",
+            )
+            .unwrap();
+        a.update_note(
+            note.id,
+            r#"{"type":"doc","content":[1]}"#,
+            "findme updated",
+            1,
+        )
+        .unwrap();
+        let loc = hippo_core::TextLocator {
+            document: doc.id,
+            page: 0,
+            quote: "needle-spike-42".into(),
+            occurrence: 0,
+            char_range: None,
+        };
+        a.add_mark(&loc, hippo_core::MarkKind::Highlight, "yellow", 1.0, None)
+            .unwrap();
+        a.add_bookmark(doc.id, 1, Some("ch2")).unwrap();
+        let coll = a.collection_id("Research").unwrap();
+        a.assign_collection(doc.id, coll).unwrap();
+        a.set_setting("theme", "noctua").unwrap();
+        a.export_bundle(&bundle).unwrap();
+        (doc.id, doc.blob)
+    };
+
+    let dir_b = temp_workspace("bundle-b");
+    let mut b = Store::open(&dir_b).unwrap();
+    let report = b.import_bundle(&bundle).unwrap();
+    assert_eq!((report.documents, report.notes), (1, 1));
+    let docs = b.list_documents(false).unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].id, doc_id);
+    assert_eq!(b.blobs().read(blob).unwrap(), b"bundle-payload");
+    assert_eq!(b.search("needle-spike-42", 10).unwrap().len(), 1);
+    assert_eq!(b.search_notes("findme", 10).unwrap().len(), 1);
+    let notes = b.list_notes(Some(doc_id)).unwrap();
+    assert_eq!(notes[0].revision, 2);
+    assert_eq!(b.note_versions(notes[0].id).unwrap().len(), 2);
+    assert_eq!(b.list_marks(doc_id).unwrap().len(), 1);
+    assert_eq!(b.list_bookmarks(doc_id).unwrap().len(), 1);
+    assert_eq!(b.get_setting("theme").unwrap().as_deref(), Some("noctua"));
+
+    // Non-empty workspace refuses a second import.
+    assert!(matches!(
+        b.import_bundle(&bundle),
+        Err(hippo_store::StoreError::BundleConflict(_))
+    ));
+    let _ = fs::remove_dir_all(&dir_a);
+    let _ = fs::remove_dir_all(&dir_b);
+}
+
+#[test]
+fn bundle_tamper_and_version_rejected() {
+    let dir_a = temp_workspace("bundle-tamper-a");
+    let bundle = dir_a.join("bundle.zip");
+    {
+        let mut a = Store::open(&dir_a).unwrap();
+        a.import_bytes(b"payload", meta()).unwrap();
+        a.export_bundle(&bundle).unwrap();
+    }
+
+    // Flip a byte in the blob entry -> hash mismatch, dest stays empty.
+    let bad_blob = dir_a.join("bad-blob.zip");
+    rewrite_zip(&bundle, &bad_blob, |name, bytes| {
+        if name.starts_with("blobs/") && !bytes.is_empty() {
+            bytes[0] ^= 0xFF;
+        }
+    });
+    let dir_b = temp_workspace("bundle-tamper-b");
+    let mut b = Store::open(&dir_b).unwrap();
+    assert!(matches!(
+        b.import_bundle(&bad_blob),
+        Err(hippo_store::StoreError::BundleInvalid(_))
+    ));
+    assert!(b.list_documents(true).unwrap().is_empty());
+
+    // Unsupported manifest version -> rejected before touching the DB.
+    let bad_ver = dir_a.join("bad-ver.zip");
+    rewrite_zip(&bundle, &bad_ver, |name, bytes| {
+        if name == "manifest.json" {
+            let text = String::from_utf8(bytes.clone())
+                .unwrap()
+                .replace("\"version\": 2", "\"version\": 99");
+            *bytes = text.into_bytes();
+        }
+    });
+    assert!(matches!(
+        b.import_bundle(&bad_ver),
+        Err(hippo_store::StoreError::BundleInvalid(_))
+    ));
+    let _ = fs::remove_dir_all(&dir_a);
+    let _ = fs::remove_dir_all(&dir_b);
+}

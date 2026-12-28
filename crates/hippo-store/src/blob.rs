@@ -56,29 +56,44 @@ impl BlobStore {
 
     /// Hash + copy a file into the store without loading it whole.
     pub fn put_file(&self, src: &Path) -> Result<(BlobHash, u64), StoreError> {
-        let mut file = fs::File::open(src)?;
+        self.put_reader(fs::File::open(src)?)
+    }
+
+    /// Stream `reader` into the store, hashing as we copy. The temp file is
+    /// renamed to its content-derived destination (correct by construction);
+    /// callers verifying an expected hash compare the returned value.
+    pub fn put_reader<R: Read>(&self, mut reader: R) -> Result<(BlobHash, u64), StoreError> {
+        fs::create_dir_all(&self.root)?;
+        // Temp in the blob root (same filesystem -> atomic rename at the end).
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let tmp = self
+            .root
+            .join(format!(".put-{}-{seq}.tmp", std::process::id()));
+        let mut out = fs::File::create(&tmp)?;
         let mut hasher = Sha256::new();
         let mut buf = [0u8; 64 * 1024];
         let mut size: u64 = 0;
         loop {
-            let n = file.read(&mut buf)?;
+            let n = reader.read(&mut buf)?;
             if n == 0 {
                 break;
             }
             hasher.update(&buf[..n]);
+            std::io::Write::write_all(&mut out, &buf[..n])?;
             size += n as u64;
         }
+        drop(out);
         let hash = BlobHash(hasher.finalize().into());
         let dest = self.path_for(hash);
         if dest.is_file() {
-            return Ok((hash, size));
+            let _ = fs::remove_file(&tmp);
+        } else {
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::rename(&tmp, &dest)?;
         }
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = self.tmp_path(&dest);
-        fs::copy(src, &tmp)?;
-        fs::rename(&tmp, &dest)?;
         Ok((hash, size))
     }
 

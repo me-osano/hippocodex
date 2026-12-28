@@ -33,6 +33,14 @@ pub enum StoreError {
     },
     #[error("invalid name: {0}")]
     InvalidName(String),
+    #[error("invalid bundle: {0}")]
+    BundleInvalid(String),
+    #[error("bundle conflict: {0}")]
+    BundleConflict(String),
+    #[error(transparent)]
+    Zip(#[from] zip::result::ZipError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
     #[error("note body is {bytes} bytes, cap is {cap}")]
     BodyTooLarge { bytes: usize, cap: usize },
     #[error("invalid note body: {0}")]
@@ -122,8 +130,8 @@ pub struct ReadingState {
 }
 
 pub struct Store {
-    conn: Connection,
-    blobs: BlobStore,
+    pub(crate) conn: Connection,
+    pub(crate) blobs: BlobStore,
 }
 
 impl Store {
@@ -825,7 +833,7 @@ fn row_to_document(row: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentRecord> 
     })
 }
 
-fn insert_page_text_tx(
+pub(crate) fn insert_page_text_tx(
     tx: &rusqlite::Transaction<'_>,
     doc: i64,
     page: u32,
