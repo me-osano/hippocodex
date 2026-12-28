@@ -2815,6 +2815,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hippo-notes"
+version = "0.1.0"
+dependencies = [
+ "hippo-core",
+ "hippo-md",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hippo-pdf"
 version = "0.1.0"
 dependencies = [
