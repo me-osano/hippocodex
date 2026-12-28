@@ -22,8 +22,8 @@ Canonical design: [`docs/`](docs/README.md) · Phases: [`ROADMAP.md`](ROADMAP.md
 
 ## M2 — Library & store
 
-- [ ] `hippo-store`: CAS blobs, SQLite schema v1 (DATA_MODEL.md), forward migrations + snapshot tests, transactional `page_texts`+FTS5, jobs table
-- [ ] Import (dialog + drag-drop), collections/tags (canonicalised), trash+undo, watched folders
+- [x] `hippo-store`: CAS blobs, SQLite schema v1 (DATA_MODEL.md), forward migrations + snapshot tests, transactional `page_texts`+FTS5, jobs table; notes/marks/bookmarks APIs; bundle v2 export/import
+- [ ] Import (dialog + drag-drop), collections/tags (canonicalised) — store side done, UI pending; trash+undo, watched folders
 - [ ] Library search UI w/ provenance snippets; typo fallback
 - [ ] Reading state + session/tab restore; single-instance argv forwarding
 - [ ] Perf smoke: 1k/10k-doc search suites (ignored in normal CI, nightly)
