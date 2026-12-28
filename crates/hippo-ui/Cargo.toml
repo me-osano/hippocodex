@@ -19,3 +19,4 @@ gpui = { package = "gpui-pre", version = "=0.3.12" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 # Pin to gpui's image minor so Frame unifies with RenderImage::new.
 image = "=0.25"
+serde_json = "1"

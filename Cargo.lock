@@ -2847,6 +2847,7 @@ dependencies = [
  "hippo-pdf",
  "hippo-store",
  "image",
+ "serde_json",
 ]
 
 [[package]]
