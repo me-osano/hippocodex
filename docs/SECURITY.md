@@ -14,6 +14,7 @@ it is a **malicious or corrupt document file** the user opens.
 | Caps everywhere | Input ≤128 MiB default, output ≤200 MiB; page/file/part counts capped; ZIP parts ≤8 MiB with node/size caps | v1 tools/zipguard |
 | Guarded ZIP preflight | Central-directory scan + part allowlist *before* decompressing anything; path-traversal entries rejected | v1 `zipguard` |
 | Pixel budgets | Per-render-job max pixels; a 500%-zoom map renders as soft page + sharp visible tiles, never a full-page mega-bitmap | K tiles + v1 scheduler |
+| Note document caps | body_json ≤2 MiB (store-enforced, JSON-object validated); engine caps on import/transactions: ≤10k nodes, nesting ≤128, tables ≤256×64 (NOTESEDITOR §10) | ADR-0004 |
 | Off-thread + quarantined | Parse/render/index on workers under `catch_unwind` + timeouts; 2 panics → document quarantined with a visible error | K worker pool |
 | Hayro robustness honesty | Hayro admits remaining timeout/OOM paths on untrusted input — caps and worker isolation are load-bearing, fuzzing is mandatory (TESTING.md) | hayro README |
 | Sanitised Markdown | HTML allow-list (K `kitab-md` pattern: no scripts, safe link schemes); remote images off unless user opts in | K |

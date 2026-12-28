@@ -23,7 +23,7 @@
 | PDF render/read | Hayro 0.10 | Pure Rust, highest correctness in class (1,600+ visual-regression PDFs); read-only by design. Gaps: no knockout groups/CMYK blending/3D, no glyph cache, robustness still maturing |
 | PDF write | lopdf | Object-level editing: forms, annotations, merge/split/rotate, outline. No rendering — never use it to “display” a page |
 | Other formats | Guarded ZIP/XML parsers (v1 `zipguard` lineage) | docx/xlsx/epub/pptx → extracted text for search/preview; native drawn PPTX slides deferred |
-| Markdown | pulldown-cmark → sanitised block tree (Kitab `kitab-md` pattern) | Live split edit/preview; math/Mermaid are later phases |
+| Markdown | pulldown-cmark → sanitised block tree (Kitab `kitab-md` pattern) | Files/import/export parser (`hippo-md`); notes themselves are structured JSON via `hippo-notes` (ADR-0004) |
 | Storage | SQLite (rusqlite, bundled) + FTS5 | One DB per workspace; see DATA_MODEL.md |
 | CLI | Same core crates, binary `hippo` | `--json`, stable exit codes, never mutates inputs (Kitab pattern) |
 
@@ -43,7 +43,8 @@
 hippo-core      models, locators, traits — no gpui/hayro/lopdf/sqlite deps
 hippo-pdf       Hayro renderer + text Device; lopdf writer/tools; forms
 hippo-store     SQLite, CAS blobs, FTS5, migrations, bundle import/export
-hippo-md        Markdown/AsciiDoc parse → sanitised blocks, highlighting
+hippo-md        Markdown/AsciiDoc parse → sanitised blocks, highlighting (viewer/import parser)
+hippo-notes     structured note engine (doc/schema/steps/history/commands), headless — M3, spike-gated (ADR-0004)
 hippo-formats   guarded zip parsers: docx/xlsx/epub/pptx text extraction
 hippo-theme     colour tokens, themes (JSON), density — colours live ONLY here
 hippo-ui        GPUI views: shell, tabs, reader, library, notes, settings

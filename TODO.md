@@ -30,7 +30,8 @@ Canonical design: [`docs/`](docs/README.md) · Phases: [`ROADMAP.md`](ROADMAP.md
 
 ## M3 — Markdown, notes, marks
 
-- [ ] `hippo-md`: pulldown-cmark → sanitised block tree, syntax highlighting; split edit/preview; external-reload detection
+- [ ] `hippo-md`: pulldown-cmark → sanitised block tree, syntax highlighting; split edit/preview; external-reload detection (standalone-file viewer; notes editing is `hippo-notes` below)
+- [ ] `hippo-notes` per NOTESEDITOR.md §11 phases (0 spike vs gpdoc → 1 headless core → 2 text view → 3 block widgets → 4 host UI → 5 Markdown hardening); store side (body_json/revisions/FTS) already landed in M2
 - [ ] EPUB/TXT reflow viewer (guarded parsers); CSV/TSV table view; docx/xlsx/pptx text extraction into FTS
 - [ ] Versioned notes: revision-checked autosave, attachments (blobs), history UI
 - [ ] Marks: selection→highlight/underline/strike/squiggle + note; Marks pane; lopdf live-annotation + flattened export

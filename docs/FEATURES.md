@@ -26,7 +26,7 @@ MVP = M1–M4 in ROADMAP.md. Nothing in MVP requires a native library.
 |---|---|---|
 | Marks/highlights/notes on PDF text; export annotated copy | H | lopdf writes live annotations; never mutate source blob |
 | Fillable AcroForms (display + host-owns-input editing) | K+gpui-pdf | Hayro draws `/AP` only; lopdf normalises bare widgets/`NeedAppearances` |
-| Versioned notes (Markdown canonical, images, tags, history) | H | Simple GPUI editor + preview; revision-checked autosave. **No ProseMirror** |
+| Versioned notes: own structured engine `hippo-notes`, JSON canonical, Markdown import/export (ADR-0004) | H+K pattern | Revision-checked saves + version history in store (live); engine/UI phased per NOTESEDITOR §11 (spike-gated vs gpdoc) |
 | Watched folders / “collection from folder” | K | Cheap once CAS import exists |
 | Reading stats (today/week, streak) | K | Store session intervals; UI bar chart |
 | CLI beyond tools: `info/text/markdown/search/render/pages/sign-verify` | K | `--json`, stable exit codes; agent skill file |

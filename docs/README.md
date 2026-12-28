@@ -16,6 +16,7 @@ artifact is the spike described below.
 | 6 | [SECURITY.md](SECURITY.md) | Hostile-document threat model, caps, supply chain, licence clean-room |
 | 7 | [TESTING.md](TESTING.md) | Fixture oracle, test layers, fuzzing, CI gates |
 | 8 | [RELEASING.md](RELEASING.md) | Packaging, signing, updates, versioning |
+| 9 | [NOTESEDITOR.md](NOTESEDITOR.md) | Structured notes engine (`hippo-notes`): doc model, transactions, Markdown adapters, build order (ADR-0004) |
 
 Project-level: [`../ROADMAP.md`](../ROADMAP.md) (phases + exit criteria),
 [`../TODO.md`](../TODO.md) (actionable checklist).
@@ -27,6 +28,7 @@ Project-level: [`../ROADMAP.md`](../ROADMAP.md) (phases + exit criteria),
 | [0001-stack.md](adr/0001-stack.md) | GPUI + Hayro (read) / lopdf (write); no PDFium, no MuPDF |
 | [0002-licence-cleanroom.md](adr/0002-licence-cleanroom.md) | MIT OR Apache-2.0; Kitab is a design reference, never a code source (AGPL) |
 | [0003-storage.md](adr/0003-storage.md) | Content-addressed blobs + SQLite/FTS5; vault encryption deferred |
+| [0004-notes-structured.md](adr/0004-notes-structured.md) | Notes are structured JSON (`hippo-notes`); Markdown import/export only |
 
 ## Source projects (references, not dependencies)
 

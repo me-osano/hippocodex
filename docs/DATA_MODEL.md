@@ -36,8 +36,11 @@ page_texts     doc_id, page, text, char_offsets_json  -- provenance for snippets
                PRIMARY KEY (doc_id, page)
 pages_fts      FTS5(doc_id, title, author, text)  -- external-content or mirrored;
                -- snippet = page_texts slice by char offset, never generated text
-notes          id, doc_id NULL, title, body_md, revision, created/updated_at
-note_versions  note_id, revision, body_md, saved_at   -- append-only history
+notes          id, doc_id NULL, title, body_json, schema_version, revision,
+               created/updated_at   -- canonical structured JSON (ADR-0004)
+note_versions  note_id, revision, body_json, saved_at   -- append-only history
+notes_fts      FTS5(note_id, title, body)  -- engine plain-text projection,
+               -- committed in the same tx as each revision-checked save
 note_attachments note_id, filename, blob_sha256
 marks          id, doc_id, page, quote, quads_json, kind, color, opacity,
                note_text, created_at   -- render-time overlay; export writes PDF annots
@@ -49,6 +52,14 @@ schema_version singleton row         -- migrations read/write this
 Locator discipline (from Kitab `kitab-core`): a mark/find hit is
 (doc, page, quote + char range), *not* raw pixel rects — rects are derived at
 paint time from the Hayro text layer, so highlights survive zoom/DPI/rotation.
+
+## Notes storage (ADR-0004, NOTESEDITOR.md §9)
+
+Canonical note bodies are versioned **document JSON** (2 MiB cap enforced in
+`hippo-store`, revision-checked optimistic saves). Markdown is
+import/export only. A library `.md` blob stays immutable; its linked note
+is a separate JSON document and editing it never rewrites the blob.
+Bundles carry `body_json` **and** exported Markdown per note.
 
 ## Bundle format (portable backup)
 
