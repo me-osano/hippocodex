@@ -7,14 +7,12 @@ Design docs in [`docs/`](docs/README.md) — start with
 ## Run the app (dev)
 
 ```bash
-scripts/dev.sh                                    # debug, spike fixture
-scripts/dev.sh --release                          # release (fast)
-scripts/dev.sh tests/fixtures/pdf/spike/07-many-pages.pdf
-SPIKE_PDF_PASSWORD=spike scripts/dev.sh tests/fixtures/pdf/spike/04-encrypted.pdf
+cargo run -p hippo-ui -- tests/fixtures/pdf/spike/01-text-outline.pdf
+cargo run -p hippo-ui -- tests/fixtures/pdf/spike/07-many-pages.pdf
+cargo run --release -p hippo-ui -- tests/fixtures/pdf/spike/01-text-outline.pdf  # fast rendering
+SPIKE_PDF_PASSWORD=spike cargo run -p hippo-ui -- tests/fixtures/pdf/spike/04-encrypted.pdf
+cargo run -p hippo-ui   # no arg = library home
 ```
-
-Or directly: `cargo run -p hippo-ui -- <file.pdf>`
-(`cargo run --release -p hippo-ui -- <file.pdf>`).
 
 Interactions: wheel scroll · `−`/`+`/`Fit` or Ctrl `+`/`−`/`0` zoom ·
 sidebar Contents/thumbnails click-to-page · `Find`/Ctrl+F ·
