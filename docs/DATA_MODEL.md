@@ -20,6 +20,12 @@ invariants are the contract, not the exact column lists.
    (Kitab's v1…v7 snapshot approach, which v1 lacked discipline for).
 5. **Passwords and vault keys never enter the DB or backups.** PDF passwords
    go to the OS credential store; vault keys (P2) are Argon2id-wrapped.
+6. **Editing never mutates a blob.** Disk-opened documents are view-only
+   and create no note/marks rows. Library editing writes only to
+   `notes`/`note_versions` (linked twin, `doc_id` set) or `marks` overlay
+   rows; exports create a new file/blob. Promoting a disk document into
+   the library copies its bytes to CAS and creates its linked note then
+   — never before.
 
 ## Tables (sketch)
 
@@ -64,9 +70,11 @@ Bundles carry `body_json` **and** exported Markdown per note.
 ## Bundle format (portable backup)
 
 - v1's Hippobundle exported the whole workspace; v2 defines **bundle v2**:
-  a zip with a manifest (version, per-blob sha256+size, DB snapshot exported
-  via SQLite backup API) using the same guarded-ZIP reader on import
-  (central-dir preflight, path-traversal rejection, size caps).
+  a zip with `manifest.json` (format/version/schema), `data.json` (all tables
+  structured — chosen over a raw DB snapshot for portability/inspectability),
+  and `blobs/<sha256>` files. Import validates entry names/sizes, verifies
+  every blob hash while streaming into the CAS, then applies all rows
+  (ids preserved) in one transaction into an *empty* workspace.
 - Import verifies every blob hash before committing; failures roll back the
   whole import (transactional), never a half-restored library.
 - Optional encryption is a *later* layer over the bundle bytes (age-style or
