@@ -1,8 +1,10 @@
 # ADR-0004: Notes are a structured document (`hippo-notes`), JSON canonical
 
 Status: **accepted 2026-12-28** for the persistence model and engine
-direction; engine *adoption* remains gated by the NOTESEDITOR.md §11
-phase-0 spike (own skeleton vs. adopting gpdoc). Full design:
+direction. Phase-0 spike gate **passed 2026-12-28**: GO own engine,
+NO-GO gpdoc adoption now (GPUI line mismatch) — evidence and revisit
+triggers in [`../../spikes/NOTES-SPIKE-RESULTS.md`](../../spikes/NOTES-SPIKE-RESULTS.md).
+Full design:
 [`../NOTESEDITOR.md`](../NOTESEDITOR.md).
 
 ## Decision
