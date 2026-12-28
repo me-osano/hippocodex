@@ -13,6 +13,7 @@ workspace = true
 hippo-core = { path = "../hippo-core" }
 hippo-pdf = { path = "../hippo-pdf" }
 hippo-store = { path = "../hippo-store" }
+hippo-notes = { path = "../hippo-notes" }
 # Exact spike-proven snapshot line (see vendor/gpui-pdf pin note). The
 # crates.io `gpui` 0.2.2 line is a different API graph — do not mix.
 gpui = { package = "gpui-pre", version = "=0.3.12" }

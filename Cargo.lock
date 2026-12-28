@@ -2854,6 +2854,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "hippo-core",
+ "hippo-notes",
  "hippo-pdf",
  "hippo-store",
  "image",

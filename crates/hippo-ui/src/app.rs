@@ -33,6 +33,9 @@ enum Mode {
         doc_id: Option<DocumentId>,
         view: gpui::Entity<ReaderView>,
     },
+    Notes {
+        view: gpui::Entity<crate::notes_view::NotesView>,
+    },
 }
 
 pub struct AppView {
@@ -41,6 +44,7 @@ pub struct AppView {
     _instance: Option<crate::single_instance::InstanceHandle>,
     mode: Mode,
     docs: Vec<DocumentRecord>,
+    notes_list: Vec<hippo_store::NoteRecord>,
     query: String,
     search_active: bool,
     hits: Vec<SearchHit>,
@@ -65,6 +69,7 @@ impl AppView {
             _instance: instance,
             mode: Mode::Library,
             docs: Vec::new(),
+            notes_list: Vec::new(),
             query: String::new(),
             search_active: false,
             hits: Vec::new(),
@@ -94,6 +99,7 @@ impl AppView {
     fn refresh_docs(&mut self) {
         if let Ok(store) = self.store.lock() {
             self.docs = store.list_documents(false).unwrap_or_default();
+            self.notes_list = store.list_notes(None).unwrap_or_default();
         }
         if !self.query.is_empty() {
             self.run_search();
@@ -179,10 +185,58 @@ impl AppView {
         cx.notify();
     }
 
+    fn open_note(&mut self, note_id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        match crate::notes_view::NotesView::load_record(&self.store, note_id) {
+            Ok((doc, title, revision)) => {
+                let store = self.store.clone();
+                let entity = cx.new(|cx| {
+                    crate::notes_view::NotesView::new(
+                        doc,
+                        title,
+                        Some(store),
+                        Some(note_id),
+                        revision,
+                        cx,
+                    )
+                });
+                let focus = entity.read(cx).focus_handle();
+                self.mode = Mode::Notes { view: entity };
+                window.focus(&focus, cx);
+            }
+            Err(e) => self.status = Some(format!("Could not open note: {e}")),
+        }
+        cx.notify();
+    }
+
+    fn create_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let body = hippo_notes::Document::empty().to_json().to_string();
+        let created = {
+            let mut store = self.store.lock().expect("store poisoned");
+            store.create_note(None, Some("Untitled"), &body, "")
+        };
+        match created {
+            Ok(rec) => {
+                self.refresh_docs();
+                self.open_note(rec.id, window, cx);
+            }
+            Err(e) => {
+                self.status = Some(format!("Could not create note: {e}"));
+                cx.notify();
+            }
+        }
+    }
+
     fn back_to_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Mode::Reader { view, .. } = &self.mode {
-            let view = view.clone();
-            view.update(cx, |v, _cx| v.release_all(window));
+        match &self.mode {
+            Mode::Reader { view, .. } => {
+                let view = view.clone();
+                view.update(cx, |v, _cx| v.release_all(window));
+            }
+            Mode::Notes { view } => {
+                let view = view.clone();
+                view.update(cx, |v, _cx| v.save_now());
+            }
+            Mode::Library => {}
         }
         self.mode = Mode::Library;
         self.refresh_docs();
@@ -218,9 +272,16 @@ impl AppView {
     }
 
     fn open_direct_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if let Mode::Reader { view, .. } = &self.mode {
-            let view = view.clone();
-            view.update(cx, |v, _cx| v.release_all(window));
+        match &self.mode {
+            Mode::Reader { view, .. } => {
+                let view = view.clone();
+                view.update(cx, |v, _cx| v.release_all(window));
+            }
+            Mode::Notes { view } => {
+                let view = view.clone();
+                view.update(cx, |v, _cx| v.save_now());
+            }
+            Mode::Library => {}
         }
         let reader = cx.new(|cx| ReaderView::new(path, cx));
         let focus = reader.read(cx).focus_handle();
@@ -377,7 +438,36 @@ impl AppView {
                 list_col = list_col.child(row);
             }
         }
-        col.child(list_col).into_any()
+        let mut notes_col = div().flex().flex_col().gap_1().child(
+            div().flex().items_center().gap_3().child("Notes").child(
+                div()
+                    .id("note-new")
+                    .cursor_pointer()
+                    .px_2()
+                    .border_1()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.create_note(window, cx);
+                    }))
+                    .child("New note"),
+            ),
+        );
+        for note in self.notes_list.clone() {
+            notes_col = notes_col.child(
+                div()
+                    .id(format!("note-{}", note.id))
+                    .cursor_pointer()
+                    .px_2()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_note(note.id, window, cx);
+                    }))
+                    .child(format!(
+                        "{} (rev {})",
+                        note.title.clone().unwrap_or_else(|| "Untitled".into()),
+                        note.revision
+                    )),
+            );
+        }
+        col.child(list_col).child(notes_col).into_any()
     }
 }
 
@@ -452,6 +542,35 @@ impl Render for AppView {
                             .child(title),
                     )
                     .child(div().flex_1().min_h_0().child(view.clone()))
+                    .into_any()
+            }
+        } else if let Mode::Notes { view } = &self.mode {
+            {
+                let view = view.clone();
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .p_2()
+                            .text_color(gpui::white())
+                            .child(
+                                div()
+                                    .id("back-library-notes")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.back_to_library(window, cx);
+                                    }))
+                                    .child("← Library"),
+                            )
+                            .child("Note"),
+                    )
+                    .child(div().flex_1().min_h_0().child(view))
                     .into_any()
             }
         } else {

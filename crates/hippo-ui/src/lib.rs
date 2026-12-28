@@ -2,8 +2,10 @@
 //! PDF reader viewport.
 
 pub mod app;
+pub mod notes_view;
 pub mod reader;
 pub mod single_instance;
 
 pub use app::{AppView, workspace_dir};
+pub use notes_view::NotesView;
 pub use reader::ReaderView;
