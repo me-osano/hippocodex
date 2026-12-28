@@ -1,13 +1,14 @@
 # hippo-store
 
-> Placeholder — crate lands in M2. Schema/design: `docs/DATA_MODEL.md`, ADR-0003.
+SQLite (rusqlite bundled, WAL) + content-addressed blob store + FTS5.
 
-SQLite (rusqlite bundled) + content-addressed blob store + FTS5:
+Implemented (schema v1): forward-only migrations with newer-than-build
+refusal (`src/schema.rs`, snapshot-tested in `tests/store.rs`), CAS blobs
+(`src/blob.rs`: SHA-256, atomic temp+rename dedupe), document import with
+transactional `page_texts`+FTS rows, library search with snippet provenance
+(char ranges into stored page text), reading state, trash/restore,
+collections/tags (canonicalised), settings.
 
-- CAS blobs under `workspaces/<id>/blobs/`; originals never written.
-- One DB per workspace; forward-only migrations with a snapshot test per
-  historical version; newer-than-build DBs refused.
-- `page_texts` + FTS rows commit transactionally; index rebuildable.
-- Bundle v2 export/import (hash-verified, all-or-nothing).
-
-No crypto beyond SHA-256 until the P2 vault ADR criteria are met.
+Owed next: notes (revision-checked) + marks + bookmarks APIs over the v1
+tables that already exist, bundle v2 export/import, jobs queue.
+Design: `docs/DATA_MODEL.md`, ADR-0003.
