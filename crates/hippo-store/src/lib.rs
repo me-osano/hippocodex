@@ -8,7 +8,10 @@ pub mod store;
 
 pub use blob::BlobStore;
 pub use schema::{SCHEMA_VERSION, current_version};
-pub use store::{DocumentRecord, ImportMeta, ReadingState, Store, StoreError};
+pub use store::{
+    BookmarkRecord, DocumentRecord, ImportMeta, MAX_BODY_JSON_BYTES, MarkRecord, NoteHit,
+    NoteRecord, NoteVersion, ReadingState, Store, StoreError,
+};
 
 /// Schema version this build supports (for diagnostics / bundle manifests).
 pub const fn supported_schema_version() -> i64 {

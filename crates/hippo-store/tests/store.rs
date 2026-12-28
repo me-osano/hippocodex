@@ -139,7 +139,8 @@ fn schema_v1_tables_match_snapshot() {
     let mut stmt = conn
         .prepare(
             "SELECT name FROM sqlite_master WHERE type = 'table' \
-             AND name NOT LIKE 'pages_fts_%' AND name != 'sqlite_sequence' ORDER BY name",
+             AND name NOT LIKE 'pages_fts_%' AND name NOT LIKE 'notes_fts_%' \
+             AND name != 'sqlite_sequence' ORDER BY name",
         )
         .unwrap();
     let names: Vec<String> = stmt
@@ -161,6 +162,7 @@ fn schema_v1_tables_match_snapshot() {
             "note_attachments",
             "note_versions",
             "notes",
+            "notes_fts",
             "page_texts",
             "pages_fts",
             "reading_state",
@@ -194,5 +196,103 @@ fn reopen_persists_and_refuses_newer_schema() {
         Store::open(&dir),
         Err(hippo_store::StoreError::NewerSchema { found: 999, .. })
     ));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn notes_lifecycle_revision_and_fts() {
+    let dir = temp_workspace("notes");
+    let mut store = Store::open(&dir).unwrap();
+    let doc = store.import_bytes(b"n", meta()).unwrap();
+
+    let note = store
+        .create_note(
+            None,
+            Some("Standalone"),
+            r#"{"type":"doc","content":[]}"#,
+            "alpha beta",
+        )
+        .unwrap();
+    assert_eq!((note.revision, note.schema_version), (1, 1));
+    assert_eq!(store.search_notes("alpha", 10).unwrap().len(), 1);
+
+    let linked = store
+        .create_note(
+            Some(doc.id),
+            None,
+            r#"{"type":"doc","content":[]}"#,
+            "linked gamma",
+        )
+        .unwrap();
+    assert_eq!(linked.doc_id, Some(doc.id));
+    assert_eq!(store.list_notes(Some(doc.id)).unwrap().len(), 1);
+    assert_eq!(store.list_notes(None).unwrap()[0].id, note.id);
+
+    let updated = store
+        .update_note(note.id, r#"{"type":"doc","content":[1]}"#, "gamma delta", 1)
+        .unwrap();
+    assert_eq!(updated.revision, 2);
+    assert_eq!(store.search_notes("alpha", 10).unwrap().len(), 0);
+    assert_eq!(store.search_notes("delta", 10).unwrap().len(), 1);
+    assert_eq!(store.note_versions(note.id).unwrap().len(), 2);
+
+    // Stale revision is a typed conflict; missing note is typed too.
+    assert!(matches!(
+        store.update_note(note.id, r#"{"type":"doc"}"#, "x", 1),
+        Err(hippo_store::StoreError::RevisionConflict { current: 2, .. })
+    ));
+    assert!(matches!(
+        store.update_note(9999, r#"{"type":"doc"}"#, "x", 1),
+        Err(hippo_store::StoreError::NoteNotFound(9999))
+    ));
+    // Body validation: must be a JSON object, capped at 2 MiB.
+    assert!(matches!(
+        store.create_note(None, None, "not json", ""),
+        Err(hippo_store::StoreError::InvalidBody(_))
+    ));
+    assert!(matches!(
+        store.create_note(None, None, "[1,2]", ""),
+        Err(hippo_store::StoreError::InvalidBody(_))
+    ));
+    let huge = "x".repeat(hippo_store::MAX_BODY_JSON_BYTES + 1);
+    assert!(matches!(
+        store.create_note(None, None, &huge, ""),
+        Err(hippo_store::StoreError::BodyTooLarge { .. })
+    ));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn marks_and_bookmarks() {
+    let dir = temp_workspace("marks");
+    let mut store = Store::open(&dir).unwrap();
+    let doc = store.import_bytes(b"m", meta()).unwrap();
+
+    let loc = hippo_core::TextLocator {
+        document: doc.id,
+        page: 0,
+        quote: "needle-spike-42".into(),
+        occurrence: 0,
+        char_range: Some((4, 19)),
+    };
+    let mark = store
+        .add_mark(
+            &loc,
+            hippo_core::MarkKind::Highlight,
+            "yellow",
+            0.5,
+            Some("important"),
+        )
+        .unwrap();
+    assert_eq!(mark.kind, "highlight");
+    assert_eq!(store.list_marks(doc.id).unwrap().len(), 1);
+    assert!(store.delete_mark(mark.id).unwrap());
+    assert!(!store.delete_mark(mark.id).unwrap());
+    assert!(store.list_marks(doc.id).unwrap().is_empty());
+
+    let bm = store.add_bookmark(doc.id, 1, Some("Ch 2")).unwrap();
+    assert_eq!(store.list_bookmarks(doc.id).unwrap()[0].page, 1);
+    assert!(store.delete_bookmark(bm.id).unwrap());
+    assert!(store.list_bookmarks(doc.id).unwrap().is_empty());
     let _ = fs::remove_dir_all(&dir);
 }

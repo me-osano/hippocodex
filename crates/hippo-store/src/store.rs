@@ -33,7 +33,16 @@ pub enum StoreError {
     },
     #[error("invalid name: {0}")]
     InvalidName(String),
+    #[error("note body is {bytes} bytes, cap is {cap}")]
+    BodyTooLarge { bytes: usize, cap: usize },
+    #[error("invalid note body: {0}")]
+    InvalidBody(String),
+    #[error("note {0} not found")]
+    NoteNotFound(i64),
 }
+
+/// Max canonical note JSON size, enforced here per NOTESEDITOR.md §9/§10.
+pub const MAX_BODY_JSON_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentRecord {
@@ -55,6 +64,52 @@ pub struct ImportMeta {
     pub page_count: Option<u32>,
     /// Extracted per-page text (0-based page -> text), indexed transactionally.
     pub page_texts: Vec<(u32, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteRecord {
+    pub id: i64,
+    pub doc_id: Option<DocumentId>,
+    pub title: Option<String>,
+    pub body_json: String,
+    pub schema_version: i64,
+    pub revision: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteVersion {
+    pub revision: i64,
+    pub body_json: String,
+    pub saved_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteHit {
+    pub note_id: i64,
+    pub title: String,
+    pub snippet: String,
+    pub score: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkRecord {
+    pub id: i64,
+    pub doc_id: DocumentId,
+    pub page: u32,
+    pub quote: String,
+    pub occurrence: u32,
+    pub kind: String,
+    pub color: String,
+    pub opacity: f32,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BookmarkRecord {
+    pub id: i64,
+    pub doc_id: DocumentId,
+    pub page: u32,
+    pub label: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -375,6 +430,280 @@ impl Store {
         Ok(())
     }
 
+    // ---- notes (canonical body_json; NOTESEDITOR.md §9) ----
+
+    pub fn create_note(
+        &mut self,
+        doc: Option<DocumentId>,
+        title: Option<&str>,
+        body_json: &str,
+        fts_text: &str,
+    ) -> Result<NoteRecord, StoreError> {
+        validate_note_body(body_json)?;
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO notes (doc_id, title, body_json, schema_version, revision) \
+             VALUES (?1, ?2, ?3, 1, 1)",
+            params![doc.map(|d| d as i64), title, body_json],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO note_versions (note_id, revision, body_json) VALUES (?1, 1, ?2)",
+            params![id, body_json],
+        )?;
+        tx.execute(
+            "INSERT INTO notes_fts (note_id, title, body) VALUES (?1, ?2, ?3)",
+            params![id, title.unwrap_or(""), fts_text],
+        )?;
+        tx.commit()?;
+        self.get_note(id)?.ok_or(StoreError::NoteNotFound(id))
+    }
+
+    /// Revision-checked update: fails with RevisionConflict when
+    /// `expected_revision` is stale; appends a version row and refreshes
+    /// the FTS projection in the same transaction.
+    pub fn update_note(
+        &mut self,
+        id: i64,
+        body_json: &str,
+        fts_text: &str,
+        expected_revision: i64,
+    ) -> Result<NoteRecord, StoreError> {
+        validate_note_body(body_json)?;
+        let tx = self.conn.transaction()?;
+        let title: Option<String> = tx
+            .query_row("SELECT title FROM notes WHERE id = ?1", params![id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(title) = title else {
+            return Err(StoreError::NoteNotFound(id));
+        };
+        let new_rev = expected_revision + 1;
+        let n = tx.execute(
+            "UPDATE notes SET body_json = ?1, revision = ?2, updated_at = datetime('now') \
+             WHERE id = ?3 AND revision = ?4",
+            params![body_json, new_rev, id, expected_revision],
+        )?;
+        if n == 0 {
+            let current: i64 = tx.query_row(
+                "SELECT revision FROM notes WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )?;
+            return Err(StoreError::RevisionConflict {
+                note_id: id,
+                expected: expected_revision,
+                current,
+            });
+        }
+        tx.execute(
+            "INSERT INTO note_versions (note_id, revision, body_json) VALUES (?1, ?2, ?3)",
+            params![id, new_rev, body_json],
+        )?;
+        tx.execute("DELETE FROM notes_fts WHERE note_id = ?1", params![id])?;
+        tx.execute(
+            "INSERT INTO notes_fts (note_id, title, body) VALUES (?1, ?2, ?3)",
+            params![id, title, fts_text],
+        )?;
+        tx.commit()?;
+        self.get_note(id)?.ok_or(StoreError::NoteNotFound(id))
+    }
+
+    pub fn get_note(&self, id: i64) -> Result<Option<NoteRecord>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, doc_id, title, body_json, schema_version, revision FROM notes WHERE id = ?1",
+                params![id],
+                row_to_note,
+            )
+            .optional()?)
+    }
+
+    /// Notes for one document, or standalone notes when `doc` is None.
+    pub fn list_notes(&self, doc: Option<DocumentId>) -> Result<Vec<NoteRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, doc_id, title, body_json, schema_version, revision FROM notes \
+             WHERE doc_id IS ?1 ORDER BY updated_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map(params![doc.map(|d| d as i64)], row_to_note)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn note_versions(&self, id: i64) -> Result<Vec<NoteVersion>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT revision, body_json, saved_at FROM note_versions \
+             WHERE note_id = ?1 ORDER BY revision ASC",
+        )?;
+        let rows = stmt.query_map(params![id], |r| {
+            Ok(NoteVersion {
+                revision: r.get(0)?,
+                body_json: r.get(1)?,
+                saved_at: r.get(2)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn search_notes(&self, query: &str, limit: usize) -> Result<Vec<NoteHit>, StoreError> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let fts_query = to_fts_query(query);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT note_id, title, snippet(notes_fts, 2, '[', ']', '…', 16), bm25(notes_fts) \
+                 FROM notes_fts WHERE notes_fts MATCH ?1 ORDER BY rank LIMIT ?2",
+            )
+            .map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![fts_query, limit as i64], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, f64>(3)?,
+                ))
+            })
+            .map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (note_id, title, snippet, bm25) =
+                row.map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
+            let clean: String = snippet
+                .chars()
+                .filter(|c| *c != '[' && *c != ']' && *c != '…')
+                .collect::<String>()
+                .trim()
+                .to_string();
+            out.push(NoteHit {
+                note_id,
+                title,
+                snippet: clean,
+                score: (-bm25) as f32,
+            });
+        }
+        Ok(out)
+    }
+
+    // ---- marks & bookmarks ----
+
+    pub fn add_mark(
+        &mut self,
+        loc: &hippo_core::TextLocator,
+        kind: hippo_core::MarkKind,
+        color: &str,
+        opacity: f32,
+        note: Option<&str>,
+    ) -> Result<MarkRecord, StoreError> {
+        self.conn.execute(
+            "INSERT INTO marks (doc_id, page, quote, occurrence, kind, color, opacity, note_text) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                loc.document as i64,
+                loc.page as i64,
+                loc.quote,
+                loc.occurrence as i64,
+                mark_kind_str(kind),
+                color,
+                opacity,
+                note
+            ],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.list_marks(loc.document)?
+            .into_iter()
+            .find(|m| m.id == id)
+            .ok_or(StoreError::InvalidBody("mark vanished after insert".into()))
+    }
+
+    pub fn list_marks(&self, doc: DocumentId) -> Result<Vec<MarkRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, doc_id, page, quote, occurrence, kind, color, opacity, note_text \
+             FROM marks WHERE doc_id = ?1 ORDER BY page, occurrence, id",
+        )?;
+        let rows = stmt.query_map(params![doc as i64], |r| {
+            Ok(MarkRecord {
+                id: r.get(0)?,
+                doc_id: r.get::<_, i64>(1)? as DocumentId,
+                page: r.get::<_, i64>(2)? as u32,
+                quote: r.get(3)?,
+                occurrence: r.get::<_, i64>(4)? as u32,
+                kind: r.get(5)?,
+                color: r.get(6)?,
+                opacity: r.get(7)?,
+                note: r.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_mark(&mut self, id: i64) -> Result<bool, StoreError> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM marks WHERE id = ?1", params![id])?
+            > 0)
+    }
+
+    pub fn add_bookmark(
+        &mut self,
+        doc: DocumentId,
+        page: u32,
+        label: Option<&str>,
+    ) -> Result<BookmarkRecord, StoreError> {
+        self.conn.execute(
+            "INSERT INTO bookmarks (doc_id, page, label) VALUES (?1, ?2, ?3)",
+            params![doc as i64, page as i64, label],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        Ok(BookmarkRecord {
+            id,
+            doc_id: doc,
+            page,
+            label: label.map(str::to_string),
+        })
+    }
+
+    pub fn list_bookmarks(&self, doc: DocumentId) -> Result<Vec<BookmarkRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, doc_id, page, label FROM bookmarks WHERE doc_id = ?1 ORDER BY page, id",
+        )?;
+        let rows = stmt.query_map(params![doc as i64], |r| {
+            Ok(BookmarkRecord {
+                id: r.get(0)?,
+                doc_id: r.get::<_, i64>(1)? as DocumentId,
+                page: r.get::<_, i64>(2)? as u32,
+                label: r.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_bookmark(&mut self, id: i64) -> Result<bool, StoreError> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM bookmarks WHERE id = ?1", params![id])?
+            > 0)
+    }
+
     // ---- settings ----
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, StoreError> {
@@ -434,6 +763,42 @@ fn to_fts_query(query: &str) -> String {
         }
     }
     out
+}
+
+fn validate_note_body(body_json: &str) -> Result<(), StoreError> {
+    if body_json.len() > MAX_BODY_JSON_BYTES {
+        return Err(StoreError::BodyTooLarge {
+            bytes: body_json.len(),
+            cap: MAX_BODY_JSON_BYTES,
+        });
+    }
+    match serde_json::from_str::<serde_json::Value>(body_json) {
+        Ok(serde_json::Value::Object(_)) => Ok(()),
+        Ok(_) => Err(StoreError::InvalidBody(
+            "body_json must be a JSON object".into(),
+        )),
+        Err(e) => Err(StoreError::InvalidBody(e.to_string())),
+    }
+}
+
+fn row_to_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRecord> {
+    Ok(NoteRecord {
+        id: row.get(0)?,
+        doc_id: row.get::<_, Option<i64>>(1)?.map(|d| d as DocumentId),
+        title: row.get(2)?,
+        body_json: row.get(3)?,
+        schema_version: row.get(4)?,
+        revision: row.get(5)?,
+    })
+}
+
+fn mark_kind_str(kind: hippo_core::MarkKind) -> &'static str {
+    match kind {
+        hippo_core::MarkKind::Highlight => "highlight",
+        hippo_core::MarkKind::Underline => "underline",
+        hippo_core::MarkKind::Strikethrough => "strikethrough",
+        hippo_core::MarkKind::Squiggle => "squiggle",
+    }
 }
 
 fn canonical_name(name: &str) -> Result<String, StoreError> {

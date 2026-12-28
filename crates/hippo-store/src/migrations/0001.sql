@@ -63,11 +63,14 @@ CREATE TABLE page_texts (
     PRIMARY KEY (doc_id, page)
 );
 
+-- Notes: canonical body is the structured document JSON (NOTESEDITOR.md
+-- ADR-0004); Markdown is import/export only, never stored here.
 CREATE TABLE notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     doc_id INTEGER REFERENCES documents(id),
     title TEXT,
-    body_md TEXT NOT NULL,
+    body_json TEXT NOT NULL,
+    schema_version INTEGER NOT NULL DEFAULT 1,
     revision INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -76,7 +79,7 @@ CREATE TABLE notes (
 CREATE TABLE note_versions (
     note_id INTEGER NOT NULL REFERENCES notes(id),
     revision INTEGER NOT NULL,
-    body_md TEXT NOT NULL,
+    body_json TEXT NOT NULL,
     saved_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (note_id, revision)
 );
@@ -112,6 +115,14 @@ CREATE TABLE jobs (
 CREATE TABLE settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+
+-- Notes FTS: plain-text projection computed by the notes engine at save
+-- time, committed in the same transaction (NOTESEDITOR.md section 9).
+CREATE VIRTUAL TABLE notes_fts USING fts5(
+    note_id UNINDEXED,
+    title,
+    body
 );
 
 -- FTS5 index, maintained transactionally with page_texts by hippo-store.
