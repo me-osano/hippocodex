@@ -9,6 +9,7 @@ pub mod doc;
 pub mod extract;
 pub mod history;
 pub mod json;
+pub mod markdown;
 pub mod position;
 pub mod schema;
 pub mod selection;
