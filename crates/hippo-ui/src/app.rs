@@ -1,8 +1,9 @@
 //! Application shell: library home (list/search/import) ⇄ reader.
 //! The store is opened once (`Arc<Mutex<Store>>`, shared with `ReaderView`
 //! for reading-state persistence). Direct file paths (dev launch) open the
-//! reader without a store document. Single-instance forwarding is owed
-//! (M2 remainder) — second launches currently open a second window.
+//! reader without a store document. Single-instance: a second launch
+//! forwards its file arg over a Unix socket to this window (see
+//! `single_instance`); Windows named pipes are owed at packaging time.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -37,6 +38,7 @@ enum Mode {
 pub struct AppView {
     store: Arc<Mutex<Store>>,
     workspace: PathBuf,
+    _instance: Option<crate::single_instance::InstanceHandle>,
     mode: Mode,
     docs: Vec<DocumentRecord>,
     query: String,
@@ -48,13 +50,19 @@ pub struct AppView {
 }
 
 impl AppView {
-    pub fn new(workspace: PathBuf, initial_file: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        workspace: PathBuf,
+        initial_file: Option<PathBuf>,
+        instance: Option<crate::single_instance::InstanceHandle>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let store = Arc::new(Mutex::new(
             Store::open(&workspace).expect("open workspace store"),
         ));
         let mut view = Self {
             store,
             workspace,
+            _instance: instance,
             mode: Mode::Library,
             docs: Vec::new(),
             query: String::new(),
@@ -178,6 +186,49 @@ impl AppView {
         }
         self.mode = Mode::Library;
         self.refresh_docs();
+        cx.notify();
+    }
+
+    /// Poll the single-instance queue forever (detached task): forwarded
+    /// files open directly in this window.
+    pub fn start_instance_poller(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(instance) = &self._instance else {
+            return;
+        };
+        let queue = instance.queue();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let paths: Vec<PathBuf> = {
+                    let mut q = queue.lock().expect("instance queue poisoned");
+                    std::mem::take(&mut *q)
+                };
+                if !paths.is_empty() {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        for p in paths {
+                            this.open_direct_path(p, window, cx);
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn open_direct_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Mode::Reader { view, .. } = &self.mode {
+            let view = view.clone();
+            view.update(cx, |v, _cx| v.release_all(window));
+        }
+        let reader = cx.new(|cx| ReaderView::new(path, cx));
+        let focus = reader.read(cx).focus_handle();
+        self.mode = Mode::Reader {
+            doc_id: None,
+            view: reader,
+        };
+        window.focus(&focus, cx);
         cx.notify();
     }
 

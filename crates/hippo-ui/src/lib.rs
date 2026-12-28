@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod reader;
+pub mod single_instance;
 
 pub use app::{AppView, workspace_dir};
 pub use reader::ReaderView;
