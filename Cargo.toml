@@ -2,6 +2,7 @@
 resolver = "3"
 # Explicit list until each crate lands (glob would match README-only dirs).
 members = [
+    "crates/hippo-md",
     "crates/hippo-core",
     "crates/hippo-pdf",
     "crates/hippo-ui",

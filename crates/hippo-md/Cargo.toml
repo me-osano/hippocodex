@@ -1,0 +1,16 @@
+[package]
+name = "hippo-md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hippo-core = { path = "../hippo-core" }
+pulldown-cmark = "0.13"
+serde = { version = "1", features = ["derive"] }
+syntect = "5"
