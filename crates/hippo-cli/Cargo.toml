@@ -1,0 +1,26 @@
+[package]
+name = "hippo-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "hippo"
+path = "src/main.rs"
+
+[dependencies]
+hippo-core = { path = "../hippo-core" }
+hippo-pdf = { path = "../hippo-pdf" }
+hippo-store = { path = "../hippo-store" }
+clap = { version = "4", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

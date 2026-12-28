@@ -1,0 +1,368 @@
+//! `hippo` CLI: scriptable, agent-friendly document tools (Kitab CLI
+//! pattern, fresh code). Contract: stdout is data (use `--json` for machine
+//! output), diagnostics go to stderr, inputs are never mutated (writes go
+//! only to an explicit `-o` path or into the workspace store).
+//!
+//! Exit codes: 0 ok · 1 generic/io · 2 usage · 3 invalid/locked PDF ·
+//! 4 store error.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "hippo", version, about = "Hippocodex command-line tools", long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show document metadata (pages, outline).
+    Info {
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Extract text (one page with --page, else all pages).
+    Text {
+        path: PathBuf,
+        #[arg(long)]
+        page: Option<usize>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Convert to Markdown (## Page headings + extracted text). Writes to
+    /// stdout unless -o is given.
+    Markdown {
+        path: PathBuf,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Find all occurrences of a query string in a PDF.
+    Search {
+        path: PathBuf,
+        query: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Render a page to PNG.
+    Render {
+        path: PathBuf,
+        #[arg(short, long)]
+        out: PathBuf,
+        #[arg(long)]
+        page: Option<usize>,
+        #[arg(long, default_value_t = 2.0)]
+        scale: f32,
+    },
+    /// Manage the local library (SQLite + blob store).
+    Library {
+        #[command(subcommand)]
+        action: LibraryAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum LibraryAction {
+    /// Import a file (copied into the store; original untouched).
+    Import {
+        file: PathBuf,
+        /// Workspace directory (default: $HIPPO_WORKSPACE or ./.hippo-workspace).
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// List documents in the workspace.
+    List {
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Full-text search the library.
+    Search {
+        query: String,
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+enum CliError {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Pdf(#[from] hippo_pdf::PdfError),
+    #[error(transparent)]
+    Store(#[from] hippo_store::StoreError),
+    #[error(transparent)]
+    Image(#[from] image::ImageError),
+    #[error("{0}")]
+    Message(String),
+}
+
+impl CliError {
+    fn exit_code(&self) -> u8 {
+        match self {
+            CliError::Pdf(_) => 3,
+            CliError::Store(_) => 4,
+            _ => 1,
+        }
+    }
+}
+
+fn workspace_dir(explicit: Option<PathBuf>) -> PathBuf {
+    if let Some(w) = explicit {
+        return w;
+    }
+    if let Ok(w) = std::env::var("HIPPO_WORKSPACE")
+        && !w.is_empty()
+    {
+        return PathBuf::from(w);
+    }
+    PathBuf::from(".hippo-workspace")
+}
+
+fn open_pdf(path: &PathBuf) -> Result<hippo_pdf::PdfDocument, CliError> {
+    let bytes = Arc::new(std::fs::read(path)?);
+    let password = std::env::var("HIPPO_PDF_PASSWORD").unwrap_or_default();
+    Ok(hippo_pdf::PdfDocument::open_with_password(
+        bytes, &password,
+    )?)
+}
+
+fn page_or_default(page: Option<usize>) -> u32 {
+    page.unwrap_or(0) as u32
+}
+
+fn to_markdown(doc: &hippo_pdf::PdfDocument) -> String {
+    let mut out = String::new();
+    for page in 0..doc.page_count() {
+        out.push_str(&format!("## Page {}\n\n", page + 1));
+        if let Some(text) = doc.page_text(page as u32) {
+            out.push_str(text.text.trim());
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn run(cli: Cli) -> Result<(), CliError> {
+    match cli.command {
+        Command::Info { path, json } => {
+            let doc = open_pdf(&path)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "path": path.display().to_string(),
+                        "pages": doc.page_count(),
+                        "page_dims": doc.page_dims(),
+                        "outline": doc.outline().iter().map(|o| serde_json::json!({
+                            "title": o.title, "level": o.level, "page": o.page
+                        })).collect::<Vec<_>>(),
+                    })
+                );
+            } else {
+                println!("{}: {} page(s)", path.display(), doc.page_count());
+                for (i, (w, h)) in doc.page_dims().iter().enumerate() {
+                    println!("  page {}: {w} x {h} pt", i + 1);
+                }
+                for entry in doc.outline() {
+                    println!("  {} {}", "  ".repeat(entry.level), entry.title);
+                }
+            }
+        }
+        Command::Text { path, page, json } => {
+            let doc = open_pdf(&path)?;
+            let pages: Vec<u32> = match page {
+                Some(p) => vec![p as u32],
+                None => (0..doc.page_count() as u32).collect(),
+            };
+            if json {
+                let texts: Vec<_> = pages
+                    .iter()
+                    .map(|&p| {
+                        serde_json::json!({
+                            "page": p,
+                            "text": doc.page_text(p).map(|t| t.text).unwrap_or_default(),
+                        })
+                    })
+                    .collect();
+                println!(
+                    "{}",
+                    serde_json::json!({ "path": path.display().to_string(), "pages": texts })
+                );
+            } else {
+                for &p in &pages {
+                    if let Some(t) = doc.page_text(p) {
+                        println!("{}", t.text);
+                    }
+                }
+            }
+        }
+        Command::Markdown { path, out, json } => {
+            let doc = open_pdf(&path)?;
+            let md = to_markdown(&doc);
+            match &out {
+                Some(dest) => {
+                    std::fs::write(dest, &md)?;
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::json!({ "out": dest.display().to_string(), "bytes": md.len() })
+                        );
+                    }
+                }
+                None => {
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::json!({ "path": path.display().to_string(), "markdown": md })
+                        );
+                    } else {
+                        print!("{md}");
+                    }
+                }
+            }
+        }
+        Command::Search { path, query, json } => {
+            let doc = open_pdf(&path)?;
+            let mut hits = Vec::new();
+            for page in 0..doc.page_count() {
+                for rects in doc.find(page as u32, &query) {
+                    hits.push(serde_json::json!({ "page": page, "rects": rects }));
+                }
+            }
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "path": path.display().to_string(),
+                        "query": query,
+                        "hits": hits,
+                    })
+                );
+            } else {
+                for hit in &hits {
+                    println!("page {}", hit["page"].as_u64().unwrap_or(0) + 1);
+                }
+                eprintln!("{} hit(s)", hits.len());
+            }
+        }
+        Command::Render {
+            path,
+            out,
+            page,
+            scale,
+        } => {
+            let doc = open_pdf(&path)?;
+            let bmp = doc.render_page(page_or_default(page), scale)?;
+            let mut rgba = bmp.bgra.clone();
+            for px in rgba.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+            let img = image::RgbaImage::from_raw(bmp.width, bmp.height, rgba)
+                .ok_or_else(|| CliError::Message("internal: bad bitmap size".into()))?;
+            img.save_with_format(&out, image::ImageFormat::Png)?;
+        }
+        Command::Library { action } => match action {
+            LibraryAction::Import { file, workspace } => {
+                let bytes = std::fs::read(&file)?;
+                let display_name = file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "document".into());
+                let (page_count, page_texts) = match open_pdf(&file) {
+                    Ok(doc) => {
+                        let texts = (0..doc.page_count() as u32)
+                            .map(|p| (p, doc.page_text(p).map(|t| t.text).unwrap_or_default()))
+                            .collect();
+                        (Some(doc.page_count() as u32), texts)
+                    }
+                    Err(_) => (None, Vec::new()),
+                };
+                let mut store = hippo_store::Store::open(&workspace_dir(workspace))?;
+                let meta = hippo_store::ImportMeta {
+                    display_name,
+                    title: None,
+                    mime: Some("application/pdf".into()),
+                    page_count,
+                    page_texts,
+                };
+                let rec = store.import_bytes(&bytes, meta)?;
+                println!("imported document {} ({})", rec.id, rec.display_name);
+            }
+            LibraryAction::List { workspace, json } => {
+                let store = hippo_store::Store::open(&workspace_dir(workspace))?;
+                let docs = store.list_documents(false)?;
+                if json {
+                    let arr: Vec<_> = docs
+                        .iter()
+                        .map(|d| {
+                            serde_json::json!({
+                                "id": d.id,
+                                "display_name": d.display_name,
+                                "blob": d.blob.to_hex(),
+                                "page_count": d.page_count,
+                                "size_bytes": d.size_bytes,
+                            })
+                        })
+                        .collect();
+                    println!("{}", serde_json::json!({ "documents": arr }));
+                } else {
+                    for d in &docs {
+                        println!(
+                            "{}\t{}\t{} page(s)",
+                            d.id,
+                            d.display_name,
+                            d.page_count.unwrap_or(0)
+                        );
+                    }
+                }
+            }
+            LibraryAction::Search {
+                query,
+                workspace,
+                json,
+            } => {
+                let store = hippo_store::Store::open(&workspace_dir(workspace))?;
+                let hits = store.search(&query, 20)?;
+                if json {
+                    println!("{}", serde_json::to_string(&hits).unwrap_or_default());
+                } else {
+                    for h in &hits {
+                        println!(
+                            "doc {} p{}: {}",
+                            h.document,
+                            h.page
+                                .map(|p| (p + 1).to_string())
+                                .unwrap_or_else(|| "?".into()),
+                            h.snippet
+                        );
+                    }
+                }
+            }
+        },
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::from(0),
+        Err(e) => {
+            eprintln!("hippo: {e}");
+            ExitCode::from(e.exit_code())
+        }
+    }
+}

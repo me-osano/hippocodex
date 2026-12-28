@@ -1,0 +1,124 @@
+//! CLI integration tests via the built `hippo` binary.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/pdf/spike")
+        .join(name)
+}
+
+fn hippo() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_hippo"))
+}
+
+#[test]
+fn info_text_search_markdown_render() {
+    let pdf = fixture("01-text-outline.pdf");
+
+    let out = hippo().args(["info", "--json"]).arg(&pdf).output().unwrap();
+    assert!(
+        out.status.success(),
+        "info failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("info --json parses");
+    assert_eq!(json["pages"], 3);
+    assert_eq!(json["outline"][1]["title"], "Chapter 2");
+
+    let out = hippo()
+        .args(["text", "--page", "0"])
+        .arg(&pdf)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("needle-spike-42"));
+
+    let out = hippo()
+        .arg("search")
+        .arg(&pdf)
+        .args(["needle-spike-42", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "search failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["hits"].as_array().unwrap().len(), 12); // 4 per page x 3 pages
+
+    let out = hippo().args(["markdown"]).arg(&pdf).output().unwrap();
+    assert!(out.status.success());
+    let md = String::from_utf8_lossy(&out.stdout);
+    assert!(md.contains("## Page 1"), "markdown headings: {md:.120}");
+
+    // Locked without password -> exit 3, no stdout data.
+    let out = hippo()
+        .args(["info"])
+        .arg(fixture("04-encrypted.pdf"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+
+    // Render writes a real PNG.
+    let png = std::env::temp_dir().join(format!("hippo-cli-test-{}.png", std::process::id()));
+    let out = hippo()
+        .args(["render", "--page", "0", "--scale", "1", "-o"])
+        .arg(&png)
+        .arg(&pdf)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "render failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = std::fs::read(&png).unwrap();
+    assert_eq!(&bytes[..4], b"\x89PNG");
+    let _ = std::fs::remove_file(&png);
+}
+
+#[test]
+fn library_import_list_search_roundtrip() {
+    let ws = std::env::temp_dir().join(format!("hippo-cli-ws-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+
+    let out = hippo()
+        .args(["library", "import", "--workspace"])
+        .arg(&ws)
+        .arg(fixture("01-text-outline.pdf"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "import failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let out = hippo()
+        .args(["library", "list", "--workspace"])
+        .arg(&ws)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["documents"].as_array().unwrap().len(), 1);
+    assert_eq!(json["documents"][0]["page_count"], 3);
+
+    let out = hippo()
+        .args(["library", "search", "needle-spike-42", "--workspace"])
+        .arg(&ws)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("needle-spike-42"),
+        "library search: {stdout}"
+    );
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
