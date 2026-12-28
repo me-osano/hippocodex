@@ -1,6 +1,8 @@
-//! Hippocodex v2 GPUI views. M1: the PDF reader viewport (own
-//! virtualisation over `hippo-pdf`, see `reader` module).
+//! Hippocodex v2 GPUI views: application shell (library ⇄ reader) and the
+//! PDF reader viewport.
 
+pub mod app;
 pub mod reader;
 
+pub use app::{AppView, workspace_dir};
 pub use reader::ReaderView;

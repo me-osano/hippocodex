@@ -89,6 +89,12 @@ pub struct ReaderView {
     tiles: HashMap<(usize, usize, usize), Arc<RenderImage>>,
     tiles_in_flight: HashSet<(usize, usize, usize)>,
     tiles_failed: HashSet<(usize, usize, usize)>,
+    // Reading-state persistence (library mode; None for direct file opens).
+    persist: Option<(
+        Arc<std::sync::Mutex<hippo_store::Store>>,
+        hippo_core::DocumentId,
+    )>,
+    last_saved_page: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,12 +105,26 @@ struct FindHit {
 
 impl ReaderView {
     pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        Self::new_with_persistence(path, None, None, cx)
+    }
+
+    pub fn new_with_persistence(
+        path: PathBuf,
+        persist: Option<(
+            Arc<std::sync::Mutex<hippo_store::Store>>,
+            hippo_core::DocumentId,
+        )>,
+        initial_page: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.spawn(async move |this, cx| {
             let loaded = cx
                 .background_executor()
                 .spawn(async move {
                     let bytes = Arc::new(std::fs::read(&path).map_err(|e| e.to_string())?);
-                    let password = std::env::var("SPIKE_PDF_PASSWORD").unwrap_or_default();
+                    let password = std::env::var("HIPPO_PDF_PASSWORD")
+                        .or_else(|_| std::env::var("SPIKE_PDF_PASSWORD"))
+                        .unwrap_or_default();
                     PdfDocument::open_with_password(bytes, &password).map_err(|e| match e {
                         PdfError::Locked => "locked".to_string(),
                         other => other.to_string(),
@@ -116,6 +136,24 @@ impl ReaderView {
                     let count = doc.page_count();
                     this.list.reset(count);
                     this.state = LoadState::Ready(Arc::new(doc));
+                    // Restore reading position (explicit initial page wins,
+                    // e.g. a search hit; otherwise the saved state).
+                    let mut start_page = initial_page;
+                    if let Some((store, doc_id)) = &this.persist
+                        && let Ok(guard) = store.lock()
+                        && let Ok(Some(saved)) = guard.reading_state(*doc_id)
+                    {
+                        this.zoom = saved.zoom;
+                        if start_page.is_none() {
+                            start_page = Some(saved.page as usize);
+                        }
+                    }
+                    if let Some(p) = start_page {
+                        this.last_saved_page = Some(p);
+                        if p > 0 {
+                            this.list.scroll_to_reveal_item(p);
+                        }
+                    }
                 }
                 Err(e) if e == "locked" => this.state = LoadState::Locked,
                 Err(e) => this.state = LoadState::Failed(e),
@@ -151,6 +189,8 @@ impl ReaderView {
             tiles: HashMap::new(),
             tiles_in_flight: HashSet::new(),
             tiles_failed: HashSet::new(),
+            persist,
+            last_saved_page: None,
         }
     }
 
@@ -162,10 +202,41 @@ impl ReaderView {
         self.zoom
     }
 
+    fn persist_state(&self, top: usize) {
+        if let Some((store, doc)) = &self.persist
+            && let Ok(mut guard) = store.lock()
+        {
+            let _ = guard.set_reading_state(
+                &hippo_store::ReadingState {
+                    page: top as u32,
+                    zoom: self.zoom,
+                    rotation: 0,
+                    layout: "single".into(),
+                    scroll_px: 0.0,
+                },
+                *doc,
+            );
+        }
+    }
+
+    /// Free every GPU texture before this view is dropped (tab close).
+    pub fn release_all(&mut self, window: &mut Window) {
+        for (_, img) in self.pages.drain() {
+            let _ = window.drop_image(img);
+        }
+        for (_, img) in self.thumbs.drain() {
+            let _ = window.drop_image(img);
+        }
+        for (_, img) in self.tiles.drain() {
+            let _ = window.drop_image(img);
+        }
+    }
+
     fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         let zoom = zoom.clamp(0.25, 4.0);
         if (zoom - self.zoom).abs() > f32::EPSILON {
             self.zoom = zoom;
+            self.persist_state(self.list.logical_scroll_top().item_ix);
             cx.notify();
         }
     }
@@ -816,6 +887,11 @@ impl Render for ReaderView {
                     if let Some(img) = self.thumbs.remove(&ix) {
                         let _ = window.drop_image(img);
                     }
+                }
+
+                if self.last_saved_page != Some(top) {
+                    self.last_saved_page = Some(top);
+                    self.persist_state(top);
                 }
 
                 let sidebar = self.sidebar(cx);
