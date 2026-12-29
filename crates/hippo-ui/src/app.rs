@@ -50,6 +50,24 @@ struct Tab {
     view: TabView,
 }
 
+#[derive(Clone, Debug)]
+enum PaletteAction {
+    GoLibrary,
+    GoTrash,
+    ToggleSidebar,
+    ImportFiles,
+    NewNote,
+    OpenDocument(DocumentId),
+    OpenNote(i64),
+    ActivateTab(usize),
+}
+
+struct PaletteItem {
+    label: String,
+    section: &'static str,
+    action: PaletteAction,
+}
+
 pub struct AppView {
     store: Arc<Mutex<Store>>,
     workspace: PathBuf,
@@ -57,6 +75,9 @@ pub struct AppView {
     ws_menu_open: bool,
     ws_creating: bool,
     ws_name_input: String,
+    palette_open: bool,
+    palette_query: String,
+    palette_index: usize,
     _instance: Option<crate::single_instance::InstanceHandle>,
     tabs: Vec<Tab>,
     active: usize,
@@ -116,6 +137,9 @@ impl AppView {
             ws_menu_open: false,
             ws_creating: false,
             ws_name_input: String::new(),
+            palette_open: false,
+            palette_query: String::new(),
+            palette_index: 0,
             _instance: instance,
             tabs: vec![Tab {
                 id: 0,
@@ -510,6 +534,119 @@ impl AppView {
         TabView::Reader(cx.new(|cx| ReaderView::new(path.clone(), cx)))
     }
 
+    fn palette_items(&self) -> Vec<PaletteItem> {
+        let mut items = vec![
+            PaletteItem {
+                label: "Go to Library".into(),
+                section: "Navigation",
+                action: PaletteAction::GoLibrary,
+            },
+            PaletteItem {
+                label: "Toggle sidebar".into(),
+                section: "Navigation",
+                action: PaletteAction::ToggleSidebar,
+            },
+            PaletteItem {
+                label: "Import files…".into(),
+                section: "Actions",
+                action: PaletteAction::ImportFiles,
+            },
+            PaletteItem {
+                label: "New note".into(),
+                section: "Actions",
+                action: PaletteAction::NewNote,
+            },
+        ];
+        if !self.library_trash {
+            items.push(PaletteItem {
+                label: "Go to Trash".into(),
+                section: "Navigation",
+                action: PaletteAction::GoTrash,
+            });
+        }
+        for (idx, tab) in self.tabs.iter().enumerate() {
+            if idx == 0 {
+                continue;
+            }
+            items.push(PaletteItem {
+                label: format!("Switch to tab: {}", tab.label),
+                section: "Tabs",
+                action: PaletteAction::ActivateTab(idx),
+            });
+        }
+        for doc in &self.docs {
+            items.push(PaletteItem {
+                label: format!("Open: {}", doc.display_name),
+                section: "Documents",
+                action: PaletteAction::OpenDocument(doc.id),
+            });
+        }
+        for note in &self.notes_list {
+            items.push(PaletteItem {
+                label: format!(
+                    "Open note: {}",
+                    note.title.clone().unwrap_or_else(|| "Untitled".into())
+                ),
+                section: "Notes",
+                action: PaletteAction::OpenNote(note.id),
+            });
+        }
+        items
+    }
+
+    fn filtered_palette_items(&self) -> Vec<PaletteItem> {
+        let tokens: Vec<String> = self
+            .palette_query
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        self.palette_items()
+            .into_iter()
+            .filter(|item| {
+                let label = item.label.to_lowercase();
+                tokens.iter().all(|t| label.contains(t))
+            })
+            .collect()
+    }
+
+    fn open_palette(&mut self, cx: &mut Context<Self>) {
+        self.palette_open = true;
+        self.palette_query.clear();
+        self.palette_index = 0;
+        self.search_active = false;
+        cx.notify();
+    }
+
+    fn close_palette(&mut self, cx: &mut Context<Self>) {
+        self.palette_open = false;
+        cx.notify();
+    }
+
+    fn execute_palette_action(
+        &mut self,
+        action: PaletteAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_open = false;
+        self.palette_query.clear();
+        self.palette_index = 0;
+        match action {
+            PaletteAction::GoLibrary => self.goto_library(window, cx),
+            PaletteAction::GoTrash => self.goto_trash(window, cx),
+            PaletteAction::ToggleSidebar => self.toggle_sidebar(cx),
+            PaletteAction::ImportFiles => {
+                self.activate_tab(0, window, cx);
+                self.import_via_dialog(cx);
+            }
+            PaletteAction::NewNote => self.create_note(window, cx),
+            PaletteAction::OpenDocument(id) => self.open_document(id, None, window, cx),
+            PaletteAction::OpenNote(id) => self.open_note(id, window, cx),
+            PaletteAction::ActivateTab(idx) => self.activate_tab(idx, window, cx),
+        }
+    }
+
     fn doc_name(&self, id: DocumentId) -> String {
         self.docs
             .iter()
@@ -699,12 +836,9 @@ impl AppView {
                     .rounded_md()
                     .bg(gpui::hsla(0.0, 0.0, 1.0, 0.08))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.library_trash = false;
-                        this.activate_tab(0, window, cx);
-                        this.search_active = true;
+                        this.open_palette(cx);
                         let f = this.focus.clone();
                         window.focus(&f, cx);
-                        cx.notify();
                     }))
                     .child("Search or run a command")
                     .child(
@@ -1269,7 +1403,7 @@ fn import_one(
 }
 
 impl Render for AppView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.weak_entity();
         let titlebar = self.render_titlebar(cx);
         let sidebar = self.render_sidebar(cx);
@@ -1280,8 +1414,89 @@ impl Render for AppView {
             TabView::Notes(view) => div().flex_1().min_w_0().child(view).into_any(),
         };
 
+        let palette_overlay: AnyElement = if self.palette_open {
+            let items = self.filtered_palette_items();
+            let sel = if items.is_empty() {
+                0
+            } else {
+                self.palette_index.min(items.len() - 1)
+            };
+            let win_w = f32::from(window.bounds().size.width);
+            let left = ((win_w - 560.0) / 2.0).max(8.0);
+            let mut panel = div()
+                .absolute()
+                .top(px(64.0))
+                .left(px(left))
+                .w(px(560.0))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .rounded_lg()
+                .border_1()
+                .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                .bg(gpui::rgb(0x1e1e1e))
+                .text_color(gpui::white())
+                .child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(gpui::hsla(0.0, 0.0, 1.0, 0.10))
+                        .child(if self.palette_query.is_empty() {
+                            "Type a command or search…".to_string()
+                        } else {
+                            self.palette_query.clone()
+                        }),
+                );
+            if items.is_empty() {
+                panel = panel.child(div().px_2().py_1().child("No matching commands"));
+            } else {
+                let start = if sel < 8 { 0 } else { sel - 7 };
+                for (gi, item) in items.iter().enumerate().skip(start).take(8) {
+                    let action = item.action.clone();
+                    let selected = gi == sel;
+                    panel = panel.child(
+                        div()
+                            .id(format!("palette-item-{gi}"))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(if selected {
+                                gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                            } else {
+                                gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                            })
+                            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                if this.palette_index != gi {
+                                    this.palette_index = gi;
+                                    cx.notify();
+                                }
+                            }))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.execute_palette_action(action.clone(), window, cx);
+                            }))
+                            .child(div().flex_1().child(item.label.clone()))
+                            .child(
+                                div()
+                                    .text_color(gpui::rgb(0x888888))
+                                    .child(item.section.to_string()),
+                            ),
+                    );
+                }
+            }
+            panel.into_any()
+        } else {
+            div().into_any()
+        };
+
         div()
             .id("app-root")
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -1290,12 +1505,53 @@ impl Render for AppView {
                 let ks = &event.keystroke;
                 let modified = ks.modifiers.control || ks.modifiers.platform;
                 if modified && ks.key == "k" {
-                    this.library_trash = false;
-                    this.activate_tab(0, window, cx);
-                    this.search_active = true;
-                    let f = this.focus.clone();
-                    window.focus(&f, cx);
-                    cx.notify();
+                    if this.palette_open {
+                        this.close_palette(cx);
+                    } else {
+                        this.open_palette(cx);
+                        let f = this.focus.clone();
+                        window.focus(&f, cx);
+                    }
+                    return;
+                }
+                if this.palette_open {
+                    match ks.key.as_str() {
+                        "escape" => this.close_palette(cx),
+                        "enter" => {
+                            let items = this.filtered_palette_items();
+                            if let Some(item) = items.get(this.palette_index) {
+                                let action = item.action.clone();
+                                this.execute_palette_action(action, window, cx);
+                            }
+                        }
+                        "up" => {
+                            let n = this.filtered_palette_items().len();
+                            if n > 0 {
+                                this.palette_index = (this.palette_index + n - 1) % n;
+                            }
+                            cx.notify();
+                        }
+                        "down" => {
+                            let n = this.filtered_palette_items().len();
+                            if n > 0 {
+                                this.palette_index = (this.palette_index + 1) % n;
+                            }
+                            cx.notify();
+                        }
+                        "backspace" => {
+                            if this.palette_query.pop().is_some() {
+                                this.palette_index = 0;
+                                cx.notify();
+                            }
+                        }
+                        _ => {
+                            if !modified && let Some(chars) = &ks.key_char {
+                                this.palette_query.push_str(chars);
+                                this.palette_index = 0;
+                                cx.notify();
+                            }
+                        }
+                    }
                     return;
                 }
                 if this.ws_creating {
@@ -1378,5 +1634,6 @@ impl Render for AppView {
                     .child(sidebar)
                     .child(body),
             )
+            .child(palette_overlay)
     }
 }
