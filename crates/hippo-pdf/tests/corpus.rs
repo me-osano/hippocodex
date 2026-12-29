@@ -282,3 +282,54 @@ fn tools_compress_roundtrip() {
     assert_eq!(doc.page_count(), 3);
     assert!(doc.page_text(0).unwrap().text.contains("needle-spike-42"));
 }
+
+#[test]
+fn annotated_export_writes_live_highlight() {
+    use hippo_pdf::tools::{AnnotationSpec, export_annotated_pdf};
+
+    let orig = std::fs::read(fixture("01-text-outline.pdf")).unwrap();
+    let src = PdfDocument::open(Arc::new(orig.clone())).unwrap();
+    let rects = src.find(0, "needle-spike-42").into_iter().next().unwrap();
+    let spec = AnnotationSpec {
+        page: 0,
+        rects,
+        kind: hippo_core::MarkKind::Highlight,
+        color: "yellow".into(),
+        opacity: 1.0,
+        contents: Some("test note".into()),
+    };
+    let (out, written) = export_annotated_pdf(&orig, &[spec]).unwrap();
+    assert_eq!(written, 1);
+
+    // Re-open with lopdf and inspect the annotation directly.
+    let doc = lopdf::Document::load_from(std::io::Cursor::new(&out)).unwrap();
+    let page_id = doc.get_pages()[&1];
+    let page = doc.get_object(page_id).unwrap().as_dict().unwrap();
+    let annots = page.get(b"Annots").unwrap().as_array().unwrap();
+    assert_eq!(annots.len(), 1);
+    let annot_id = annots[0].as_reference().unwrap();
+    let annot = doc.get_object(annot_id).unwrap().as_dict().unwrap();
+    assert_eq!(
+        annot.get(b"Subtype").unwrap().as_name().unwrap(),
+        b"Highlight"
+    );
+    let quads = annot.get(b"QuadPoints").unwrap().as_array().unwrap();
+    assert_eq!(quads.len(), 8, "one quad per rect, 4 points");
+    let contents = annot.get(b"Contents").unwrap().as_str().unwrap();
+    assert_eq!(String::from_utf8_lossy(contents), "test note");
+
+    // Hayro can still render the annotated copy.
+    let reopened = PdfDocument::open(Arc::new(out)).unwrap();
+    assert_eq!(reopened.page_count(), 3);
+
+    // No rects / bad page only -> typed error, original untouched contract.
+    let bad = AnnotationSpec {
+        page: 99,
+        rects: vec![],
+        kind: hippo_core::MarkKind::Underline,
+        color: "#ff0000".into(),
+        opacity: 0.5,
+        contents: None,
+    };
+    assert!(export_annotated_pdf(&orig, &[bad]).is_err());
+}
