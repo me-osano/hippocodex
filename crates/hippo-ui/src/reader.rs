@@ -95,6 +95,30 @@ pub struct ReaderView {
         hippo_core::DocumentId,
     )>,
     last_saved_page: Option<usize>,
+    // Persisted marks with their resolved page rects (for overlay paint).
+    marks: Vec<(hippo_store::MarkRecord, Vec<NormRect>)>,
+    mark_status: Option<String>,
+}
+
+fn compute_mark_rects(
+    doc: &PdfDocument,
+    marks: &[hippo_store::MarkRecord],
+) -> Vec<(hippo_store::MarkRecord, Vec<NormRect>)> {
+    use std::collections::HashMap;
+    let mut cache: HashMap<(u32, String), Vec<Vec<NormRect>>> = HashMap::new();
+    marks
+        .iter()
+        .map(|m| {
+            let groups = cache
+                .entry((m.page, m.quote.clone()))
+                .or_insert_with(|| doc.find(m.page, &m.quote));
+            let rects = groups
+                .get(m.occurrence as usize)
+                .cloned()
+                .unwrap_or_default();
+            (m.clone(), rects)
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -135,7 +159,8 @@ impl ReaderView {
                 Ok(doc) => {
                     let count = doc.page_count();
                     this.list.reset(count);
-                    this.state = LoadState::Ready(Arc::new(doc));
+                    let arc = Arc::new(doc);
+                    this.state = LoadState::Ready(arc.clone());
                     // Restore reading position (explicit initial page wins,
                     // e.g. a search hit; otherwise the saved state).
                     let mut start_page = initial_page;
@@ -153,6 +178,13 @@ impl ReaderView {
                         if p > 0 {
                             this.list.scroll_to_reveal_item(p);
                         }
+                    }
+                    // Load persisted marks + resolve their rects for overlay.
+                    if let Some((store, doc_id)) = &this.persist
+                        && let Ok(guard) = store.lock()
+                        && let Ok(records) = guard.list_marks(*doc_id)
+                    {
+                        this.marks = compute_mark_rects(&arc, &records);
                     }
                 }
                 Err(e) if e == "locked" => this.state = LoadState::Locked,
@@ -191,6 +223,8 @@ impl ReaderView {
             tiles_failed: HashSet::new(),
             persist,
             last_saved_page: None,
+            marks: Vec::new(),
+            mark_status: None,
         }
     }
 
@@ -617,6 +651,41 @@ impl ReaderView {
         ))
     }
 
+    fn create_highlight(&mut self, cx: &mut Context<Self>) {
+        let (Some(sel), Some(page)) = (self.sel_info.clone(), self.sel_page) else {
+            self.mark_status = Some("Select text first".into());
+            cx.notify();
+            return;
+        };
+        let Some((store, doc_id)) = self.persist.clone() else {
+            self.mark_status = Some("Open from the library to save marks".into());
+            cx.notify();
+            return;
+        };
+        let loc = hippo_core::TextLocator {
+            document: doc_id,
+            page: page as u32,
+            quote: sel.quote.clone(),
+            occurrence: sel.occurrence,
+            char_range: None,
+        };
+        let result = store
+            .lock()
+            .map_err(|_| "store locked".to_string())
+            .and_then(|mut g| {
+                g.add_mark(&loc, hippo_core::MarkKind::Highlight, "yellow", 1.0, None)
+                    .map_err(|e| e.to_string())
+            });
+        match result {
+            Ok(rec) => {
+                self.marks.push((rec, sel.rects.clone()));
+                self.mark_status = Some("Highlighted".into());
+            }
+            Err(e) => self.mark_status = Some(format!("Mark failed: {e}")),
+        }
+        cx.notify();
+    }
+
     fn page_element(
         &mut self,
         ix: usize,
@@ -752,6 +821,29 @@ impl ReaderView {
                         } else {
                             gpui::hsla(0.16, 1.0, 0.65, 0.35)
                         }),
+                );
+            }
+        }
+        // Persisted marks overlay (rects resolved at load/add time).
+        for (rec, rects) in &self.marks {
+            if rec.page != ix as u32 {
+                continue;
+            }
+            let color = match rec.color.as_str() {
+                "red" => gpui::hsla(0.0, 1.0, 0.6, 0.35),
+                "green" => gpui::hsla(0.33, 1.0, 0.6, 0.35),
+                "blue" => gpui::hsla(0.58, 0.9, 0.65, 0.35),
+                _ => gpui::hsla(0.16, 1.0, 0.6, 0.35),
+            };
+            for rect in rects {
+                stack = stack.child(
+                    div()
+                        .absolute()
+                        .left(px(rect.x * page_w))
+                        .top(px(rect.y * page_h))
+                        .w(px(rect.w * page_w))
+                        .h(px(rect.h * page_h))
+                        .bg(color),
                 );
             }
         }
@@ -1023,6 +1115,21 @@ impl Render for ReaderView {
                                                 cx.notify();
                                             }))
                                             .child("Find"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("mark-highlight")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.create_highlight(cx);
+                                            }))
+                                            .child("Highlight"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(gpui::rgb(0x888888))
+                                            .child(self.mark_status.clone().unwrap_or_default()),
                                     ),
                             )
                             .child(if self.find_open {
