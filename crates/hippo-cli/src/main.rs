@@ -104,6 +104,23 @@ enum Command {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// Stamp a rotated watermark on every page.
+    Watermark {
+        path: PathBuf,
+        text: String,
+        #[arg(long, default_value_t = 0.35)]
+        opacity: f32,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// Stamp page numbers ({n} / {total} format) on every page.
+    Number {
+        path: PathBuf,
+        #[arg(long, default_value = "{n} / {total}")]
+        format: String,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
     /// Manage workspaces (separate libraries under one data root).
     Workspaces {
         #[command(subcommand)]
@@ -503,6 +520,22 @@ fn run(cli: Cli) -> Result<(), CliError> {
             };
             let (annotated, _) = hippo_pdf::tools::export_annotated_pdf(&bytes, &[spec])?;
             std::fs::write(&out, annotated)?;
+        }
+        Command::Watermark {
+            path,
+            text,
+            opacity,
+            out,
+        } => {
+            let bytes = std::fs::read(&path)?;
+            std::fs::write(
+                &out,
+                hippo_pdf::tools::watermark_pdf(&bytes, &text, opacity)?,
+            )?;
+        }
+        Command::Number { path, format, out } => {
+            let bytes = std::fs::read(&path)?;
+            std::fs::write(&out, hippo_pdf::tools::page_numbers_pdf(&bytes, &format)?)?;
         }
         Command::Workspaces { action } => match action {
             WorkspacesAction::List { workspace, json } => {

@@ -389,3 +389,54 @@ fn workspaces_create_switch_isolate_libraries() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn watermark_and_number_commands() {
+    let dir = std::env::temp_dir().join(format!("hippo-cli-stamp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pdf = fixture("01-text-outline.pdf");
+
+    let wm = dir.join("wm.pdf");
+    let out = hippo()
+        .arg("watermark")
+        .arg(&pdf)
+        .arg("DRAFT")
+        .args(["--opacity", "0.3", "-o"])
+        .arg(&wm)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "watermark: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(wm.is_file());
+
+    let numbered = dir.join("numbered.pdf");
+    let out = hippo()
+        .arg("number")
+        .arg(&pdf)
+        .args(["-o"])
+        .arg(&numbered)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "number: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = hippo()
+        .args(["text", "--page", "1"])
+        .arg(&numbered)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("2 / 3"),
+        "page number stamp visible: {text:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
