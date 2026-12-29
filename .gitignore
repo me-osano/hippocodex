@@ -1,3 +1,8 @@
 docs/research/
 /target/
 crates/*/target/
+
+# Patched third-party copies made by tools/ scripts (never committed)
+#/vendor/
+# Local workspace created by direct-file launches (HIPPO_WORKSPACE default)
+/.hippo-workspace/
