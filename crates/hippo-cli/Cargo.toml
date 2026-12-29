@@ -17,6 +17,7 @@ path = "src/main.rs"
 hippo-core = { path = "../hippo-core" }
 hippo-pdf = { path = "../hippo-pdf" }
 hippo-store = { path = "../hippo-store" }
+hippo-formats = { path = "../hippo-formats" }
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"

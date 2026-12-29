@@ -133,14 +133,14 @@ impl AppView {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Document".into());
-            let reader = cx.new(|cx| ReaderView::new(path.clone(), cx));
+            let tab_view = Self::direct_tab_view(&path, cx);
             let id = view.next_tab_id;
             view.next_tab_id += 1;
             view.tabs.push(Tab {
                 id,
                 label,
                 kind: TabKind::Direct(path),
-                view: TabView::Reader(reader),
+                view: tab_view,
             });
             view.active = view.tabs.len() - 1;
         }
@@ -311,25 +311,60 @@ impl AppView {
         if let Ok(mut store) = self.store.lock() {
             let _ = store.touch_opened(doc_id);
         }
-        let blob_path = {
-            let store = self.store.lock().expect("store poisoned");
-            store.blobs().path_for(doc.blob)
+        let view = if is_pdf_name(&doc.display_name) {
+            let blob_path = {
+                let store = self.store.lock().expect("store poisoned");
+                store.blobs().path_for(doc.blob)
+            };
+            let reader = cx.new(|cx| {
+                ReaderView::new_with_persistence(
+                    blob_path,
+                    Some((self.store.clone(), doc_id)),
+                    initial_page,
+                    cx,
+                )
+            });
+            TabView::Reader(reader)
+        } else {
+            let bytes = {
+                let store = self.store.lock().expect("store poisoned");
+                match store.blobs().read(doc.blob) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        self.status = Some(format!("Could not read document: {e}"));
+                        cx.notify();
+                        return;
+                    }
+                }
+            };
+            match ephemeral_document(&bytes, &doc.display_name) {
+                Some(epdoc) => {
+                    let entity = cx.new(|cx| {
+                        crate::notes_view::NotesView::new(
+                            epdoc,
+                            Some(doc.display_name.clone()),
+                            None,
+                            None,
+                            0,
+                            cx,
+                        )
+                    });
+                    TabView::Notes(entity)
+                }
+                None => {
+                    self.status = Some(format!("Unsupported format: {}", doc.display_name));
+                    cx.notify();
+                    return;
+                }
+            }
         };
-        let reader = cx.new(|cx| {
-            ReaderView::new_with_persistence(
-                blob_path,
-                Some((self.store.clone(), doc_id)),
-                initial_page,
-                cx,
-            )
-        });
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         self.tabs.push(Tab {
             id,
             label: doc.display_name.clone(),
             kind: TabKind::Document(doc_id),
-            view: TabView::Reader(reader),
+            view,
         });
         self.active = self.tabs.len() - 1;
         self.focus_active(window, cx);
@@ -405,14 +440,14 @@ impl AppView {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Document".into());
-        let reader = cx.new(|cx| ReaderView::new(path.clone(), cx));
+        let tab_view = Self::direct_tab_view(&path, cx);
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         self.tabs.push(Tab {
             id,
             label,
             kind: TabKind::Direct(path),
-            view: TabView::Reader(reader),
+            view: tab_view,
         });
         self.active = self.tabs.len() - 1;
         self.focus_active(window, cx);
@@ -445,6 +480,23 @@ impl AppView {
             }
         })
         .detach();
+    }
+
+    fn direct_tab_view(path: &PathBuf, cx: &mut Context<Self>) -> TabView {
+        let filename = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !is_pdf_name(&filename)
+            && let Ok(bytes) = std::fs::read(path)
+            && let Some(doc) = ephemeral_document(&bytes, &filename)
+        {
+            let entity = cx.new(|cx| {
+                crate::notes_view::NotesView::new(doc, Some(filename.clone()), None, None, 0, cx)
+            });
+            return TabView::Notes(entity);
+        }
+        TabView::Reader(cx.new(|cx| ReaderView::new(path.clone(), cx)))
     }
 
     fn doc_name(&self, id: DocumentId) -> String {
@@ -976,6 +1028,61 @@ impl AppView {
     }
 }
 
+fn ext_of(name: &str) -> String {
+    name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
+}
+
+fn mime_for(name: &str) -> &'static str {
+    match ext_of(name).as_str() {
+        "pdf" => "application/pdf",
+        "epub" => "application/epub+zip",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "md" | "markdown" => "text/markdown",
+        "txt" => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
+
+fn is_pdf_name(name: &str) -> bool {
+    ext_of(name) == "pdf"
+}
+
+/// Build an ephemeral notes document for non-PDF formats (session-only
+/// view; the blob stays immutable and edits are not persisted as a note).
+fn ephemeral_document(bytes: &[u8], filename: &str) -> Option<hippo_notes::Document> {
+    match ext_of(filename).as_str() {
+        "md" | "markdown" => {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            Some(hippo_notes::markdown::import_markdown(
+                &hippo_md::parse_markdown(&text),
+            ))
+        }
+        "epub" | "docx" | "xlsx" | "txt" | "text" => {
+            let pages = hippo_formats::extract_text(bytes, filename).ok()?;
+            let mut doc = hippo_notes::Document::empty();
+            doc.root.content.clear();
+            for (_page, text) in &pages {
+                for para in text.split("\n\n") {
+                    let para = para.trim();
+                    if para.is_empty() {
+                        continue;
+                    }
+                    let mut node = hippo_notes::Node::paragraph(para);
+                    let id = doc.alloc_id();
+                    node = node.with_id(&id);
+                    doc.root.content.push(node);
+                }
+            }
+            if doc.root.content.is_empty() {
+                doc.root.content.push(hippo_notes::Node::paragraph(""));
+            }
+            Some(doc)
+        }
+        _ => None,
+    }
+}
+
 fn import_one(
     store: &Arc<Mutex<Store>>,
     path: &PathBuf,
@@ -992,8 +1099,18 @@ fn import_one(
                 .collect();
             (Some(doc.page_count() as u32), texts)
         }
-        Err(_) => (None, Vec::new()),
+        Err(_) => {
+            // Non-PDF formats: guarded text extraction for indexing.
+            let pages = hippo_formats::extract_for_index(&bytes, &display_name);
+            let count = if pages.is_empty() {
+                None
+            } else {
+                Some(pages.len() as u32)
+            };
+            (count, pages)
+        }
     };
+    let mime = mime_for(&display_name).to_string();
     let mut guard = store.lock().map_err(|_| "store locked".to_string())?;
     guard
         .import_bytes(
@@ -1001,7 +1118,7 @@ fn import_one(
             hippo_store::ImportMeta {
                 display_name,
                 title: None,
-                mime: Some("application/pdf".into()),
+                mime: Some(mime),
                 page_count,
                 page_texts,
             },

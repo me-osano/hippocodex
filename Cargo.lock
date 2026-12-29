@@ -2789,6 +2789,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "hippo-core",
+ "hippo-formats",
  "hippo-pdf",
  "hippo-store",
  "image",
@@ -2864,6 +2865,8 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "hippo-core",
+ "hippo-formats",
+ "hippo-md",
  "hippo-notes",
  "hippo-pdf",
  "hippo-store",

@@ -479,13 +479,37 @@ fn run(cli: Cli) -> Result<(), CliError> {
                             .collect();
                         (Some(doc.page_count() as u32), texts)
                     }
-                    Err(_) => (None, Vec::new()),
+                    Err(_) => {
+                        let pages = hippo_formats::extract_for_index(&bytes, &display_name);
+                        let count = if pages.is_empty() {
+                            None
+                        } else {
+                            Some(pages.len() as u32)
+                        };
+                        (count, pages)
+                    }
+                };
+                let mime = match display_name
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "epub" => "application/epub+zip",
+                    "docx" => {
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    }
+                    "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "md" | "markdown" => "text/markdown",
+                    "txt" => "text/plain",
+                    _ => "application/pdf",
                 };
                 let mut store = hippo_store::Store::open(&workspace_dir(workspace))?;
                 let meta = hippo_store::ImportMeta {
                     display_name,
                     title: None,
-                    mime: Some("application/pdf".into()),
+                    mime: Some(mime.into()),
                     page_count,
                     page_texts,
                 };
