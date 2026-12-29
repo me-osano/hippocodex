@@ -15,7 +15,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, PathPromptOptions, Render, ScrollHandle, Window, div, px,
 };
 use hippo_core::{DocumentId, SearchHit};
-use hippo_store::{DocumentRecord, Store};
+use hippo_store::{DocumentRecord, Store, WorkspaceRegistry};
 
 use crate::reader::ReaderView;
 
@@ -53,6 +53,10 @@ struct Tab {
 pub struct AppView {
     store: Arc<Mutex<Store>>,
     workspace: PathBuf,
+    registry: WorkspaceRegistry,
+    ws_menu_open: bool,
+    ws_creating: bool,
+    ws_name_input: String,
     _instance: Option<crate::single_instance::InstanceHandle>,
     tabs: Vec<Tab>,
     active: usize,
@@ -82,8 +86,11 @@ impl AppView {
         instance: Option<crate::single_instance::InstanceHandle>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let registry = WorkspaceRegistry::load(&workspace).expect("load workspace registry");
         let store = Arc::new(Mutex::new(
-            Store::open(&workspace).expect("open workspace store"),
+            registry
+                .open_active_store()
+                .expect("open active workspace store"),
         ));
         let (sidebar_open, sidebar_width) = {
             let guard = store.lock().expect("store poisoned");
@@ -105,6 +112,10 @@ impl AppView {
         let mut view = Self {
             store,
             workspace,
+            registry,
+            ws_menu_open: false,
+            ws_creating: false,
+            ws_name_input: String::new(),
             _instance: instance,
             tabs: vec![Tab {
                 id: 0,
@@ -519,6 +530,56 @@ impl AppView {
         self.activate_tab(0, window, cx);
     }
 
+    fn switch_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if id == self.registry.active_id() {
+            self.ws_menu_open = false;
+            cx.notify();
+            return;
+        }
+        // Open the target store first so a failure leaves state untouched.
+        let new_store = match self.registry.open_store(id) {
+            Ok(s) => s,
+            Err(e) => {
+                self.status = Some(format!("Could not open workspace: {e}"));
+                cx.notify();
+                return;
+            }
+        };
+        // Close every non-home tab against the *old* store (saves/releases).
+        for idx in (1..self.tabs.len()).rev() {
+            self.close_tab(idx, window, cx);
+        }
+        if let Err(e) = self.registry.switch(id) {
+            self.status = Some(format!("Could not switch workspace: {e}"));
+            cx.notify();
+            return;
+        }
+        *self.store.lock().expect("store poisoned") = new_store;
+        self.ws_menu_open = false;
+        self.ws_creating = false;
+        self.ws_name_input.clear();
+        self.query.clear();
+        self.hits.clear();
+        self.search_active = false;
+        self.library_trash = false;
+        self.refresh_docs();
+        self.status = Some(format!("Workspace: {}", self.registry.active().name));
+        self.activate_tab(0, window, cx);
+    }
+
+    fn create_workspace(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        match self.registry.create(&name) {
+            Ok(info) => {
+                let id = info.id.clone();
+                self.switch_workspace(&id, window, cx);
+            }
+            Err(e) => {
+                self.status = Some(format!("Could not create workspace: {e}"));
+                cx.notify();
+            }
+        }
+    }
+
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_open = !self.sidebar_open;
         self.persist_sidebar_settings();
@@ -746,6 +807,18 @@ impl AppView {
                     },
                 ))
                 .child(rail_item("rail-trash", "♺", on_trash, cx, Self::goto_trash))
+                .child(rail_item(
+                    "rail-workspace",
+                    "▦",
+                    false,
+                    cx,
+                    |this, window, cx| {
+                        this.sidebar_open = true;
+                        this.ws_menu_open = true;
+                        this.persist_sidebar_settings();
+                        this.activate_tab(0, window, cx);
+                    },
+                ))
                 .into_any();
         }
 
@@ -807,15 +880,83 @@ impl AppView {
             );
         }
         col = col.child(div().flex_1());
-        let ws_name = self
-            .workspace
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "workspace".into());
+        if self.ws_menu_open {
+            col = col.child(
+                div()
+                    .px_2()
+                    .text_color(gpui::rgb(0x888888))
+                    .child("Workspaces"),
+            );
+            for info in self.registry.list().to_vec() {
+                let wid = info.id.clone();
+                let is_active = info.id == self.registry.active_id();
+                col = col.child(
+                    div()
+                        .id(format!("ws-row-{}", info.id))
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(if is_active {
+                            gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                        } else {
+                            gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.switch_workspace(&wid, window, cx);
+                        }))
+                        .child(format!(
+                            "{} {}",
+                            if is_active { "•" } else { " " },
+                            info.name
+                        )),
+                );
+            }
+            if self.ws_creating {
+                col = col.child(
+                    div()
+                        .id("ws-name-input")
+                        .px_2()
+                        .py_1()
+                        .bg(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                        .child(if self.ws_name_input.is_empty() {
+                            "Workspace name…".to_string()
+                        } else {
+                            self.ws_name_input.clone()
+                        }),
+                );
+            } else {
+                col = col.child(
+                    div()
+                        .id("ws-new")
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ws_creating = true;
+                            this.search_active = false;
+                            cx.notify();
+                        }))
+                        .child("+ New workspace"),
+                );
+            }
+        }
+        let active_name = self.registry.active().name.clone();
         col = col.child(
             div()
+                .id("workspace-switcher")
+                .cursor_pointer()
+                .px_2()
+                .py_1()
                 .text_color(gpui::rgb(0x888888))
-                .child(format!("Workspace: {ws_name}")),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.ws_menu_open = !this.ws_menu_open;
+                    if !this.ws_menu_open {
+                        this.ws_creating = false;
+                    }
+                    cx.notify();
+                }))
+                .child(format!("Workspace: {active_name} ▾")),
         );
 
         // Resize handle on the right edge (drag tracked at the root level).
@@ -1154,6 +1295,30 @@ impl Render for AppView {
                     this.search_active = true;
                     let f = this.focus.clone();
                     window.focus(&f, cx);
+                    cx.notify();
+                    return;
+                }
+                if this.ws_creating {
+                    match ks.key.as_str() {
+                        "escape" => {
+                            this.ws_creating = false;
+                            this.ws_name_input.clear();
+                        }
+                        "backspace" => {
+                            this.ws_name_input.pop();
+                        }
+                        "enter" => {
+                            let name = std::mem::take(&mut this.ws_name_input);
+                            this.ws_creating = false;
+                            this.create_workspace(name, window, cx);
+                            return;
+                        }
+                        _ => {
+                            if !modified && let Some(chars) = &ks.key_char {
+                                this.ws_name_input.push_str(chars);
+                            }
+                        }
+                    }
                     cx.notify();
                     return;
                 }
