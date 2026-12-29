@@ -725,7 +725,7 @@ impl AppView {
 
     // ---- render: titlebar ----
 
-    fn render_titlebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_titlebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut strip = div()
             .flex()
             .items_center()
@@ -847,6 +847,49 @@ impl AppView {
                             .rounded_sm()
                             .bg(gpui::hsla(0.0, 0.0, 1.0, 0.15))
                             .child("Ctrl K"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("window-controls")
+                    .flex()
+                    .items_center()
+                    .flex_none()
+                    .child(
+                        div()
+                            .id("window-minimize")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1()
+                            .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.12)))
+                            .on_click(cx.listener(|_this, _, window, _cx| {
+                                window.minimize_window();
+                            }))
+                            .child("–"),
+                    )
+                    .child(
+                        div()
+                            .id("window-maximize")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1()
+                            .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.12)))
+                            .on_click(cx.listener(|_this, _, window, _cx| {
+                                window.zoom_window();
+                            }))
+                            .child(if window.is_maximized() { "❐" } else { "▢" }),
+                    )
+                    .child(
+                        div()
+                            .id("window-close")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1()
+                            .hover(|s| s.bg(gpui::rgb(0xe81123)))
+                            .on_click(cx.listener(|_this, _, window, _cx| {
+                                window.remove_window();
+                            }))
+                            .child("✕"),
                     ),
             )
             .into_any()
@@ -1405,7 +1448,7 @@ fn import_one(
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.weak_entity();
-        let titlebar = self.render_titlebar(cx);
+        let titlebar = self.render_titlebar(window, cx);
         let sidebar = self.render_sidebar(cx);
         let active_view = self.tabs[self.active].view.clone();
         let body: AnyElement = match active_view {
