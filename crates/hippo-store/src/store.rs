@@ -41,6 +41,8 @@ pub enum StoreError {
     Zip(#[from] zip::result::ZipError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error("workspace not found: {0}")]
+    WorkspaceNotFound(String),
     #[error("note body is {bytes} bytes, cap is {cap}")]
     BodyTooLarge { bytes: usize, cap: usize },
     #[error("invalid note body: {0}")]

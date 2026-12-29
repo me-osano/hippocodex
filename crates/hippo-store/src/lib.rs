@@ -6,6 +6,7 @@ pub mod blob;
 pub mod bundle;
 pub mod schema;
 pub mod store;
+pub mod workspaces;
 
 pub use blob::BlobStore;
 pub use bundle::BundleReport;
@@ -14,6 +15,7 @@ pub use store::{
     BookmarkRecord, DocumentRecord, ImportMeta, MAX_BODY_JSON_BYTES, MarkRecord, NoteHit,
     NoteRecord, NoteVersion, ReadingState, Store, StoreError,
 };
+pub use workspaces::{WorkspaceInfo, WorkspaceRegistry};
 
 /// Schema version this build supports (for diagnostics / bundle manifests).
 pub const fn supported_schema_version() -> i64 {

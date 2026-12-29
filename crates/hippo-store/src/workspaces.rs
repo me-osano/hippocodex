@@ -1,0 +1,316 @@
+//! Multi-workspace registry (Hippocodex v1 pattern): a data root holds
+//! `workspaces.json` plus one library per workspace. The default
+//! workspace keeps the flat legacy layout (`<root>/hippo.db`) so existing
+//! single-workspace directories migrate in place; later workspaces live
+//! under `<root>/workspaces/<id>/`. Each workspace is a separate library.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::store::{Store, StoreError};
+
+pub const DEFAULT_WORKSPACE_ID: &str = "default";
+pub const DEFAULT_WORKSPACE_NAME: &str = "Personal";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceInfo {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+    /// Path relative to the data root ("." for the legacy flat default).
+    pub path: String,
+    #[serde(skip)]
+    pub dir: PathBuf,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Persisted {
+    workspaces: Vec<PersistedWs>,
+    active_id: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedWs {
+    id: String,
+    name: String,
+    is_default: bool,
+    path: String,
+}
+
+pub struct WorkspaceRegistry {
+    root: PathBuf,
+    workspaces: Vec<WorkspaceInfo>,
+    active_id: String,
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn slugify(name: &str) -> String {
+    let mut slug = String::new();
+    let mut pending_sep = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if pending_sep && !slug.is_empty() {
+                slug.push('-');
+            }
+            pending_sep = false;
+            slug.push(ch.to_ascii_lowercase());
+        } else {
+            pending_sep = true;
+        }
+    }
+    let slug = slug.trim_matches('-');
+    let slug = if slug.is_empty() { "workspace" } else { slug };
+    slug.chars().take(48).collect()
+}
+
+fn normalize_name(name: &str) -> String {
+    let cleaned = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = if cleaned.is_empty() {
+        "Untitled workspace".to_string()
+    } else {
+        cleaned
+    };
+    cleaned.chars().take(40).collect()
+}
+
+impl WorkspaceRegistry {
+    /// Load (or initialise) the registry at `root`, adopting legacy flat
+    /// workspaces and any orphan `workspaces/<id>` directories found.
+    pub fn load(root: &Path) -> Result<Self, StoreError> {
+        fs::create_dir_all(root)?;
+        let file = root.join("workspaces.json");
+        let mut workspaces: Vec<WorkspaceInfo> = Vec::new();
+        let mut active_id: Option<String> = None;
+        if file.is_file() {
+            let text = fs::read_to_string(&file)?;
+            let persisted: Persisted =
+                serde_json::from_str(&text).map_err(|e| StoreError::InvalidBody(e.to_string()))?;
+            let mut seen = HashSet::new();
+            for w in persisted.workspaces {
+                if valid_id(&w.id) && seen.insert(w.id.clone()) {
+                    workspaces.push(WorkspaceInfo {
+                        dir: root.join(&w.path),
+                        id: w.id,
+                        name: normalize_name(&w.name),
+                        is_default: w.is_default,
+                        path: w.path,
+                    });
+                }
+            }
+            active_id = Some(persisted.active_id);
+        }
+        if workspaces.is_empty() {
+            // Fresh root or legacy flat workspace at the root itself.
+            workspaces.push(WorkspaceInfo {
+                id: DEFAULT_WORKSPACE_ID.into(),
+                name: DEFAULT_WORKSPACE_NAME.into(),
+                is_default: true,
+                path: ".".into(),
+                dir: root.to_path_buf(),
+            });
+        }
+        if !workspaces.iter().any(|w| w.is_default) {
+            workspaces[0].is_default = true;
+        }
+        // Adopt orphan workspace directories not in the registry.
+        let known: HashSet<String> = workspaces.iter().map(|w| w.id.clone()).collect();
+        let ws_root = root.join("workspaces");
+        if ws_root.is_dir()
+            && let Ok(entries) = fs::read_dir(&ws_root)
+        {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if valid_id(&name)
+                    && !known.contains(&name)
+                    && entry.path().join("hippo.db").is_file()
+                {
+                    workspaces.push(WorkspaceInfo {
+                        id: name.clone(),
+                        name: name.clone(),
+                        is_default: false,
+                        path: format!("workspaces/{name}"),
+                        dir: entry.path(),
+                    });
+                }
+            }
+        }
+        let active_id = active_id
+            .filter(|id| workspaces.iter().any(|w| &w.id == id))
+            .unwrap_or_else(|| {
+                workspaces
+                    .iter()
+                    .find(|w| w.is_default)
+                    .map(|w| w.id.clone())
+                    .unwrap_or_else(|| workspaces[0].id.clone())
+            });
+        let registry = Self {
+            root: root.to_path_buf(),
+            workspaces,
+            active_id,
+        };
+        registry.save()?;
+        Ok(registry)
+    }
+
+    fn save(&self) -> Result<(), StoreError> {
+        let persisted = Persisted {
+            workspaces: self
+                .workspaces
+                .iter()
+                .map(|w| PersistedWs {
+                    id: w.id.clone(),
+                    name: w.name.clone(),
+                    is_default: w.is_default,
+                    path: w.path.clone(),
+                })
+                .collect(),
+            active_id: self.active_id.clone(),
+        };
+        let text = serde_json::to_string_pretty(&persisted)?;
+        fs::write(self.root.join("workspaces.json"), text)?;
+        Ok(())
+    }
+
+    pub fn list(&self) -> &[WorkspaceInfo] {
+        &self.workspaces
+    }
+
+    pub fn active_id(&self) -> &str {
+        &self.active_id
+    }
+
+    pub fn active(&self) -> &WorkspaceInfo {
+        self.workspaces
+            .iter()
+            .find(|w| w.id == self.active_id)
+            .unwrap_or(&self.workspaces[0])
+    }
+
+    pub fn get(&self, id: &str) -> Option<&WorkspaceInfo> {
+        self.workspaces.iter().find(|w| w.id == id)
+    }
+
+    /// Create a new workspace (initialising its store), without switching.
+    pub fn create(&mut self, name: &str) -> Result<WorkspaceInfo, StoreError> {
+        let name = normalize_name(name);
+        let base = slugify(&name);
+        let mut id = base.clone();
+        let mut n = 2;
+        while self.workspaces.iter().any(|w| w.id == id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        let path = format!("workspaces/{id}");
+        let dir = self.root.join(&path);
+        fs::create_dir_all(&dir)?;
+        // Initialise schema eagerly so the workspace is usable immediately.
+        drop(Store::open(&dir)?);
+        let info = WorkspaceInfo {
+            id: id.clone(),
+            name,
+            is_default: false,
+            path,
+            dir,
+        };
+        self.workspaces.push(info.clone());
+        self.save()?;
+        Ok(info)
+    }
+
+    pub fn switch(&mut self, id: &str) -> Result<WorkspaceInfo, StoreError> {
+        let info = self
+            .get(id)
+            .cloned()
+            .ok_or_else(|| StoreError::WorkspaceNotFound(id.to_string()))?;
+        self.active_id = id.to_string();
+        self.save()?;
+        Ok(info)
+    }
+
+    pub fn open_active_store(&self) -> Result<Store, StoreError> {
+        Store::open(&self.active().dir)
+    }
+
+    pub fn open_store(&self, id: &str) -> Result<Store, StoreError> {
+        let info = self
+            .get(id)
+            .ok_or_else(|| StoreError::WorkspaceNotFound(id.to_string()))?;
+        Store::open(&info.dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hippo-ws-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn fresh_root_has_default_personal() {
+        let root = temp_root("fresh");
+        let reg = WorkspaceRegistry::load(&root).unwrap();
+        assert_eq!(reg.active().id, "default");
+        assert_eq!(reg.active().name, "Personal");
+        assert_eq!(reg.active().dir, root);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_and_switch_persist() {
+        let root = temp_root("create");
+        let mut reg = WorkspaceRegistry::load(&root).unwrap();
+        let created = reg.create("Research Papers").unwrap();
+        assert_eq!(created.id, "research-papers");
+        assert!(created.dir.join("hippo.db").is_file());
+
+        let second = reg.create("Research Papers").unwrap();
+        assert_eq!(second.id, "research-papers-2");
+
+        reg.switch(&second.id).unwrap();
+        let mut reloaded = WorkspaceRegistry::load(&root).unwrap();
+        assert_eq!(reloaded.active_id(), "research-papers-2");
+        assert_eq!(reloaded.list().len(), 3);
+        assert!(matches!(
+            reloaded.switch("nope"),
+            Err(StoreError::WorkspaceNotFound(_))
+        ));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_flat_workspace_adopted_in_place() {
+        let root = temp_root("legacy");
+        {
+            let mut store = Store::open(&root).unwrap();
+            store
+                .import_bytes(
+                    b"legacy",
+                    crate::store::ImportMeta {
+                        display_name: "old.pdf".into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let reg = WorkspaceRegistry::load(&root).unwrap();
+        assert_eq!(reg.active().dir, root);
+        let store = reg.open_active_store().unwrap();
+        assert_eq!(store.list_documents(false).unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+}
