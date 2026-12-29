@@ -2831,6 +2831,7 @@ dependencies = [
  "gpui-pdf",
  "hayro",
  "hippo-core",
+ "lopdf",
  "thiserror 2.0.24",
 ]
 
@@ -3442,6 +3443,7 @@ dependencies = [
  "bitflags 2.13.2",
  "brotli-decompressor",
  "cbc 0.2.1",
+ "chrono",
  "ecb",
  "encoding_rs",
  "flate2",
@@ -3453,6 +3455,7 @@ dependencies = [
  "nom",
  "rand 0.10.5",
  "rangemap",
+ "rayon",
  "sha2 0.11.3",
  "stringprep",
  "thiserror 2.0.24",

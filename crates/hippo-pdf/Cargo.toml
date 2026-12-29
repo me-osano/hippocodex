@@ -17,3 +17,4 @@ gpui-pdf = { version = "0.8", features = ["markup", "search", "forms"] }
 # Direct Hayro for raw-bitmap rendering (no GPUI types in this crate's API).
 hayro = "0.10"
 thiserror = "2"
+lopdf = "0.47"

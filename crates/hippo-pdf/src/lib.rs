@@ -16,6 +16,8 @@
 
 use std::sync::Arc;
 
+pub mod tools;
+
 use hippo_core::{NormRect, PageIndex};
 
 /// Hard cap on pixels in a single whole-page raster. Large-format pages at

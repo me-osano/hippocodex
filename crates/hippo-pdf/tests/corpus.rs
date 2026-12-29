@@ -205,3 +205,80 @@ fn many_pages_metadata_is_cheap() {
     assert_eq!(doc.page_count(), 800);
     assert!(doc.page_text(799).unwrap().text.contains("Page 800"));
 }
+
+#[test]
+fn tools_merge_split_reorganize() {
+    use hippo_pdf::tools;
+
+    // Merge 01 (3pp) + 02 (1pp rotated) -> 4 pages, order preserved.
+    let merged = tools::merge_pdfs(&[
+        std::fs::read(fixture("01-text-outline.pdf")).unwrap(),
+        std::fs::read(fixture("02-rotated.pdf")).unwrap(),
+    ])
+    .unwrap();
+    let doc = PdfDocument::open(Arc::new(merged)).unwrap();
+    assert_eq!(doc.page_count(), 4);
+    assert!(doc.page_text(1).unwrap().text.contains("Spike page 2"));
+    assert_eq!(
+        doc.page_dims()[3],
+        (792.0, 612.0),
+        "rotated page keeps rotation"
+    );
+
+    // Split ranges.
+    let parts = tools::split_pdf(
+        &std::fs::read(fixture("01-text-outline.pdf")).unwrap(),
+        &[(2, 3), (1, 1)],
+    )
+    .unwrap();
+    assert_eq!(parts.len(), 2);
+    let first = PdfDocument::open(Arc::new(parts[0].clone())).unwrap();
+    assert_eq!(first.page_count(), 2);
+    assert!(first.page_text(0).unwrap().text.contains("Spike page 2"));
+
+    // Reorganize: keep pages 3,1 in that order, rotate page 3 by 90.
+    let out = tools::reorganize_pdf(
+        &std::fs::read(fixture("01-text-outline.pdf")).unwrap(),
+        &[3, 1],
+        &[(3, 1)],
+    )
+    .unwrap();
+    let doc = PdfDocument::open(Arc::new(out)).unwrap();
+    assert_eq!(doc.page_count(), 2);
+    // Rotated text extraction inserts a newline per glyph run; compare squashed.
+    let squashed: String = doc
+        .page_text(0)
+        .unwrap()
+        .text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(squashed.contains("Spikepage3"), "actual0={squashed:?}");
+    assert_eq!(doc.page_dims()[0], (792.0, 612.0), "page 3 rotated 90");
+
+    // Encrypted inputs are rejected, not silently mangled.
+    assert!(tools::merge_pdfs(&[std::fs::read(fixture("04-encrypted.pdf")).unwrap()]).is_err());
+
+    // Range parsing.
+    assert_eq!(tools::parse_ranges("1-3,7", 10).unwrap(), vec![1, 2, 3, 7]);
+    assert!(tools::parse_ranges("0", 10).is_err());
+    assert!(tools::parse_ranges("4-2", 10).is_err());
+    assert!(tools::parse_ranges("99", 10).is_err());
+    assert!(tools::parse_ranges("x", 10).is_err());
+}
+
+#[test]
+fn tools_compress_roundtrip() {
+    use hippo_pdf::tools;
+    let orig = std::fs::read(fixture("01-text-outline.pdf")).unwrap();
+    let compressed = tools::compress_pdf(&orig).unwrap();
+    assert!(
+        compressed.len() <= orig.len(),
+        "compressed {} <= orig {}",
+        compressed.len(),
+        orig.len()
+    );
+    let doc = PdfDocument::open(Arc::new(compressed)).unwrap();
+    assert_eq!(doc.page_count(), 3);
+    assert!(doc.page_text(0).unwrap().text.contains("needle-spike-42"));
+}
