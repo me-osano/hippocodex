@@ -61,10 +61,61 @@ enum Command {
         #[arg(long, default_value_t = 2.0)]
         scale: f32,
     },
+    /// Page operations: keep/delete/rotate page ranges (writes a new PDF).
+    Pages {
+        #[command(subcommand)]
+        action: PagesAction,
+    },
+    /// Merge PDFs into one (inputs in order).
+    Merge {
+        inputs: Vec<PathBuf>,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// Split a PDF into files per range (--ranges "1-3,7") or per page.
+    Split {
+        path: PathBuf,
+        #[arg(long)]
+        ranges: Option<String>,
+        #[arg(short, long)]
+        out_dir: PathBuf,
+    },
+    /// Lossless stream compression (+ prune unreachable objects).
+    Compress {
+        path: PathBuf,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
     /// Manage the local library (SQLite + blob store).
     Library {
         #[command(subcommand)]
         action: LibraryAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum PagesAction {
+    /// Keep only the given pages ("1-3,7").
+    Keep {
+        path: PathBuf,
+        ranges: String,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// Delete the given pages ("2,4-6").
+    Delete {
+        path: PathBuf,
+        ranges: String,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// Rotate all pages clockwise by 90, 180, or 270 degrees.
+    Rotate {
+        path: PathBuf,
+        #[arg(long)]
+        degrees: u32,
+        #[arg(short, long)]
+        out: PathBuf,
     },
 }
 
@@ -273,6 +324,83 @@ fn run(cli: Cli) -> Result<(), CliError> {
             let img = image::RgbaImage::from_raw(bmp.width, bmp.height, rgba)
                 .ok_or_else(|| CliError::Message("internal: bad bitmap size".into()))?;
             img.save_with_format(&out, image::ImageFormat::Png)?;
+        }
+        Command::Pages { action } => match action {
+            PagesAction::Keep { path, ranges, out } => {
+                let total = open_pdf(&path)?.page_count() as u32;
+                let order = hippo_pdf::tools::parse_ranges(&ranges, total)?;
+                let bytes = std::fs::read(&path)?;
+                std::fs::write(&out, hippo_pdf::tools::reorganize_pdf(&bytes, &order, &[])?)?;
+            }
+            PagesAction::Delete { path, ranges, out } => {
+                let total = open_pdf(&path)?.page_count() as u32;
+                let delete: std::collections::HashSet<u32> =
+                    hippo_pdf::tools::parse_ranges(&ranges, total)?
+                        .into_iter()
+                        .collect();
+                let order: Vec<u32> = (1..=total).filter(|p| !delete.contains(p)).collect();
+                if order.is_empty() {
+                    return Err(CliError::Message("cannot delete every page".into()));
+                }
+                let bytes = std::fs::read(&path)?;
+                std::fs::write(&out, hippo_pdf::tools::reorganize_pdf(&bytes, &order, &[])?)?;
+            }
+            PagesAction::Rotate { path, degrees, out } => {
+                let quarters = match degrees {
+                    90 => 1,
+                    180 => 2,
+                    270 => 3,
+                    other => {
+                        return Err(CliError::Message(format!(
+                            "degrees must be 90, 180, or 270 (got {other})"
+                        )));
+                    }
+                };
+                let total = open_pdf(&path)?.page_count() as u32;
+                let order: Vec<u32> = (1..=total).collect();
+                let rotations: Vec<(u32, u8)> = order.iter().map(|&p| (p, quarters)).collect();
+                let bytes = std::fs::read(&path)?;
+                std::fs::write(
+                    &out,
+                    hippo_pdf::tools::reorganize_pdf(&bytes, &order, &rotations)?,
+                )?;
+            }
+        },
+        Command::Merge { inputs, out } => {
+            let mut all = Vec::new();
+            for input in &inputs {
+                all.push(std::fs::read(input)?);
+            }
+            std::fs::write(&out, hippo_pdf::tools::merge_pdfs(&all)?)?;
+        }
+        Command::Split {
+            path,
+            ranges,
+            out_dir,
+        } => {
+            let total = open_pdf(&path)?.page_count() as u32;
+            let groups: Vec<(u32, u32)> = match &ranges {
+                Some(spec) => {
+                    // One output per comma-separated part ("1-2,3" -> two files).
+                    let mut groups = Vec::new();
+                    for part in spec.split(',') {
+                        let pages = hippo_pdf::tools::parse_ranges(part, total)?;
+                        groups.push((*pages.first().unwrap(), *pages.last().unwrap()));
+                    }
+                    groups
+                }
+                None => (1..=total).map(|p| (p, p)).collect(),
+            };
+            let bytes = std::fs::read(&path)?;
+            let parts = hippo_pdf::tools::split_pdf(&bytes, &groups)?;
+            std::fs::create_dir_all(&out_dir)?;
+            for ((start, end), part) in groups.iter().zip(&parts) {
+                std::fs::write(out_dir.join(format!("part-{start:03}-{end:03}.pdf")), part)?;
+            }
+        }
+        Command::Compress { path, out } => {
+            let bytes = std::fs::read(&path)?;
+            std::fs::write(&out, hippo_pdf::tools::compress_pdf(&bytes)?)?;
         }
         Command::Library { action } => match action {
             LibraryAction::Import { file, workspace } => {

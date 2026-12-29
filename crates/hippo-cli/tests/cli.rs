@@ -122,3 +122,136 @@ fn library_import_list_search_roundtrip() {
 
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn pages_merge_split_rotate_compress() {
+    let dir = std::env::temp_dir().join(format!("hippo-cli-tools-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pdf = fixture("01-text-outline.pdf");
+
+    let info_pages = |path: &std::path::Path| -> serde_json::Value {
+        let out = hippo().args(["info", "--json"]).arg(path).output().unwrap();
+        assert!(
+            out.status.success(),
+            "info failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    // pages keep 2-3
+    let kept = dir.join("kept.pdf");
+    let out = hippo()
+        .args(["pages", "keep"])
+        .arg(&pdf)
+        .arg("2-3")
+        .args(["-o"])
+        .arg(&kept)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "keep: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(info_pages(&kept)["pages"], 2);
+
+    // pages delete 2
+    let deleted = dir.join("deleted.pdf");
+    let out = hippo()
+        .args(["pages", "delete"])
+        .arg(&pdf)
+        .arg("2")
+        .args(["-o"])
+        .arg(&deleted)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "delete: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(info_pages(&deleted)["pages"], 2);
+
+    // rotate 90 -> dims swap
+    let rotated = dir.join("rotated.pdf");
+    let out = hippo()
+        .args(["pages", "rotate", "--degrees", "90"])
+        .arg(&pdf)
+        .args(["-o"])
+        .arg(&rotated)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "rotate: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        info_pages(&rotated)["page_dims"][0],
+        serde_json::json!([792.0, 612.0])
+    );
+
+    // bad degrees -> usage-ish error exit (non-zero, not a panic)
+    let out = hippo()
+        .args(["pages", "rotate", "--degrees", "45"])
+        .arg(&pdf)
+        .args(["-o"])
+        .arg(dir.join("x.pdf"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    // merge 01 + 02 -> 4 pages
+    let merged = dir.join("merged.pdf");
+    let out = hippo()
+        .arg("merge")
+        .arg(&pdf)
+        .arg(fixture("02-rotated.pdf"))
+        .args(["-o"])
+        .arg(&merged)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "merge: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(info_pages(&merged)["pages"], 4);
+
+    // split ranges + per-page
+    let split_dir = dir.join("split");
+    let out = hippo()
+        .args(["split", "--ranges", "1-2,3"])
+        .arg(&pdf)
+        .args(["-o"])
+        .arg(&split_dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "split: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(split_dir.join("part-001-002.pdf").is_file());
+    assert!(split_dir.join("part-003-003.pdf").is_file());
+
+    // compress
+    let compressed = dir.join("compressed.pdf");
+    let out = hippo()
+        .arg("compress")
+        .arg(&pdf)
+        .args(["-o"])
+        .arg(&compressed)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compress: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(info_pages(&compressed)["pages"], 3);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
