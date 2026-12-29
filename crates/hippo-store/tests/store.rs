@@ -422,3 +422,21 @@ fn bundle_tamper_and_version_rejected() {
     let _ = fs::remove_dir_all(&dir_a);
     let _ = fs::remove_dir_all(&dir_b);
 }
+
+#[test]
+fn document_by_hash_and_recent_ordering() {
+    let dir = temp_workspace("byhash");
+    let mut store = Store::open(&dir).unwrap();
+    let a = store.import_bytes(b"aaa", ImportMeta { display_name: "a.pdf".into(), ..meta() }).unwrap();
+    let b = store.import_bytes(b"bbb", ImportMeta { display_name: "b.pdf".into(), ..meta() }).unwrap();
+    let found = store.document_by_hash(a.blob).unwrap().unwrap();
+    assert_eq!(found.id, a.id);
+    assert!(store.document_by_hash(hippo_core::BlobHash([9u8; 32])).unwrap().is_none());
+
+    store.touch_opened(a.id).unwrap();
+    let recent = store.list_recent(10).unwrap();
+    assert_eq!(recent[0].id, a.id, "touched doc sorts first");
+    assert_eq!(recent.len(), 2);
+    let _ = b;
+    let _ = fs::remove_dir_all(&dir);
+}

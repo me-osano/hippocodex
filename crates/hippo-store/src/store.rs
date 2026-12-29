@@ -218,6 +218,34 @@ impl Store {
         Ok(row)
     }
 
+    /// First non-trashed document with this blob (drop-open dedupe).
+    pub fn document_by_hash(&self, hash: BlobHash) -> Result<Option<DocumentRecord>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, blob_sha256, display_name, title, mime, page_count, size_bytes, trash_at \
+                 FROM documents WHERE blob_sha256 = ?1 AND trash_at IS NULL ORDER BY id LIMIT 1",
+                params![hash.to_hex()],
+                row_to_document,
+            )
+            .optional()?)
+    }
+
+    /// Most recently opened documents (never-opened last).
+    pub fn list_recent(&self, limit: usize) -> Result<Vec<DocumentRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, blob_sha256, display_name, title, mime, page_count, size_bytes, trash_at \
+             FROM documents WHERE trash_at IS NULL \
+             ORDER BY (last_opened_at IS NULL) ASC, last_opened_at DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], row_to_document)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     pub fn list_documents(&self, include_trash: bool) -> Result<Vec<DocumentRecord>, StoreError> {
         let sql = if include_trash {
             "SELECT id, blob_sha256, display_name, title, mime, page_count, size_bytes, trash_at \
