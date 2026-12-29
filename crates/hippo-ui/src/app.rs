@@ -31,6 +31,7 @@ pub fn workspace_dir() -> PathBuf {
 #[derive(Clone, PartialEq)]
 enum TabKind {
     Home,
+    Library,
     Document(DocumentId),
     Note(i64),
     Direct(PathBuf),
@@ -92,6 +93,7 @@ pub struct AppView {
     search_active: bool,
     hits: Vec<SearchHit>,
     list_scroll: ScrollHandle,
+    home_scroll: ScrollHandle,
     focus: FocusHandle,
     status: Option<String>,
 }
@@ -141,14 +143,22 @@ impl AppView {
             palette_query: String::new(),
             palette_index: 0,
             _instance: instance,
-            tabs: vec![Tab {
-                id: 0,
-                label: "Library".into(),
-                kind: TabKind::Home,
-                view: TabView::Home,
-            }],
+            tabs: vec![
+                Tab {
+                    id: 0,
+                    label: "Home".into(),
+                    kind: TabKind::Home,
+                    view: TabView::Home,
+                },
+                Tab {
+                    id: 1,
+                    label: "Library".into(),
+                    kind: TabKind::Library,
+                    view: TabView::Home,
+                },
+            ],
             active: 0,
-            next_tab_id: 1,
+            next_tab_id: 2,
             sidebar_open,
             sidebar_width,
             resize_drag: None,
@@ -159,6 +169,7 @@ impl AppView {
             search_active: false,
             hits: Vec::new(),
             list_scroll: ScrollHandle::new(),
+            home_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             status: None,
         };
@@ -226,53 +237,76 @@ impl AppView {
         }
     }
 
-    fn import_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    fn import_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        open_after: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if paths.is_empty() {
             return;
         }
         let store = self.store.clone();
-        cx.spawn(async move |this, cx| {
-            let messages = cx
+        cx.spawn_in(window, async move |this, cx| {
+            let (messages, ids) = cx
                 .background_executor()
                 .spawn(async move {
                     let mut msgs = Vec::new();
+                    let mut ids = Vec::new();
                     for path in paths {
                         let name = path
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_else(|| "document".into());
                         match import_one(&store, &path, name) {
-                            Ok(_) => msgs.push(format!("Imported {}", path.display())),
+                            Ok(rec) => {
+                                msgs.push(format!("Imported {}", path.display()));
+                                ids.push(rec.id);
+                            }
                             Err(e) => msgs.push(format!("Failed {}: {e}", path.display())),
                         }
                     }
-                    msgs
+                    (msgs, ids)
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.refresh_docs();
                 this.status = Some(messages.join(" · "));
+                if open_after {
+                    for id in ids {
+                        this.open_document(id, None, window, cx);
+                    }
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn import_via_dialog(&mut self, cx: &mut Context<Self>) {
+    fn prompt_import(&mut self, open_after: bool, window: &Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Import documents".into()),
+            prompt: Some(if open_after {
+                "Open documents".into()
+            } else {
+                "Import documents".into()
+            }),
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.import_paths(paths, cx);
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.import_paths(paths, open_after, window, cx);
                 });
             }
         })
         .detach();
+    }
+
+    fn import_via_dialog(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.prompt_import(false, window, cx);
     }
 
     // ---- tabs ----
@@ -301,8 +335,9 @@ impl AppView {
     }
 
     fn close_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if idx == 0 || idx >= self.tabs.len() {
-            return; // Home tab is not closable
+        if idx >= self.tabs.len() || matches!(self.tabs[idx].kind, TabKind::Home | TabKind::Library)
+        {
+            return; // Home/Library tabs are permanent
         }
         let tab = self.tabs.remove(idx);
         match &tab.view {
@@ -638,7 +673,7 @@ impl AppView {
             PaletteAction::ToggleSidebar => self.toggle_sidebar(cx),
             PaletteAction::ImportFiles => {
                 self.activate_tab(0, window, cx);
-                self.import_via_dialog(cx);
+                self.import_via_dialog(window, cx);
             }
             PaletteAction::NewNote => self.create_note(window, cx),
             PaletteAction::OpenDocument(id) => self.open_document(id, None, window, cx),
@@ -657,14 +692,31 @@ impl AppView {
 
     // ---- sidebar actions ----
 
+    fn library_tab_index(&self) -> usize {
+        self.tabs
+            .iter()
+            .position(|t| t.kind == TabKind::Library)
+            .unwrap_or(0)
+    }
+
+    fn goto_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.activate_tab(0, window, cx);
+    }
+
     fn goto_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.library_trash = false;
-        self.activate_tab(0, window, cx);
+        let idx = self.library_tab_index();
+        self.activate_tab(idx, window, cx);
     }
 
     fn goto_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.library_trash = true;
-        self.activate_tab(0, window, cx);
+        let idx = self.library_tab_index();
+        self.activate_tab(idx, window, cx);
+    }
+
+    fn open_document_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prompt_import(true, window, cx);
     }
 
     fn switch_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -759,7 +811,7 @@ impl AppView {
                         .overflow_hidden()
                         .child(tab.label.clone()),
                 );
-            if tab.kind != TabKind::Home {
+            if !matches!(tab.kind, TabKind::Home | TabKind::Library) {
                 let close_id = format!("tab-close-{}", tab.id);
                 tab_el = tab_el.child(
                     div()
@@ -924,8 +976,9 @@ impl AppView {
     }
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let on_home = self.active == 0 && !self.library_trash;
-        let on_trash = self.active == 0 && self.library_trash;
+        let on_home = self.active == 0;
+        let on_library = self.tabs[self.active].kind == TabKind::Library && !self.library_trash;
+        let on_trash = self.tabs[self.active].kind == TabKind::Library && self.library_trash;
         if !self.sidebar_open {
             // Rail mode (v1): icon buttons only.
             let rail_item =
@@ -967,9 +1020,17 @@ impl AppView {
                 .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
                 .text_color(gpui::white())
                 .child(rail_item(
+                    "rail-open",
+                    "↥",
+                    false,
+                    cx,
+                    Self::open_document_action,
+                ))
+                .child(rail_item("rail-home", "⌂", on_home, cx, Self::goto_home))
+                .child(rail_item(
                     "rail-library",
-                    "⌂",
-                    on_home,
+                    "▤",
+                    on_library,
                     cx,
                     Self::goto_library,
                 ))
@@ -980,7 +1041,7 @@ impl AppView {
                     cx,
                     |this, window, cx| {
                         this.activate_tab(0, window, cx);
-                        this.import_via_dialog(cx);
+                        this.import_via_dialog(window, cx);
                     },
                 ))
                 .child(rail_item("rail-trash", "♺", on_trash, cx, Self::goto_trash))
@@ -1010,14 +1071,22 @@ impl AppView {
             .border_r_1()
             .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
             .text_color(gpui::white())
+            .child(self.nav_row("nav-home".into(), "Home", on_home, cx, Self::goto_home))
             .child(self.nav_row(
                 "nav-library".into(),
                 "Library",
-                on_home,
+                on_library,
                 cx,
                 Self::goto_library,
             ))
             .child(self.nav_row("nav-trash".into(), "Trash", on_trash, cx, Self::goto_trash))
+            .child(self.nav_row(
+                "nav-open".into(),
+                "Open Document…",
+                false,
+                cx,
+                Self::open_document_action,
+            ))
             .child(div().py_1().child("Recent"))
             .child(
                 div()
@@ -1160,6 +1229,159 @@ impl AppView {
             .into_any()
     }
 
+    // ---- render: home (v1 welcome layout) ----
+
+    fn render_home(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let recents = self
+            .store
+            .lock()
+            .map(|g| g.list_recent(6).unwrap_or_default())
+            .unwrap_or_default();
+        let mut col = div()
+            .id("home-scroll")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_6()
+            .text_color(gpui::white())
+            .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
+            .child(div().text_color(gpui::rgb(0x888888)).child("Welcome"))
+            .child(
+                div()
+                    .text_2xl()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child("A quieter place\nto read."),
+            )
+            .child(
+                div()
+                    .w(px(560.0))
+                    .text_color(gpui::rgb(0xaaaaaa))
+                    .child("Open a paper, a chapter, or a page of notes. Hippocodex renders it here, on this device, without uploading a word."),
+            )
+            .child(
+                div()
+                    .id("home-open")
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.18))
+                    .rounded_lg()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_document_action(window, cx);
+                    }))
+                    .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child("Open a document"))
+                    .child(
+                        div()
+                            .text_color(gpui::rgb(0x888888))
+                            .child("Choose a file, or drop one anywhere in this window"),
+                    )
+                    .child({
+                        let mut chips = div().flex().gap_1();
+                        for label in ["PDF", "EPUB", "DOCX", "XLSX", "Markdown", "TXT"] {
+                            chips = chips.child(
+                                div()
+                                    .border_1()
+                                    .rounded_md()
+                                    .px_1()
+                                    .text_sm()
+                                    .child(label),
+                            );
+                        }
+                        chips
+                    }),
+            )
+            .child(
+                div()
+                    .id("home-import")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.import_via_dialog(window, cx);
+                    }))
+                    .child("+ Import into your library")
+                    .child(
+                        div()
+                            .text_color(gpui::rgb(0x888888))
+                            .child("Keep an immutable copy on this device"),
+                    ),
+            );
+
+        if !recents.is_empty() {
+            col = col.child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("Recently opened"),
+                    )
+                    .child(
+                        div()
+                            .text_color(gpui::rgb(0x888888))
+                            .child("Pick up where you left off"),
+                    ),
+            );
+            let mut grid = div().flex().flex_wrap().gap_2();
+            for doc in &recents {
+                let doc_id = doc.id;
+                let kind_label = ext_of(&doc.display_name).to_uppercase();
+                grid = grid.child(
+                    div()
+                        .id(format!("recent-card-{}", doc.id))
+                        .cursor_pointer()
+                        .w(px(220.0))
+                        .p_2()
+                        .border_1()
+                        .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                        .rounded_lg()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_document(doc_id, None, window, cx);
+                        }))
+                        .child(div().overflow_hidden().child(doc.display_name.clone()))
+                        .child(
+                            div()
+                                .text_color(gpui::rgb(0x888888))
+                                .text_sm()
+                                .child(format!(
+                                    "{kind_label} · {} page(s)",
+                                    doc.page_count.unwrap_or(0)
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_color(gpui::rgb(0x888888))
+                                .text_sm()
+                                .child("In your library"),
+                        ),
+                );
+            }
+            col = col.child(grid);
+        }
+
+        col.child(
+            div()
+                .text_color(gpui::rgb(0x888888))
+                .text_sm()
+                .child("Local identity only. No uploads. No telemetry."),
+        )
+        .into_any()
+    }
+
     // ---- render: library ----
 
     fn render_library(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1185,10 +1407,21 @@ impl AppView {
                             .cursor_pointer()
                             .px_2()
                             .border_1()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.import_via_dialog(cx);
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.import_via_dialog(window, cx);
                             }))
                             .child("Import…"),
+                    )
+                    .child(
+                        div()
+                            .id("library-open")
+                            .cursor_pointer()
+                            .px_2()
+                            .border_1()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_document_action(window, cx);
+                            }))
+                            .child("Open Document…"),
                     ),
             )
             .child(
@@ -1405,7 +1638,7 @@ fn import_one(
     store: &Arc<Mutex<Store>>,
     path: &PathBuf,
     display_name: String,
-) -> Result<(), String> {
+) -> Result<DocumentRecord, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let (page_count, page_texts) = match hippo_pdf::PdfDocument::open_with_password(
         Arc::new(bytes.clone()),
@@ -1430,6 +1663,12 @@ fn import_one(
     };
     let mime = mime_for(&display_name).to_string();
     let mut guard = store.lock().map_err(|_| "store locked".to_string())?;
+    // Dedupe by content: re-dropping/re-opening the same file reuses its
+    // existing library document instead of creating a duplicate row.
+    let (hash, _size) = guard.blobs().put(&bytes).map_err(|e| e.to_string())?;
+    if let Ok(Some(existing)) = guard.document_by_hash(hash) {
+        return Ok(existing);
+    }
     guard
         .import_bytes(
             &bytes,
@@ -1441,8 +1680,7 @@ fn import_one(
                 page_texts,
             },
         )
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 impl Render for AppView {
@@ -1451,8 +1689,15 @@ impl Render for AppView {
         let titlebar = self.render_titlebar(window, cx);
         let sidebar = self.render_sidebar(cx);
         let active_view = self.tabs[self.active].view.clone();
+        let is_library_tab = self.tabs[self.active].kind == TabKind::Library;
         let body: AnyElement = match active_view {
-            TabView::Home => self.render_library(cx),
+            TabView::Home => {
+                if is_library_tab {
+                    self.render_library(cx)
+                } else {
+                    self.render_home(cx)
+                }
+            }
             TabView::Reader(view) => div().flex_1().min_w_0().child(view).into_any(),
             TabView::Notes(view) => div().flex_1().min_w_0().child(view).into_any(),
         };
@@ -1597,6 +1842,10 @@ impl Render for AppView {
                     }
                     return;
                 }
+                if modified && ks.key == "o" && !this.ws_creating {
+                    this.open_document_action(window, cx);
+                    return;
+                }
                 if this.ws_creating {
                     match ks.key.as_str() {
                         "escape" => {
@@ -1664,7 +1913,9 @@ impl Render for AppView {
                 let weak = weak.clone();
                 move |paths: &ExternalPaths, _, cx| {
                     let paths = paths.paths().to_vec();
-                    let _ = weak.update(cx, |this, cx| this.import_paths(paths, cx));
+                    let _ = weak.update_in(cx, |this, window, cx| {
+                        this.import_paths(paths, true, window, cx)
+                    });
                 }
             })
             .child(titlebar)
