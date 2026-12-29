@@ -333,3 +333,36 @@ fn annotated_export_writes_live_highlight() {
     };
     assert!(export_annotated_pdf(&orig, &[bad]).is_err());
 }
+
+#[test]
+fn watermark_and_page_numbers_stamp() {
+    use hippo_pdf::tools::{page_numbers_pdf, watermark_pdf};
+
+    let orig = std::fs::read(fixture("01-text-outline.pdf")).unwrap();
+
+    let wm = watermark_pdf(&orig, "DRAFT", 0.25).unwrap();
+    let doc = PdfDocument::open(Arc::new(wm)).unwrap();
+    assert_eq!(doc.page_count(), 3);
+    let squashed: String = doc
+        .page_text(0)
+        .unwrap()
+        .text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        squashed.contains("DRAFT"),
+        "rotated watermark text in extraction: {squashed:.80}"
+    );
+
+    let numbered = page_numbers_pdf(&orig, "{n} / {total}").unwrap();
+    let doc = PdfDocument::open(Arc::new(numbered)).unwrap();
+    let p3 = doc.page_text(2).unwrap().text;
+    assert!(p3.contains("3 / 3"), "page number stamp on page 3: {p3:?}");
+    let p1 = doc.page_text(0).unwrap().text;
+    assert!(p1.contains("1 / 3"), "page number stamp on page 1: {p1:?}");
+
+    // Encrypted inputs rejected by the shared loader.
+    let enc = std::fs::read(fixture("04-encrypted.pdf")).unwrap();
+    assert!(watermark_pdf(&enc, "X", 0.5).is_err());
+}
