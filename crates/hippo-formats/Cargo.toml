@@ -1,0 +1,15 @@
+[package]
+name = "hippo-formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hippo-md = { path = "../hippo-md" }
+quick-xml = "0.31"
+zip = { version = "2", default-features = false, features = ["deflate"] }

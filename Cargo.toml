@@ -4,6 +4,7 @@ resolver = "3"
 members = [
     "crates/hippo-md",
     "crates/hippo-notes",
+    "crates/hippo-formats",
     "crates/hippo-core",
     "crates/hippo-pdf",
     "crates/hippo-ui",
