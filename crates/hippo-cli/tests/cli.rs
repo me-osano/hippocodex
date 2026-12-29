@@ -255,3 +255,65 @@ fn pages_merge_split_rotate_compress() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn annotate_ad_hoc_and_library_empty() {
+    let dir = std::env::temp_dir().join(format!("hippo-cli-annot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let out_pdf = dir.join("annotated.pdf");
+    let out = hippo()
+        .arg("annotate")
+        .arg(fixture("01-text-outline.pdf"))
+        .arg("needle-spike-42")
+        .args([
+            "--page",
+            "0",
+            "--kind",
+            "highlight",
+            "--color",
+            "yellow",
+            "--note",
+            "hi",
+            "-o",
+        ])
+        .arg(&out_pdf)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "annotate: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = std::fs::read(&out_pdf).unwrap();
+    assert!(
+        bytes.windows(10).any(|w| w == b"/Highlight"),
+        "annotated PDF contains a Highlight annotation"
+    );
+
+    // Library annotate with no marks is a clean error, not a panic.
+    let ws = dir.join("ws");
+    let out = hippo()
+        .args(["library", "import", "--workspace"])
+        .arg(&ws)
+        .arg(fixture("01-text-outline.pdf"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "import: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = hippo()
+        .args(["library", "annotate", "1", "--workspace"])
+        .arg(&ws)
+        .args(["-o"])
+        .arg(dir.join("lib-annotated.pdf"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no marks"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

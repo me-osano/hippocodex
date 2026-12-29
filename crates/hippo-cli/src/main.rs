@@ -86,6 +86,24 @@ enum Command {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// Write one markup annotation (--kind highlight|underline|strikethrough|
+    /// squiggle, --color name/#rrggbb) into a copy of a PDF.
+    Annotate {
+        path: PathBuf,
+        /// 0-based page.
+        #[arg(long, default_value_t = 0)]
+        page: u32,
+        /// Quote text to locate (first occurrence).
+        text: String,
+        #[arg(long, default_value = "highlight")]
+        kind: String,
+        #[arg(long, default_value = "yellow")]
+        color: String,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
     /// Manage the local library (SQLite + blob store).
     Library {
         #[command(subcommand)]
@@ -134,6 +152,15 @@ enum LibraryAction {
         workspace: Option<PathBuf>,
         #[arg(long)]
         json: bool,
+    },
+    /// Export a library document with its stored marks as live annotations.
+    Annotate {
+        /// Document id (see `library list`).
+        doc: u64,
+        #[arg(short, long)]
+        out: PathBuf,
+        #[arg(long)]
+        workspace: Option<PathBuf>,
     },
     /// Full-text search the library.
     Search {
@@ -204,6 +231,17 @@ fn to_markdown(doc: &hippo_pdf::PdfDocument) -> String {
         out.push('\n');
     }
     out
+}
+
+fn parse_kind(s: &str) -> Result<hippo_core::MarkKind, CliError> {
+    use hippo_core::MarkKind;
+    match s.to_ascii_lowercase().as_str() {
+        "highlight" => Ok(MarkKind::Highlight),
+        "underline" => Ok(MarkKind::Underline),
+        "strikethrough" | "strikeout" => Ok(MarkKind::Strikethrough),
+        "squiggle" | "squiggly" => Ok(MarkKind::Squiggle),
+        other => Err(CliError::Message(format!("unknown kind: {other}"))),
+    }
 }
 
 fn run(cli: Cli) -> Result<(), CliError> {
@@ -402,6 +440,31 @@ fn run(cli: Cli) -> Result<(), CliError> {
             let bytes = std::fs::read(&path)?;
             std::fs::write(&out, hippo_pdf::tools::compress_pdf(&bytes)?)?;
         }
+        Command::Annotate {
+            path,
+            page,
+            text,
+            kind,
+            color,
+            note,
+            out,
+        } => {
+            let bytes = std::fs::read(&path)?;
+            let doc = open_pdf(&path)?;
+            let rects = doc.find(page, &text).into_iter().next().ok_or_else(|| {
+                CliError::Message(format!("quote not found on page {}", page + 1))
+            })?;
+            let spec = hippo_pdf::tools::AnnotationSpec {
+                page,
+                rects,
+                kind: parse_kind(&kind)?,
+                color,
+                opacity: 1.0,
+                contents: note,
+            };
+            let (annotated, _) = hippo_pdf::tools::export_annotated_pdf(&bytes, &[spec])?;
+            std::fs::write(&out, annotated)?;
+        }
         Command::Library { action } => match action {
             LibraryAction::Import { file, workspace } => {
                 let bytes = std::fs::read(&file)?;
@@ -456,6 +519,49 @@ fn run(cli: Cli) -> Result<(), CliError> {
                         );
                     }
                 }
+            }
+            LibraryAction::Annotate {
+                doc,
+                out,
+                workspace,
+            } => {
+                let store = hippo_store::Store::open(&workspace_dir(workspace))?;
+                let rec = store
+                    .get_document(doc)?
+                    .ok_or_else(|| CliError::Message(format!("no document {doc}")))?;
+                let bytes = store.blobs().read(rec.blob)?;
+                let marks = store.list_marks(doc)?;
+                if marks.is_empty() {
+                    return Err(CliError::Message(format!("document {doc} has no marks")));
+                }
+                let pdf = hippo_pdf::PdfDocument::open_with_password(
+                    Arc::new(bytes.clone()),
+                    &std::env::var("HIPPO_PDF_PASSWORD").unwrap_or_default(),
+                )?;
+                let mut specs = Vec::new();
+                for mark in &marks {
+                    let Some(rects) = pdf
+                        .find(mark.page, &mark.quote)
+                        .into_iter()
+                        .nth(mark.occurrence as usize)
+                    else {
+                        eprintln!(
+                            "hippo: skipping unlocatable mark {} (quote not found)",
+                            mark.id
+                        );
+                        continue;
+                    };
+                    specs.push(hippo_pdf::tools::AnnotationSpec {
+                        page: mark.page,
+                        rects,
+                        kind: parse_kind(&mark.kind)?,
+                        color: mark.color.clone(),
+                        opacity: mark.opacity,
+                        contents: mark.note.clone(),
+                    });
+                }
+                let (annotated, _) = hippo_pdf::tools::export_annotated_pdf(&bytes, &specs)?;
+                std::fs::write(&out, annotated)?;
             }
             LibraryAction::Search {
                 query,
