@@ -317,3 +317,75 @@ fn annotate_ad_hoc_and_library_empty() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn workspaces_create_switch_isolate_libraries() {
+    let root = std::env::temp_dir().join(format!("hippo-cli-wsroot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let ws_args = ["--workspace"];
+    let run = |args: &[&str]| {
+        let out = hippo()
+            .args(args)
+            .args(ws_args)
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    };
+
+    let out = run(&["workspaces", "create", "Research Papers"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("research-papers"));
+
+    // Import into the (still active) default workspace.
+    let out = hippo()
+        .args(["library", "import", "--workspace"])
+        .arg(&root)
+        .arg(fixture("01-text-outline.pdf"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "import: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Switch to the new workspace: its library is empty.
+    run(&["workspaces", "use", "research-papers"]);
+    let out = run(&["library", "list", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["documents"].as_array().unwrap().len(), 0);
+
+    // Switch back: the document is in the default workspace.
+    run(&["workspaces", "use", "default"]);
+    let out = run(&["library", "list", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["documents"].as_array().unwrap().len(), 1);
+
+    // Listing shows both, active marked via JSON.
+    let out = hippo()
+        .args(["workspaces", "list", "--workspace"])
+        .arg(&root)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["active"], "default");
+    assert_eq!(json["workspaces"].as_array().unwrap().len(), 2);
+
+    // Unknown workspace is a clean error.
+    let out = hippo()
+        .args(["workspaces", "use", "nope", "--workspace"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

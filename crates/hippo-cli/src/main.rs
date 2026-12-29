@@ -104,6 +104,11 @@ enum Command {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// Manage workspaces (separate libraries under one data root).
+    Workspaces {
+        #[command(subcommand)]
+        action: WorkspacesAction,
+    },
     /// Manage the local library (SQLite + blob store).
     Library {
         #[command(subcommand)]
@@ -134,6 +139,29 @@ enum PagesAction {
         degrees: u32,
         #[arg(short, long)]
         out: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorkspacesAction {
+    /// List workspaces (active marked).
+    List {
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a workspace (slug id allocated from the name).
+    Create {
+        name: String,
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// Switch the active workspace.
+    Use {
+        id: String,
+        #[arg(long)]
+        workspace: Option<PathBuf>,
     },
 }
 
@@ -194,6 +222,17 @@ impl CliError {
             _ => 1,
         }
     }
+}
+
+/// Open the *active* workspace's store under the data root
+/// (`--workspace` now means the data root, as in the app).
+fn open_library_store(
+    explicit: Option<PathBuf>,
+) -> Result<(hippo_store::Store, hippo_store::WorkspaceInfo), CliError> {
+    let root = workspace_dir(explicit);
+    let registry = hippo_store::WorkspaceRegistry::load(&root)?;
+    let info = registry.active().clone();
+    Ok((registry.open_active_store()?, info))
 }
 
 fn workspace_dir(explicit: Option<PathBuf>) -> PathBuf {
@@ -465,6 +504,44 @@ fn run(cli: Cli) -> Result<(), CliError> {
             let (annotated, _) = hippo_pdf::tools::export_annotated_pdf(&bytes, &[spec])?;
             std::fs::write(&out, annotated)?;
         }
+        Command::Workspaces { action } => match action {
+            WorkspacesAction::List { workspace, json } => {
+                let reg = hippo_store::WorkspaceRegistry::load(&workspace_dir(workspace))?;
+                if json {
+                    let arr: Vec<_> = reg
+                        .list()
+                        .iter()
+                        .map(|w| {
+                            serde_json::json!({
+                                "id": w.id,
+                                "name": w.name,
+                                "is_default": w.is_default,
+                                "active": w.id == reg.active_id(),
+                            })
+                        })
+                        .collect();
+                    println!(
+                        "{}",
+                        serde_json::json!({ "active": reg.active_id(), "workspaces": arr })
+                    );
+                } else {
+                    for w in reg.list() {
+                        let marker = if w.id == reg.active_id() { "*" } else { " " };
+                        println!("{marker} {} ({})", w.id, w.name);
+                    }
+                }
+            }
+            WorkspacesAction::Create { name, workspace } => {
+                let mut reg = hippo_store::WorkspaceRegistry::load(&workspace_dir(workspace))?;
+                let info = reg.create(&name)?;
+                println!("created workspace {} ({})", info.id, info.name);
+            }
+            WorkspacesAction::Use { id, workspace } => {
+                let mut reg = hippo_store::WorkspaceRegistry::load(&workspace_dir(workspace))?;
+                let info = reg.switch(&id)?;
+                println!("active workspace: {} ({})", info.id, info.name);
+            }
+        },
         Command::Library { action } => match action {
             LibraryAction::Import { file, workspace } => {
                 let bytes = std::fs::read(&file)?;
@@ -505,7 +582,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
                     "txt" => "text/plain",
                     _ => "application/pdf",
                 };
-                let mut store = hippo_store::Store::open(&workspace_dir(workspace))?;
+                let mut store = open_library_store(workspace)?.0;
                 let meta = hippo_store::ImportMeta {
                     display_name,
                     title: None,
@@ -517,7 +594,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 println!("imported document {} ({})", rec.id, rec.display_name);
             }
             LibraryAction::List { workspace, json } => {
-                let store = hippo_store::Store::open(&workspace_dir(workspace))?;
+                let store = open_library_store(workspace)?.0;
                 let docs = store.list_documents(false)?;
                 if json {
                     let arr: Vec<_> = docs
@@ -549,7 +626,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 out,
                 workspace,
             } => {
-                let store = hippo_store::Store::open(&workspace_dir(workspace))?;
+                let store = open_library_store(workspace)?.0;
                 let rec = store
                     .get_document(doc)?
                     .ok_or_else(|| CliError::Message(format!("no document {doc}")))?;
@@ -592,7 +669,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 workspace,
                 json,
             } => {
-                let store = hippo_store::Store::open(&workspace_dir(workspace))?;
+                let store = open_library_store(workspace)?.0;
                 let hits = store.search(&query, 20)?;
                 if json {
                     println!("{}", serde_json::to_string(&hits).unwrap_or_default());
