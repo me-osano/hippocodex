@@ -185,6 +185,18 @@ impl PdfDocument {
     /// Fails with [`PdfError::TooLarge`] above the pixel cap instead of
     /// allocating unbounded memory for huge pages at deep zoom.
     pub fn render_page(&self, page: PageIndex, scale: f32) -> Result<RawBitmap, PdfError> {
+        self.render_page_with(page, scale, false)
+    }
+
+    /// As [`Self::render_page`], optionally forcing bilinear interpolation
+    /// for all embedded images (scan-quality A/B knob; default follows each
+    /// image's own `/Interpolate` flag).
+    pub fn render_page_with(
+        &self,
+        page: PageIndex,
+        scale: f32,
+        force_image_interpolation: bool,
+    ) -> Result<RawBitmap, PdfError> {
         let Some((wpt, hpt)) = self.dims.get(page as usize).copied() else {
             return Err(PdfError::Invalid(format!("page {page} out of range")));
         };
@@ -197,11 +209,15 @@ impl PdfDocument {
             });
         }
         let settings = hayro::hayro_interpret::InterpreterSettings::default();
+        let render_settings = hayro::RenderSettings {
+            force_image_interpolation,
+            ..Default::default()
+        };
         let pixmaps = hayro::render_pdf(
             &self.inner,
             scale,
             settings,
-            &hayro::RenderSettings::default(),
+            &render_settings,
             Some(page as usize..=page as usize),
         )
         .ok_or_else(|| PdfError::Render(format!("page {page}")))?;
@@ -224,6 +240,16 @@ impl PdfDocument {
         page: PageIndex,
         rect: TileRect,
         scale: f32,
+    ) -> Result<RawBitmap, PdfError> {
+        self.render_tile_with(page, rect, scale, false)
+    }
+
+    pub fn render_tile_with(
+        &self,
+        page: PageIndex,
+        rect: TileRect,
+        scale: f32,
+        force_image_interpolation: bool,
     ) -> Result<RawBitmap, PdfError> {
         use hayro::hayro_interpret::util::TransformExt;
 
@@ -271,7 +297,10 @@ impl PdfDocument {
             page_obj,
             &cache,
             &hayro::hayro_interpret::InterpreterSettings::default(),
-            &hayro::RenderSettings::default(),
+            &hayro::RenderSettings {
+                force_image_interpolation,
+                ..Default::default()
+            },
             &mut ctx,
             transform,
         );

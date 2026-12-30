@@ -60,6 +60,9 @@ enum Command {
         page: Option<usize>,
         #[arg(long, default_value_t = 2.0)]
         scale: f32,
+        /// Force bilinear interpolation for embedded images.
+        #[arg(long)]
+        force_interpolation: bool,
     },
     /// Page operations: keep/delete/rotate page ranges (writes a new PDF).
     Pages {
@@ -400,9 +403,10 @@ fn run(cli: Cli) -> Result<(), CliError> {
             out,
             page,
             scale,
+            force_interpolation,
         } => {
             let doc = open_pdf(&path)?;
-            let bmp = doc.render_page(page_or_default(page), scale)?;
+            let bmp = doc.render_page_with(page_or_default(page), scale, force_interpolation)?;
             let mut rgba = bmp.bgra.clone();
             for px in rgba.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
