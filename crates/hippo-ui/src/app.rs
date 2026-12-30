@@ -1860,6 +1860,7 @@ impl Render for AppView {
             .id("app-root")
             .relative()
             .size_full()
+            .font_family(crate::fonts::UI_FONT_FAMILY)
             .flex()
             .flex_col()
             .track_focus(&self.focus)

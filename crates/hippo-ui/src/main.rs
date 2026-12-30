@@ -25,6 +25,7 @@ fn main() {
     gpui_platform::application()
         .with_assets(hippo_ui::Assets)
         .run(move |cx: &mut App| {
+            hippo_ui::register_fonts(cx);
             cx.open_window(WindowOptions::default(), |window, cx| {
                 let window_width = f32::from(window.bounds().size.width);
                 let view = cx.new(|cx| {
