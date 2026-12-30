@@ -47,11 +47,13 @@ fn map_load_error(e: gpui_pdf::LoadError) -> PdfError {
     }
 }
 
-/// A parsed PDF: page geometry and outline are measured once at open.
+/// A parsed PDF: page geometry is measured at open; the outline is
+/// computed lazily (it walks the page tree — deferring it keeps the
+/// first-paint path short on large documents).
 pub struct PdfDocument {
     inner: Arc<gpui_pdf::Document>,
     dims: Vec<(f32, f32)>,
-    outline: Vec<OutlineEntry>,
+    outline_cache: std::sync::Mutex<Option<Vec<OutlineEntry>>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,18 +111,10 @@ impl PdfDocument {
     pub fn open_with_password(bytes: Arc<Vec<u8>>, password: &str) -> Result<Self, PdfError> {
         let inner = gpui_pdf::parse_with_password(bytes, password).map_err(map_load_error)?;
         let dims = gpui_pdf::page_dims(&inner);
-        let outline = gpui_pdf::outline(&inner)
-            .into_iter()
-            .map(|o| OutlineEntry {
-                title: o.title,
-                level: o.level,
-                page: o.page.map(|p| p as PageIndex),
-            })
-            .collect();
         Ok(Self {
             inner,
             dims,
-            outline,
+            outline_cache: std::sync::Mutex::new(None),
         })
     }
 
@@ -133,8 +127,36 @@ impl PdfDocument {
         &self.dims
     }
 
-    pub fn outline(&self) -> &[OutlineEntry] {
-        &self.outline
+    /// Compute (and cache) the outline now; call from a background thread
+    /// when deferring it past first paint.
+    pub fn compute_outline(&self) -> Vec<OutlineEntry> {
+        let mut guard = self.outline_cache.lock().expect("outline cache poisoned");
+        if let Some(cached) = &*guard {
+            return cached.clone();
+        }
+        let computed: Vec<OutlineEntry> = gpui_pdf::outline(&self.inner)
+            .into_iter()
+            .map(|o| OutlineEntry {
+                title: o.title,
+                level: o.level,
+                page: o.page.map(|p| p as PageIndex),
+            })
+            .collect();
+        *guard = Some(computed.clone());
+        computed
+    }
+
+    /// Cached outline if computed, else computed synchronously.
+    /// Prefer `outline_cached` + background `compute_outline` on UI paths.
+    pub fn outline(&self) -> Vec<OutlineEntry> {
+        if let Some(cached) = self.outline_cached() {
+            return cached;
+        }
+        self.compute_outline()
+    }
+
+    pub fn outline_cached(&self) -> Option<Vec<OutlineEntry>> {
+        self.outline_cache.lock().ok().and_then(|g| g.clone())
     }
 
     pub fn links(&self, page: PageIndex) -> Vec<PdfLinkInfo> {
