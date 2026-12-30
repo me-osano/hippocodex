@@ -22,7 +22,6 @@ use hippo_core::NormRect;
 use hippo_pdf::{PdfDocument, PdfError, RawBitmap, SelectionInfo};
 use image::{Frame, RgbaImage};
 
-const MAX_COLUMN_WIDTH: f32 = 1024.0;
 const COLUMN_MARGIN: f32 = 48.0;
 const KEEP_ABOVE: usize = 3;
 const KEEP_BELOW: usize = 12;
@@ -98,6 +97,12 @@ pub struct ReaderView {
     // Persisted marks with their resolved page rects (for overlay paint).
     marks: Vec<(hippo_store::MarkRecord, Vec<NormRect>)>,
     mark_status: Option<String>,
+    /// Column pixel width each cached bitmap was rendered at (stale
+    /// bitmaps stay on screen, stretched, until sharp replacements land).
+    sharp_widths: HashMap<usize, f32>,
+    tiles_sharp_widths: HashMap<(usize, usize, usize), f32>,
+    avail_width: Option<f32>,
+    outline_entries: Vec<hippo_pdf::OutlineEntry>,
 }
 
 fn compute_mark_rects(
@@ -129,7 +134,7 @@ struct FindHit {
 
 impl ReaderView {
     pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
-        Self::new_with_persistence(path, None, None, cx)
+        Self::new_with_persistence(path, None, None, None, cx)
     }
 
     pub fn new_with_persistence(
@@ -139,6 +144,7 @@ impl ReaderView {
             hippo_core::DocumentId,
         )>,
         initial_page: Option<usize>,
+        avail_width: Option<f32>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.spawn(async move |this, cx| {
@@ -155,7 +161,7 @@ impl ReaderView {
                     })
                 })
                 .await;
-            let _ = this.update(cx, |this, _cx| match loaded {
+            let _ = this.update(cx, |this, cx| match loaded {
                 Ok(doc) => {
                     let count = doc.page_count();
                     this.list.reset(count);
@@ -186,6 +192,20 @@ impl ReaderView {
                     {
                         this.marks = compute_mark_rects(&arc, &records);
                     }
+                    // Deferred outline: computed off-thread after first paint
+                    // state is ready, then published into the sidebar.
+                    let arc2 = arc.clone();
+                    cx.spawn(async move |this, cx| {
+                        let entries = cx
+                            .background_executor()
+                            .spawn(async move { arc2.compute_outline() })
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.outline_entries = entries;
+                            cx.notify();
+                        });
+                    })
+                    .detach();
                 }
                 Err(e) if e == "locked" => this.state = LoadState::Locked,
                 Err(e) => this.state = LoadState::Failed(e),
@@ -225,6 +245,10 @@ impl ReaderView {
             last_saved_page: None,
             marks: Vec::new(),
             mark_status: None,
+            sharp_widths: HashMap::new(),
+            tiles_sharp_widths: HashMap::new(),
+            avail_width,
+            outline_entries: Vec::new(),
         }
     }
 
@@ -276,13 +300,26 @@ impl ReaderView {
     }
 
     fn column_width(&self, window: &Window) -> f32 {
-        let w = f32::from(window.bounds().size.width);
-        (w - COLUMN_MARGIN).clamp(200.0, MAX_COLUMN_WIDTH) * self.zoom
+        let avail = self
+            .avail_width
+            .unwrap_or(f32::from(window.bounds().size.width));
+        // Fill the available main width (minus our own sidebar + margins).
+        (avail - SIDEBAR_WIDTH - COLUMN_MARGIN).max(200.0) * self.zoom
+    }
+
+    pub fn set_avail_width(&mut self, w: f32, cx: &mut Context<Self>) {
+        if self.avail_width.is_none_or(|old| (old - w).abs() > 1.0) {
+            self.avail_width = Some(w);
+            cx.notify();
+        }
     }
 
     fn ensure_render(&mut self, ix: usize, window: &Window, cx: &mut Context<Self>) {
-        if self.pages.contains_key(&ix) || self.in_flight.contains(&ix) || self.failed.contains(&ix)
-        {
+        let sharp = self
+            .sharp_widths
+            .get(&ix)
+            .is_some_and(|w| (w - self.page_width).abs() <= 1.0);
+        if sharp || self.in_flight.contains(&ix) || self.failed.contains(&ix) {
             return;
         }
         let LoadState::Ready(doc) = &self.state else {
@@ -315,6 +352,7 @@ impl ReaderView {
                     Ok(bmp) => {
                         if let Some(image) = to_render_image(bmp) {
                             this.pages.insert(ix, image);
+                            this.sharp_widths.insert(ix, job_width);
                         } else {
                             this.failed.insert(ix);
                         }
@@ -455,11 +493,11 @@ impl ReaderView {
             .overflow_y_scroll()
             .track_scroll(&self.sidebar_scroll);
 
-        if doc.outline().is_empty() {
+        if self.outline_entries.is_empty() {
             col = col.child("No contents");
         } else {
             col = col.child("Contents");
-            for (i, entry) in doc.outline().iter().enumerate() {
+            for (i, entry) in self.outline_entries.iter().enumerate() {
                 let indent = 8.0 + entry.level as f32 * 16.0;
                 let row = div()
                     .id(format!("outline-{i}"))
@@ -484,7 +522,13 @@ impl ReaderView {
             let start = top.saturating_sub(2);
             let end = (top + 10).min(count - 1);
             for ix in start..=end {
-                self.ensure_thumb(ix, cx);
+                // Defer thumbnail rasterization until the current page's
+                // main bitmap has landed (first-paint contention).
+                let top_ready =
+                    self.pages.contains_key(&top) || self.tiles.keys().any(|(p, _, _)| *p == top);
+                if top_ready {
+                    self.ensure_thumb(ix, cx);
+                }
                 let Some((pt_w, pt_h)) = doc.page_dims().get(ix).copied() else {
                     continue;
                 };
@@ -588,9 +632,11 @@ impl ReaderView {
         for ty in ty0..=ty1 {
             for tx in tx0..=tx1 {
                 let key = (ix, tx, ty);
-                if self.tiles.contains_key(&key)
-                    || self.tiles_in_flight.contains(&key)
-                    || self.tiles_failed.contains(&key)
+                let sharp = self
+                    .tiles_sharp_widths
+                    .get(&key)
+                    .is_some_and(|w| (w - job_width).abs() <= 1.0);
+                if sharp || self.tiles_in_flight.contains(&key) || self.tiles_failed.contains(&key)
                 {
                     continue;
                 }
@@ -616,6 +662,7 @@ impl ReaderView {
                             Ok(bmp) => match to_render_image(bmp) {
                                 Some(image) => {
                                     this.tiles.insert(key, image);
+                                    this.tiles_sharp_widths.insert(key, job_width);
                                 }
                                 None => {
                                     this.tiles_failed.insert(key);
@@ -920,18 +967,11 @@ impl Render for ReaderView {
             LoadState::Ready(_) => {
                 let want_w = self.column_width(window);
                 if (want_w - self.page_width).abs() > 1.0 {
-                    // Width changed: cached bitmaps are stale-scaled.
-                    let stale: Vec<Arc<RenderImage>> = self.pages.drain().map(|(_, v)| v).collect();
-                    for img in stale {
-                        let _ = window.drop_image(img);
-                    }
+                    // Width changed: keep stale bitmaps stretched on screen
+                    // (stale-while-revalidate); sharp_widths mismatch makes
+                    // ensure_render issue fresh jobs at the new width.
                     self.in_flight.clear();
                     self.failed.clear();
-                    let stale_tiles: Vec<Arc<RenderImage>> =
-                        self.tiles.drain().map(|(_, v)| v).collect();
-                    for img in stale_tiles {
-                        let _ = window.drop_image(img);
-                    }
                     self.tiles_in_flight.clear();
                     self.tiles_failed.clear();
                     self.page_width = want_w;
@@ -951,6 +991,7 @@ impl Render for ReaderView {
                     if let Some(img) = self.pages.remove(&ix) {
                         let _ = window.drop_image(img);
                     }
+                    self.sharp_widths.remove(&ix);
                 }
 
                 // Evict tiles for pages outside the keep range.
@@ -964,6 +1005,7 @@ impl Render for ReaderView {
                     if let Some(img) = self.tiles.remove(&key) {
                         let _ = window.drop_image(img);
                     }
+                    self.tiles_sharp_widths.remove(&key);
                 }
 
                 // Evict thumbnails outside the sidebar window.

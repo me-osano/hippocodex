@@ -26,8 +26,16 @@ fn main() {
         .with_assets(hippo_ui::Assets)
         .run(move |cx: &mut App| {
             cx.open_window(WindowOptions::default(), |window, cx| {
-                let view = cx
-                    .new(|cx| AppView::new(workspace.clone(), initial.clone(), Some(instance), cx));
+                let window_width = f32::from(window.bounds().size.width);
+                let view = cx.new(|cx| {
+                    AppView::new(
+                        workspace.clone(),
+                        initial.clone(),
+                        Some(instance),
+                        Some(window_width),
+                        cx,
+                    )
+                });
                 let focus = view.read(cx).focus_handle();
                 window.focus(&focus, cx);
                 view.update(cx, |this, cx| this.start_instance_poller(window, cx));

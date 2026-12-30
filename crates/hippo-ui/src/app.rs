@@ -125,6 +125,7 @@ impl AppView {
         workspace: PathBuf,
         initial_file: Option<PathBuf>,
         instance: Option<crate::single_instance::InstanceHandle>,
+        window_width: Option<f32>,
         cx: &mut Context<Self>,
     ) -> Self {
         let registry = WorkspaceRegistry::load(&workspace).expect("load workspace registry");
@@ -193,11 +194,12 @@ impl AppView {
         };
         view.refresh_docs();
         if let Some(path) = initial_file {
+            let avail = window_width.map(|w| w - if sidebar_open { sidebar_width } else { 52.0 });
             let label = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Document".into());
-            let tab_view = Self::direct_tab_view(&path, cx);
+            let tab_view = Self::direct_tab_view(&path, avail, cx);
             let id = view.next_tab_id;
             view.next_tab_id += 1;
             view.tabs.push(Tab {
@@ -404,11 +406,18 @@ impl AppView {
                 let store = self.store.lock().expect("store poisoned");
                 store.blobs().path_for(doc.blob)
             };
+            let avail = f32::from(window.bounds().size.width)
+                - if self.sidebar_open {
+                    self.sidebar_width
+                } else {
+                    52.0
+                };
             let reader = cx.new(|cx| {
                 ReaderView::new_with_persistence(
                     blob_path,
                     Some((self.store.clone(), doc_id)),
                     initial_page,
+                    Some(avail),
                     cx,
                 )
             });
@@ -528,7 +537,18 @@ impl AppView {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Document".into());
-        let tab_view = Self::direct_tab_view(&path, cx);
+        let tab_view = Self::direct_tab_view(
+            &path,
+            Some(
+                f32::from(window.bounds().size.width)
+                    - if self.sidebar_open {
+                        self.sidebar_width
+                    } else {
+                        52.0
+                    },
+            ),
+            cx,
+        );
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         self.tabs.push(Tab {
@@ -570,7 +590,7 @@ impl AppView {
         .detach();
     }
 
-    fn direct_tab_view(path: &PathBuf, cx: &mut Context<Self>) -> TabView {
+    fn direct_tab_view(path: &PathBuf, avail: Option<f32>, cx: &mut Context<Self>) -> TabView {
         let filename = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -584,7 +604,9 @@ impl AppView {
             });
             return TabView::Notes(entity);
         }
-        TabView::Reader(cx.new(|cx| ReaderView::new(path.clone(), cx)))
+        TabView::Reader(
+            cx.new(|cx| ReaderView::new_with_persistence(path.clone(), None, None, avail, cx)),
+        )
     }
 
     fn palette_items(&self) -> Vec<PaletteItem> {
@@ -1746,7 +1768,16 @@ impl Render for AppView {
                     self.render_home(cx)
                 }
             }
-            TabView::Reader(view) => div().flex_1().min_w_0().child(view).into_any(),
+            TabView::Reader(view) => {
+                let sidebar_w = if self.sidebar_open {
+                    self.sidebar_width
+                } else {
+                    52.0
+                };
+                let avail = (f32::from(window.bounds().size.width) - sidebar_w).max(200.0);
+                view.update(cx, |v, cx| v.set_avail_width(avail, cx));
+                div().flex_1().min_w_0().child(view).into_any()
+            }
             TabView::Notes(view) => div().flex_1().min_w_0().child(view).into_any(),
         };
 
