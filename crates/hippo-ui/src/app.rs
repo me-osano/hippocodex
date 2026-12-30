@@ -38,12 +38,7 @@ fn doc_icon_img(path: gpui::SharedString, size: f32) -> AnyElement {
 }
 
 pub fn workspace_dir() -> PathBuf {
-    if let Ok(w) = std::env::var("HIPPO_WORKSPACE")
-        && !w.is_empty()
-    {
-        return PathBuf::from(w);
-    }
-    PathBuf::from(".hippo-workspace")
+    hippo_store::data_root()
 }
 
 #[derive(Clone, PartialEq)]

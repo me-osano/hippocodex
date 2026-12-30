@@ -12,6 +12,56 @@ use serde::{Deserialize, Serialize};
 
 use crate::store::{Store, StoreError};
 
+/// Default data root: `$HIPPO_WORKSPACE`, else a legacy `./.hippo-workspace`
+/// dev directory if one already exists, else
+/// `$XDG_DATA_HOME/hippocodex` or `~/.local/share/hippocodex`.
+/// (Distinct from v1's Tauri `app.hippocodex.desktop` data dir.)
+pub fn data_root() -> PathBuf {
+    if let Ok(w) = std::env::var("HIPPO_WORKSPACE")
+        && !w.is_empty()
+    {
+        return PathBuf::from(w);
+    }
+    let legacy = PathBuf::from(".hippo-workspace");
+    if legacy.exists() {
+        return legacy;
+    }
+    data_root_with(
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+}
+
+fn data_root_with(xdg_data_home: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    if let Some(x) = xdg_data_home.filter(|p| p.is_absolute()) {
+        return x.join("hippocodex");
+    }
+    if let Some(h) = home {
+        return h.join(".local").join("share").join("hippocodex");
+    }
+    PathBuf::from(".hippo-workspace")
+}
+
+/// Cache dir (`$XDG_CACHE_HOME/hippocodex` or `~/.cache/hippocodex`).
+/// Reserved for a future on-disk page cache; currently unused.
+pub fn cache_dir() -> PathBuf {
+    if let Ok(c) = std::env::var("HIPPO_CACHE_DIR")
+        && !c.is_empty()
+    {
+        return PathBuf::from(c);
+    }
+    if let Some(x) = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        return x.join("hippocodex");
+    }
+    if let Some(h) = std::env::var_os("HOME").map(PathBuf::from) {
+        return h.join(".cache").join("hippocodex");
+    }
+    PathBuf::from(".hippocodex-cache")
+}
+
 pub const DEFAULT_WORKSPACE_ID: &str = "default";
 pub const DEFAULT_WORKSPACE_NAME: &str = "Personal";
 
@@ -258,6 +308,27 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn data_root_resolution() {
+        assert_eq!(
+            data_root_with(Some(PathBuf::from("/xdg")), Some(PathBuf::from("/home/u"))),
+            PathBuf::from("/xdg/hippocodex")
+        );
+        assert_eq!(
+            data_root_with(None, Some(PathBuf::from("/home/u"))),
+            PathBuf::from("/home/u/.local/share/hippocodex")
+        );
+        // Relative XDG values are ignored (spec: must be absolute).
+        assert_eq!(
+            data_root_with(Some(PathBuf::from("rel")), Some(PathBuf::from("/home/u"))),
+            PathBuf::from("/home/u/.local/share/hippocodex")
+        );
+        assert_eq!(
+            data_root_with(None, None),
+            PathBuf::from(".hippo-workspace")
+        );
     }
 
     #[test]

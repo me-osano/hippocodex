@@ -187,7 +187,7 @@ enum LibraryAction {
     /// Import a file (copied into the store; original untouched).
     Import {
         file: PathBuf,
-        /// Workspace directory (default: $HIPPO_WORKSPACE or ./.hippo-workspace).
+        /// Workspace directory (default: $HIPPO_WORKSPACE or XDG data dir).
         #[arg(long)]
         workspace: Option<PathBuf>,
     },
@@ -253,15 +253,7 @@ fn open_library_store(
 }
 
 fn workspace_dir(explicit: Option<PathBuf>) -> PathBuf {
-    if let Some(w) = explicit {
-        return w;
-    }
-    if let Ok(w) = std::env::var("HIPPO_WORKSPACE")
-        && !w.is_empty()
-    {
-        return PathBuf::from(w);
-    }
-    PathBuf::from(".hippo-workspace")
+    explicit.unwrap_or_else(hippo_store::data_root)
 }
 
 fn open_pdf(path: &PathBuf) -> Result<hippo_pdf::PdfDocument, CliError> {

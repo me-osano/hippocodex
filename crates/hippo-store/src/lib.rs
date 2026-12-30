@@ -15,7 +15,7 @@ pub use store::{
     BookmarkRecord, DocumentRecord, ImportMeta, MAX_BODY_JSON_BYTES, MarkRecord, NoteHit,
     NoteRecord, NoteVersion, ReadingState, Store, StoreError,
 };
-pub use workspaces::{WorkspaceInfo, WorkspaceRegistry};
+pub use workspaces::{WorkspaceInfo, WorkspaceRegistry, cache_dir, data_root};
 
 /// Schema version this build supports (for diagnostics / bundle manifests).
 pub const fn supported_schema_version() -> i64 {
