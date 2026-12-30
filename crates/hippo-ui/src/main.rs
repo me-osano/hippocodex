@@ -22,15 +22,17 @@ fn main() {
         }
     };
 
-    gpui_platform::application().run(move |cx: &mut App| {
-        cx.open_window(WindowOptions::default(), |window, cx| {
-            let view =
-                cx.new(|cx| AppView::new(workspace.clone(), initial.clone(), Some(instance), cx));
-            let focus = view.read(cx).focus_handle();
-            window.focus(&focus, cx);
-            view.update(cx, |this, cx| this.start_instance_poller(window, cx));
-            view
-        })
-        .expect("failed to open window");
-    });
+    gpui_platform::application()
+        .with_assets(hippo_ui::Assets)
+        .run(move |cx: &mut App| {
+            cx.open_window(WindowOptions::default(), |window, cx| {
+                let view = cx
+                    .new(|cx| AppView::new(workspace.clone(), initial.clone(), Some(instance), cx));
+                let focus = view.read(cx).focus_handle();
+                window.focus(&focus, cx);
+                view.update(cx, |this, cx| this.start_instance_poller(window, cx));
+                view
+            })
+            .expect("failed to open window");
+        });
 }

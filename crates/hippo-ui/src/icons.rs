@@ -1,0 +1,1199 @@
+//! Embedded icons (Kitab pattern, fresh code per ADR-0002): every SVG/PNG
+//! under `assets/icons` and `assets/doc-icons` is compiled into the binary
+//! via `include_bytes!` and served through GPUI's `AssetSource`, so nothing
+//! is read from disk at runtime. UI glyphs are Lucide-style SVGs (ISC
+//! upstream); doc icons are the per-style PNG sets as placed in assets/.
+
+use std::borrow::Cow;
+
+use gpui::{AssetSource, SharedString};
+
+const ICONS: &[(&str, &[u8])] = &[
+    (
+        "icons/actual-size.svg",
+        include_bytes!("../../../assets/icons/actual-size.svg"),
+    ),
+    (
+        "icons/alert.svg",
+        include_bytes!("../../../assets/icons/alert.svg"),
+    ),
+    (
+        "icons/align-centre.svg",
+        include_bytes!("../../../assets/icons/align-centre.svg"),
+    ),
+    (
+        "icons/align-left.svg",
+        include_bytes!("../../../assets/icons/align-left.svg"),
+    ),
+    (
+        "icons/align-right.svg",
+        include_bytes!("../../../assets/icons/align-right.svg"),
+    ),
+    (
+        "icons/arrow-diagonal.svg",
+        include_bytes!("../../../assets/icons/arrow-diagonal.svg"),
+    ),
+    (
+        "icons/arrow-down-to-line.svg",
+        include_bytes!("../../../assets/icons/arrow-down-to-line.svg"),
+    ),
+    (
+        "icons/arrow-down.svg",
+        include_bytes!("../../../assets/icons/arrow-down.svg"),
+    ),
+    (
+        "icons/arrow-left.svg",
+        include_bytes!("../../../assets/icons/arrow-left.svg"),
+    ),
+    (
+        "icons/arrow-right.svg",
+        include_bytes!("../../../assets/icons/arrow-right.svg"),
+    ),
+    (
+        "icons/arrow-up.svg",
+        include_bytes!("../../../assets/icons/arrow-up.svg"),
+    ),
+    (
+        "icons/asciidoc.svg",
+        include_bytes!("../../../assets/icons/asciidoc.svg"),
+    ),
+    (
+        "icons/bolt.svg",
+        include_bytes!("../../../assets/icons/bolt.svg"),
+    ),
+    (
+        "icons/book.svg",
+        include_bytes!("../../../assets/icons/book.svg"),
+    ),
+    (
+        "icons/bookmark.svg",
+        include_bytes!("../../../assets/icons/bookmark.svg"),
+    ),
+    (
+        "icons/braces.svg",
+        include_bytes!("../../../assets/icons/braces.svg"),
+    ),
+    (
+        "icons/calendar-days.svg",
+        include_bytes!("../../../assets/icons/calendar-days.svg"),
+    ),
+    (
+        "icons/calendar.svg",
+        include_bytes!("../../../assets/icons/calendar.svg"),
+    ),
+    (
+        "icons/captions.svg",
+        include_bytes!("../../../assets/icons/captions.svg"),
+    ),
+    (
+        "icons/check-check.svg",
+        include_bytes!("../../../assets/icons/check-check.svg"),
+    ),
+    (
+        "icons/check.svg",
+        include_bytes!("../../../assets/icons/check.svg"),
+    ),
+    (
+        "icons/chevron-down.svg",
+        include_bytes!("../../../assets/icons/chevron-down.svg"),
+    ),
+    (
+        "icons/chevron-left.svg",
+        include_bytes!("../../../assets/icons/chevron-left.svg"),
+    ),
+    (
+        "icons/chevron-right.svg",
+        include_bytes!("../../../assets/icons/chevron-right.svg"),
+    ),
+    (
+        "icons/chevron-up.svg",
+        include_bytes!("../../../assets/icons/chevron-up.svg"),
+    ),
+    (
+        "icons/circle-check-big.svg",
+        include_bytes!("../../../assets/icons/circle-check-big.svg"),
+    ),
+    (
+        "icons/circle.svg",
+        include_bytes!("../../../assets/icons/circle.svg"),
+    ),
+    (
+        "icons/clock.svg",
+        include_bytes!("../../../assets/icons/clock.svg"),
+    ),
+    (
+        "icons/close-others.svg",
+        include_bytes!("../../../assets/icons/close-others.svg"),
+    ),
+    (
+        "icons/close-right.svg",
+        include_bytes!("../../../assets/icons/close-right.svg"),
+    ),
+    (
+        "icons/close.svg",
+        include_bytes!("../../../assets/icons/close.svg"),
+    ),
+    (
+        "icons/code.svg",
+        include_bytes!("../../../assets/icons/code.svg"),
+    ),
+    (
+        "icons/collapse.svg",
+        include_bytes!("../../../assets/icons/collapse.svg"),
+    ),
+    (
+        "icons/contrast.svg",
+        include_bytes!("../../../assets/icons/contrast.svg"),
+    ),
+    (
+        "icons/copy-check.svg",
+        include_bytes!("../../../assets/icons/copy-check.svg"),
+    ),
+    (
+        "icons/copy.svg",
+        include_bytes!("../../../assets/icons/copy.svg"),
+    ),
+    (
+        "icons/cover.svg",
+        include_bytes!("../../../assets/icons/cover.svg"),
+    ),
+    (
+        "icons/cut.svg",
+        include_bytes!("../../../assets/icons/cut.svg"),
+    ),
+    (
+        "icons/database.svg",
+        include_bytes!("../../../assets/icons/database.svg"),
+    ),
+    (
+        "icons/density-compact.svg",
+        include_bytes!("../../../assets/icons/density-compact.svg"),
+    ),
+    (
+        "icons/density-dense.svg",
+        include_bytes!("../../../assets/icons/density-dense.svg"),
+    ),
+    (
+        "icons/density-standard.svg",
+        include_bytes!("../../../assets/icons/density-standard.svg"),
+    ),
+    (
+        "icons/download.svg",
+        include_bytes!("../../../assets/icons/download.svg"),
+    ),
+    (
+        "icons/edit.svg",
+        include_bytes!("../../../assets/icons/edit.svg"),
+    ),
+    (
+        "icons/ellipsis-vertical.svg",
+        include_bytes!("../../../assets/icons/ellipsis-vertical.svg"),
+    ),
+    (
+        "icons/ellipsis.svg",
+        include_bytes!("../../../assets/icons/ellipsis.svg"),
+    ),
+    (
+        "icons/eraser.svg",
+        include_bytes!("../../../assets/icons/eraser.svg"),
+    ),
+    (
+        "icons/expand.svg",
+        include_bytes!("../../../assets/icons/expand.svg"),
+    ),
+    (
+        "icons/external.svg",
+        include_bytes!("../../../assets/icons/external.svg"),
+    ),
+    (
+        "icons/eye-off.svg",
+        include_bytes!("../../../assets/icons/eye-off.svg"),
+    ),
+    (
+        "icons/file-archive.svg",
+        include_bytes!("../../../assets/icons/file-archive.svg"),
+    ),
+    (
+        "icons/file.svg",
+        include_bytes!("../../../assets/icons/file.svg"),
+    ),
+    (
+        "icons/fit-page.svg",
+        include_bytes!("../../../assets/icons/fit-page.svg"),
+    ),
+    (
+        "icons/fit-width.svg",
+        include_bytes!("../../../assets/icons/fit-width.svg"),
+    ),
+    (
+        "icons/flame.svg",
+        include_bytes!("../../../assets/icons/flame.svg"),
+    ),
+    (
+        "icons/focus-undo.svg",
+        include_bytes!("../../../assets/icons/focus-undo.svg"),
+    ),
+    (
+        "icons/focus.svg",
+        include_bytes!("../../../assets/icons/focus.svg"),
+    ),
+    (
+        "icons/folder-open.svg",
+        include_bytes!("../../../assets/icons/folder-open.svg"),
+    ),
+    (
+        "icons/hand.svg",
+        include_bytes!("../../../assets/icons/hand.svg"),
+    ),
+    (
+        "icons/hash.svg",
+        include_bytes!("../../../assets/icons/hash.svg"),
+    ),
+    (
+        "icons/heart.svg",
+        include_bytes!("../../../assets/icons/heart.svg"),
+    ),
+    (
+        "icons/highlight.svg",
+        include_bytes!("../../../assets/icons/highlight.svg"),
+    ),
+    (
+        "icons/history.svg",
+        include_bytes!("../../../assets/icons/history.svg"),
+    ),
+    (
+        "icons/home.svg",
+        include_bytes!("../../../assets/icons/home.svg"),
+    ),
+    (
+        "icons/image.svg",
+        include_bytes!("../../../assets/icons/image.svg"),
+    ),
+    (
+        "icons/info.svg",
+        include_bytes!("../../../assets/icons/info.svg"),
+    ),
+    (
+        "icons/issue.svg",
+        include_bytes!("../../../assets/icons/issue.svg"),
+    ),
+    (
+        "icons/keyboard.svg",
+        include_bytes!("../../../assets/icons/keyboard.svg"),
+    ),
+    (
+        "icons/line-height.svg",
+        include_bytes!("../../../assets/icons/line-height.svg"),
+    ),
+    (
+        "icons/line.svg",
+        include_bytes!("../../../assets/icons/line.svg"),
+    ),
+    (
+        "icons/link.svg",
+        include_bytes!("../../../assets/icons/link.svg"),
+    ),
+    (
+        "icons/list.svg",
+        include_bytes!("../../../assets/icons/list.svg"),
+    ),
+    (
+        "icons/lock.svg",
+        include_bytes!("../../../assets/icons/lock.svg"),
+    ),
+    (
+        "icons/log-in.svg",
+        include_bytes!("../../../assets/icons/log-in.svg"),
+    ),
+    (
+        "icons/log.svg",
+        include_bytes!("../../../assets/icons/log.svg"),
+    ),
+    (
+        "icons/markdown.svg",
+        include_bytes!("../../../assets/icons/markdown.svg"),
+    ),
+    (
+        "icons/match-case.svg",
+        include_bytes!("../../../assets/icons/match-case.svg"),
+    ),
+    (
+        "icons/memory.svg",
+        include_bytes!("../../../assets/icons/memory.svg"),
+    ),
+    (
+        "icons/menu.svg",
+        include_bytes!("../../../assets/icons/menu.svg"),
+    ),
+    (
+        "icons/minus.svg",
+        include_bytes!("../../../assets/icons/minus.svg"),
+    ),
+    (
+        "icons/moon.svg",
+        include_bytes!("../../../assets/icons/moon.svg"),
+    ),
+    (
+        "icons/more-vertical.svg",
+        include_bytes!("../../../assets/icons/more-vertical.svg"),
+    ),
+    (
+        "icons/more.svg",
+        include_bytes!("../../../assets/icons/more.svg"),
+    ),
+    (
+        "icons/move-left.svg",
+        include_bytes!("../../../assets/icons/move-left.svg"),
+    ),
+    (
+        "icons/move-right.svg",
+        include_bytes!("../../../assets/icons/move-right.svg"),
+    ),
+    (
+        "icons/note.svg",
+        include_bytes!("../../../assets/icons/note.svg"),
+    ),
+    (
+        "icons/outline.svg",
+        include_bytes!("../../../assets/icons/outline.svg"),
+    ),
+    (
+        "icons/pages.svg",
+        include_bytes!("../../../assets/icons/pages.svg"),
+    ),
+    (
+        "icons/paperclip.svg",
+        include_bytes!("../../../assets/icons/paperclip.svg"),
+    ),
+    (
+        "icons/paste.svg",
+        include_bytes!("../../../assets/icons/paste.svg"),
+    ),
+    (
+        "icons/pause.svg",
+        include_bytes!("../../../assets/icons/pause.svg"),
+    ),
+    (
+        "icons/pdf.svg",
+        include_bytes!("../../../assets/icons/pdf.svg"),
+    ),
+    (
+        "icons/pen.svg",
+        include_bytes!("../../../assets/icons/pen.svg"),
+    ),
+    (
+        "icons/pin.svg",
+        include_bytes!("../../../assets/icons/pin.svg"),
+    ),
+    (
+        "icons/play.svg",
+        include_bytes!("../../../assets/icons/play.svg"),
+    ),
+    (
+        "icons/plus.svg",
+        include_bytes!("../../../assets/icons/plus.svg"),
+    ),
+    (
+        "icons/pointer.svg",
+        include_bytes!("../../../assets/icons/pointer.svg"),
+    ),
+    (
+        "icons/print.svg",
+        include_bytes!("../../../assets/icons/print.svg"),
+    ),
+    (
+        "icons/redo.svg",
+        include_bytes!("../../../assets/icons/redo.svg"),
+    ),
+    (
+        "icons/refresh.svg",
+        include_bytes!("../../../assets/icons/refresh.svg"),
+    ),
+    (
+        "icons/ribbon.svg",
+        include_bytes!("../../../assets/icons/ribbon.svg"),
+    ),
+    (
+        "icons/rotate-left.svg",
+        include_bytes!("../../../assets/icons/rotate-left.svg"),
+    ),
+    (
+        "icons/rotate.svg",
+        include_bytes!("../../../assets/icons/rotate.svg"),
+    ),
+    (
+        "icons/save.svg",
+        include_bytes!("../../../assets/icons/save.svg"),
+    ),
+    (
+        "icons/scale.svg",
+        include_bytes!("../../../assets/icons/scale.svg"),
+    ),
+    (
+        "icons/search.svg",
+        include_bytes!("../../../assets/icons/search.svg"),
+    ),
+    (
+        "icons/select-all.svg",
+        include_bytes!("../../../assets/icons/select-all.svg"),
+    ),
+    (
+        "icons/settings.svg",
+        include_bytes!("../../../assets/icons/settings.svg"),
+    ),
+    (
+        "icons/shield.svg",
+        include_bytes!("../../../assets/icons/shield.svg"),
+    ),
+    (
+        "icons/sidebar.svg",
+        include_bytes!("../../../assets/icons/sidebar.svg"),
+    ),
+    (
+        "icons/skip-back.svg",
+        include_bytes!("../../../assets/icons/skip-back.svg"),
+    ),
+    (
+        "icons/skip-forward.svg",
+        include_bytes!("../../../assets/icons/skip-forward.svg"),
+    ),
+    (
+        "icons/sort.svg",
+        include_bytes!("../../../assets/icons/sort.svg"),
+    ),
+    (
+        "icons/speaker.svg",
+        include_bytes!("../../../assets/icons/speaker.svg"),
+    ),
+    (
+        "icons/square.svg",
+        include_bytes!("../../../assets/icons/square.svg"),
+    ),
+    (
+        "icons/stop.svg",
+        include_bytes!("../../../assets/icons/stop.svg"),
+    ),
+    (
+        "icons/sun.svg",
+        include_bytes!("../../../assets/icons/sun.svg"),
+    ),
+    (
+        "icons/table-of-contents.svg",
+        include_bytes!("../../../assets/icons/table-of-contents.svg"),
+    ),
+    (
+        "icons/table.svg",
+        include_bytes!("../../../assets/icons/table.svg"),
+    ),
+    (
+        "icons/text.svg",
+        include_bytes!("../../../assets/icons/text.svg"),
+    ),
+    (
+        "icons/trash.svg",
+        include_bytes!("../../../assets/icons/trash.svg"),
+    ),
+    (
+        "icons/trophy.svg",
+        include_bytes!("../../../assets/icons/trophy.svg"),
+    ),
+    (
+        "icons/typography.svg",
+        include_bytes!("../../../assets/icons/typography.svg"),
+    ),
+    (
+        "icons/undo.svg",
+        include_bytes!("../../../assets/icons/undo.svg"),
+    ),
+    (
+        "icons/user-circle.svg",
+        include_bytes!("../../../assets/icons/user-circle.svg"),
+    ),
+    (
+        "icons/user-plus.svg",
+        include_bytes!("../../../assets/icons/user-plus.svg"),
+    ),
+    (
+        "icons/user.svg",
+        include_bytes!("../../../assets/icons/user.svg"),
+    ),
+    (
+        "icons/valign-bottom.svg",
+        include_bytes!("../../../assets/icons/valign-bottom.svg"),
+    ),
+    (
+        "icons/valign-middle.svg",
+        include_bytes!("../../../assets/icons/valign-middle.svg"),
+    ),
+    (
+        "icons/valign-top.svg",
+        include_bytes!("../../../assets/icons/valign-top.svg"),
+    ),
+    (
+        "icons/whole-word.svg",
+        include_bytes!("../../../assets/icons/whole-word.svg"),
+    ),
+    (
+        "icons/win-max.svg",
+        include_bytes!("../../../assets/icons/win-max.svg"),
+    ),
+    (
+        "icons/win-maximize.svg",
+        include_bytes!("../../../assets/icons/win-maximize.svg"),
+    ),
+    (
+        "icons/win-min.svg",
+        include_bytes!("../../../assets/icons/win-min.svg"),
+    ),
+    (
+        "icons/win-restore.svg",
+        include_bytes!("../../../assets/icons/win-restore.svg"),
+    ),
+    (
+        "icons/zoom.svg",
+        include_bytes!("../../../assets/icons/zoom.svg"),
+    ),
+    (
+        "icons/brand/bing.svg",
+        include_bytes!("../../../assets/icons/brand/bing.svg"),
+    ),
+    (
+        "icons/brand/deepl.svg",
+        include_bytes!("../../../assets/icons/brand/deepl.svg"),
+    ),
+    (
+        "icons/brand/duckduckgo.svg",
+        include_bytes!("../../../assets/icons/brand/duckduckgo.svg"),
+    ),
+    (
+        "icons/brand/github.svg",
+        include_bytes!("../../../assets/icons/brand/github.svg"),
+    ),
+    (
+        "icons/brand/google-translate.svg",
+        include_bytes!("../../../assets/icons/brand/google-translate.svg"),
+    ),
+    (
+        "icons/brand/google.svg",
+        include_bytes!("../../../assets/icons/brand/google.svg"),
+    ),
+    (
+        "icons/brand/wikipedia.svg",
+        include_bytes!("../../../assets/icons/brand/wikipedia.svg"),
+    ),
+    (
+        "icons/brand/wiktionary.svg",
+        include_bytes!("../../../assets/icons/brand/wiktionary.svg"),
+    ),
+];
+
+const DOC_ICONS: &[(&str, &[u8])] = &[
+    (
+        "doc-icons/classic/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/cbz-48.png"),
+    ),
+    (
+        "doc-icons/classic/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/csv-48.png"),
+    ),
+    (
+        "doc-icons/classic/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/classic/epub-16.png"),
+    ),
+    (
+        "doc-icons/classic/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/classic/epub-24.png"),
+    ),
+    (
+        "doc-icons/classic/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/epub-48.png"),
+    ),
+    (
+        "doc-icons/classic/json-16.png",
+        include_bytes!("../../../assets/doc-icons/classic/json-16.png"),
+    ),
+    (
+        "doc-icons/classic/json-24.png",
+        include_bytes!("../../../assets/doc-icons/classic/json-24.png"),
+    ),
+    (
+        "doc-icons/classic/json-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/json-48.png"),
+    ),
+    (
+        "doc-icons/classic/md-16.png",
+        include_bytes!("../../../assets/doc-icons/classic/md-16.png"),
+    ),
+    (
+        "doc-icons/classic/md-24.png",
+        include_bytes!("../../../assets/doc-icons/classic/md-24.png"),
+    ),
+    (
+        "doc-icons/classic/md-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/md-48.png"),
+    ),
+    (
+        "doc-icons/classic/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/classic/pdf-16.png"),
+    ),
+    (
+        "doc-icons/classic/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/classic/pdf-24.png"),
+    ),
+    (
+        "doc-icons/classic/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/pdf-48.png"),
+    ),
+    (
+        "doc-icons/classic/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/classic/txt-48.png"),
+    ),
+    (
+        "doc-icons/dark/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/cbz-48.png"),
+    ),
+    (
+        "doc-icons/dark/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/csv-48.png"),
+    ),
+    (
+        "doc-icons/dark/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/dark/epub-16.png"),
+    ),
+    (
+        "doc-icons/dark/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/dark/epub-24.png"),
+    ),
+    (
+        "doc-icons/dark/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/epub-48.png"),
+    ),
+    (
+        "doc-icons/dark/json-16.png",
+        include_bytes!("../../../assets/doc-icons/dark/json-16.png"),
+    ),
+    (
+        "doc-icons/dark/json-24.png",
+        include_bytes!("../../../assets/doc-icons/dark/json-24.png"),
+    ),
+    (
+        "doc-icons/dark/json-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/json-48.png"),
+    ),
+    (
+        "doc-icons/dark/md-16.png",
+        include_bytes!("../../../assets/doc-icons/dark/md-16.png"),
+    ),
+    (
+        "doc-icons/dark/md-24.png",
+        include_bytes!("../../../assets/doc-icons/dark/md-24.png"),
+    ),
+    (
+        "doc-icons/dark/md-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/md-48.png"),
+    ),
+    (
+        "doc-icons/dark/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/dark/pdf-16.png"),
+    ),
+    (
+        "doc-icons/dark/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/dark/pdf-24.png"),
+    ),
+    (
+        "doc-icons/dark/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/pdf-48.png"),
+    ),
+    (
+        "doc-icons/dark/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/dark/txt-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/cbz-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/csv-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/epub-16.png"),
+    ),
+    (
+        "doc-icons/dark-modern/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/epub-24.png"),
+    ),
+    (
+        "doc-icons/dark-modern/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/epub-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/json-16.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/json-16.png"),
+    ),
+    (
+        "doc-icons/dark-modern/json-24.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/json-24.png"),
+    ),
+    (
+        "doc-icons/dark-modern/json-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/json-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/md-16.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/md-16.png"),
+    ),
+    (
+        "doc-icons/dark-modern/md-24.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/md-24.png"),
+    ),
+    (
+        "doc-icons/dark-modern/md-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/md-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/pdf-16.png"),
+    ),
+    (
+        "doc-icons/dark-modern/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/pdf-24.png"),
+    ),
+    (
+        "doc-icons/dark-modern/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/pdf-48.png"),
+    ),
+    (
+        "doc-icons/dark-modern/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/dark-modern/txt-48.png"),
+    ),
+    (
+        "doc-icons/glyph/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/cbz-48.png"),
+    ),
+    (
+        "doc-icons/glyph/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/csv-48.png"),
+    ),
+    (
+        "doc-icons/glyph/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/glyph/epub-16.png"),
+    ),
+    (
+        "doc-icons/glyph/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/glyph/epub-24.png"),
+    ),
+    (
+        "doc-icons/glyph/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/epub-48.png"),
+    ),
+    (
+        "doc-icons/glyph/json-16.png",
+        include_bytes!("../../../assets/doc-icons/glyph/json-16.png"),
+    ),
+    (
+        "doc-icons/glyph/json-24.png",
+        include_bytes!("../../../assets/doc-icons/glyph/json-24.png"),
+    ),
+    (
+        "doc-icons/glyph/json-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/json-48.png"),
+    ),
+    (
+        "doc-icons/glyph/md-16.png",
+        include_bytes!("../../../assets/doc-icons/glyph/md-16.png"),
+    ),
+    (
+        "doc-icons/glyph/md-24.png",
+        include_bytes!("../../../assets/doc-icons/glyph/md-24.png"),
+    ),
+    (
+        "doc-icons/glyph/md-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/md-48.png"),
+    ),
+    (
+        "doc-icons/glyph/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/glyph/pdf-16.png"),
+    ),
+    (
+        "doc-icons/glyph/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/glyph/pdf-24.png"),
+    ),
+    (
+        "doc-icons/glyph/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/pdf-48.png"),
+    ),
+    (
+        "doc-icons/glyph/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/glyph/txt-48.png"),
+    ),
+    (
+        "doc-icons/modern/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/cbz-48.png"),
+    ),
+    (
+        "doc-icons/modern/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/csv-48.png"),
+    ),
+    (
+        "doc-icons/modern/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/modern/epub-16.png"),
+    ),
+    (
+        "doc-icons/modern/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/modern/epub-24.png"),
+    ),
+    (
+        "doc-icons/modern/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/epub-48.png"),
+    ),
+    (
+        "doc-icons/modern/json-16.png",
+        include_bytes!("../../../assets/doc-icons/modern/json-16.png"),
+    ),
+    (
+        "doc-icons/modern/json-24.png",
+        include_bytes!("../../../assets/doc-icons/modern/json-24.png"),
+    ),
+    (
+        "doc-icons/modern/json-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/json-48.png"),
+    ),
+    (
+        "doc-icons/modern/md-16.png",
+        include_bytes!("../../../assets/doc-icons/modern/md-16.png"),
+    ),
+    (
+        "doc-icons/modern/md-24.png",
+        include_bytes!("../../../assets/doc-icons/modern/md-24.png"),
+    ),
+    (
+        "doc-icons/modern/md-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/md-48.png"),
+    ),
+    (
+        "doc-icons/modern/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/modern/pdf-16.png"),
+    ),
+    (
+        "doc-icons/modern/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/modern/pdf-24.png"),
+    ),
+    (
+        "doc-icons/modern/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/pdf-48.png"),
+    ),
+    (
+        "doc-icons/modern/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/modern/txt-48.png"),
+    ),
+    (
+        "doc-icons/outline/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/cbz-48.png"),
+    ),
+    (
+        "doc-icons/outline/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/csv-48.png"),
+    ),
+    (
+        "doc-icons/outline/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/outline/epub-16.png"),
+    ),
+    (
+        "doc-icons/outline/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/outline/epub-24.png"),
+    ),
+    (
+        "doc-icons/outline/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/epub-48.png"),
+    ),
+    (
+        "doc-icons/outline/json-16.png",
+        include_bytes!("../../../assets/doc-icons/outline/json-16.png"),
+    ),
+    (
+        "doc-icons/outline/json-24.png",
+        include_bytes!("../../../assets/doc-icons/outline/json-24.png"),
+    ),
+    (
+        "doc-icons/outline/json-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/json-48.png"),
+    ),
+    (
+        "doc-icons/outline/md-16.png",
+        include_bytes!("../../../assets/doc-icons/outline/md-16.png"),
+    ),
+    (
+        "doc-icons/outline/md-24.png",
+        include_bytes!("../../../assets/doc-icons/outline/md-24.png"),
+    ),
+    (
+        "doc-icons/outline/md-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/md-48.png"),
+    ),
+    (
+        "doc-icons/outline/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/outline/pdf-16.png"),
+    ),
+    (
+        "doc-icons/outline/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/outline/pdf-24.png"),
+    ),
+    (
+        "doc-icons/outline/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/pdf-48.png"),
+    ),
+    (
+        "doc-icons/outline/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/outline/txt-48.png"),
+    ),
+    (
+        "doc-icons/tile/cbz-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/cbz-48.png"),
+    ),
+    (
+        "doc-icons/tile/csv-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/csv-48.png"),
+    ),
+    (
+        "doc-icons/tile/epub-16.png",
+        include_bytes!("../../../assets/doc-icons/tile/epub-16.png"),
+    ),
+    (
+        "doc-icons/tile/epub-24.png",
+        include_bytes!("../../../assets/doc-icons/tile/epub-24.png"),
+    ),
+    (
+        "doc-icons/tile/epub-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/epub-48.png"),
+    ),
+    (
+        "doc-icons/tile/json-16.png",
+        include_bytes!("../../../assets/doc-icons/tile/json-16.png"),
+    ),
+    (
+        "doc-icons/tile/json-24.png",
+        include_bytes!("../../../assets/doc-icons/tile/json-24.png"),
+    ),
+    (
+        "doc-icons/tile/json-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/json-48.png"),
+    ),
+    (
+        "doc-icons/tile/md-16.png",
+        include_bytes!("../../../assets/doc-icons/tile/md-16.png"),
+    ),
+    (
+        "doc-icons/tile/md-24.png",
+        include_bytes!("../../../assets/doc-icons/tile/md-24.png"),
+    ),
+    (
+        "doc-icons/tile/md-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/md-48.png"),
+    ),
+    (
+        "doc-icons/tile/pdf-16.png",
+        include_bytes!("../../../assets/doc-icons/tile/pdf-16.png"),
+    ),
+    (
+        "doc-icons/tile/pdf-24.png",
+        include_bytes!("../../../assets/doc-icons/tile/pdf-24.png"),
+    ),
+    (
+        "doc-icons/tile/pdf-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/pdf-48.png"),
+    ),
+    (
+        "doc-icons/tile/txt-48.png",
+        include_bytes!("../../../assets/doc-icons/tile/txt-48.png"),
+    ),
+];
+
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(ICONS
+            .iter()
+            .chain(DOC_ICONS.iter())
+            .find(|(p, _)| *p == path)
+            .map(|(_, b)| Cow::Borrowed(*b)))
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(ICONS
+            .iter()
+            .chain(DOC_ICONS.iter())
+            .filter(|(p, _)| p.starts_with(path))
+            .map(|(p, _)| SharedString::from(*p))
+            .collect())
+    }
+}
+
+/// Asset path for a UI icon by name, e.g. `icon("home")`.
+pub fn icon(name: &str) -> SharedString {
+    SharedString::from(format!("icons/{name}.svg"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocIconStyle {
+    Classic,
+    Dark,
+    DarkModern,
+    Glyph,
+    Modern,
+    Outline,
+    Tile,
+}
+
+impl DocIconStyle {
+    pub fn dir_name(self) -> &'static str {
+        match self {
+            DocIconStyle::Classic => "classic",
+            DocIconStyle::Dark => "dark",
+            DocIconStyle::DarkModern => "dark-modern",
+            DocIconStyle::Glyph => "glyph",
+            DocIconStyle::Modern => "modern",
+            DocIconStyle::Outline => "outline",
+            DocIconStyle::Tile => "tile",
+        }
+    }
+}
+
+/// Doc-icon kind key for a filename/extension.
+pub fn doc_kind(filename: &str) -> &'static str {
+    match filename
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "pdf" => "pdf",
+        "epub" => "epub",
+        "md" | "markdown" => "md",
+        "json" => "json",
+        "cbz" => "cbz",
+        "csv" => "csv",
+        _ => "txt",
+    }
+}
+
+fn available_sizes(style: DocIconStyle, kind: &str) -> Vec<u32> {
+    let prefix = format!("doc-icons/{}/{kind}-", style.dir_name());
+    let mut sizes: Vec<u32> = DOC_ICONS
+        .iter()
+        .filter(|(p, _)| p.starts_with(&prefix))
+        .filter_map(|(p, _)| {
+            p.strip_prefix(&prefix)
+                .and_then(|rest| rest.strip_suffix(".png"))
+                .and_then(|s| s.parse().ok())
+        })
+        .collect();
+    sizes.sort_unstable();
+    sizes
+}
+
+/// Best doc-icon asset path: smallest available size >= `size_px`,
+/// else the largest available; unknown kinds fall back to `txt`.
+pub fn doc_icon(kind: &str, style: DocIconStyle, size_px: u32) -> SharedString {
+    let kind = if available_sizes(style, kind).is_empty() {
+        "txt"
+    } else {
+        kind
+    };
+    let sizes = available_sizes(style, kind);
+    let chosen = sizes
+        .iter()
+        .copied()
+        .find(|s| *s >= size_px)
+        .unwrap_or_else(|| *sizes.last().unwrap_or(&48));
+    SharedString::from(format!(
+        "doc-icons/{}/{kind}-{chosen}.png",
+        style.dir_name()
+    ))
+}
+
+pub fn doc_icon_for_filename(filename: &str, style: DocIconStyle, size_px: u32) -> SharedString {
+    doc_icon(doc_kind(filename), style, size_px)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scan(dir: &str, suffix: &str, table: &[(&str, &[u8])], prefix: &str) {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets")).join(dir);
+        let missing: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(suffix))
+            .filter(|n| !table.iter().any(|(p, _)| *p == format!("{prefix}{n}")))
+            .collect();
+        assert!(missing.is_empty(), "not embedded: {missing:?}");
+    }
+
+    use std::path::Path;
+
+    #[test]
+    fn every_icon_file_is_embedded() {
+        scan("icons", ".svg", ICONS, "icons/");
+        scan("icons/brand", ".svg", ICONS, "icons/brand/");
+        for style in [
+            "classic",
+            "dark",
+            "dark-modern",
+            "glyph",
+            "modern",
+            "outline",
+            "tile",
+        ] {
+            scan(
+                &format!("doc-icons/{style}"),
+                ".png",
+                DOC_ICONS,
+                &format!("doc-icons/{style}/"),
+            );
+        }
+    }
+
+    #[test]
+    fn doc_icon_fallbacks() {
+        // txt only ships at 48px.
+        assert_eq!(
+            doc_icon("txt", DocIconStyle::Classic, 16).as_ref(),
+            "doc-icons/classic/txt-48.png"
+        );
+        // pdf at 20px rounds up to 24.
+        assert_eq!(
+            doc_icon("pdf", DocIconStyle::Modern, 20).as_ref(),
+            "doc-icons/modern/pdf-24.png"
+        );
+        // Unknown kind falls back to txt.
+        assert!(doc_icon("xyz", DocIconStyle::Classic, 16).contains("txt"));
+        assert_eq!(icon("home").as_ref(), "icons/home.svg");
+        assert_eq!(doc_kind("Book.MD"), "md");
+
+        // The embedded asset source resolves both tables.
+        let assets = Assets;
+        let svg = gpui::AssetSource::load(&assets, "icons/home.svg")
+            .unwrap()
+            .unwrap();
+        assert!(
+            svg.starts_with(b"<svg"),
+            "svg bytes: {}",
+            String::from_utf8_lossy(&svg[..32])
+        );
+        let png_path = doc_icon("pdf", DocIconStyle::Classic, 24);
+        let png = gpui::AssetSource::load(&assets, png_path.as_ref())
+            .unwrap()
+            .unwrap();
+        assert_eq!(&png[..4], b"\x89PNG");
+        assert!(
+            gpui::AssetSource::load(&assets, "icons/nope.svg")
+                .unwrap()
+                .is_none()
+        );
+    }
+}

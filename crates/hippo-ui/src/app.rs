@@ -11,13 +11,31 @@ use std::sync::{Arc, Mutex};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, ExternalPaths, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathPromptOptions, Render, ScrollHandle, Window, div, px,
+    AnyElement, Context, ExternalPaths, FocusHandle, ImageSource, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Render, Resource,
+    ScrollHandle, Window, div, img, px, svg,
 };
 use hippo_core::{DocumentId, SearchHit};
 use hippo_store::{DocumentRecord, Store, WorkspaceRegistry};
 
 use crate::reader::ReaderView;
+
+/// Inline SVG icon element (currentColor inherits the div's text color).
+fn icon_el(name: &str, size: f32) -> AnyElement {
+    svg()
+        .path(crate::icons::icon(name))
+        .w(px(size))
+        .h(px(size))
+        .text_color(gpui::white())
+        .into_any()
+}
+
+/// PNG doc-icon element via embedded asset resource (Kitab's proven form).
+fn doc_icon_img(path: gpui::SharedString, size: f32) -> AnyElement {
+    img(ImageSource::Resource(Resource::Embedded(path)))
+        .size(px(size))
+        .into_any()
+}
 
 pub fn workspace_dir() -> PathBuf {
     if let Ok(w) = std::env::var("HIPPO_WORKSPACE")
@@ -861,7 +879,7 @@ impl AppView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_sidebar(cx);
                     }))
-                    .child("◧"),
+                    .child(icon_el("sidebar", 16.0)),
             )
             .child(
                 div()
@@ -892,6 +910,7 @@ impl AppView {
                         let f = this.focus.clone();
                         window.focus(&f, cx);
                     }))
+                    .child(icon_el("search", 14.0))
                     .child("Search or run a command")
                     .child(
                         div()
@@ -917,7 +936,7 @@ impl AppView {
                             .on_click(cx.listener(|_this, _, window, _cx| {
                                 window.minimize_window();
                             }))
-                            .child("–"),
+                            .child(icon_el("win-min", 14.0)),
                     )
                     .child(
                         div()
@@ -929,7 +948,14 @@ impl AppView {
                             .on_click(cx.listener(|_this, _, window, _cx| {
                                 window.zoom_window();
                             }))
-                            .child(if window.is_maximized() { "❐" } else { "▢" }),
+                            .child(icon_el(
+                                if window.is_maximized() {
+                                    "win-restore"
+                                } else {
+                                    "win-max"
+                                },
+                                14.0,
+                            )),
                     )
                     .child(
                         div()
@@ -941,7 +967,7 @@ impl AppView {
                             .on_click(cx.listener(|_this, _, window, _cx| {
                                 window.remove_window();
                             }))
-                            .child("✕"),
+                            .child(icon_el("close", 14.0)),
                     ),
             )
             .into_any()
@@ -1003,7 +1029,7 @@ impl AppView {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             action(this, window, cx);
                         }))
-                        .child(glyph.to_string())
+                        .child(icon_el(glyph, 18.0))
                         .into_any()
                 };
             return div()
@@ -1029,14 +1055,14 @@ impl AppView {
                 .child(rail_item("rail-home", "⌂", on_home, cx, Self::goto_home))
                 .child(rail_item(
                     "rail-library",
-                    "▤",
+                    "book",
                     on_library,
                     cx,
                     Self::goto_library,
                 ))
                 .child(rail_item(
                     "rail-import",
-                    "＋",
+                    "plus",
                     false,
                     cx,
                     |this, window, cx| {
@@ -1044,10 +1070,16 @@ impl AppView {
                         this.import_via_dialog(window, cx);
                     },
                 ))
-                .child(rail_item("rail-trash", "♺", on_trash, cx, Self::goto_trash))
+                .child(rail_item(
+                    "rail-trash",
+                    "trash",
+                    on_trash,
+                    cx,
+                    Self::goto_trash,
+                ))
                 .child(rail_item(
                     "rail-workspace",
-                    "▦",
+                    "user-circle",
                     false,
                     cx,
                     |this, window, cx| {
@@ -1352,6 +1384,14 @@ impl AppView {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_document(doc_id, None, window, cx);
                         }))
+                        .child(doc_icon_img(
+                            crate::icons::doc_icon_for_filename(
+                                &doc.display_name,
+                                crate::icons::DocIconStyle::Classic,
+                                24,
+                            ),
+                            24.0,
+                        ))
                         .child(div().overflow_hidden().child(doc.display_name.clone()))
                         .child(
                             div()
@@ -1506,6 +1546,14 @@ impl AppView {
                     .items_center()
                     .gap_2()
                     .px_2()
+                    .child(doc_icon_img(
+                        crate::icons::doc_icon_for_filename(
+                            &doc.display_name,
+                            crate::icons::DocIconStyle::Classic,
+                            16,
+                        ),
+                        16.0,
+                    ))
                     .child(
                         div()
                             .id(format!("doc-{}", doc.id))
