@@ -29,6 +29,20 @@ const THUMB_WIDTH: f32 = 160.0;
 const SIDEBAR_WIDTH: f32 = 260.0;
 /// Target tile edge in rendered pixels for the large-format tile grid.
 const TILE_PX: f32 = 512.0;
+/// Render-scale multiplier over exact display pixels. At exactly 1.0 the
+/// bitmap is resampled by the GPU whenever layout/scroll lands on a
+/// fractional pixel, which reads as slight blur on scanned pages;
+/// 1.5x lets the GPU bilinear-downscale, which is markedly crisper.
+/// Override with HIPPO_PDF_SUPERSAMPLE (clamped 1.0..=2.0).
+const DEFAULT_SUPERSAMPLE: f32 = 1.5;
+
+fn supersample() -> f32 {
+    std::env::var("HIPPO_PDF_SUPERSAMPLE")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .map_or(DEFAULT_SUPERSAMPLE, |v| v.clamp(1.0, 2.0))
+}
 
 /// Grid covering a page at `scale` (pixels per point) with ~`TILE_PX`
 /// square tiles. Returns (cols, rows, tile_pt_width, tile_pt_height);
@@ -103,6 +117,8 @@ pub struct ReaderView {
     tiles_sharp_widths: HashMap<(usize, usize, usize), f32>,
     avail_width: Option<f32>,
     outline_entries: Vec<hippo_pdf::OutlineEntry>,
+    /// Render-scale multiplier over display pixels (see `supersample()`).
+    supersample: f32,
 }
 
 fn compute_mark_rects(
@@ -249,6 +265,7 @@ impl ReaderView {
             tiles_sharp_widths: HashMap::new(),
             avail_width,
             outline_entries: Vec::new(),
+            supersample: supersample(),
         }
     }
 
@@ -328,13 +345,16 @@ impl ReaderView {
         let Some((pt_w, pt_h)) = doc.page_dims().get(ix).copied() else {
             return;
         };
-        // Bitmap pixels across the column at display pixel ratio, capped so
-        // huge pages stay under hippo-pdf's MAX_PIXELS whole-page limit.
+        // Bitmap pixels across the column at display pixel ratio, times
+        // the supersample factor (GPU downscales; see DEFAULT_SUPERSAMPLE),
+        // capped so huge pages stay under hippo-pdf's MAX_PIXELS limit.
         // Capped results are soft previews (stretched on paint); sharp
-        // deep-zoom comes from the tile grid (follow-up piece).
+        // deep-zoom comes from the tile grid.
         let want_scale = (self.page_width * window.scale_factor()) / pt_w.max(1.0);
         let cap_scale = (hippo_pdf::MAX_PIXELS as f32 / (pt_w.max(1.0) * pt_h.max(1.0))).sqrt();
-        let scale = want_scale.min(cap_scale);
+        let scale = (want_scale * self.supersample)
+            .min(cap_scale)
+            .max(want_scale.min(cap_scale));
         let job_width = self.page_width;
         let doc = doc.clone();
         self.in_flight.insert(ix);
@@ -621,7 +641,9 @@ impl ReaderView {
         pt_h: f32,
         cx: &mut Context<Self>,
     ) {
-        let scale = plan.scale;
+        // Tiles render supersampled too; display slots stay at display
+        // scale and the GPU downscales (see DEFAULT_SUPERSAMPLE).
+        let scale = plan.scale * self.supersample;
         let tile_pt = plan.tile_pt;
         let LoadState::Ready(doc) = &self.state else {
             return;
