@@ -132,7 +132,7 @@ impl AppView {
                             ),
                             24.0,
                         ))
-                        .child(div().overflow_hidden().child(doc.display_name.clone()))
+                        .child(div().overflow_hidden().child(doc_primary_name(doc)))
                         .child(
                             div()
                                 .text_color(gpui::rgb(0x888888))

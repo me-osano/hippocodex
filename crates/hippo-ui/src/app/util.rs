@@ -26,6 +26,33 @@ pub(super) fn ext_of(name: &str) -> String {
     name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
 }
 
+/// Primary display label for a library document: its (possibly renamed)
+/// title when set, else the original filename. Mirrors v1's
+/// `libraryDisplayName` precedence.
+pub(super) fn doc_primary_name(doc: &DocumentRecord) -> String {
+    doc.title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| doc.display_name.clone())
+}
+
+/// Human-readable byte size ("400 B", "1.5 KiB", "3.2 MiB").
+pub(super) fn format_bytes(n: u64) -> String {
+    if n < 1024 {
+        return format!("{n} B");
+    }
+    const UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
+    let mut value = n as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
 pub(super) fn mime_for(name: &str) -> &'static str {
     match ext_of(name).as_str() {
         "pdf" => "application/pdf",

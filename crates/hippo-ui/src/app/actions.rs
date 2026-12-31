@@ -491,7 +491,7 @@ impl AppView {
         self.docs
             .iter()
             .find(|d| d.id == id)
-            .map(|d| d.display_name.clone())
+            .map(doc_primary_name)
             .unwrap_or_else(|| format!("Document {id}"))
     }
 
@@ -510,12 +510,18 @@ impl AppView {
 
     pub(super) fn goto_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.library_trash = false;
+        self.library_checked.clear();
+        self.library_confirm = None;
+        self.library_rename = None;
         let idx = self.library_tab_index();
         self.activate_tab(idx, window, cx);
     }
 
     pub(super) fn goto_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.library_trash = true;
+        self.library_checked.clear();
+        self.library_confirm = None;
+        self.library_rename = None;
         let idx = self.library_tab_index();
         self.activate_tab(idx, window, cx);
     }

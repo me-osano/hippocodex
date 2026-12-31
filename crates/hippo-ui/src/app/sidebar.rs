@@ -149,7 +149,7 @@ impl AppView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_document(doc_id, None, window, cx);
                     }))
-                    .child(doc.display_name.clone()),
+                    .child(doc_primary_name(doc)),
             );
         }
         col = col.child(div().py_1().child("Notes"));

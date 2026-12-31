@@ -1,56 +1,709 @@
-//! Library view: search field, document table, notes panel.
+//! Library view (Hippocodex v1 parity): sortable/searchable document
+//! list or grid with multi-select bulk actions, inline rename, trash
+//! with confirmed permanent deletion, and the notes panel.
 use super::util::*;
 use super::*;
 
+fn doc_meta(doc: &DocumentRecord) -> String {
+    let mut parts = Vec::new();
+    if let Some(pages) = doc.page_count {
+        parts.push(format!("{pages} pages"));
+    }
+    parts.push(format_bytes(doc.size_bytes));
+    let ext = ext_of(&doc.display_name);
+    if !ext.is_empty() && ext != doc.display_name.to_lowercase() {
+        parts.push(ext.to_uppercase());
+    }
+    parts.join(" · ")
+}
+
+fn library_seg<F>(
+    id: &str,
+    label: &str,
+    active: bool,
+    cx: &mut Context<AppView>,
+    f: F,
+) -> AnyElement
+where
+    F: Fn(&mut AppView, &mut Window, &mut Context<AppView>) + 'static,
+{
+    div()
+        .id(id.to_string())
+        .cursor_pointer()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .text_sm()
+        .border_1()
+        .border_color(if active {
+            gpui::hsla(0.0, 0.0, 1.0, 0.35)
+        } else {
+            gpui::hsla(0.0, 0.0, 1.0, 0.10)
+        })
+        .bg(if active {
+            gpui::hsla(0.0, 0.0, 1.0, 0.14)
+        } else {
+            gpui::hsla(0.0, 0.0, 1.0, 0.0)
+        })
+        .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
+        .child(label.to_string())
+        .into_any()
+}
+
+fn small_button<F>(
+    id: String,
+    label: &str,
+    danger: bool,
+    cx: &mut Context<AppView>,
+    f: F,
+) -> AnyElement
+where
+    F: Fn(&mut AppView, &mut Window, &mut Context<AppView>) + 'static,
+{
+    div()
+        .id(id)
+        .cursor_pointer()
+        .flex_none()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .text_sm()
+        .text_color(if danger {
+            gpui::rgb(0xfca5a5)
+        } else {
+            gpui::rgb(0xffffff)
+        })
+        .border_color(if danger {
+            gpui::hsla(0.0, 0.7, 0.6, 0.45)
+        } else {
+            gpui::hsla(0.0, 0.0, 1.0, 0.18)
+        })
+        .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
+        .child(label.to_string())
+        .into_any()
+}
+
 impl AppView {
+    fn library_rows(&self) -> Vec<DocumentRecord> {
+        let Ok(store) = self.store.lock() else {
+            return Vec::new();
+        };
+        let mut rows = if self.library_trash {
+            store
+                .list_documents(true)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|d| d.trashed)
+                .collect()
+        } else if self.library_sort == LibrarySort::Recent {
+            store.list_recent(100_000).unwrap_or_default()
+        } else {
+            store.list_documents(false).unwrap_or_default()
+        };
+        match self.library_sort {
+            LibrarySort::Recent => {}
+            LibrarySort::Title => {
+                rows.sort_by_key(|d| doc_primary_name(d).to_lowercase());
+            }
+            LibrarySort::Pages => {
+                rows.sort_by_key(|d| std::cmp::Reverse(d.page_count.unwrap_or(0)));
+            }
+            LibrarySort::Size => {
+                rows.sort_by_key(|d| std::cmp::Reverse(d.size_bytes));
+            }
+        }
+        rows
+    }
+
+    fn toggle_library_checked(&mut self, id: DocumentId, cx: &mut Context<Self>) {
+        if !self.library_checked.insert(id) {
+            self.library_checked.remove(&id);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn commit_library_rename(
+        &mut self,
+        id: DocumentId,
+        draft: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match self.store.lock() {
+            Ok(mut store) => {
+                if let Err(e) = store.rename_document(id, draft) {
+                    self.status = Some(format!("Rename failed: {e}"));
+                }
+            }
+            Err(_) => self.status = Some("Rename failed: store unavailable".into()),
+        }
+        self.refresh_docs();
+        cx.notify();
+    }
+
+    fn run_library_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(confirm) = self.library_confirm.take() else {
+            return;
+        };
+        let (ids, delete_forever) = match confirm {
+            LibraryConfirm::Trash(ids) => (ids, false),
+            LibraryConfirm::DeleteForever(ids) => (ids, true),
+            LibraryConfirm::EmptyTrash(_) => {
+                let ids = self
+                    .store
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.list_documents(true).ok())
+                    .map(|v| {
+                        v.into_iter()
+                            .filter(|d| d.trashed)
+                            .map(|d| d.id)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                (ids, true)
+            }
+        };
+        if let Ok(mut store) = self.store.lock() {
+            for id in &ids {
+                if delete_forever {
+                    let _ = store.delete_document(*id);
+                } else {
+                    let _ = store.trash_document(*id);
+                }
+            }
+        }
+        self.library_checked.retain(|id| !ids.contains(id));
+        if delete_forever {
+            // Close tabs of permanently deleted documents (descending
+            // indices keep positions valid while closing).
+            let mut idxs: Vec<usize> = self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| match t.kind {
+                    TabKind::Document(id) if ids.contains(&id) => Some(i),
+                    _ => None,
+                })
+                .collect();
+            idxs.sort_unstable_by(|a, b| b.cmp(a));
+            for idx in idxs {
+                self.close_tab(idx, window, cx);
+            }
+        }
+        self.refresh_docs();
+        cx.notify();
+    }
+
+    fn library_checkbox(&self, id: DocumentId, cx: &mut Context<Self>) -> AnyElement {
+        let checked = self.library_checked.contains(&id);
+        div()
+            .id(format!("check-{id}"))
+            .cursor_pointer()
+            .flex_none()
+            .w(px(16.0))
+            .h(px(16.0))
+            .rounded_sm()
+            .border_1()
+            .border_color(if checked {
+                gpui::hsla(0.58, 0.7, 0.55, 0.9)
+            } else {
+                gpui::hsla(0.0, 0.0, 1.0, 0.30)
+            })
+            .bg(if checked {
+                gpui::hsla(0.58, 0.7, 0.5, 0.85)
+            } else {
+                gpui::hsla(0.0, 0.0, 1.0, 0.0)
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_library_checked(id, cx);
+            }))
+            .child(if checked { "✓" } else { "" })
+            .into_any()
+    }
+
+    fn library_row(&mut self, doc: &DocumentRecord, cx: &mut Context<Self>) -> AnyElement {
+        let renaming = self.library_rename == Some(doc.id);
+        let title_area: AnyElement = if renaming {
+            div()
+                .id(format!("doc-rename-input-{}", doc.id))
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                .child(if self.library_rename_draft.is_empty() {
+                    div()
+                        .text_color(gpui::rgb(0x888888))
+                        .child("Title…")
+                        .into_any()
+                } else {
+                    div().child(self.library_rename_draft.clone()).into_any()
+                })
+                .into_any()
+        } else {
+            let doc_id = doc.id;
+            div()
+                .id(format!("doc-open-{}", doc.id))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_document(doc_id, None, window, cx);
+                }))
+                .child(doc_primary_name(doc))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(gpui::rgb(0x888888))
+                        .child(doc_meta(doc)),
+                )
+                .into_any()
+        };
+
+        let mut row = div()
+            .id(format!("doc-row-{}", doc.id))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_2()
+            .rounded_md()
+            .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.06)))
+            .child(self.library_checkbox(doc.id, cx))
+            .child(doc_icon_img(
+                crate::icons::doc_icon_for_filename(
+                    &doc.display_name,
+                    crate::icons::DocIconStyle::Classic,
+                    20,
+                ),
+                20.0,
+            ))
+            .child(div().flex_1().min_w_0().child(title_area));
+
+        if !renaming {
+            let doc_id = doc.id;
+            let primary = doc_primary_name(doc);
+            row = row.child(
+                div()
+                    .id(format!("doc-rename-{}", doc.id))
+                    .cursor_pointer()
+                    .flex_none()
+                    .px_1()
+                    .py_1()
+                    .text_sm()
+                    .text_color(gpui::rgb(0x888888))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.library_rename = Some(doc_id);
+                        this.library_rename_draft = primary.clone();
+                        cx.notify();
+                    }))
+                    .child("Rename"),
+            );
+        }
+
+        if self.library_trash {
+            let doc_id = doc.id;
+            row = row
+                .child(small_button(
+                    format!("restore-{}", doc.id),
+                    "Restore",
+                    false,
+                    cx,
+                    move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        if let Ok(mut store) = this.store.lock() {
+                            let _ = store.restore_document(doc_id);
+                        }
+                        this.refresh_docs();
+                        cx.notify();
+                    },
+                ))
+                .child(small_button(
+                    format!("delete-forever-{}", doc.id),
+                    "Delete forever",
+                    true,
+                    cx,
+                    move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        this.library_confirm = Some(LibraryConfirm::DeleteForever(vec![doc_id]));
+                        cx.notify();
+                    },
+                ));
+        } else {
+            let doc_id = doc.id;
+            row = row.child(small_button(
+                format!("trash-{}", doc.id),
+                "Trash",
+                false,
+                cx,
+                move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                    this.library_confirm = Some(LibraryConfirm::Trash(vec![doc_id]));
+                    cx.notify();
+                },
+            ));
+        }
+        row.into_any()
+    }
+
+    fn library_card(&mut self, doc: &DocumentRecord, cx: &mut Context<Self>) -> AnyElement {
+        let doc_id = doc.id;
+        let mut card = div()
+            .id(format!("doc-card-{}", doc.id))
+            .relative()
+            .w(px(168.0))
+            .flex_none()
+            .p_3()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+            .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.06)))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_document(doc_id, None, window, cx);
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .top_1()
+                    .left_1()
+                    .child(self.library_checkbox(doc.id, cx)),
+            )
+            .child(doc_icon_img(
+                crate::icons::doc_icon_for_filename(
+                    &doc.display_name,
+                    crate::icons::DocIconStyle::Classic,
+                    40,
+                ),
+                40.0,
+            ))
+            .child(div().text_sm().child(doc_primary_name(doc)))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(gpui::rgb(0x888888))
+                    .child(doc_meta(doc)),
+            );
+
+        let mut actions = div().flex().items_center().gap_1();
+        if self.library_trash {
+            actions = actions
+                .child(small_button(
+                    format!("card-restore-{}", doc.id),
+                    "Restore",
+                    false,
+                    cx,
+                    move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        cx.stop_propagation();
+                        if let Ok(mut store) = this.store.lock() {
+                            let _ = store.restore_document(doc_id);
+                        }
+                        this.refresh_docs();
+                        cx.notify();
+                    },
+                ))
+                .child(small_button(
+                    format!("card-delete-{}", doc.id),
+                    "Delete",
+                    true,
+                    cx,
+                    move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        cx.stop_propagation();
+                        this.library_confirm = Some(LibraryConfirm::DeleteForever(vec![doc_id]));
+                        cx.notify();
+                    },
+                ));
+        } else {
+            actions = actions.child(small_button(
+                format!("card-trash-{}", doc.id),
+                "Trash",
+                false,
+                cx,
+                move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                    cx.stop_propagation();
+                    this.library_confirm = Some(LibraryConfirm::Trash(vec![doc_id]));
+                    cx.notify();
+                },
+            ));
+        }
+        card = card.child(actions);
+        card.into_any()
+    }
+
+    fn library_confirm_overlay(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(confirm) = &self.library_confirm else {
+            return div().into_any();
+        };
+        let (eyebrow, title, body, confirm_label) = match confirm {
+            LibraryConfirm::Trash(ids) => {
+                let title = if ids.len() == 1 {
+                    format!("Move “{}” to trash?", self.doc_name(ids[0]))
+                } else {
+                    format!("Move {} documents to trash?", ids.len())
+                };
+                (
+                    "Move to trash",
+                    title,
+                    "Removed records stay in Trash and can be restored from there. Nothing is deleted permanently yet.".to_string(),
+                    "Move to trash",
+                )
+            }
+            LibraryConfirm::DeleteForever(ids) => {
+                let title = if ids.len() == 1 {
+                    format!("Delete “{}” permanently?", self.doc_name(ids[0]))
+                } else {
+                    format!("Delete {} documents permanently?", ids.len())
+                };
+                (
+                    "Delete permanently",
+                    title,
+                    "This cannot be undone. The document and any stored copy no longer used by this workspace will be removed.".to_string(),
+                    "Delete forever",
+                )
+            }
+            LibraryConfirm::EmptyTrash(count) => (
+                "Delete permanently",
+                "Empty trash?".to_string(),
+                format!(
+                    "This cannot be undone. {count} trashed item{} and any stored copies no longer used by this workspace will be removed.",
+                    if *count == 1 { "" } else { "s" }
+                ),
+                "Delete forever",
+            ),
+        };
+        div()
+            .id("library-confirm-backdrop")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.55))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.library_confirm = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("library-confirm-card")
+                    .w(px(440.0))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_5()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                    .bg(gpui::rgb(0x1e1e1e))
+                    .text_color(gpui::white())
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                    }))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(gpui::rgb(0x888888))
+                            .child(eyebrow.to_string()),
+                    )
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(gpui::rgb(0xaaaaaa))
+                            .child(body.to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .justify_end()
+                            .child(small_button(
+                                "library-confirm-cancel".into(),
+                                "Cancel",
+                                false,
+                                cx,
+                                |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                                    this.library_confirm = None;
+                                    cx.notify();
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .id("library-confirm-run")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_md()
+                                    .text_sm()
+                                    .bg(gpui::rgb(0xb91c1c))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.run_library_confirm(window, cx);
+                                    }))
+                                    .child(confirm_label.to_string()),
+                            ),
+                    ),
+            )
+            .into_any()
+    }
+
     pub(super) fn render_library(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let searching = !self.query.is_empty();
+        let doc_rows: Vec<DocumentRecord> = if searching {
+            Vec::new()
+        } else {
+            self.library_rows()
+        };
+        let count_label = if searching {
+            String::new()
+        } else if self.library_trash {
+            format!("{} in trash", doc_rows.len())
+        } else {
+            format!("{} documents", self.docs.len())
+        };
+
+        let mut header = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(div().text_xl().child(if self.library_trash {
+                "Trash"
+            } else {
+                "Hippocodex Library"
+            }))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(gpui::rgb(0x888888))
+                    .child(count_label),
+            )
+            .child(div().flex_1());
+        if !searching {
+            header = header
+                .child(library_seg(
+                    "sort-recent",
+                    "Recent",
+                    self.library_sort == LibrarySort::Recent,
+                    cx,
+                    |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        this.library_sort = LibrarySort::Recent;
+                        cx.notify();
+                    },
+                ))
+                .child(library_seg(
+                    "sort-title",
+                    "Title",
+                    self.library_sort == LibrarySort::Title,
+                    cx,
+                    |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        this.library_sort = LibrarySort::Title;
+                        cx.notify();
+                    },
+                ))
+                .child(library_seg(
+                    "sort-pages",
+                    "Pages",
+                    self.library_sort == LibrarySort::Pages,
+                    cx,
+                    |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        this.library_sort = LibrarySort::Pages;
+                        cx.notify();
+                    },
+                ))
+                .child(library_seg(
+                    "sort-size",
+                    "Size",
+                    self.library_sort == LibrarySort::Size,
+                    cx,
+                    |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        this.library_sort = LibrarySort::Size;
+                        cx.notify();
+                    },
+                ))
+                .child(library_seg(
+                    "layout-list",
+                    "List",
+                    !self.library_grid,
+                    cx,
+                    |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        this.library_grid = false;
+                        cx.notify();
+                    },
+                ))
+                .child(library_seg(
+                    "layout-grid",
+                    "Grid",
+                    self.library_grid,
+                    cx,
+                    |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        this.library_grid = true;
+                        cx.notify();
+                    },
+                ));
+        }
+        header = header
+            .child(
+                div()
+                    .id("import-files")
+                    .cursor_pointer()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.40))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.import_via_dialog(window, cx);
+                    }))
+                    .child("Import…"),
+            )
+            .child(
+                div()
+                    .id("library-open")
+                    .cursor_pointer()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.20))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_document_action(window, cx);
+                    }))
+                    .child("Open Document…"),
+            );
+
         let mut col = div()
             .flex()
             .flex_col()
             .gap_2()
             .p_4()
             .text_color(gpui::white())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(div().text_xl().child(if self.library_trash {
-                        "Trash"
-                    } else {
-                        "Hippocodex Library"
-                    }))
-                    .child(
-                        div()
-                            .id("import-files")
-                            .cursor_pointer()
-                            .px_2()
-                            .border_1()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.import_via_dialog(window, cx);
-                            }))
-                            .child("Import…"),
-                    )
-                    .child(
-                        div()
-                            .id("library-open")
-                            .cursor_pointer()
-                            .px_2()
-                            .border_1()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_document_action(window, cx);
-                            }))
-                            .child("Open Document…"),
-                    ),
-            )
+            .child(header)
             .child(
                 div()
                     .id("library-search")
                     .cursor_pointer()
+                    .w_full()
                     .min_w(px(280.0))
                     .px_2()
                     .py_1()
-                    .bg(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.15))
+                    .bg(gpui::hsla(0.0, 0.0, 1.0, 0.08))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.search_active = true;
                         cx.notify();
@@ -63,7 +716,101 @@ impl AppView {
             );
 
         if let Some(status) = &self.status {
-            col = col.child(status.clone());
+            col = col.child(
+                div()
+                    .text_sm()
+                    .text_color(gpui::rgb(0xaaaaaa))
+                    .child(status.clone()),
+            );
+        }
+
+        // Empty-trash action (trash scope, nothing selected required).
+        if self.library_trash && !searching && !doc_rows.is_empty() {
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1())
+                    .child(small_button(
+                        "empty-trash".into(),
+                        "Empty trash",
+                        true,
+                        cx,
+                        move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                            let count = this.library_rows().len();
+                            this.library_confirm = Some(LibraryConfirm::EmptyTrash(count));
+                            cx.notify();
+                        },
+                    )),
+            );
+        }
+
+        // Bulk-action bar for multi-select.
+        if !searching && !self.library_checked.is_empty() {
+            let n = self.library_checked.len();
+            let checked_ids: Vec<DocumentId> = self.library_checked.iter().copied().collect();
+            let mut bar = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+                .child(div().flex_none().child(format!("{n} selected")));
+            if self.library_trash {
+                let ids_restore = checked_ids.clone();
+                let ids = checked_ids.clone();
+                bar = bar
+                    .child(small_button(
+                        "bulk-restore".into(),
+                        "Restore",
+                        false,
+                        cx,
+                        move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                            if let Ok(mut store) = this.store.lock() {
+                                for id in &ids_restore {
+                                    let _ = store.restore_document(*id);
+                                }
+                            }
+                            this.library_checked.clear();
+                            this.refresh_docs();
+                            cx.notify();
+                        },
+                    ))
+                    .child(small_button(
+                        "bulk-delete-forever".into(),
+                        "Delete forever",
+                        true,
+                        cx,
+                        move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                            this.library_confirm = Some(LibraryConfirm::DeleteForever(ids.clone()));
+                            cx.notify();
+                        },
+                    ));
+            } else {
+                bar = bar.child(small_button(
+                    "bulk-trash".into(),
+                    "Move to trash",
+                    false,
+                    cx,
+                    move |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                        this.library_confirm = Some(LibraryConfirm::Trash(checked_ids.clone()));
+                        cx.notify();
+                    },
+                ));
+            }
+            bar = bar.child(small_button(
+                "bulk-clear".into(),
+                "Clear",
+                false,
+                cx,
+                |this: &mut AppView, _w: &mut Window, cx: &mut Context<AppView>| {
+                    this.library_checked.clear();
+                    cx.notify();
+                },
+            ));
+            col = col.child(bar);
         }
 
         let mut list_col = div()
@@ -76,16 +823,26 @@ impl AppView {
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll);
 
-        if !self.query.is_empty() {
+        if searching {
             if self.hits.is_empty() {
-                list_col = list_col.child("No results");
+                list_col = list_col.child(
+                    div()
+                        .w_full()
+                        .py_8()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(gpui::rgb(0x888888))
+                        .child(format!("No results for “{}”", self.query)),
+                );
             }
             for (i, hit) in self.hits.clone().iter().enumerate() {
                 let doc_id = hit.document;
                 let page = hit.page;
+                let name = self.doc_name(doc_id);
                 let label = format!(
                     "{} · p{} — {}",
-                    self.doc_name(doc_id),
+                    name,
                     page.map(|p| (p + 1).to_string())
                         .unwrap_or_else(|| "?".into()),
                     hit.snippet
@@ -94,114 +851,175 @@ impl AppView {
                     div()
                         .id(format!("hit-{i}"))
                         .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_2()
                         .px_2()
+                        .py_2()
+                        .rounded_md()
+                        .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.06)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_document(doc_id, page.map(|p| p as usize), window, cx);
                         }))
-                        .child(label),
+                        .child(doc_icon_img(
+                            crate::icons::doc_icon_for_filename(
+                                &name,
+                                crate::icons::DocIconStyle::Classic,
+                                16,
+                            ),
+                            16.0,
+                        ))
+                        .child(div().flex_1().min_w_0().child(label)),
                 );
             }
-        } else {
-            let doc_rows: Vec<DocumentRecord> = if self.library_trash {
-                self.store
-                    .lock()
-                    .ok()
-                    .and_then(|s| s.list_documents(true).ok())
-                    .map(|v| v.into_iter().filter(|d| d.trashed).collect())
-                    .unwrap_or_default()
-            } else {
-                self.docs.clone()
-            };
-            if doc_rows.is_empty() {
-                list_col = list_col.child(if self.library_trash {
-                    "Trash is empty."
-                } else {
-                    "No documents yet — use Import… or drag files onto the window."
-                });
+        } else if doc_rows.is_empty() {
+            list_col = list_col.child(self.library_empty_state(cx));
+        } else if self.library_grid {
+            let mut grid = div().flex().flex_col().gap_3().p_1();
+            for chunk in doc_rows.chunks(4) {
+                let mut row_div = div().flex().flex_row().gap_3();
+                for doc in chunk {
+                    row_div = row_div.child(self.library_card(doc, cx));
+                }
+                grid = grid.child(row_div);
             }
-            for doc in doc_rows {
-                let row = div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .child(doc_icon_img(
-                        crate::icons::doc_icon_for_filename(
-                            &doc.display_name,
-                            crate::icons::DocIconStyle::Classic,
-                            16,
-                        ),
-                        16.0,
-                    ))
-                    .child(
-                        div()
-                            .id(format!("doc-{}", doc.id))
-                            .cursor_pointer()
-                            .flex_1()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_document(doc.id, None, window, cx);
-                            }))
-                            .child(format!(
-                                "{} — {} page(s)",
-                                doc.display_name,
-                                doc.page_count.unwrap_or(0)
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id(format!("trash-{}", doc.id))
-                            .cursor_pointer()
-                            .px_2()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Ok(mut store) = this.store.lock() {
-                                    if this.library_trash {
-                                        let _ = store.restore_document(doc.id);
-                                    } else {
-                                        let _ = store.trash_document(doc.id);
-                                    }
-                                }
-                                this.refresh_docs();
-                                cx.notify();
-                            }))
-                            .child(if self.library_trash {
-                                "Restore"
-                            } else {
-                                "Trash"
-                            }),
-                    );
-                list_col = list_col.child(row);
+            list_col = list_col.child(grid);
+        } else {
+            for doc in &doc_rows {
+                list_col = list_col.child(self.library_row(doc, cx));
             }
         }
 
         let mut notes_col = div().flex().flex_col().gap_1().child(
-            div().flex().items_center().gap_3().child("Notes").child(
-                div()
-                    .id("note-new")
-                    .cursor_pointer()
-                    .px_2()
-                    .border_1()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.create_note(window, cx);
-                    }))
-                    .child("New note"),
-            ),
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().font_weight(gpui::FontWeight::BOLD).child("Notes"))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(gpui::rgb(0x888888))
+                        .child(format!("{} notes", self.notes_list.len())),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .id("note-new")
+                        .cursor_pointer()
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.25))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.create_note(window, cx);
+                        }))
+                        .child("New note"),
+                ),
         );
         for note in self.notes_list.clone() {
             notes_col = notes_col.child(
                 div()
                     .id(format!("note-{}", note.id))
                     .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.06)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_note(note.id, window, cx);
                     }))
-                    .child(format!(
-                        "{} (rev {})",
-                        note.title.clone().unwrap_or_else(|| "Untitled".into()),
-                        note.revision
-                    )),
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(note.title.clone().unwrap_or_else(|| "Untitled".into())),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(gpui::rgb(0x888888))
+                            .child(format!("rev {}", note.revision)),
+                    ),
             );
         }
-        col.child(list_col).child(notes_col).into_any()
+
+        let overlay = self.library_confirm_overlay(cx);
+        col.child(list_col)
+            .child(notes_col)
+            .child(overlay)
+            .into_any()
+    }
+
+    fn library_empty_state(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.library_trash {
+            return div()
+                .w_full()
+                .py_16()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .child(icon_el("trash", 36.0))
+                .child(div().child("Trash is empty"))
+                .into_any();
+        }
+        div()
+            .w_full()
+            .py_16()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .child(icon_el("book", 36.0))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child("No documents in your library yet"),
+            )
+            .child(
+                div().text_sm().text_color(gpui::rgb(0x888888)).child(
+                    "Import files to search and annotate them — or open one without importing.",
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("empty-import")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.40))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.import_via_dialog(window, cx);
+                            }))
+                            .child("Import…"),
+                    )
+                    .child(
+                        div()
+                            .id("empty-open")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.20))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_document_action(window, cx);
+                            }))
+                            .child("Open Document…"),
+                    ),
+            )
+            .into_any()
     }
 }

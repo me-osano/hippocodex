@@ -69,6 +69,20 @@ enum PaletteAction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LibrarySort {
+    Recent,
+    Title,
+    Pages,
+    Size,
+}
+
+enum LibraryConfirm {
+    Trash(Vec<DocumentId>),
+    DeleteForever(Vec<DocumentId>),
+    EmptyTrash(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsTab {
     Appearance,
     Reading,
@@ -107,6 +121,12 @@ pub struct AppView {
     sidebar_width: f32,
     resize_drag: Option<(f32, f32)>, // (start_x, start_width)
     library_trash: bool,
+    library_sort: LibrarySort,
+    library_grid: bool,
+    library_checked: std::collections::HashSet<DocumentId>,
+    library_rename: Option<DocumentId>,
+    library_rename_draft: String,
+    library_confirm: Option<LibraryConfirm>,
     docs: Vec<DocumentRecord>,
     notes_list: Vec<hippo_store::NoteRecord>,
     query: String,
@@ -190,6 +210,12 @@ impl AppView {
             sidebar_width,
             resize_drag: None,
             library_trash: false,
+            library_sort: LibrarySort::Recent,
+            library_grid: false,
+            library_checked: std::collections::HashSet::new(),
+            library_rename: None,
+            library_rename_draft: String::new(),
+            library_confirm: None,
             docs: Vec::new(),
             notes_list: Vec::new(),
             query: String::new(),
@@ -500,6 +526,29 @@ impl Render for AppView {
                         _ => {
                             if !modified && let Some(chars) = &ks.key_char {
                                 this.ws_name_input.push_str(chars);
+                            }
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
+                if let Some(doc_id) = this.library_rename {
+                    match ks.key.as_str() {
+                        "escape" => {
+                            this.library_rename = None;
+                            this.library_rename_draft.clear();
+                        }
+                        "backspace" => {
+                            this.library_rename_draft.pop();
+                        }
+                        "enter" => {
+                            let draft = std::mem::take(&mut this.library_rename_draft);
+                            this.library_rename = None;
+                            this.commit_library_rename(doc_id, &draft, cx);
+                        }
+                        _ => {
+                            if !modified && let Some(chars) = &ks.key_char {
+                                this.library_rename_draft.push_str(chars);
                             }
                         }
                     }
