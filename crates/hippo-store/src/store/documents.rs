@@ -136,6 +136,73 @@ impl Store {
         }
         Ok(())
     }
+
+    /// Set a document's display title (library rename). The stored
+    /// `display_name` (original filename) is kept for icons/extension.
+    pub fn rename_document(&mut self, id: DocumentId, title: &str) -> Result<(), StoreError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(StoreError::InvalidName(
+                "document title must not be empty".into(),
+            ));
+        }
+        let n = self.conn.execute(
+            "UPDATE documents SET title = ?2 WHERE id = ?1",
+            params![id as i64, title],
+        )?;
+        if n == 0 {
+            return Err(StoreError::DocumentNotFound(id));
+        }
+        Ok(())
+    }
+
+    /// Permanently delete a document and its dependent rows. Linked
+    /// notes survive, unlinked (`doc_id = NULL`). The blob file and
+    /// `blobs` row are removed only when nothing else references them.
+    pub fn delete_document(&mut self, id: DocumentId) -> Result<(), StoreError> {
+        let hex: String = self.conn.query_row(
+            "SELECT blob_sha256 FROM documents WHERE id = ?1",
+            params![id as i64],
+            |r| r.get(0),
+        )?;
+        let tx = self.conn.transaction()?;
+        for sql in [
+            "DELETE FROM pages_fts WHERE doc_id = ?1",
+            "DELETE FROM page_texts WHERE doc_id = ?1",
+            "DELETE FROM marks WHERE doc_id = ?1",
+            "DELETE FROM bookmarks WHERE doc_id = ?1",
+            "DELETE FROM reading_state WHERE doc_id = ?1",
+            "DELETE FROM doc_collections WHERE doc_id = ?1",
+            "DELETE FROM doc_tags WHERE doc_id = ?1",
+            "DELETE FROM jobs WHERE doc_id = ?1",
+        ] {
+            tx.execute(sql, params![id as i64])?;
+        }
+        tx.execute(
+            "UPDATE notes SET doc_id = NULL WHERE doc_id = ?1",
+            params![id as i64],
+        )?;
+        tx.execute("DELETE FROM documents WHERE id = ?1", params![id as i64])?;
+        let doc_refs: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM documents WHERE blob_sha256 = ?1",
+            params![hex],
+            |r| r.get(0),
+        )?;
+        let note_refs: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM note_attachments WHERE blob_sha256 = ?1",
+            params![hex],
+            |r| r.get(0),
+        )?;
+        let collect_blob = doc_refs == 0 && note_refs == 0;
+        if collect_blob {
+            tx.execute("DELETE FROM blobs WHERE sha256 = ?1", params![hex])?;
+        }
+        tx.commit()?;
+        if collect_blob && let Ok(hash) = BlobHash::from_hex(&hex) {
+            let _ = self.blobs.remove(hash);
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn row_to_document(row: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentRecord> {

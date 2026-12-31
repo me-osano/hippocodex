@@ -59,6 +59,31 @@ impl BlobStore {
         self.put_reader(fs::File::open(src)?)
     }
 
+    /// Hash a file without storing it (library membership check on open:
+    /// opening a document must not import it).
+    pub fn hash_file(&self, src: &Path) -> Result<BlobHash, StoreError> {
+        let mut reader = fs::File::open(src)?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok(BlobHash(hasher.finalize().into()))
+    }
+
+    /// Remove a blob file if present (missing is not an error).
+    pub fn remove(&self, hash: BlobHash) -> Result<(), StoreError> {
+        match fs::remove_file(self.path_for(hash)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Stream `reader` into the store, hashing as we copy. The temp file is
     /// renamed to its content-derived destination (correct by construction);
     /// callers verifying an expected hash compare the returned value.

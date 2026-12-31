@@ -461,3 +461,47 @@ fn document_by_hash_and_recent_ordering() {
     let _ = b;
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rename_delete_and_hash_file() {
+    let dir = temp_workspace("rename-delete");
+    let mut store = Store::open(&dir).unwrap();
+    let doc = store.import_bytes(b"pdf-bytes", meta()).unwrap();
+
+    // hash_file agrees with the stored blob without storing anything.
+    let src = dir.join("loose.pdf");
+    fs::write(&src, b"pdf-bytes").unwrap();
+    assert_eq!(store.blobs().hash_file(&src).unwrap(), doc.blob);
+
+    // Rename sets the display title; blank names are rejected.
+    store.rename_document(doc.id, "  Renamed Paper  ").unwrap();
+    assert_eq!(
+        store
+            .get_document(doc.id)
+            .unwrap()
+            .unwrap()
+            .title
+            .as_deref(),
+        Some("Renamed Paper")
+    );
+    assert!(store.rename_document(doc.id, "   ").is_err());
+
+    // A linked note survives deletion, unlinked.
+    let linked = store
+        .create_note(
+            Some(doc.id),
+            None,
+            r#"{"type":"doc","content":[]}"#,
+            "linked gamma",
+        )
+        .unwrap();
+
+    // Delete: doc + FTS rows gone, blob collected, note kept standalone.
+    store.delete_document(doc.id).unwrap();
+    assert!(store.get_document(doc.id).unwrap().is_none());
+    assert!(store.search("needle-spike-42", 10).unwrap().is_empty());
+    assert!(!store.blobs().contains(doc.blob));
+    assert_eq!(store.get_note(linked.id).unwrap().unwrap().doc_id, None);
+    assert!(store.delete_document(doc.id).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
