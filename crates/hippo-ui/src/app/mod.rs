@@ -25,6 +25,7 @@ mod actions;
 mod home;
 mod library;
 mod palette;
+mod settings;
 mod sidebar;
 mod titlebar;
 mod util;
@@ -61,9 +62,20 @@ enum PaletteAction {
     ToggleSidebar,
     ImportFiles,
     NewNote,
+    OpenSettings,
     OpenDocument(DocumentId),
     OpenNote(i64),
     ActivateTab(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsTab {
+    Appearance,
+    Reading,
+    Workspaces,
+    Shortcuts,
+    App,
+    About,
 }
 
 struct PaletteItem {
@@ -82,6 +94,11 @@ pub struct AppView {
     palette_open: bool,
     palette_query: String,
     palette_index: usize,
+    settings_open: bool,
+    settings_tab: SettingsTab,
+    settings_scroll: ScrollHandle,
+    ui_font: String,
+    pdf_supersample: f32,
     _instance: Option<crate::single_instance::InstanceHandle>,
     tabs: Vec<Tab>,
     active: usize,
@@ -119,7 +136,7 @@ impl AppView {
                 .open_active_store()
                 .expect("open active workspace store"),
         ));
-        let (sidebar_open, sidebar_width) = {
+        let (sidebar_open, sidebar_width, ui_font, pdf_supersample) = {
             let guard = store.lock().expect("store poisoned");
             let open = guard
                 .get_setting("ui.sidebar_open")
@@ -134,7 +151,8 @@ impl AppView {
                 .and_then(|v| v.parse::<f32>().ok())
                 .unwrap_or(SIDEBAR_DEFAULT)
                 .clamp(SIDEBAR_MIN, SIDEBAR_MAX);
-            (open, width)
+            let (ui_font, pdf_supersample) = settings::load_preferences(&guard);
+            (open, width, ui_font, pdf_supersample)
         };
         let mut view = Self {
             store,
@@ -146,6 +164,11 @@ impl AppView {
             palette_open: false,
             palette_query: String::new(),
             palette_index: 0,
+            settings_open: false,
+            settings_tab: SettingsTab::Appearance,
+            settings_scroll: ScrollHandle::new(),
+            ui_font,
+            pdf_supersample,
             _instance: instance,
             tabs: vec![
                 Tab {
@@ -184,7 +207,8 @@ impl AppView {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Document".into());
-            let tab_view = Self::direct_tab_view(&path, avail, cx);
+            let tab_view =
+                Self::direct_tab_view(&path, avail, Some(view.effective_supersample()), cx);
             let id = view.next_tab_id;
             view.next_tab_id += 1;
             view.tabs.push(Tab {
@@ -325,11 +349,13 @@ impl Render for AppView {
             div().into_any()
         };
 
+        let settings_overlay = self.render_settings_overlay(window, cx);
+
         div()
             .id("app-root")
             .relative()
             .size_full()
-            .font_family(crate::fonts::UI_FONT_FAMILY)
+            .font_family(self.ui_font.clone())
             .flex()
             .flex_col()
             .track_focus(&self.focus)
@@ -383,6 +409,19 @@ impl Render for AppView {
                                 cx.notify();
                             }
                         }
+                    }
+                    return;
+                }
+                if modified && ks.key == "," {
+                    this.toggle_settings(window, cx);
+                    return;
+                }
+                if this.settings_open && !this.ws_creating {
+                    // Panel is modal-ish: swallow keys (Esc closes) so
+                    // typing does not leak into library search behind it.
+                    if ks.key == "escape" {
+                        this.settings_open = false;
+                        cx.notify();
                     }
                     return;
                 }
@@ -473,5 +512,6 @@ impl Render for AppView {
                     .child(body),
             )
             .child(palette_overlay)
+            .child(settings_overlay)
     }
 }

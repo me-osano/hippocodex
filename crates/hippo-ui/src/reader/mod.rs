@@ -137,7 +137,7 @@ struct FindHit {
 
 impl ReaderView {
     pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
-        Self::new_with_persistence(path, None, None, None, cx)
+        Self::new_with_persistence(path, None, None, None, None, cx)
     }
 
     pub fn new_with_persistence(
@@ -148,6 +148,8 @@ impl ReaderView {
         )>,
         initial_page: Option<usize>,
         avail_width: Option<f32>,
+        // Supersample override from app settings; `None` = env/default.
+        supersample_override: Option<f32>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.spawn(async move |this, cx| {
@@ -252,7 +254,7 @@ impl ReaderView {
             tiles_sharp_widths: HashMap::new(),
             avail_width,
             outline_entries: Vec::new(),
-            supersample: supersample(),
+            supersample: supersample_override.unwrap_or_else(supersample),
         }
     }
 

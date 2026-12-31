@@ -24,6 +24,11 @@ impl AppView {
                 section: "Actions",
                 action: PaletteAction::NewNote,
             },
+            PaletteItem {
+                label: "Open settings".into(),
+                section: "Actions",
+                action: PaletteAction::OpenSettings,
+            },
         ];
         if !self.library_trash {
             items.push(PaletteItem {
@@ -109,6 +114,10 @@ impl AppView {
                 self.import_via_dialog(window, cx);
             }
             PaletteAction::NewNote => self.create_note(window, cx),
+            PaletteAction::OpenSettings => {
+                self.settings_open = true;
+                cx.notify();
+            }
             PaletteAction::OpenDocument(id) => self.open_document(id, None, window, cx),
             PaletteAction::OpenNote(id) => self.open_note(id, window, cx),
             PaletteAction::ActivateTab(idx) => self.activate_tab(idx, window, cx),

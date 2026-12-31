@@ -190,12 +190,14 @@ impl AppView {
                 } else {
                     52.0
                 };
+            let supersample = self.effective_supersample();
             let reader = cx.new(|cx| {
                 ReaderView::new_with_persistence(
                     blob_path,
                     Some((self.store.clone(), doc_id)),
                     initial_page,
                     Some(avail),
+                    Some(supersample),
                     cx,
                 )
             });
@@ -330,6 +332,7 @@ impl AppView {
                         52.0
                     },
             ),
+            Some(self.effective_supersample()),
             cx,
         );
         let id = self.next_tab_id;
@@ -376,6 +379,7 @@ impl AppView {
     pub(super) fn direct_tab_view(
         path: &PathBuf,
         avail: Option<f32>,
+        supersample: Option<f32>,
         cx: &mut Context<Self>,
     ) -> TabView {
         let filename = path
@@ -391,9 +395,9 @@ impl AppView {
             });
             return TabView::Notes(entity);
         }
-        TabView::Reader(
-            cx.new(|cx| ReaderView::new_with_persistence(path.clone(), None, None, avail, cx)),
-        )
+        TabView::Reader(cx.new(|cx| {
+            ReaderView::new_with_persistence(path.clone(), None, None, avail, supersample, cx)
+        }))
     }
 
     pub(super) fn doc_name(&self, id: DocumentId) -> String {

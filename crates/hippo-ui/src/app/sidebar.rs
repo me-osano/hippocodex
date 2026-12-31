@@ -92,6 +92,14 @@ impl AppView {
                         this.activate_tab(0, window, cx);
                     },
                 ))
+                .child(div().flex_1())
+                .child(rail_item(
+                    "rail-settings",
+                    "settings",
+                    self.settings_open,
+                    cx,
+                    Self::toggle_settings,
+                ))
                 .into_any();
         }
 
@@ -222,6 +230,13 @@ impl AppView {
                 );
             }
         }
+        col = col.child(self.nav_row(
+            "nav-settings".into(),
+            "Settings",
+            self.settings_open,
+            cx,
+            Self::toggle_settings,
+        ));
         let active_name = self.registry.active().name.clone();
         col = col.child(
             div()
