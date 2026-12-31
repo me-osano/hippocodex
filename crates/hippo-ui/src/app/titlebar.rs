@@ -70,6 +70,29 @@ impl AppView {
                 .child("+"),
         );
 
+        // Ephemeral previews are not in the library yet: offer the
+        // explicit import (v1 external-preview parity).
+        let add_to_library: AnyElement =
+            if matches!(self.tabs[self.active].kind, TabKind::Direct(_)) {
+                div()
+                    .id("tab-add-to-library")
+                    .cursor_pointer()
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.35))
+                    .text_sm()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.add_active_to_library(window, cx);
+                    }))
+                    .child("Add to library")
+                    .into_any()
+            } else {
+                div().into_any()
+            };
+
         div()
             .flex()
             .items_center()
@@ -107,6 +130,7 @@ impl AppView {
                     .child("Hippocodex"),
             )
             .child(strip)
+            .child(add_to_library)
             .child(
                 div()
                     .id("title-search")

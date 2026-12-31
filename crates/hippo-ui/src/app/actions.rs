@@ -30,10 +30,11 @@ impl AppView {
         }
     }
 
+    /// Import files into the library (no tabs opened). Duplicates are
+    /// deduped by content hash inside `import_one`.
     pub(super) fn import_paths(
         &mut self,
         paths: Vec<PathBuf>,
-        open_after: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -42,34 +43,88 @@ impl AppView {
         }
         let store = self.store.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let (messages, ids) = cx
+            let messages = cx
                 .background_executor()
                 .spawn(async move {
                     let mut msgs = Vec::new();
-                    let mut ids = Vec::new();
                     for path in paths {
                         let name = path
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_else(|| "document".into());
                         match import_one(&store, &path, name) {
-                            Ok(rec) => {
-                                msgs.push(format!("Imported {}", path.display()));
-                                ids.push(rec.id);
-                            }
+                            Ok(_rec) => msgs.push(format!("Imported {}", path.display())),
                             Err(e) => msgs.push(format!("Failed {}: {e}", path.display())),
                         }
                     }
-                    (msgs, ids)
+                    msgs
+                })
+                .await;
+            let _ = this.update_in(cx, |this, _window, cx| {
+                this.refresh_docs();
+                this.status = Some(messages.join(" · "));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Open files WITHOUT importing (v1 external-preview semantics): a
+    /// file whose content is already in the library opens the managed
+    /// copy (reading state/marks persist); anything else opens an
+    /// ephemeral tab that can be added to the library explicitly.
+    pub(super) fn open_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let store = self.store.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let (resolved, skipped) = cx
+                .background_executor()
+                .spawn(async move {
+                    let blobs_root = store
+                        .lock()
+                        .map(|s| s.blobs().root().to_path_buf())
+                        .unwrap_or_default();
+                    let blobs = hippo_store::BlobStore::new(&blobs_root);
+                    let mut resolved = Vec::new();
+                    let mut skipped = Vec::new();
+                    for path in paths {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "document".into());
+                        if !is_pdf_name(&name) && !hippo_formats::is_supported(&name) {
+                            skipped.push(name);
+                            continue;
+                        }
+                        let found = blobs
+                            .hash_file(&path)
+                            .ok()
+                            .and_then(|h| {
+                                store.lock().ok().and_then(|s| s.document_by_hash(h).ok())
+                            })
+                            .flatten()
+                            .map(|d| d.id);
+                        resolved.push((path, found));
+                    }
+                    (resolved, skipped)
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.refresh_docs();
-                this.status = Some(messages.join(" · "));
-                if open_after {
-                    for id in ids {
-                        this.open_document(id, None, window, cx);
+                for (path, found) in resolved {
+                    match found {
+                        Some(id) => this.open_document(id, None, window, cx),
+                        None => this.open_direct_path(path, window, cx),
                     }
+                }
+                if !skipped.is_empty() {
+                    this.status = Some(format!("Unsupported: {}", skipped.join(", ")));
                 }
                 cx.notify();
             });
@@ -77,26 +132,21 @@ impl AppView {
         .detach();
     }
 
-    pub(super) fn prompt_import(
-        &mut self,
-        open_after: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn prompt_paths(&mut self, title: &str, import: bool, window: &Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(if open_after {
-                "Open documents".into()
-            } else {
-                "Import documents".into()
-            }),
+            prompt: Some(title.into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.import_paths(paths, open_after, window, cx);
+                    if import {
+                        this.import_paths(paths, window, cx);
+                    } else {
+                        this.open_paths(paths, window, cx);
+                    }
                 });
             }
         })
@@ -104,7 +154,46 @@ impl AppView {
     }
 
     pub(super) fn import_via_dialog(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.prompt_import(false, window, cx);
+        self.prompt_paths("Import documents", true, window, cx);
+    }
+
+    /// Copy the currently previewed external (Direct) document into the
+    /// library and continue reading the managed copy (v1 parity).
+    pub(super) fn add_active_to_library(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(TabKind::Direct(path)) = self.tabs.get(self.active).map(|t| t.kind.clone()) else {
+            return;
+        };
+        let old_tab_id = self.tabs[self.active].id;
+        let store = self.store.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let imported = cx
+                .background_executor()
+                .spawn(async move {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "document".into());
+                    import_one(&store, &path, name).map(|rec| rec.id)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match imported {
+                    Ok(id) => {
+                        this.refresh_docs();
+                        if let Some(idx) = this.tabs.iter().position(|t| t.id == old_tab_id) {
+                            this.close_tab(idx, window, cx);
+                        }
+                        this.open_document(id, None, window, cx);
+                        this.status = Some("Added to library.".into());
+                    }
+                    Err(e) => {
+                        this.status = Some(format!("Could not add to library: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ---- tabs ----
@@ -349,7 +438,7 @@ impl AppView {
     }
 
     /// Poll the single-instance queue forever (detached task): forwarded
-    /// files open as (or activate) direct tabs in this window.
+    /// files open (managed copy if in library, else ephemeral) here.
     pub fn start_instance_poller(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(instance) = &self._instance else {
             return;
@@ -366,9 +455,7 @@ impl AppView {
                 };
                 if !paths.is_empty() {
                     let _ = this.update_in(cx, |this, window, cx| {
-                        for p in paths {
-                            this.open_direct_path(p, window, cx);
-                        }
+                        this.open_paths(paths, window, cx);
                     });
                 }
             }
@@ -434,7 +521,7 @@ impl AppView {
     }
 
     pub(super) fn open_document_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt_import(true, window, cx);
+        self.prompt_paths("Open documents", false, window, cx);
     }
 
     pub(super) fn switch_workspace(

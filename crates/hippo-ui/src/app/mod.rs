@@ -203,18 +203,71 @@ impl AppView {
         view.refresh_docs();
         if let Some(path) = initial_file {
             let avail = window_width.map(|w| w - if sidebar_open { sidebar_width } else { 52.0 });
-            let label = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Document".into());
-            let tab_view =
-                Self::direct_tab_view(&path, avail, Some(view.effective_supersample()), cx);
+            // Managed-if-present (same semantics as `open_paths`): a file
+            // already in the library opens its managed copy; otherwise an
+            // ephemeral preview tab — never an implicit import.
+            let managed: Option<(DocumentId, TabView, String)> = {
+                let found = {
+                    let store = view.store.lock().expect("store poisoned");
+                    let blobs = hippo_store::BlobStore::new(store.blobs().root());
+                    blobs
+                        .hash_file(&path)
+                        .ok()
+                        .and_then(|h| store.document_by_hash(h).ok())
+                        .flatten()
+                };
+                found.and_then(|rec| {
+                    let store = view.store.lock().ok()?;
+                    if util::is_pdf_name(&rec.display_name) {
+                        let blob_path = store.blobs().path_for(rec.blob);
+                        drop(store);
+                        let reader = cx.new(|cx| {
+                            ReaderView::new_with_persistence(
+                                blob_path,
+                                Some((view.store.clone(), rec.id)),
+                                None,
+                                avail,
+                                Some(view.effective_supersample()),
+                                cx,
+                            )
+                        });
+                        Some((rec.id, TabView::Reader(reader), rec.display_name.clone()))
+                    } else {
+                        let bytes = store.blobs().read(rec.blob).ok()?;
+                        drop(store);
+                        let epdoc = util::ephemeral_document(&bytes, &rec.display_name)?;
+                        let entity = cx.new(|cx| {
+                            crate::notes_view::NotesView::new(
+                                epdoc,
+                                Some(rec.display_name.clone()),
+                                None,
+                                None,
+                                0,
+                                cx,
+                            )
+                        });
+                        Some((rec.id, TabView::Notes(entity), rec.display_name.clone()))
+                    }
+                })
+            };
+            let (kind, label, tab_view) = match managed {
+                Some((doc_id, tab_view, label)) => (TabKind::Document(doc_id), label, tab_view),
+                None => {
+                    let label = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "Document".into());
+                    let tab_view =
+                        Self::direct_tab_view(&path, avail, Some(view.effective_supersample()), cx);
+                    (TabKind::Direct(path), label, tab_view)
+                }
+            };
             let id = view.next_tab_id;
             view.next_tab_id += 1;
             view.tabs.push(Tab {
                 id,
                 label,
-                kind: TabKind::Direct(path),
+                kind,
                 view: tab_view,
             });
             view.active = view.tabs.len() - 1;
@@ -497,7 +550,13 @@ impl Render for AppView {
                 move |paths: &ExternalPaths, _, cx| {
                     let paths = paths.paths().to_vec();
                     let _ = weak.update_in(cx, |this, window, cx| {
-                        this.import_paths(paths, true, window, cx)
+                        // v1 semantics: drop one file to open it (no
+                        // import); drop several to import them.
+                        if paths.len() <= 1 {
+                            this.open_paths(paths, window, cx);
+                        } else {
+                            this.import_paths(paths, window, cx);
+                        }
                     });
                 }
             })
