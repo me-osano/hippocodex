@@ -18,6 +18,40 @@ fn doc_meta(doc: &DocumentRecord) -> String {
     parts.join(" · ")
 }
 
+fn search_result_text(
+    name: &str,
+    location: &str,
+    snippet: &str,
+    range: Option<(u32, u32)>,
+) -> AnyElement {
+    let mut row = div()
+        .flex()
+        .flex_wrap()
+        .text_sm()
+        .child(format!("{name} · {location} — "));
+    if let Some((start, end)) = range {
+        let chars: Vec<char> = snippet.chars().collect();
+        let start = (start as usize).min(chars.len());
+        let end = (end as usize).min(chars.len());
+        if start < end {
+            row = row
+                .child(chars[..start].iter().collect::<String>())
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme().check_on_border)
+                        .child(chars[start..end].iter().collect::<String>()),
+                )
+                .child(chars[end..].iter().collect::<String>());
+        } else {
+            row = row.child(snippet.to_owned());
+        }
+    } else {
+        row = row.child(snippet.to_owned());
+    }
+    row.into_any()
+}
+
 fn library_seg<F>(
     id: &str,
     label: &str,
@@ -120,8 +154,18 @@ impl AppView {
     fn library_note_rows(&self) -> Vec<hippo_store::NoteSummary> {
         if self.library_trash {
             Vec::new()
-        } else {
+        } else if self.query.trim().is_empty() {
             self.notes_list.clone()
+        } else {
+            self.note_hits
+                .iter()
+                .filter_map(|hit| {
+                    self.notes_list
+                        .iter()
+                        .find(|note| note.id == hit.note_id)
+                        .cloned()
+                })
+                .collect()
         }
     }
 
@@ -640,17 +684,13 @@ impl AppView {
     }
 
     pub(super) fn render_library(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let searching = !self.query.is_empty();
+        let searching = !self.query.trim().is_empty();
         let doc_rows: Vec<DocumentRecord> = if searching {
             Vec::new()
         } else {
             self.library_rows()
         };
-        let note_rows = if searching {
-            Vec::new()
-        } else {
-            self.library_note_rows()
-        };
+        let note_rows = self.library_note_rows();
         if self.library_selected.is_none()
             && let Some(first) = doc_rows.first()
         {
@@ -992,7 +1032,7 @@ impl AppView {
                 let location = page
                     .map(|p| format!("p{}", p + 1))
                     .unwrap_or_else(|| "title".into());
-                let label = format!("{name} · {location} — {}", hit.snippet);
+                let result = search_result_text(&name, &location, &hit.snippet, hit.snippet_range);
                 list_col = list_col.child(
                     div()
                         .id(format!("hit-{i}"))
@@ -1015,7 +1055,7 @@ impl AppView {
                             ),
                             16.0,
                         ))
-                        .child(div().flex_1().min_w_0().child(label)),
+                        .child(div().flex_1().min_w_0().child(result)),
                 );
             }
         } else if doc_rows.is_empty() && note_rows.is_empty() {

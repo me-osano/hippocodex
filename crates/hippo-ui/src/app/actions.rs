@@ -50,6 +50,7 @@ impl AppView {
         let query = self.query.trim().to_owned();
         if query.is_empty() {
             self.hits.clear();
+            self.note_hits.clear();
             if self
                 .status
                 .as_deref()
@@ -74,7 +75,9 @@ impl AppView {
                 .background_executor()
                 .spawn(async move {
                     let store = store.lock().map_err(|error| error.to_string())?;
-                    store.search(&query, 20).map_err(|error| error.to_string())
+                    let documents = store.search(&query, 20).map_err(|e| e.to_string())?;
+                    let notes = store.search_notes(&query, 20).map_err(|e| e.to_string())?;
+                    Ok::<_, String>((documents, notes))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -84,8 +87,9 @@ impl AppView {
                     == generation
                 {
                     match result {
-                        Ok(hits) => {
+                        Ok((hits, note_hits)) => {
                             this.hits = hits;
+                            this.note_hits = note_hits;
                             if this
                                 .status
                                 .as_deref()
@@ -96,6 +100,7 @@ impl AppView {
                         }
                         Err(error) => {
                             this.hits.clear();
+                            this.note_hits.clear();
                             this.status = Some(format!("Search failed: {error}"));
                         }
                     }

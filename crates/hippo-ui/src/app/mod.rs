@@ -285,6 +285,7 @@ pub struct AppView {
     search_mouse_selecting: bool,
     search_generation: Arc<AtomicU64>,
     hits: Vec<SearchHit>,
+    note_hits: Vec<hippo_store::NoteHit>,
     list_scroll: ScrollHandle,
     home_scroll: ScrollHandle,
     focus: FocusHandle,
@@ -383,6 +384,7 @@ impl AppView {
             search_mouse_selecting: false,
             search_generation: Arc::new(AtomicU64::new(0)),
             hits: Vec::new(),
+            note_hits: Vec::new(),
             list_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -903,19 +905,29 @@ mod tests {
             view.pending_session_restore = false;
             view
         });
-        view.update(cx, |view, _| {
-            view.store
-                .lock()
-                .unwrap()
-                .import_bytes(
-                    b"library-search-ui",
-                    hippo_store::ImportMeta {
-                        display_name: "needle-file.pdf".into(),
-                        page_texts: vec![(0, "body contains needle".into())],
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
+        let matching_note_id = view.update(cx, |view, cx| {
+            let matching_note_id = {
+                let mut store = view.store.lock().unwrap();
+                store
+                    .import_bytes(
+                        b"library-search-ui",
+                        hippo_store::ImportMeta {
+                            display_name: "needle-file.pdf".into(),
+                            page_texts: vec![(0, "body contains needle".into())],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                let matching = store
+                    .create_note(None, Some("Matching note"), "{}", "needle note body")
+                    .unwrap();
+                store
+                    .create_note(None, Some("Unrelated note"), "{}", "unrelated note body")
+                    .unwrap();
+                matching.id
+            };
+            view.refresh_docs(cx);
+            matching_note_id
         });
 
         let bounds = cx
@@ -935,6 +947,9 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert!(view.hits.iter().any(|hit| hit.page == Some(0)));
             assert!(view.hits.iter().any(|hit| hit.page.is_none()));
+            assert_eq!(view.note_hits.len(), 1);
+            assert_eq!(view.note_hits[0].note_id, matching_note_id);
+            assert_eq!(view.notes_list.len(), 2);
         });
 
         drop(view);
