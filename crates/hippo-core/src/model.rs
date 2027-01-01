@@ -33,8 +33,8 @@ pub struct TextLocator {
     pub char_range: Option<(u32, u32)>,
 }
 
-/// A library search hit with snippet provenance: `char_range` indexes into
-/// the stored page text so the snippet is sliced, never generated.
+/// A library search hit. Body-match `char_range` indexes the exact matched
+/// text in the stored page; title matches have no page or range.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SearchHit {
     pub document: DocumentId,

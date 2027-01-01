@@ -55,7 +55,10 @@ fn import_search_and_dedupe() {
 
     // FTS phrase + title search, invalid syntax is a typed error (no panic).
     assert_eq!(store.search("\"needle again\"", 10).unwrap().len(), 1);
-    assert_eq!(store.search("paper", 10).unwrap().len(), 2);
+    let title_hits = store.search("paper", 10).unwrap();
+    assert_eq!(title_hits.len(), 1);
+    assert_eq!(title_hits[0].page, None);
+    assert_eq!(title_hits[0].snippet, "paper.pdf");
     assert!(store.search("AND (", 10).is_err());
 
     // Same bytes again: shared blob, distinct document row.
@@ -63,6 +66,67 @@ fn import_search_and_dedupe() {
     assert_ne!(doc2.id, doc.id);
     assert_eq!(doc2.blob, doc.blob);
     assert_eq!(store.list_documents(false).unwrap().len(), 2);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn search_provenance_targets_match_in_long_text_with_literal_markers() {
+    let dir = temp_workspace("search-provenance");
+    let mut store = Store::open(&dir).unwrap();
+    let doc = store.import_bytes(b"provenance", meta()).unwrap();
+    let text = format!(
+        "{} needle-spike-42 {} needle-spike-42",
+        "prefix [literal] … ".repeat(20),
+        "middle [literal] … ".repeat(20)
+    );
+    store.set_page_text(doc.id, 0, &text).unwrap();
+
+    let hits = store.search("needle-spike-42", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    let (start, end) = hits[0].char_range.expect("match location");
+    let matched: String = text
+        .chars()
+        .skip(start as usize)
+        .take((end - start) as usize)
+        .collect();
+    assert_eq!(matched, "needle-spike-42");
+    assert!(hits[0].snippet.contains(&matched));
+    assert!(hits[0].snippet.contains("[literal] …"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn search_provenance_matches_fts_diacritics_and_token_boundaries() {
+    let dir = temp_workspace("search-normalization");
+    let mut store = Store::open(&dir).unwrap();
+    let doc = store.import_bytes(b"normalization", meta()).unwrap();
+    store
+        .set_page_text(doc.id, 0, "A café and a foo bar phrase")
+        .unwrap();
+
+    let accent_hit = store.search("cafe", 10).unwrap();
+    let (start, end) = accent_hit[0].char_range.unwrap();
+    assert_eq!(
+        "A café and a foo bar phrase"
+            .chars()
+            .skip(start as usize)
+            .take((end - start) as usize)
+            .collect::<String>(),
+        "café"
+    );
+
+    let phrase_hit = store.search("foo-bar", 10).unwrap();
+    let (start, end) = phrase_hit[0].char_range.unwrap();
+    assert_eq!(
+        "A café and a foo bar phrase"
+            .chars()
+            .skip(start as usize)
+            .take((end - start) as usize)
+            .collect::<String>(),
+        "foo"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
