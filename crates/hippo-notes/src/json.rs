@@ -131,23 +131,69 @@ pub fn node_from_json(v: &Value) -> Node {
 impl Document {
     /// Serialize as `{"doc": <root>, "meta": {...}}` (store body_json shape).
     pub fn to_json(&self) -> Value {
-        serde_json::json!({
-            "doc": node_to_json(&self.root),
-            "meta": serde_json::to_value(&self.meta).unwrap_or(Value::Null),
-        })
+        document_to_json(self)
     }
 
-    pub fn from_json(v: &Value) -> Option<Self> {
-        let root_v = v.get("doc")?;
-        let meta: crate::doc::DocMeta = v
-            .get("meta")
-            .and_then(|m| serde_json::from_value(m.clone()).ok())
-            .unwrap_or_default();
-        Some(Self {
+    /// Parse and validate canonical note JSON, repairing only missing block
+    /// IDs from documents written before stable IDs were introduced.
+    pub fn try_from_json(v: &Value) -> Result<Self, String> {
+        validate_json_limits(v)?;
+        let root_v = v.get("doc").ok_or("note JSON: missing doc")?;
+        let meta = match v.get("meta") {
+            Some(meta) => {
+                serde_json::from_value(meta.clone()).map_err(|e| format!("note JSON meta: {e}"))?
+            }
+            None => crate::doc::DocMeta::default(),
+        };
+        let mut doc = Self {
             root: node_from_json(root_v),
             meta,
-        })
+        };
+        doc.normalize_ids()?;
+        crate::schema::validate(&doc)?;
+        Ok(doc)
     }
+
+    /// Compatibility wrapper; prefer `try_from_json` when reporting load errors.
+    pub fn from_json(v: &Value) -> Option<Self> {
+        Self::try_from_json(v).ok()
+    }
+}
+
+pub fn document_to_json(doc: &Document) -> Value {
+    serde_json::json!({
+        "doc": node_to_json(&doc.root),
+        "meta": serde_json::to_value(&doc.meta).unwrap_or(Value::Null),
+    })
+}
+
+fn validate_json_limits(v: &Value) -> Result<(), String> {
+    let mut stack = vec![(v, 1usize)];
+    while let Some((value, depth)) = stack.pop() {
+        if depth > crate::schema::MAX_DOCUMENT_DEPTH {
+            return Err(format!(
+                "note JSON nesting exceeds {}",
+                crate::schema::MAX_DOCUMENT_DEPTH
+            ));
+        }
+        match value {
+            Value::Array(values) => {
+                stack.extend(values.iter().map(|value| (value, depth + 1)));
+            }
+            Value::Object(values) => {
+                stack.extend(values.values().map(|value| (value, depth + 1)));
+            }
+            _ => {}
+        }
+    }
+    let encoded = serde_json::to_vec(v).map_err(|e| format!("note JSON: {e}"))?;
+    if encoded.len() > crate::schema::MAX_DOCUMENT_JSON_BYTES {
+        return Err(format!(
+            "note JSON exceeds {} byte limit",
+            crate::schema::MAX_DOCUMENT_JSON_BYTES
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -162,6 +208,7 @@ mod tests {
         doc.root.content[0].content[0]
             .marks
             .push(Mark::new("strong"));
+        doc.normalize_ids().unwrap();
         let json = doc.to_json();
         let back = Document::from_json(&json).unwrap();
         assert_eq!(back, doc);
@@ -173,5 +220,50 @@ mod tests {
         let node = node_from_json(&v);
         assert_eq!(node_to_json(&node), v);
         assert_eq!(attr_from_json(&Value::Null), AttrValue::Null);
+    }
+
+    #[test]
+    fn load_repairs_missing_ids_and_rejects_oversized_or_deep_json() {
+        let legacy = serde_json::json!({
+            "doc": {"type": "doc", "content": [
+                {"type": "paragraph", "content": [
+                    {"type": "text", "text": "old"}
+                ]}
+            ]},
+            "meta": {"next_id": 1}
+        });
+        let doc = Document::try_from_json(&legacy).unwrap();
+        assert_eq!(doc.root.content[0].id(), Some("n1"));
+        assert_eq!(doc.meta.next_id, 2);
+
+        let oversized = serde_json::json!({
+            "doc": {"type": "doc", "content": [{
+                "type": "paragraph",
+                "attrs": {"id": "n1"},
+                "content": [{"type": "text", "text": "x".repeat(
+                    crate::schema::MAX_DOCUMENT_JSON_BYTES
+                )}]
+            }]},
+            "meta": {"next_id": 2}
+        });
+        assert!(
+            Document::try_from_json(&oversized)
+                .unwrap_err()
+                .contains("byte limit")
+        );
+
+        let mut deep = serde_json::json!({"type": "unknown"});
+        for _ in 0..crate::schema::MAX_DOCUMENT_DEPTH {
+            deep = serde_json::json!({"child": deep});
+        }
+        let hostile = serde_json::json!({
+            "doc": {"type": "doc", "content": [deep]},
+            "meta": {"next_id": 1}
+        });
+        assert!(
+            Document::try_from_json(&hostile)
+                .unwrap_err()
+                .contains("nesting")
+        );
     }
 }

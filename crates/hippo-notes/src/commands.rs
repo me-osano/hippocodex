@@ -10,10 +10,25 @@ use crate::position::{node_at, path_open_pos, resolve};
 use crate::selection::Selection;
 use crate::step::{Slice, Step, Unit, apply_step, flatten_inline, locate_range, units_to_nodes};
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditOutcome {
+    /// Inverse steps in undo-application order.
+    pub inverse: Vec<Step>,
+    /// Selection after the command has completed.
+    pub selection: Selection,
+}
+
 fn apply_seq(doc: &mut Document, steps: Vec<Step>) -> Result<Vec<Step>, String> {
+    let snapshot = doc.clone();
     let mut inverses = Vec::new();
     for step in steps {
-        inverses.push(apply_step(doc, &step)?);
+        match apply_step(doc, &step) {
+            Ok(inverse) => inverses.push(inverse),
+            Err(error) => {
+                *doc = snapshot;
+                return Err(error);
+            }
+        }
     }
     inverses.reverse();
     Ok(inverses)
@@ -35,7 +50,7 @@ fn inherit_marks(doc: &Document, pos: usize) -> Vec<Mark> {
     Vec::new()
 }
 
-pub fn insert_text(doc: &mut Document, sel: &Selection, text: &str) -> Result<Vec<Step>, String> {
+pub fn insert_text(doc: &mut Document, sel: &Selection, text: &str) -> Result<EditOutcome, String> {
     let (from, to) = sel.range(doc);
     let marks = inherit_marks(doc, from);
     let mut steps = Vec::new();
@@ -59,46 +74,73 @@ pub fn insert_text(doc: &mut Document, sel: &Selection, text: &str) -> Result<Ve
             },
         });
     }
-    apply_seq(doc, steps)
+    if steps.is_empty() {
+        return Ok(EditOutcome {
+            inverse: Vec::new(),
+            selection: *sel,
+        });
+    }
+    let inverse = apply_seq(doc, steps)?;
+    Ok(EditOutcome {
+        inverse,
+        selection: Selection::cursor(from + text.chars().count()),
+    })
 }
 
-pub fn delete_selection(doc: &mut Document, sel: &Selection) -> Result<Vec<Step>, String> {
+pub fn delete_selection(doc: &mut Document, sel: &Selection) -> Result<EditOutcome, String> {
     let (from, to) = sel.range(doc);
     if from == to {
-        return Ok(Vec::new());
+        return Ok(EditOutcome {
+            inverse: Vec::new(),
+            selection: *sel,
+        });
     }
-    apply_seq(
+    let inverse = apply_seq(
         doc,
         vec![Step::Replace {
             from,
             to,
             slice: Slice::empty(),
         }],
-    )
+    )?;
+    Ok(EditOutcome {
+        inverse,
+        selection: Selection::cursor(from),
+    })
 }
 
-pub fn delete_backward(doc: &mut Document, sel: &Selection) -> Result<Vec<Step>, String> {
+pub fn delete_backward(doc: &mut Document, sel: &Selection) -> Result<EditOutcome, String> {
     if !sel.is_empty(doc) {
         return delete_selection(doc, sel);
     }
     let (from, _) = sel.range(doc);
     let (path, u, _) = locate_range(doc, from, from)?;
     if u > 0 {
-        return apply_seq(
+        let inverse = apply_seq(
             doc,
             vec![Step::Replace {
                 from: from - 1,
                 to: from,
                 slice: Slice::empty(),
             }],
-        );
+        )?;
+        return Ok(EditOutcome {
+            inverse,
+            selection: Selection::cursor(from - 1),
+        });
     }
     // At block start: merge with previous textblock sibling when possible.
     let Some((&index, parent_path)) = path.split_last() else {
-        return Ok(Vec::new());
+        return Ok(EditOutcome {
+            inverse: Vec::new(),
+            selection: *sel,
+        });
     };
     if index == 0 {
-        return Ok(Vec::new());
+        return Ok(EditOutcome {
+            inverse: Vec::new(),
+            selection: *sel,
+        });
     }
     let parent = node_at(doc, parent_path).ok_or("parent not found")?;
     let prev = parent
@@ -114,13 +156,16 @@ pub fn delete_backward(doc: &mut Document, sel: &Selection) -> Result<Vec<Step>,
         )
     };
     if !mergeable(&prev.kind) || !mergeable(&cur.kind) {
-        return Ok(Vec::new());
+        return Ok(EditOutcome {
+            inverse: Vec::new(),
+            selection: *sel,
+        });
     }
     let mut units = flatten_inline(&prev);
     units.extend(flatten_inline(&cur));
     let mut merged = prev.clone();
     merged.content = units_to_nodes(&units);
-    apply_seq(
+    let inverse = apply_seq(
         doc,
         vec![Step::ReplaceChildren {
             parent_path: parent_path.to_vec(),
@@ -128,13 +173,30 @@ pub fn delete_backward(doc: &mut Document, sel: &Selection) -> Result<Vec<Step>,
             old: vec![prev, cur],
             new: vec![merged],
         }],
-    )
+    )?;
+    let merged_path = [parent_path, &[index - 1]].concat();
+    let merged_len = node_at(doc, &merged_path)
+        .map(flatten_inline)
+        .map(|units| units.len())
+        .unwrap_or(0);
+    let cursor = path_open_pos(doc, &merged_path).unwrap_or(0) + 1 + merged_len;
+    Ok(EditOutcome {
+        inverse,
+        selection: Selection::cursor(cursor),
+    })
 }
 
-pub fn toggle_mark(doc: &mut Document, sel: &Selection, mark: &Mark) -> Result<Vec<Step>, String> {
+pub fn toggle_mark(
+    doc: &mut Document,
+    sel: &Selection,
+    mark: &Mark,
+) -> Result<EditOutcome, String> {
     let (from, to) = sel.range(doc);
     if from == to {
-        return Ok(Vec::new());
+        return Ok(EditOutcome {
+            inverse: Vec::new(),
+            selection: *sel,
+        });
     }
     let (path, u0, u1) = locate_range(doc, from, to)?;
     let block = node_at(doc, &path).ok_or("block not found")?;
@@ -155,15 +217,21 @@ pub fn toggle_mark(doc: &mut Document, sel: &Selection, mark: &Mark) -> Result<V
             mark: mark.clone(),
         }
     };
-    apply_seq(doc, vec![step])
+    Ok(EditOutcome {
+        inverse: apply_seq(doc, vec![step])?,
+        selection: *sel,
+    })
 }
 
-pub fn set_attrs(doc: &mut Document, pos: usize, attrs: Attrs) -> Result<Vec<Step>, String> {
-    apply_seq(doc, vec![Step::SetAttrs { pos, attrs }])
+pub fn set_attrs(doc: &mut Document, pos: usize, attrs: Attrs) -> Result<EditOutcome, String> {
+    Ok(EditOutcome {
+        inverse: apply_seq(doc, vec![Step::SetAttrs { pos, attrs }])?,
+        selection: Selection::cursor(pos),
+    })
 }
 
 /// Toggle `checked` on the task item enclosing `pos`.
-pub fn toggle_task(doc: &mut Document, pos: usize) -> Result<Vec<Step>, String> {
+pub fn toggle_task(doc: &mut Document, pos: usize) -> Result<EditOutcome, String> {
     let resolved = resolve(doc, pos).ok_or("pos out of range")?;
     let block_path = resolved.block_path().ok_or("no block at pos")?;
     // Walk up: block itself, then ancestors, looking for a TaskItem.
@@ -176,8 +244,16 @@ pub fn toggle_task(doc: &mut Document, pos: usize) -> Result<Vec<Step>, String> 
             let checked = matches!(node.attrs.get("checked"), Some(AttrValue::Bool(true)));
             let mut attrs = Attrs::new();
             attrs.insert("checked".into(), AttrValue::Bool(!checked));
-            let open = path_open_pos(doc, path).ok_or("bad path")?;
-            return set_attrs(doc, open, attrs);
+            return Ok(EditOutcome {
+                inverse: apply_seq(
+                    doc,
+                    vec![Step::SetNodeAttrs {
+                        path: path.to_vec(),
+                        attrs,
+                    }],
+                )?,
+                selection: Selection::cursor(pos),
+            });
         }
     }
     Err("no task item at pos".into())
@@ -185,7 +261,7 @@ pub fn toggle_task(doc: &mut Document, pos: usize) -> Result<Vec<Step>, String> 
 
 /// Try the empty-list-item exit: an empty paragraph that is the only
 /// child of the only item of its list becomes a paragraph outside the list.
-fn try_exit_list(doc: &mut Document, path: &[usize]) -> Result<Option<Vec<Step>>, String> {
+fn try_exit_list(doc: &mut Document, path: &[usize]) -> Result<Option<EditOutcome>, String> {
     if path.len() < 3 {
         return Ok(None);
     }
@@ -205,38 +281,60 @@ fn try_exit_list(doc: &mut Document, path: &[usize]) -> Result<Option<Vec<Step>>
     if item.content.len() != 1 {
         return Ok(None);
     }
+    let empty_paragraph = item.content[0].clone();
     let step = Step::ReplaceChildren {
         parent_path: list_parent_path.to_vec(),
         index: list_ix,
         old: vec![list.clone()],
-        new: vec![Node::paragraph("")],
+        new: vec![empty_paragraph],
     };
-    Ok(Some(apply_seq(doc, vec![step])?))
+    let inverse = apply_seq(doc, vec![step])?;
+    let paragraph_path = [list_parent_path, &[list_ix]].concat();
+    let cursor = path_open_pos(doc, &paragraph_path).unwrap_or(0) + 1;
+    Ok(Some(EditOutcome {
+        inverse,
+        selection: Selection::cursor(cursor),
+    }))
 }
 
-pub fn split_block(doc: &mut Document, sel: &Selection) -> Result<Vec<Step>, String> {
-    let mut inverses: Vec<Step> = Vec::new();
-    if !sel.is_empty(doc) {
-        inverses = delete_selection(doc, sel)?;
+pub fn split_block(doc: &mut Document, sel: &Selection) -> Result<EditOutcome, String> {
+    let snapshot = doc.clone();
+    match split_block_inner(doc, sel) {
+        Ok(inverse) => Ok(inverse),
+        Err(error) => {
+            *doc = snapshot;
+            Err(error)
+        }
     }
-    let (from, _) = sel.range(doc);
+}
+
+fn split_block_inner(doc: &mut Document, sel: &Selection) -> Result<EditOutcome, String> {
+    let mut inverses: Vec<Step> = Vec::new();
+    let mut split_pos = sel.range(doc).0;
+    if !sel.is_empty(doc) {
+        let deleted = delete_selection(doc, sel)?;
+        split_pos = deleted.selection.range(doc).0;
+        inverses = deleted.inverse;
+    }
+    let from = split_pos;
     let (path, u, _) = locate_range(doc, from, from)?;
     let block = node_at(doc, &path).ok_or("block not found")?.clone();
 
     if block.kind == NodeKind::CodeBlock {
-        let mut inv = insert_text(doc, &Selection::cursor(from), "\n")?;
-        inverses.append(&mut inv);
-        inverses.reverse();
-        return Ok(inverses);
+        let edit = insert_text(doc, &Selection::cursor(from), "\n")?;
+        let inverse = edit.inverse.into_iter().chain(inverses).collect();
+        return Ok(EditOutcome {
+            inverse,
+            selection: edit.selection,
+        });
     }
 
     let units = flatten_inline(&block);
     if units.is_empty()
-        && let Some(mut exit_inv) = try_exit_list(doc, &path)?
+        && let Some(mut exit) = try_exit_list(doc, &path)?
     {
-        inverses.append(&mut exit_inv);
-        inverses.reverse();
-        return Ok(inverses);
+        exit.inverse.extend(inverses);
+        return Ok(exit);
     }
 
     let mut left = block.clone();
@@ -264,10 +362,13 @@ pub fn split_block(doc: &mut Document, sel: &Selection) -> Result<Vec<Step>, Str
         old: vec![block],
         new: vec![left, right],
     };
-    let mut inv = apply_seq(doc, vec![step])?;
-    inverses.append(&mut inv);
-    inverses.reverse();
-    Ok(inverses)
+    let inv = apply_seq(doc, vec![step])?;
+    let right_path = [parent_path, &[index + 1]].concat();
+    let cursor = path_open_pos(doc, &right_path).unwrap_or(0) + 1;
+    Ok(EditOutcome {
+        inverse: inv.into_iter().chain(inverses).collect(),
+        selection: Selection::cursor(cursor),
+    })
 }
 
 #[cfg(test)]
@@ -278,6 +379,7 @@ mod tests {
     fn para_doc(text: &str) -> Document {
         let mut doc = Document::empty();
         doc.root.content = vec![Node::paragraph(text)];
+        doc.normalize_ids().unwrap();
         doc
     }
 
@@ -285,9 +387,13 @@ mod tests {
     fn typing_and_delete_backward() {
         let mut doc = para_doc("hello");
         let end = 2 + 5;
-        let inv = insert_text(&mut doc, &Selection::cursor(end), " world").unwrap();
+        let inv = insert_text(&mut doc, &Selection::cursor(end), " world")
+            .unwrap()
+            .inverse;
         assert_eq!(doc.root.content[0].plain_text(), "hello world");
-        let inv2 = delete_backward(&mut doc, &Selection::cursor(end + 6)).unwrap();
+        let inv2 = delete_backward(&mut doc, &Selection::cursor(end + 6))
+            .unwrap()
+            .inverse;
         assert_eq!(doc.root.content[0].plain_text(), "hello worl");
         // Undo in reverse: inv2 first, then inv.
         for s in inv2.iter().chain(inv.iter()) {
@@ -300,12 +406,16 @@ mod tests {
     fn split_paragraph_then_merge() {
         let mut doc = para_doc("helloworld");
         // cursor between "hello" and "world": pos = 2 + 5
-        let inv = split_block(&mut doc, &Selection::cursor(7)).unwrap();
+        let inv = split_block(&mut doc, &Selection::cursor(7))
+            .unwrap()
+            .inverse;
         assert_eq!(doc.root.content.len(), 2);
         assert_eq!(doc.root.content[0].plain_text(), "hello");
         assert_eq!(doc.root.content[1].plain_text(), "world");
         // Merge back with delete_backward at start of second paragraph (pos: doc1+para(2+5)+para-open1=9)
-        let merge_inv = delete_backward(&mut doc, &Selection::cursor(9)).unwrap();
+        let merge_inv = delete_backward(&mut doc, &Selection::cursor(9))
+            .unwrap()
+            .inverse;
         assert_eq!(doc.root.content.len(), 1);
         assert_eq!(doc.root.content[0].plain_text(), "helloworld");
         for s in merge_inv.iter().chain(inv.iter()) {
@@ -323,6 +433,26 @@ mod tests {
             .insert("level".into(), AttrValue::Int(1));
         split_block(&mut doc, &Selection::cursor(4)).unwrap();
         assert_eq!(doc.root.content[1].kind, NodeKind::Paragraph);
+    }
+
+    #[test]
+    fn edit_outcomes_map_insert_replace_split_and_merge_cursors() {
+        let mut doc = para_doc("hello");
+        let inserted = insert_text(&mut doc, &Selection::cursor(7), "!").unwrap();
+        assert_eq!(inserted.selection, Selection::cursor(8));
+
+        let replaced = insert_text(&mut doc, &Selection::Text { anchor: 3, head: 6 }, "i").unwrap();
+        assert_eq!(doc.root.content[0].plain_text(), "hio!");
+        assert_eq!(replaced.selection, Selection::cursor(4));
+
+        let split = split_block(&mut doc, &Selection::cursor(4)).unwrap();
+        assert_eq!(doc.root.content[0].plain_text(), "hi");
+        assert_eq!(doc.root.content[1].plain_text(), "o!");
+        assert_eq!(split.selection, Selection::cursor(6));
+
+        let merged = delete_backward(&mut doc, &Selection::cursor(6)).unwrap();
+        assert_eq!(doc.root.content.len(), 1);
+        assert_eq!(merged.selection, Selection::cursor(6));
     }
 
     #[test]

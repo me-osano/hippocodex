@@ -63,6 +63,11 @@ pub enum Step {
         pos: usize,
         attrs: crate::doc::Attrs,
     },
+    /// Set/delete attrs on the node at an exact structural path.
+    SetNodeAttrs {
+        path: Vec<usize>,
+        attrs: crate::doc::Attrs,
+    },
     /// Replace children of the node at `parent_path` starting at `index`.
     ReplaceChildren {
         parent_path: Vec<usize>,
@@ -330,22 +335,16 @@ fn apply_step_inner(doc: &mut Document, step: &Step) -> Result<Step, String> {
             if resolved.text_offset.is_some() && !path.is_empty() {
                 path.pop();
             }
-            let node = node_at_mut(doc, &path).ok_or("node not found")?;
-            let mut inverse_attrs = crate::doc::Attrs::new();
-            for (k, v) in attrs {
-                inverse_attrs.insert(
-                    k.clone(),
-                    node.attrs.get(k).cloned().unwrap_or(AttrValue::Null),
-                );
-                if matches!(v, AttrValue::Null) {
-                    node.attrs.remove(k);
-                } else {
-                    node.attrs.insert(k.clone(), v.clone());
-                }
-            }
-            let _ = node;
+            let inverse_attrs = set_node_attrs(doc, &path, attrs)?;
             Ok(Step::SetAttrs {
                 pos: *pos,
+                attrs: inverse_attrs,
+            })
+        }
+        Step::SetNodeAttrs { path, attrs } => {
+            let inverse_attrs = set_node_attrs(doc, path, attrs)?;
+            Ok(Step::SetNodeAttrs {
+                path: path.clone(),
                 attrs: inverse_attrs,
             })
         }
@@ -427,11 +426,39 @@ fn unit_pos(doc: &Document, block_path: &[usize], u: usize) -> Result<usize, Str
     walk(&doc.root, block_path, 0, u)
 }
 
+fn set_node_attrs(
+    doc: &mut Document,
+    path: &[usize],
+    attrs: &crate::doc::Attrs,
+) -> Result<crate::doc::Attrs, String> {
+    let node = node_at_mut(doc, path).ok_or("node not found")?;
+    let mut inverse_attrs = crate::doc::Attrs::new();
+    for (key, value) in attrs {
+        inverse_attrs.insert(
+            key.clone(),
+            node.attrs.get(key).cloned().unwrap_or(AttrValue::Null),
+        );
+        if matches!(value, AttrValue::Null) {
+            node.attrs.remove(key);
+        } else {
+            node.attrs.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(inverse_attrs)
+}
+
 /// Apply a transaction; returns inverse steps in undo-application order.
 pub fn apply_transaction(doc: &mut Document, tx: &Transaction) -> Result<Vec<Step>, String> {
+    let snapshot = doc.clone();
     let mut inverses = Vec::new();
     for step in &tx.steps {
-        inverses.push(apply_step(doc, step)?);
+        match apply_step(doc, step) {
+            Ok(inverse) => inverses.push(inverse),
+            Err(error) => {
+                *doc = snapshot;
+                return Err(error);
+            }
+        }
     }
     inverses.reverse();
     Ok(inverses)
@@ -449,6 +476,7 @@ mod tests {
         strong.marks.push(Mark::new("strong"));
         p.content.push(strong);
         doc.root.content = vec![p];
+        doc.normalize_ids().unwrap();
         doc
     }
 
@@ -511,5 +539,52 @@ mod tests {
         apply_step(&mut doc, &inv).unwrap();
         assert!(!doc.root.content[0].attrs.contains_key("level"));
         assert_eq!(doc.root.content[0].kind, NodeKind::Paragraph);
+    }
+
+    #[test]
+    fn failed_multi_step_transaction_restores_the_original_document() {
+        let mut doc = sample();
+        let original = doc.clone();
+        let transaction = Transaction {
+            steps: vec![
+                Step::Replace {
+                    from: 2,
+                    to: 2,
+                    slice: Slice::text("prefix "),
+                },
+                Step::Replace {
+                    from: usize::MAX,
+                    to: usize::MAX,
+                    slice: Slice::text("invalid"),
+                },
+            ],
+        };
+        assert!(apply_transaction(&mut doc, &transaction).is_err());
+        assert_eq!(doc, original);
+    }
+
+    #[test]
+    fn replacement_steps_invert_to_the_original_document() {
+        let original = sample();
+        for pos in 2..=2 + original.root.content[0].plain_text().chars().count() {
+            let mut doc = original.clone();
+            let inverse = apply_step(
+                &mut doc,
+                &Step::Replace {
+                    from: pos,
+                    to: pos,
+                    slice: Slice::text("é"),
+                },
+            )
+            .unwrap();
+            apply_transaction(
+                &mut doc,
+                &Transaction {
+                    steps: vec![inverse],
+                },
+            )
+            .unwrap();
+            assert_eq!(doc, original, "position {pos}");
+        }
     }
 }

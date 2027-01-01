@@ -145,7 +145,8 @@ pub fn map_pos(doc: &Document, pos: usize, step: &Step, assoc: Assoc) -> usize {
         Step::AddMark { .. }
         | Step::RemoveMark { .. }
         | Step::RestoreMarks { .. }
-        | Step::SetAttrs { .. } => pos,
+        | Step::SetAttrs { .. }
+        | Step::SetNodeAttrs { .. } => pos,
     }
 }
 

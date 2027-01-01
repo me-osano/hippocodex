@@ -3,6 +3,7 @@
 //! `Raw(Value)` byte-for-byte. Extracted from the phase-0 spike.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -240,18 +241,92 @@ pub struct Document {
 impl Document {
     pub fn empty() -> Self {
         let mut root = Node::new(NodeKind::Doc);
-        root.content.push(Node::paragraph(""));
+        root.content.push(Node::paragraph("").with_id("n1"));
         Self {
             root,
-            meta: DocMeta::default(),
+            meta: DocMeta {
+                next_id: 2,
+                frontmatter: None,
+            },
         }
     }
 
-    pub fn from_root(root: Node) -> Self {
-        Self {
+    pub fn from_root(root: Node) -> Result<Self, String> {
+        let mut doc = Self {
             root,
             meta: DocMeta::default(),
+        };
+        doc.normalize_ids()?;
+        crate::schema::validate(&doc)?;
+        Ok(doc)
+    }
+
+    /// Assign missing block IDs while preserving and checking existing IDs.
+    /// Also advances a stale counter so subsequent allocations cannot collide.
+    pub fn normalize_ids(&mut self) -> Result<(), String> {
+        fn collect(
+            node: &Node,
+            ids: &mut BTreeSet<String>,
+            max_id: &mut u64,
+        ) -> Result<(), String> {
+            if node.kind.is_block() && node.kind != NodeKind::Doc {
+                if let Some(value) = node.attrs.get("id") {
+                    let AttrValue::Str(id) = value else {
+                        return Err("block id must be a string".into());
+                    };
+                    let number = id
+                        .strip_prefix('n')
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| format!("invalid block id {id:?}"))?;
+                    if !ids.insert(id.clone()) {
+                        return Err(format!("duplicate block id {id}"));
+                    }
+                    *max_id = (*max_id).max(number);
+                }
+            } else if node.attrs.contains_key("id") {
+                return Err("only block nodes may have stable ids".into());
+            }
+            for child in &node.content {
+                collect(child, ids, max_id)?;
+            }
+            Ok(())
         }
+
+        fn assign_missing(
+            node: &mut Node,
+            ids: &mut BTreeSet<String>,
+            next_id: &mut u64,
+        ) -> Result<(), String> {
+            if node.kind.is_block() && node.kind != NodeKind::Doc && !node.attrs.contains_key("id")
+            {
+                loop {
+                    let id = format!("n{next_id}");
+                    *next_id = next_id
+                        .checked_add(1)
+                        .ok_or_else(|| "block id counter exhausted".to_string())?;
+                    if ids.insert(id.clone()) {
+                        node.attrs.insert("id".into(), AttrValue::Str(id));
+                        break;
+                    }
+                }
+            }
+            for child in &mut node.content {
+                assign_missing(child, ids, next_id)?;
+            }
+            Ok(())
+        }
+
+        let mut ids = BTreeSet::new();
+        let mut max_id = 0;
+        collect(&self.root, &mut ids, &mut max_id)?;
+        let after_max = max_id
+            .checked_add(1)
+            .ok_or_else(|| "block id counter exhausted".to_string())?;
+        let mut next_id = self.meta.next_id.max(after_max).max(1);
+        assign_missing(&mut self.root, &mut ids, &mut next_id)?;
+        self.meta.next_id = next_id;
+        Ok(())
     }
 
     pub fn alloc_id(&mut self) -> String {
@@ -277,7 +352,7 @@ mod tests {
     #[test]
     fn ids_allocate_monotonically() {
         let mut doc = Document::empty();
-        assert_eq!(doc.alloc_id(), "n1");
         assert_eq!(doc.alloc_id(), "n2");
+        assert_eq!(doc.alloc_id(), "n3");
     }
 }
