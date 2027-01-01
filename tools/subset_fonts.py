@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Subset Inter/Geist statics from ~/Projects/fonts into assets/fonts/.
+"""Subset bundled statics from ~/Projects/fonts into assets/fonts/.
 
 GPUI's font-kit text system consumes TTF/OTF (not woff2), so we subset the
 full static TTFs to Latin + common punctuation/symbols (~80 KB/file) and
-rename the family to plain "Inter"/"Geist" (Inter sources are the 24pt
-optical-size family). Licence texts are copied alongside.
+rename families to plain names: "Inter" (24pt optical statics), "Geist",
+"Google Sans" (base statics, Tauri's 400/500/600/700 + italics set),
+"Comic Relief" (Regular/Bold only — no italics ship), and Edu VIC WA NT
+Hand renamed to "Handwriting" (Tauri parity). Licence texts copied along.
 
 Usage: python3 tools/subset_fonts.py [fonts_root=~/Projects/fonts] [out=assets/fonts]
 Requires: fonttools (+ brotli not needed for TTF output).
@@ -79,6 +81,30 @@ def main():
     for label, subfamily in geist_styles:
         src = FONTS_ROOT / "Geist/static" / f"Geist-{label}.ttf"
         subset_one(src.read_bytes(), "Geist", label, subfamily, f"Geist-{label}.ttf")
+
+    # Google Sans base statics (no optical-size variants), Tauri's set:
+    # 400/500/600/700 + italic 400/700.
+    gs_styles = [
+        ("Regular", "Regular"), ("Medium", "Medium"), ("SemiBold", "SemiBold"),
+        ("Bold", "Bold"), ("Italic", "Italic"), ("BoldItalic", "Bold Italic"),
+    ]
+    with zipfile.ZipFile(FONTS_ROOT / "Google_Sans.zip") as z:
+        (OUT / "GoogleSans-OFL.txt").write_bytes(z.read("OFL.txt"))
+        for label, subfamily in gs_styles:
+            subset_one(z.read(f"static/GoogleSans-{label}.ttf"), "Google Sans", label, subfamily, f"GoogleSans-{label}.ttf")
+
+    # Comic Relief statics (Regular/Bold only).
+    with zipfile.ZipFile(FONTS_ROOT / "Comic_Relief.zip") as z:
+        (OUT / "ComicRelief-OFL.txt").write_bytes(z.read("OFL.txt"))
+        for label in ["Regular", "Bold"]:
+            subset_one(z.read(f"ComicRelief-{label}.ttf"), "Comic Relief", label, label, f"ComicRelief-{label}.ttf")
+
+    # Edu VIC WA NT Hand statics, renamed "Handwriting" (Tauri parity —
+    # notes handwriting choice; app.css registers it the same way).
+    with zipfile.ZipFile(FONTS_ROOT / "Edu_VIC_WA_NT_Hand.zip") as z:
+        (OUT / "Handwriting-OFL.txt").write_bytes(z.read("OFL.txt"))
+        for label in ["Regular", "Medium", "SemiBold", "Bold"]:
+            subset_one(z.read(f"static/EduVICWANTHand-{label}.ttf"), "Handwriting", label, label, f"Handwriting-{label}.ttf")
 
 
 if __name__ == "__main__":
