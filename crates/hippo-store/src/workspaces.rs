@@ -1,8 +1,7 @@
 //! Multi-workspace registry (Hippocodex v1 pattern): a data root holds
-//! `workspaces.json` plus one library per workspace. The default
-//! workspace keeps the flat legacy layout (`<root>/hippo.db`) so existing
-//! single-workspace directories migrate in place; later workspaces live
-//! under `<root>/workspaces/<id>/`. Each workspace is a separate library.
+//! `workspaces.json` plus one library per workspace. The default workspace
+//! lives under `<root>/workspaces/default`; older flat libraries are migrated
+//! there when the registry is loaded. Each workspace is a separate library.
 
 use std::collections::HashSet;
 use std::fs;
@@ -14,7 +13,8 @@ use crate::store::{Store, StoreError};
 
 /// Default data root: `$HIPPO_WORKSPACE`, else a legacy `./.hippo-workspace`
 /// dev directory if one already exists, else
-/// `$XDG_DATA_HOME/hippocodex` or `~/.local/share/hippocodex`.
+/// `$XDG_DATA_HOME/hippocodex` or `~/.local/share/hippocodex`. The default
+/// workspace library lives under `workspaces/default` within this root.
 /// (Distinct from v1's Tauri `app.hippocodex.desktop` data dir.)
 pub fn data_root() -> PathBuf {
     if let Ok(w) = std::env::var("HIPPO_WORKSPACE")
@@ -64,13 +64,14 @@ pub fn cache_dir() -> PathBuf {
 
 pub const DEFAULT_WORKSPACE_ID: &str = "default";
 pub const DEFAULT_WORKSPACE_NAME: &str = "Personal";
+const DEFAULT_WORKSPACE_PATH: &str = "workspaces/default";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
     pub id: String,
     pub name: String,
     pub is_default: bool,
-    /// Path relative to the data root ("." for the legacy flat default).
+    /// Path relative to the data root.
     pub path: String,
     #[serde(skip)]
     pub dir: PathBuf,
@@ -134,8 +135,8 @@ fn normalize_name(name: &str) -> String {
 }
 
 impl WorkspaceRegistry {
-    /// Load (or initialise) the registry at `root`, adopting legacy flat
-    /// workspaces and any orphan `workspaces/<id>` directories found.
+    /// Load (or initialise) the registry at `root`, migrating a legacy flat
+    /// default workspace and adopting orphan `workspaces/<id>` directories.
     pub fn load(root: &Path) -> Result<Self, StoreError> {
         fs::create_dir_all(root)?;
         let file = root.join("workspaces.json");
@@ -148,25 +149,31 @@ impl WorkspaceRegistry {
             let mut seen = HashSet::new();
             for w in persisted.workspaces {
                 if valid_id(&w.id) && seen.insert(w.id.clone()) {
+                    let path = if w.is_default && w.path == "." {
+                        migrate_flat_default(root)?;
+                        DEFAULT_WORKSPACE_PATH.to_owned()
+                    } else {
+                        w.path
+                    };
                     workspaces.push(WorkspaceInfo {
-                        dir: root.join(&w.path),
+                        dir: root.join(&path),
                         id: w.id,
                         name: normalize_name(&w.name),
                         is_default: w.is_default,
-                        path: w.path,
+                        path,
                     });
                 }
             }
             active_id = Some(persisted.active_id);
         }
         if workspaces.is_empty() {
-            // Fresh root or legacy flat workspace at the root itself.
+            migrate_flat_default(root)?;
             workspaces.push(WorkspaceInfo {
                 id: DEFAULT_WORKSPACE_ID.into(),
                 name: DEFAULT_WORKSPACE_NAME.into(),
                 is_default: true,
-                path: ".".into(),
-                dir: root.to_path_buf(),
+                path: DEFAULT_WORKSPACE_PATH.into(),
+                dir: root.join(DEFAULT_WORKSPACE_PATH),
             });
         }
         if !workspaces.iter().any(|w| w.is_default) {
@@ -299,6 +306,64 @@ impl WorkspaceRegistry {
     }
 }
 
+fn migrate_flat_default(root: &Path) -> Result<(), StoreError> {
+    let target = root.join(DEFAULT_WORKSPACE_PATH);
+    let entries = [
+        "blobs",
+        "hippo.db-journal",
+        "hippo.db-wal",
+        "hippo.db-shm",
+        "hippo.db",
+    ];
+    let sources: Vec<_> = entries
+        .iter()
+        .map(|name| (root.join(name), target.join(name)))
+        .filter(|(source, _)| source.exists())
+        .collect();
+    if sources.is_empty() {
+        return Ok(());
+    }
+
+    fs::create_dir_all(&target)?;
+    for (_, destination) in &sources {
+        if destination.exists() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "cannot migrate legacy workspace: {} already exists",
+                    destination.display()
+                ),
+            )
+            .into());
+        }
+    }
+
+    let mut moved = Vec::new();
+    for (source, destination) in sources {
+        if let Err(error) = fs::rename(&source, &destination) {
+            let rollback_errors: Vec<_> = moved
+                .iter()
+                .rev()
+                .filter_map(|(source, destination)| {
+                    fs::rename(destination, source)
+                        .err()
+                        .map(|error| error.to_string())
+                })
+                .collect();
+            if !rollback_errors.is_empty() {
+                return Err(std::io::Error::other(format!(
+                    "workspace migration failed ({error}) and rollback failed: {}",
+                    rollback_errors.join("; ")
+                ))
+                .into());
+            }
+            return Err(error.into());
+        }
+        moved.push((source, destination));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,7 +402,10 @@ mod tests {
         let reg = WorkspaceRegistry::load(&root).unwrap();
         assert_eq!(reg.active().id, "default");
         assert_eq!(reg.active().name, "Personal");
-        assert_eq!(reg.active().dir, root);
+        assert_eq!(reg.active().dir, root.join("workspaces/default"));
+        drop(reg.open_active_store().unwrap());
+        assert!(root.join("workspaces/default/hippo.db").is_file());
+        assert!(!root.join("hippo.db").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -364,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_flat_workspace_adopted_in_place() {
+    fn legacy_flat_workspace_is_moved_into_default_directory() {
         let root = temp_root("legacy");
         {
             let mut store = Store::open(&root).unwrap();
@@ -379,9 +447,46 @@ mod tests {
                 .unwrap();
         }
         let reg = WorkspaceRegistry::load(&root).unwrap();
-        assert_eq!(reg.active().dir, root);
+        assert_eq!(reg.active().dir, root.join("workspaces/default"));
+        assert!(!root.join("hippo.db").exists());
+        assert!(reg.active().dir.join("blobs").is_dir());
         let store = reg.open_active_store().unwrap();
         assert_eq!(store.list_documents(false).unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn persisted_flat_default_is_migrated_to_default_directory() {
+        let root = temp_root("persisted-legacy");
+        {
+            let mut store = Store::open(&root).unwrap();
+            store
+                .import_bytes(
+                    b"persisted-legacy",
+                    crate::store::ImportMeta {
+                        display_name: "old.pdf".into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        fs::write(
+            root.join("workspaces.json"),
+            r#"{"workspaces":[{"id":"default","name":"Personal","is_default":true,"path":"."}],"active_id":"default"}"#,
+        )
+        .unwrap();
+
+        let registry = WorkspaceRegistry::load(&root).unwrap();
+        assert_eq!(registry.active().path, DEFAULT_WORKSPACE_PATH);
+        assert_eq!(
+            registry
+                .open_active_store()
+                .unwrap()
+                .list_documents(false)
+                .unwrap()
+                .len(),
+            1
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }
