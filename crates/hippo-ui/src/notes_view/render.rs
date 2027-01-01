@@ -1,15 +1,13 @@
 //! Structured-document block rendering for `NotesView` (the `Render`
 //! impl plus inline/block element builders).
 
+use super::text_input::EditorTextElement;
 use super::*;
+use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, px};
 
 impl Render for NotesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cursor_block = resolve(&self.doc, self.cursor).and_then(|r| r.block_path());
-        let cursor_char = resolve(&self.doc, self.cursor)
-            .map(|r| self.block_char_offset(&r))
-            .unwrap_or(0);
-
         let mut body = div()
             .id("notes-body")
             .flex_1()
@@ -24,14 +22,7 @@ impl Render for NotesView {
             body = body.font_family(family.clone());
         }
         for (i, child) in self.doc.root.content.clone().iter().enumerate() {
-            body = body.child(render_block(
-                self,
-                child,
-                &[i],
-                cursor_block.as_deref(),
-                cursor_char,
-                cx,
-            ));
+            body = body.child(render_block(child, &[i], cursor_block.as_deref(), cx));
         }
 
         div()
@@ -40,7 +31,7 @@ impl Render for NotesView {
             .flex_col()
             .text_color(theme().text)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let ks = &event.keystroke;
                 let modified = ks.modifiers.control || ks.modifiers.platform;
                 if modified && ks.key == "z" {
@@ -59,7 +50,9 @@ impl Render for NotesView {
                             this.clamp_cursor();
                             if changed {
                                 this.schedule_save(cx);
+                                window.notify_text_input_changed(&this.focus);
                             }
+                            window.notify_text_selection_changed(&this.focus);
                         }
                         Err(e) => this.status = Some(format!("History rejected: {e}")),
                     }
@@ -142,15 +135,10 @@ impl Render for NotesView {
                         let r = commands::split_block(&mut this.doc, &sel);
                         this.after_edit(r, false, cx);
                     }
-                    _ => {
-                        if !modified && let Some(chars) = &ks.key_char {
-                            let owned = chars.clone();
-                            let sel = this.sel();
-                            let r = commands::insert_text(&mut this.doc, &sel, &owned);
-                            this.after_edit(r, true, cx);
-                        }
-                    }
+                    _ => {}
                 }
+                window.notify_text_input_changed(&this.focus);
+                window.notify_text_selection_changed(&this.focus);
             }))
             .child(
                 div()
@@ -175,61 +163,72 @@ impl Render for NotesView {
 }
 
 fn inline_render(
-    view: &NotesView,
     node: &Node,
     is_cursor_block: bool,
-    cursor_char: usize,
     path: &[usize],
+    entity: gpui::Entity<NotesView>,
+    cx: &mut Context<NotesView>,
 ) -> AnyElement {
-    let _ = path;
     if is_cursor_block {
-        let units = hippo_notes::step::flatten_inline(node);
-        let selection = view.anchor.map(|anchor| {
-            let (start, end) = (anchor.min(view.cursor), anchor.max(view.cursor));
-            let block_start = path_open_pos(&view.doc, path).unwrap_or(0) + 1;
-            (
-                start.saturating_sub(block_start).min(units.len()),
-                end.saturating_sub(block_start).min(units.len()),
+        let text = super::block_text(node);
+        let reserve = if text.is_empty() {
+            div().w_full().h(px(18.0)).into_any()
+        } else {
+            div().w_full().child(text).into_any()
+        };
+        return div()
+            .id(format!(
+                "active-note-block-{}",
+                path.iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join("-")
+            ))
+            .relative()
+            .w_full()
+            .child(div().w_full().opacity(0.0).child(reserve))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(EditorTextElement { view: entity }),
             )
-        });
-        let mut row = div().flex().flex_wrap().items_baseline();
-        let cursor = cursor_char.min(units.len());
-        let mut index = 0;
-        while index <= units.len() {
-            if index == cursor {
-                row = row.child(div().w(px(1.0)).h(px(18.0)).bg(theme().text).flex_none());
-            }
-            if index == units.len() {
-                break;
-            }
-            match &units[index] {
-                hippo_notes::step::Unit::Ch(ch, marks) => {
-                    let selected =
-                        selection.is_some_and(|(start, end)| start <= index && index < end);
-                    let mut text = ch.to_string();
-                    index += 1;
-                    while index < units.len()
-                        && index != cursor
-                        && matches!(&units[index], hippo_notes::step::Unit::Ch(next, next_marks)
-                        if next_marks == marks
-                            && selection.is_some_and(|(start, end)| {
-                                (start <= index && index < end) == selected
-                            }))
-                    {
-                        if let hippo_notes::step::Unit::Ch(next, _) = &units[index] {
-                            text.push(*next);
-                        }
-                        index += 1;
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if let Some(cursor) = this.set_cursor_from_mouse(event.position) {
+                        this.cursor = cursor;
+                        this.anchor = Some(cursor);
+                        this.mouse_selecting = true;
+                        this.desired_x = None;
+                        window.focus(&this.focus, cx);
+                        window.notify_text_selection_changed(&this.focus);
+                        cx.notify();
                     }
-                    row = row.child(render_marked_text(&text, marks, selected));
-                }
-                hippo_notes::step::Unit::Leaf(leaf) => {
-                    row = row.child(inline_node(leaf));
-                    index += 1;
-                }
-            }
-        }
-        return row.into_any();
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    if this.mouse_selecting
+                        && let Some(cursor) = this.set_cursor_from_mouse(event.position)
+                    {
+                        this.cursor = cursor;
+                        window.notify_text_selection_changed(&this.focus);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.mouse_selecting = false;
+                    if this.anchor == Some(this.cursor) {
+                        this.anchor = None;
+                    }
+                    cx.notify();
+                }),
+            )
+            .into_any();
     }
     let mut row = div().flex().flex_wrap();
     for child in &node.content {
@@ -309,7 +308,7 @@ fn render_marked_text(text: &str, marks: &[hippo_notes::Mark], selected: bool) -
     element.into_any()
 }
 
-fn palette_mark_color(key: &str) -> Option<gpui::Hsla> {
+pub(super) fn palette_mark_color(key: &str) -> Option<gpui::Hsla> {
     match key {
         "red" => Some(theme().mark_red),
         "green" => Some(theme().mark_green),
@@ -320,16 +319,14 @@ fn palette_mark_color(key: &str) -> Option<gpui::Hsla> {
 }
 
 fn render_block(
-    view: &mut NotesView,
     node: &Node,
     path: &[usize],
     cursor_block: Option<&[usize]>,
-    cursor_char: usize,
     cx: &mut Context<NotesView>,
 ) -> AnyElement {
     let is_cursor = cursor_block == Some(path);
     match &node.kind {
-        NodeKind::Paragraph => inline_render(view, node, is_cursor, cursor_char, path),
+        NodeKind::Paragraph => inline_render(node, is_cursor, path, cx.entity(), cx),
         NodeKind::Heading => {
             let level = match node.attrs.get("level") {
                 Some(AttrValue::Int(i)) => *i,
@@ -341,14 +338,14 @@ fn render_block(
                 2 => d.text_lg(),
                 _ => d.text_base(),
             };
-            d.child(inline_render(view, node, is_cursor, cursor_char, path))
+            d.child(inline_render(node, is_cursor, path, cx.entity(), cx))
                 .into_any()
         }
         NodeKind::CodeBlock => div()
             .p_2()
             .bg(theme().overlay(0.08))
             .font_family("monospace")
-            .child(inline_render(view, node, is_cursor, cursor_char, path))
+            .child(inline_render(node, is_cursor, path, cx.entity(), cx))
             .into_any(),
         NodeKind::Blockquote => {
             let mut col = div()
@@ -361,7 +358,7 @@ fn render_block(
             for (i, child) in node.content.iter().enumerate() {
                 let mut p = path.to_vec();
                 p.push(i);
-                col = col.child(render_block(view, child, &p, cursor_block, cursor_char, cx));
+                col = col.child(render_block(child, &p, cursor_block, cx));
             }
             col.into_any()
         }
@@ -392,14 +389,7 @@ fn render_block(
                 for (j, child) in item.content.iter().enumerate() {
                     let mut cp = p.clone();
                     cp.push(j);
-                    content_col = content_col.child(render_block(
-                        view,
-                        child,
-                        &cp,
-                        cursor_block,
-                        cursor_char,
-                        cx,
-                    ));
+                    content_col = content_col.child(render_block(child, &cp, cursor_block, cx));
                 }
                 let mut row = div().flex().gap_2().child(div().w(px(28.0)).child(marker));
                 row = row.child(content_col);
@@ -425,7 +415,7 @@ fn render_block(
             for (i, child) in node.content.iter().enumerate() {
                 let mut p = path.to_vec();
                 p.push(i);
-                col = col.child(render_block(view, child, &p, cursor_block, cursor_char, cx));
+                col = col.child(render_block(child, &p, cursor_block, cx));
             }
             col.into_any()
         }
@@ -450,14 +440,7 @@ fn render_block(
                     for (k, child) in cell.content.iter().enumerate() {
                         let mut cpp = cp.clone();
                         cpp.push(k);
-                        cell_col = cell_col.child(render_block(
-                            view,
-                            child,
-                            &cpp,
-                            cursor_block,
-                            cursor_char,
-                            cx,
-                        ));
+                        cell_col = cell_col.child(render_block(child, &cpp, cursor_block, cx));
                     }
                     if row.kind == NodeKind::TableHeader {
                         cell_col = cell_col.font_weight(gpui::FontWeight::BOLD);
@@ -473,7 +456,7 @@ fn render_block(
             for (i, child) in node.content.iter().enumerate() {
                 let mut p = path.to_vec();
                 p.push(i);
-                col = col.child(render_block(view, child, &p, cursor_block, cursor_char, cx));
+                col = col.child(render_block(child, &p, cursor_block, cx));
             }
             col.into_any()
         }
@@ -516,7 +499,7 @@ fn render_block(
             for (i, child) in node.content.iter().enumerate() {
                 let mut p = path.to_vec();
                 p.push(i);
-                col = col.child(render_block(view, child, &p, cursor_block, cursor_char, cx));
+                col = col.child(render_block(child, &p, cursor_block, cx));
             }
             col.into_any()
         }

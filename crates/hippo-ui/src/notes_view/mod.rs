@@ -2,16 +2,20 @@
 //! document tree as styled blocks and edits it through `hippo-notes`
 //! commands. Autosaves (debounced, revision-checked) into `hippo-store`.
 //!
-//! The active block preserves inline marks and uses grapheme-aware keyboard
-//! movement. Shaped-line hit-testing and native IME composition remain future
-//! work.
+//! The active block preserves inline marks and uses shaped text layout for
+//! selection, hit-testing, and native text input.
 
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use unicode_segmentation::UnicodeSegmentation;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Render, ScrollHandle, Window, div, px};
+use gpui::{
+    AnyElement, Context, FocusHandle, KeyDownEvent, Pixels, Render, ScrollHandle, Window, div,
+};
 use hippo_notes::commands;
 use hippo_notes::doc::{AttrValue, Document, Node, NodeKind};
 use hippo_notes::extract;
@@ -46,6 +50,10 @@ pub struct NotesView {
     recovery_note: Option<(i64, i64)>,
     save_gen: Arc<AtomicU64>,
     status: Option<String>,
+    layout_cache: Rc<RefCell<Option<text_input::EditorGeometry>>>,
+    marked_range: Option<Range<usize>>,
+    mouse_selecting: bool,
+    desired_x: Option<Pixels>,
 }
 
 fn text_bounds(doc: &Document) -> (usize, usize) {
@@ -109,6 +117,7 @@ fn block_text(node: &Node) -> String {
 }
 
 mod render;
+mod text_input;
 
 impl NotesView {
     pub fn new(
@@ -143,6 +152,10 @@ impl NotesView {
             recovery_note: None,
             save_gen: Arc::new(AtomicU64::new(0)),
             status: None,
+            layout_cache: Rc::new(RefCell::new(None)),
+            marked_range: None,
+            mouse_selecting: false,
+            desired_x: None,
         }
     }
 
@@ -196,6 +209,7 @@ impl NotesView {
         match result {
             Ok(edit) => {
                 if !edit.inverse.is_empty() {
+                    self.desired_x = None;
                     let before = self.sel();
                     self.history.push_edit(
                         edit.inverse,
@@ -214,6 +228,7 @@ impl NotesView {
     }
 
     pub(super) fn set_selection(&mut self, selection: Selection) {
+        self.desired_x = None;
         match selection {
             Selection::Text { anchor, head } => {
                 self.cursor = head;
@@ -354,6 +369,7 @@ impl NotesView {
     }
 
     pub(super) fn move_cursor(&mut self, delta: i32, extend: bool, cx: &mut Context<Self>) {
+        self.desired_x = None;
         if !extend {
             if let Some(anchor) = self.anchor {
                 self.cursor = if delta < 0 {
@@ -430,6 +446,20 @@ impl NotesView {
         self.adjacent_grapheme_position(true)
     }
 
+    fn vertical_layout_target(&mut self, delta: i32) -> Option<usize> {
+        let resolved = resolve(&self.doc, self.cursor)?;
+        let path = resolved.block_path()?;
+        let cache = self.layout_cache.borrow();
+        let geometry = cache.as_ref()?;
+        if path_open_pos(&self.doc, &path)? + 1 != geometry.block_start {
+            return None;
+        }
+        let local = self.cursor.saturating_sub(geometry.block_start);
+        let (target, desired_x) = geometry.vertical_target(local, delta, self.desired_x)?;
+        self.desired_x = Some(desired_x);
+        Some(geometry.block_start + target)
+    }
+
     fn adjacent_grapheme_position(&self, forward: bool) -> Option<usize> {
         let resolved = resolve(&self.doc, self.cursor)?;
         let path = resolved.block_path()?;
@@ -451,6 +481,16 @@ impl NotesView {
     }
 
     pub(super) fn move_line(&mut self, delta: i32, extend: bool, cx: &mut Context<Self>) {
+        if let Some(target) = self.vertical_layout_target(delta) {
+            if !extend {
+                self.anchor = None;
+            } else if self.anchor.is_none() {
+                self.anchor = Some(self.cursor);
+            }
+            self.cursor = target;
+            cx.notify();
+            return;
+        }
         // Collect textblock paths (paragraph/heading/code) in document order.
         fn collect(node: &Node, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
             if matches!(
@@ -494,6 +534,7 @@ impl NotesView {
         };
         let target_len = target.plain_text().chars().count();
         let open = path_open_pos(&self.doc, target_path).unwrap_or(1);
+        self.desired_x = None;
         if !extend {
             self.anchor = None;
         } else if self.anchor.is_none() {
@@ -501,23 +542,6 @@ impl NotesView {
         }
         self.cursor = open + 1 + char_in_block.min(target_len);
         cx.notify();
-    }
-
-    pub(super) fn block_char_offset(&self, resolved: &hippo_notes::position::Resolved) -> usize {
-        let Some(path) = resolved.block_path() else {
-            return 0;
-        };
-        let Some(block) = hippo_notes::position::node_at(&self.doc, &path) else {
-            return 0;
-        };
-        let mut acc = 0usize;
-        for (i, child) in block.content.iter().enumerate() {
-            if resolved.path.last().copied() == Some(i) {
-                return acc + resolved.text_offset.unwrap_or(0);
-            }
-            acc += hippo_notes::position::size(child);
-        }
-        acc
     }
 }
 
