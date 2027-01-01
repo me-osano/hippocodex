@@ -54,3 +54,10 @@ pub struct PageTextInfo {
     pub text: String,
     pub is_empty: bool,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextChar {
+    pub text: char,
+    pub rect: NormRect,
+    pub line: usize,
+}

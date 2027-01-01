@@ -26,5 +26,6 @@ pub use forms::{
     FieldKind, FormFieldInfo, form_fields, normalize_form_appearances, set_form_value,
 };
 pub use types::{
-    LinkTarget, OutlineEntry, PageTextInfo, PdfLinkInfo, RawBitmap, SelectionInfo, TileRect,
+    LinkTarget, OutlineEntry, PageTextInfo, PdfLinkInfo, RawBitmap, SelectionInfo, TextChar,
+    TileRect,
 };

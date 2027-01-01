@@ -243,6 +243,22 @@ impl PdfDocument {
         })
     }
 
+    /// Character-cluster geometry for selection and mark anchoring.
+    pub fn text_chars(&self, page: PageIndex) -> Vec<TextChar> {
+        gpui_pdf::extract_page_text(&self.inner, page as usize)
+            .map(|text| {
+                text.chars()
+                    .into_iter()
+                    .map(|ch| TextChar {
+                        text: ch.text,
+                        rect: to_core_rect(ch.rect),
+                        line: ch.line,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// All occurrences of `needle` on a page, as line-rect groups.
     pub fn find(&self, page: PageIndex, needle: &str) -> Vec<Vec<NormRect>> {
         let Some(t) = gpui_pdf::extract_page_text(&self.inner, page as usize) else {

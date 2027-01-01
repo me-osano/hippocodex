@@ -53,7 +53,7 @@ use gpui::{MouseMoveEvent, deferred};
 #[cfg(feature = "markup")]
 mod text;
 #[cfg(feature = "markup")]
-pub use text::{NormPoint, NormRect, PageText, Selection, extract_page_text};
+pub use text::{NormPoint, NormRect, PageText, Selection, TextChar, extract_page_text};
 
 /// PDF outline / table-of-contents + link extraction (always available — no deps).
 mod outline;

@@ -73,6 +73,14 @@ struct Run {
     rect: NormRect,
 }
 
+/// One extracted character and its normalized page rectangle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextChar {
+    pub text: char,
+    pub rect: NormRect,
+    pub line: usize,
+}
+
 /// A device that ignores everything except glyphs, recording each one's unicode text
 /// and normalized bounding rect — the entire text layer in one interpret pass.
 struct Collector {
@@ -228,6 +236,52 @@ impl PageText {
             letters,
             owner,
         }
+    }
+
+    /// Character-cluster geometry in normalized page coordinates.
+    pub fn chars(&self) -> Vec<TextChar> {
+        let mut out = Vec::new();
+        let mut line = 0usize;
+        let mut prev_baseline: Option<f32> = None;
+
+        for run in &self.runs {
+            if let Some(previous) = prev_baseline {
+                let line_h = run.rect.h.max(0.001);
+                if (run.rect.center_y() - previous).abs() > line_h * 0.6 {
+                    line += 1;
+                }
+            }
+            prev_baseline = Some(run.rect.center_y());
+
+            let chars: Vec<char> = run.text.chars().collect();
+            if chars.is_empty() {
+                continue;
+            }
+            let char_w = if chars.len() == 1 {
+                run.rect.w
+            } else {
+                run.rect.w / chars.len() as f32
+            };
+            for (index, text) in chars.into_iter().enumerate() {
+                let rect = if text.is_whitespace() {
+                    NormRect {
+                        x: run.rect.x + char_w * index as f32,
+                        y: run.rect.y,
+                        w: char_w.max(run.rect.h),
+                        h: run.rect.h,
+                    }
+                } else {
+                    NormRect {
+                        x: run.rect.x + char_w * index as f32,
+                        y: run.rect.y,
+                        w: char_w,
+                        h: run.rect.h,
+                    }
+                };
+                out.push(TextChar { text, rect, line });
+            }
+        }
+        out
     }
 
     /// Whether the page has any extractable text (false for pure scans with no OCR
