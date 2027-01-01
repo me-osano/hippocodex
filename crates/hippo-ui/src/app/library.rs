@@ -231,6 +231,8 @@ impl AppView {
 
     fn library_row(&mut self, doc: &DocumentRecord, cx: &mut Context<Self>) -> AnyElement {
         let renaming = self.library_rename == Some(doc.id);
+        let selected = self.library_selected == Some(doc.id);
+        let doc_id = doc.id;
         let title_area: AnyElement = if renaming {
             div()
                 .id(format!("doc-rename-input-{}", doc.id))
@@ -270,7 +272,24 @@ impl AppView {
             .px_2()
             .py_2()
             .rounded_md()
+            .border_1()
+            .border_color(if selected {
+                theme().check_on_border
+            } else {
+                theme().overlay(0.10)
+            })
+            .bg(if selected {
+                theme().overlay(0.10)
+            } else {
+                theme().overlay(0.0)
+            })
             .hover(|s| s.bg(theme().overlay(0.06)))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.library_selected = Some(doc_id);
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .child(self.library_checkbox(doc.id, cx))
             .child(doc_icon_img(
                 crate::icons::doc_icon_for_filename(
@@ -348,6 +367,7 @@ impl AppView {
 
     fn library_card(&mut self, doc: &DocumentRecord, cx: &mut Context<Self>) -> AnyElement {
         let doc_id = doc.id;
+        let selected = self.library_selected == Some(doc.id);
         let mut card = div()
             .id(format!("doc-card-{}", doc.id))
             .relative()
@@ -360,11 +380,21 @@ impl AppView {
             .gap_2()
             .rounded_lg()
             .border_1()
-            .border_color(theme().overlay(0.08))
+            .border_color(if selected {
+                theme().check_on_border
+            } else {
+                theme().overlay(0.10)
+            })
+            .bg(if selected {
+                theme().overlay(0.10)
+            } else {
+                theme().overlay(0.0)
+            })
             .hover(|s| s.bg(theme().overlay(0.06)))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_document(doc_id, None, window, cx);
+            .on_click(cx.listener(move |this, _, _window, cx| {
+                this.library_selected = Some(doc_id);
+                cx.notify();
             }))
             .child(
                 div()
@@ -566,6 +596,11 @@ impl AppView {
         } else {
             self.library_rows()
         };
+        if self.library_selected.is_none()
+            && let Some(first) = doc_rows.first()
+        {
+            self.library_selected = Some(first.id);
+        }
         let count_label = if searching {
             String::new()
         } else if self.library_trash {
@@ -574,17 +609,40 @@ impl AppView {
             format!("{} documents", self.docs.len())
         };
 
-        let mut header = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(div().text_xl().child(if self.library_trash {
-                "Trash"
-            } else {
-                "Hippocodex Library"
-            }))
-            .child(div().text_sm().text_color(theme().muted).child(count_label))
-            .child(div().flex_1());
+        let mut header =
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(theme().muted).child(
+                            if self.library_trash {
+                                "Trash"
+                            } else {
+                                "Local library"
+                            },
+                        ))
+                        .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child(
+                            if self.library_trash {
+                                "Trash"
+                            } else {
+                                "Your library, organised."
+                            },
+                        ))
+                        .child(div().text_sm().text_color(theme().muted).child(
+                            if self.library_trash {
+                                "Restore items or permanently remove them."
+                            } else {
+                                "Imported originals are stored once on this device."
+                            },
+                        )),
+                )
+                .child(div().text_sm().text_color(theme().muted).child(count_label))
+                .child(div().flex_1());
         if !searching {
             header = header
                 .child(library_seg(
@@ -899,68 +957,231 @@ impl AppView {
             }
         }
 
-        let mut notes_col = div().flex().flex_col().gap_1().child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(div().font_weight(gpui::FontWeight::BOLD).child("Notes"))
+        let overlay = self.library_confirm_overlay(cx);
+
+        let pages: u64 = doc_rows
+            .iter()
+            .filter_map(|doc| doc.page_count.map(|page| page as u64))
+            .sum();
+        let bytes: u64 = doc_rows.iter().map(|doc| doc.size_bytes).sum();
+        let mut kind_counts = std::collections::HashMap::<String, usize>::new();
+        for doc in &doc_rows {
+            let kind = ext_of(&doc.display_name).to_uppercase();
+            let kind = if kind.is_empty() {
+                "Document".into()
+            } else {
+                kind
+            };
+            *kind_counts.entry(kind).or_default() += 1;
+        }
+        let mut kinds: Vec<(String, usize)> = kind_counts.into_iter().collect();
+        kinds.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        let mut overview = div()
+            .flex_none()
+            .w(px(228.0))
+            .min_h_0()
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme().faint_line)
+            .bg(theme().surface)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme().muted)
+                    .child("AT A GLANCE"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(div().text_sm().child("Documents"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme().soft_text)
+                            .child(doc_rows.len().to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(div().text_sm().child("Pages"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme().soft_text)
+                            .child(pages.to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(div().text_sm().child("Stored originals"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme().soft_text)
+                            .child(format_bytes(bytes)),
+                    ),
+            )
+            .child(div().h(px(1.0)).bg(theme().faint_line));
+        if kinds.is_empty() {
+            overview = overview.child(
+                div()
+                    .text_sm()
+                    .text_color(theme().muted)
+                    .child("No records in this section yet."),
+            );
+        } else {
+            for (kind, count) in kinds {
+                overview = overview.child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(div().text_sm().text_color(theme().soft_text).child(kind))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme().muted)
+                                .child(count.to_string()),
+                        ),
+                );
+            }
+        }
+
+        let mut detail = div()
+            .flex_none()
+            .w(px(260.0))
+            .min_h_0()
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme().faint_line)
+            .bg(theme().surface);
+        if let Some(doc) = self
+            .library_selected
+            .and_then(|id| doc_rows.iter().find(|doc| doc.id == id))
+        {
+            detail = detail
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme().muted)
+                        .child("DOCUMENT DETAILS"),
+                )
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(doc_primary_name(doc)),
+                )
                 .child(
                     div()
                         .text_sm()
                         .text_color(theme().muted)
-                        .child(format!("{} notes", self.notes_list.len())),
+                        .child(doc_meta(doc)),
                 )
-                .child(div().flex_1())
+                .child(div().h(px(1.0)).bg(theme().faint_line))
                 .child(
                     div()
-                        .id("note-new")
-                        .cursor_pointer()
-                        .px_3()
-                        .py_1()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(theme().overlay(0.25))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.create_note(window, cx);
-                        }))
-                        .child("New note"),
-                ),
-        );
-        for note in self.notes_list.clone() {
-            notes_col = notes_col.child(
+                        .flex()
+                        .justify_between()
+                        .child(div().text_sm().child("Pages"))
+                        .child(
+                            div().text_sm().text_color(theme().soft_text).child(
+                                doc.page_count
+                                    .map(|n| n.to_string())
+                                    .unwrap_or_else(|| "—".into()),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(div().text_sm().child("Size"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme().soft_text)
+                                .child(format_bytes(doc.size_bytes)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(div().text_sm().child("Format"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme().soft_text)
+                                .child(ext_of(&doc.display_name).to_uppercase()),
+                        ),
+                );
+            let doc_id = doc.id;
+            detail = detail.child(
                 div()
-                    .id(format!("note-{}", note.id))
+                    .id(format!("detail-open-{}", doc.id))
                     .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
+                    .mt_2()
+                    .px_3()
                     .py_1()
                     .rounded_md()
-                    .hover(|s| s.bg(theme().overlay(0.06)))
+                    .border_1()
+                    .border_color(theme().check_on_border)
+                    .text_sm()
+                    .justify_center()
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_note(note.id, window, cx);
+                        this.open_document(doc_id, None, window, cx);
                     }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(note.title.clone().unwrap_or_else(|| "Untitled".into())),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme().muted)
-                            .child(format!("rev {}", note.revision)),
-                    ),
+                    .child("Open document"),
             );
+        } else {
+            detail = detail
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme().muted)
+                        .child("DOCUMENT DETAILS"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme().muted)
+                        .child("Select a document to inspect details."),
+                );
         }
 
-        let overlay = self.library_confirm_overlay(cx);
-        col.child(list_col)
-            .child(notes_col)
-            .child(overlay)
-            .into_any()
+        list_col = list_col
+            .p_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme().faint_line)
+            .bg(theme().surface);
+
+        let columns = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .gap_3()
+            .child(overview)
+            .child(div().flex_1().min_w_0().min_h_0().child(list_col))
+            .child(detail);
+
+        col.child(columns).child(overlay).into_any()
     }
 
     fn library_empty_state(&mut self, cx: &mut Context<Self>) -> AnyElement {

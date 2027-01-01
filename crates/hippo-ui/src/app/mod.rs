@@ -33,13 +33,110 @@ mod util;
 
 pub use util::workspace_dir;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum TabKind {
     Home,
     Library,
     Document(DocumentId),
     Note(i64),
     Direct(PathBuf),
+}
+
+struct TabManager {
+    entries: Vec<Tab>,
+    active: usize,
+    next_id: u64,
+}
+
+impl TabManager {
+    fn new() -> Self {
+        Self {
+            entries: vec![
+                Tab {
+                    id: 0,
+                    label: "Home".into(),
+                    kind: TabKind::Home,
+                    view: TabView::Home,
+                    pinned: false,
+                },
+                Tab {
+                    id: 1,
+                    label: "Library".into(),
+                    kind: TabKind::Library,
+                    view: TabView::Home,
+                    pinned: false,
+                },
+            ],
+            active: 0,
+            next_id: 2,
+        }
+    }
+
+    fn pinned_count(&self) -> usize {
+        self.entries
+            .iter()
+            .skip(PERMANENT_TABS)
+            .take_while(|tab| tab.pinned)
+            .count()
+    }
+
+    fn move_entry(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.entries.len() || to >= self.entries.len() {
+            return;
+        }
+        let active_id = self.entries[self.active].id;
+        let tab = self.entries.remove(from);
+        self.entries.insert(to, tab);
+        self.active = self
+            .entries
+            .iter()
+            .position(|tab| tab.id == active_id)
+            .unwrap_or(0);
+    }
+
+    fn pin(&mut self, idx: usize) -> bool {
+        if idx < PERMANENT_TABS
+            || idx >= self.entries.len()
+            || self.entries[idx].pinned
+            || self.pinned_count() >= MAX_PINNED
+        {
+            return false;
+        }
+        let to = PERMANENT_TABS + self.pinned_count();
+        self.move_entry(idx, to);
+        self.entries[to].pinned = true;
+        true
+    }
+
+    fn unpin(&mut self, idx: usize) -> bool {
+        if idx < PERMANENT_TABS || idx >= self.entries.len() || !self.entries[idx].pinned {
+            return false;
+        }
+        let to = PERMANENT_TABS + self.pinned_count() - 1;
+        self.move_entry(idx, to);
+        self.entries[to].pinned = false;
+        true
+    }
+
+    fn allocate_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+}
+
+impl std::ops::Deref for TabManager {
+    type Target = Vec<Tab>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+
+impl std::ops::DerefMut for TabManager {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.entries
+    }
 }
 
 #[derive(Clone)]
@@ -54,7 +151,36 @@ struct Tab {
     label: String,
     kind: TabKind,
     view: TabView,
+    /// Pinned tabs sit in a fixed segment right after Home/Library,
+    /// narrow and always in view (Kitab pattern).
+    pinned: bool,
 }
+
+/// A closed tab remembered for Ctrl+Shift+T reopen.
+#[derive(Clone)]
+struct ClosedTab {
+    kind: TabKind,
+    pinned: bool,
+}
+
+/// The open tab context menu: anchored at a window-space point, keyed by
+/// tab id (indices shift as tabs move).
+struct TabMenu {
+    tab_id: u64,
+    x: f32,
+    y: f32,
+}
+
+/// Most tabs that can be pinned at once (Kitab's MAX_PINNED).
+const MAX_PINNED: usize = 3;
+/// How many closed tabs Ctrl+Shift+T can walk back through.
+const CLOSED_MAX: usize = 20;
+/// Fixed width of a pinned tab.
+const PIN_TAB_W: f32 = 120.0;
+/// Label width of a regular tab in the scrolling strip.
+const TAB_LABEL_W: f32 = 170.0;
+/// Home/Library occupy the first two slots and are permanent.
+const PERMANENT_TABS: usize = 2;
 
 #[derive(Clone, Debug)]
 enum PaletteAction {
@@ -67,6 +193,8 @@ enum PaletteAction {
     OpenDocument(DocumentId),
     OpenNote(i64),
     ActivateTab(usize),
+    TogglePinActive,
+    ReopenClosedTab,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,15 +243,14 @@ pub struct AppView {
     ui_font: String,
     pdf_supersample: f32,
     _instance: Option<crate::single_instance::InstanceHandle>,
-    tabs: Vec<Tab>,
-    active: usize,
-    next_tab_id: u64,
+    tabs: TabManager,
     sidebar_open: bool,
     sidebar_width: f32,
     resize_drag: Option<(f32, f32)>, // (start_x, start_width)
     library_trash: bool,
     library_sort: LibrarySort,
     library_grid: bool,
+    library_selected: Option<DocumentId>,
     library_checked: std::collections::HashSet<DocumentId>,
     library_rename: Option<DocumentId>,
     library_rename_draft: String,
@@ -139,6 +266,19 @@ pub struct AppView {
     status: Option<String>,
     /// Last watched-folder poll (60 s cadence, driven from render).
     last_watch_poll: Option<std::time::Instant>,
+    /// Horizontal scroll state of the unpinned tab strip.
+    tab_scroll: ScrollHandle,
+    /// Closed tabs available for Ctrl+Shift+T (last closed last).
+    closed_tabs: Vec<ClosedTab>,
+    /// Open tab context menu, if any.
+    tab_menu: Option<TabMenu>,
+    /// True while restoring the previous session's tabs (session saves
+    /// are suppressed so a half-restored list never overwrites the
+    /// stored one).
+    restoring_session: bool,
+    /// A saved session exists and should be restored on the first frame
+    /// (AppView::new has no window yet).
+    pending_session_restore: bool,
 }
 
 const SIDEBAR_MIN: f32 = 180.0;
@@ -193,28 +333,14 @@ impl AppView {
             ui_font,
             pdf_supersample,
             _instance: instance,
-            tabs: vec![
-                Tab {
-                    id: 0,
-                    label: "Home".into(),
-                    kind: TabKind::Home,
-                    view: TabView::Home,
-                },
-                Tab {
-                    id: 1,
-                    label: "Library".into(),
-                    kind: TabKind::Library,
-                    view: TabView::Home,
-                },
-            ],
-            active: 0,
-            next_tab_id: 2,
+            tabs: TabManager::new(),
             sidebar_open,
             sidebar_width,
             resize_drag: None,
             library_trash: false,
             library_sort: LibrarySort::Recent,
             library_grid: false,
+            library_selected: None,
             library_checked: std::collections::HashSet::new(),
             library_rename: None,
             library_rename_draft: String::new(),
@@ -229,8 +355,19 @@ impl AppView {
             focus: cx.focus_handle(),
             status: None,
             last_watch_poll: None,
+            tab_scroll: ScrollHandle::new(),
+            closed_tabs: Vec::new(),
+            tab_menu: None,
+            restoring_session: false,
+            pending_session_restore: false,
         };
         view.refresh_docs();
+        view.pending_session_restore = view
+            .store
+            .lock()
+            .ok()
+            .and_then(|s| s.get_setting("session.tabs").ok().flatten())
+            .is_some_and(|v| !v.is_empty());
         if let Some(path) = initial_file {
             let avail = window_width.map(|w| w - if sidebar_open { sidebar_width } else { 52.0 });
             // Managed-if-present (same semantics as `open_paths`): a file
@@ -292,15 +429,15 @@ impl AppView {
                     (TabKind::Direct(path), label, tab_view)
                 }
             };
-            let id = view.next_tab_id;
-            view.next_tab_id += 1;
+            let id = view.tabs.allocate_id();
             view.tabs.push(Tab {
                 id,
                 label,
                 kind,
                 view: tab_view,
+                pinned: false,
             });
-            view.active = view.tabs.len() - 1;
+            view.tabs.active = view.tabs.len() - 1;
         }
         view
     }
@@ -327,11 +464,15 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.poll_watched_folders(window, cx);
+        if self.pending_session_restore {
+            self.pending_session_restore = false;
+            self.restore_session(window, cx);
+        }
         let weak = cx.weak_entity();
         let titlebar = self.render_titlebar(window, cx);
         let sidebar = self.render_sidebar(cx);
-        let active_view = self.tabs[self.active].view.clone();
-        let is_library_tab = self.tabs[self.active].kind == TabKind::Library;
+        let active_view = self.tabs[self.tabs.active].view.clone();
+        let is_library_tab = self.tabs[self.tabs.active].kind == TabKind::Library;
         let body: AnyElement = match active_view {
             TabView::Home => {
                 if is_library_tab {
@@ -340,6 +481,7 @@ impl Render for AppView {
                     self.render_home(cx)
                 }
             }
+
             TabView::Reader(view) => {
                 let sidebar_w = if self.sidebar_open {
                     self.sidebar_width
@@ -434,6 +576,7 @@ impl Render for AppView {
         };
 
         let settings_overlay = self.render_settings_overlay(window, cx);
+        let tab_menu_overlay = self.render_tab_menu(window, cx);
 
         div()
             .id("app-root")
@@ -454,6 +597,11 @@ impl Render for AppView {
                         let f = this.focus.clone();
                         window.focus(&f, cx);
                     }
+                    return;
+                }
+                if this.tab_menu.is_some() && ks.key == "escape" {
+                    this.tab_menu = None;
+                    cx.notify();
                     return;
                 }
                 if this.palette_open {
@@ -513,6 +661,32 @@ impl Render for AppView {
                     this.open_document_action(window, cx);
                     return;
                 }
+                // Tab keys (Kitab bindings): Ctrl+W close, Ctrl+Tab /
+                // Ctrl+PageDown cycle, Ctrl+Shift+T reopen closed.
+                if modified && ks.key == "w" {
+                    let idx = this.tabs.active;
+                    if idx >= PERMANENT_TABS {
+                        this.close_tab(idx, window, cx);
+                    }
+                    return;
+                }
+                if modified && ks.key == "tab" {
+                    let delta = if ks.modifiers.shift { -1 } else { 1 };
+                    this.cycle_tab(delta, window, cx);
+                    return;
+                }
+                if modified && ks.key == "pagedown" {
+                    this.cycle_tab(1, window, cx);
+                    return;
+                }
+                if modified && ks.key == "pageup" {
+                    this.cycle_tab(-1, window, cx);
+                    return;
+                }
+                if modified && ks.key == "t" && ks.modifiers.shift {
+                    this.reopen_closed_tab(window, cx);
+                    return;
+                }
                 if this.ws_creating {
                     match ks.key.as_str() {
                         "escape" => {
@@ -560,7 +734,7 @@ impl Render for AppView {
                     cx.notify();
                     return;
                 }
-                if this.active != 0 || !this.search_active {
+                if this.tabs.active != 0 || !this.search_active {
                     return;
                 }
                 match ks.key.as_str() {
@@ -626,5 +800,68 @@ impl Render for AppView {
             )
             .child(palette_overlay)
             .child(settings_overlay)
+            .child(tab_menu_overlay)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document_tab(id: u64, label: &str) -> Tab {
+        Tab {
+            id,
+            label: label.into(),
+            kind: TabKind::Direct(std::path::PathBuf::from(label)),
+            view: TabView::Home,
+            pinned: false,
+        }
+    }
+
+    #[test]
+    fn tab_manager_pins_and_unpins_without_changing_active_tab() {
+        let mut manager = TabManager::new();
+        manager.entries.push(document_tab(2, "one.pdf"));
+        manager.entries.push(document_tab(3, "two.pdf"));
+        manager.active = 3;
+
+        assert!(manager.pin(3));
+        assert_eq!(manager.pinned_count(), 1);
+        assert_eq!(manager[manager.active].id, 3);
+        assert_eq!(manager.entries[PERMANENT_TABS].id, 3);
+
+        assert!(manager.unpin(PERMANENT_TABS));
+        assert_eq!(manager.pinned_count(), 0);
+        assert_eq!(manager[manager.active].id, 3);
+    }
+
+    #[test]
+    fn tab_manager_enforces_pinned_limit() {
+        let mut manager = TabManager::new();
+        for (id, name) in [
+            (2, "one.pdf"),
+            (3, "two.pdf"),
+            (4, "three.pdf"),
+            (5, "four.pdf"),
+        ] {
+            manager.entries.push(document_tab(id, name));
+        }
+
+        assert!(manager.pin(2));
+        assert!(manager.pin(3));
+        assert!(manager.pin(4));
+        assert_eq!(manager.pinned_count(), MAX_PINNED);
+        assert!(!manager.pin(5));
+    }
+
+    #[test]
+    fn tab_manager_keeps_permanent_tabs_fixed() {
+        let mut manager = TabManager::new();
+        manager.entries.push(document_tab(2, "one.pdf"));
+
+        assert!(!manager.pin(0));
+        assert!(!manager.pin(1));
+        assert_eq!(manager.entries[0].kind, TabKind::Home);
+        assert_eq!(manager.entries[1].kind, TabKind::Library);
     }
 }

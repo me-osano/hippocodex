@@ -47,6 +47,24 @@ impl AppView {
                 action: PaletteAction::ActivateTab(idx),
             });
         }
+        if self.tabs.active >= PERMANENT_TABS {
+            items.push(PaletteItem {
+                label: if self.tabs[self.tabs.active].pinned {
+                    "Unpin tab".into()
+                } else {
+                    "Pin tab".into()
+                },
+                section: "Tabs",
+                action: PaletteAction::TogglePinActive,
+            });
+        }
+        if !self.closed_tabs.is_empty() {
+            items.push(PaletteItem {
+                label: "Reopen closed tab".into(),
+                section: "Tabs",
+                action: PaletteAction::ReopenClosedTab,
+            });
+        }
         for doc in &self.docs {
             items.push(PaletteItem {
                 label: format!("Open: {}", doc.display_name),
@@ -121,6 +139,8 @@ impl AppView {
             PaletteAction::OpenDocument(id) => self.open_document(id, None, window, cx),
             PaletteAction::OpenNote(id) => self.open_note(id, window, cx),
             PaletteAction::ActivateTab(idx) => self.activate_tab(idx, window, cx),
+            PaletteAction::TogglePinActive => self.toggle_pin_active(cx),
+            PaletteAction::ReopenClosedTab => self.reopen_closed_tab(window, cx),
         }
     }
 }

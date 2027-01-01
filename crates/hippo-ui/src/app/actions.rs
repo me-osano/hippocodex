@@ -302,10 +302,11 @@ impl AppView {
     /// Copy the currently previewed external (Direct) document into the
     /// library and continue reading the managed copy (v1 parity).
     pub(super) fn add_active_to_library(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(TabKind::Direct(path)) = self.tabs.get(self.active).map(|t| t.kind.clone()) else {
+        let Some(TabKind::Direct(path)) = self.tabs.get(self.tabs.active).map(|t| t.kind.clone())
+        else {
             return;
         };
-        let old_tab_id = self.tabs[self.active].id;
+        let old_tab_id = self.tabs[self.tabs.active].id;
         let store = self.store.clone();
         cx.spawn_in(window, async move |this, cx| {
             let imported = cx
@@ -341,7 +342,7 @@ impl AppView {
     // ---- tabs ----
 
     pub(super) fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match &self.tabs[self.active].view {
+        match &self.tabs[self.tabs.active].view {
             TabView::Home => window.focus(&self.focus, cx),
             TabView::Reader(v) => {
                 let f = v.read(cx).focus_handle();
@@ -354,12 +355,220 @@ impl AppView {
         }
     }
 
+    // ---- tab management (Kitab pattern, own implementation) ----
+
+    /// Number of pinned tabs (they form the segment right after the
+    /// permanent Home/Library tabs).
+    pub(super) fn pinned_count(&self) -> usize {
+        self.tabs.pinned_count()
+    }
+
+    pub(super) fn pin_tab(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() || idx < PERMANENT_TABS || self.tabs[idx].pinned {
+            return;
+        }
+        if self.pinned_count() >= MAX_PINNED {
+            self.status = Some(format!(
+                "Up to {MAX_PINNED} tabs can be pinned. Unpin one first."
+            ));
+            cx.notify();
+            return;
+        }
+        if !self.tabs.pin(idx) {
+            return;
+        }
+        self.save_session();
+        cx.notify();
+    }
+
+    pub(super) fn unpin_tab(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() || !self.tabs[idx].pinned {
+            return;
+        }
+        if !self.tabs.unpin(idx) {
+            return;
+        }
+        self.save_session();
+        cx.notify();
+    }
+
+    /// Pin/unpin the showing tab (command palette).
+    pub(super) fn toggle_pin_active(&mut self, cx: &mut Context<Self>) {
+        let idx = self.tabs.active;
+        if idx < PERMANENT_TABS || idx >= self.tabs.len() {
+            return;
+        }
+        if self.tabs[idx].pinned {
+            self.unpin_tab(idx, cx);
+        } else {
+            self.pin_tab(idx, cx);
+        }
+    }
+
+    fn remember_closed(&mut self, closed: ClosedTab) {
+        if matches!(closed.kind, TabKind::Home | TabKind::Library) {
+            return;
+        }
+        self.closed_tabs.retain(|c| c.kind != closed.kind);
+        self.closed_tabs.push(closed);
+        if self.closed_tabs.len() > CLOSED_MAX {
+            self.closed_tabs.remove(0);
+        }
+    }
+
+    pub(super) fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(closed) = self.closed_tabs.pop() else {
+            return;
+        };
+        match &closed.kind {
+            TabKind::Document(id) => self.open_document(*id, None, window, cx),
+            TabKind::Note(id) => self.open_note(*id, window, cx),
+            TabKind::Direct(p) => self.open_direct_path(p.clone(), window, cx),
+            TabKind::Home | TabKind::Library => {}
+        }
+        if closed.pinned
+            && self.pinned_count() < MAX_PINNED
+            && let Some(idx) = self.tabs.iter().position(|t| t.kind == closed.kind)
+        {
+            self.pin_tab(idx, cx);
+        }
+    }
+
+    /// Close every tab matching `close`. Pinned and permanent tabs stay;
+    /// only a direct Close (or Ctrl+W) closes a pinned tab.
+    pub(super) fn close_tabs_where(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        close: impl Fn(usize, &Tab) -> bool,
+    ) {
+        let targets: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| *i >= PERMANENT_TABS && !t.pinned && close(*i, t))
+            .map(|(i, _)| i)
+            .collect();
+        for idx in targets.into_iter().rev() {
+            self.close_tab(idx, window, cx);
+        }
+    }
+
+    pub(super) fn cycle_tab(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let n = self.tabs.len() as i32;
+        let next = (self.tabs.active as i32 + delta).rem_euclid(n) as usize;
+        self.activate_tab(next, window, cx);
+    }
+
+    fn tab_key(kind: &TabKind) -> Option<String> {
+        match kind {
+            TabKind::Document(id) => Some(format!("doc:{id}")),
+            TabKind::Note(id) => Some(format!("note:{id}")),
+            TabKind::Direct(p) => Some(format!("direct:{}", p.display())),
+            TabKind::Home | TabKind::Library => None,
+        }
+    }
+
+    /// Persist closable tabs (order, pinned flags, active) for session
+    /// restore. Called on every tab mutation; suppressed while restoring.
+    pub(super) fn save_session(&self) {
+        if self.restoring_session {
+            return;
+        }
+        let tabs: Vec<serde_json::Value> = self
+            .tabs
+            .iter()
+            .skip(PERMANENT_TABS)
+            .filter_map(|t| {
+                Self::tab_key(&t.kind)
+                    .map(|key| serde_json::json!({"key": key, "pinned": t.pinned}))
+            })
+            .collect();
+        let active = self
+            .tabs
+            .get(self.tabs.active)
+            .and_then(|t| Self::tab_key(&t.kind));
+        let raw = serde_json::json!({"tabs": tabs, "active": active}).to_string();
+        if let Ok(mut store) = self.store.lock() {
+            let _ = store.set_setting("session.tabs", &raw);
+        }
+    }
+
+    /// Reopen the previous session's tabs once, on the first frame (the
+    /// window exists by then). Pinned tabs re-pin through `pin_tab`, so
+    /// segment order holds whatever else was opened first.
+    pub(super) fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self
+            .store
+            .lock()
+            .ok()
+            .and_then(|s| s.get_setting("session.tabs").ok().flatten())
+            .unwrap_or_default();
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return;
+        };
+        let Some(entries) = value["tabs"].as_array() else {
+            return;
+        };
+        self.restoring_session = true;
+        for entry in entries.clone() {
+            let Some(key) = entry["key"].as_str() else {
+                continue;
+            };
+            let pinned = entry["pinned"].as_bool().unwrap_or(false);
+            let kind =
+                if let Some(id) = key.strip_prefix("doc:").and_then(|s| s.parse::<u64>().ok()) {
+                    self.open_document(id, None, window, cx);
+                    TabKind::Document(id)
+                } else if let Some(id) = key
+                    .strip_prefix("note:")
+                    .and_then(|s| s.parse::<i64>().ok())
+                {
+                    self.open_note(id, window, cx);
+                    TabKind::Note(id)
+                } else if let Some(path) = key.strip_prefix("direct:") {
+                    let path = PathBuf::from(path);
+                    if !path.exists() {
+                        continue;
+                    }
+                    let kind = TabKind::Direct(path.clone());
+                    self.open_direct_path(path, window, cx);
+                    kind
+                } else {
+                    continue;
+                };
+            if pinned && let Some(idx) = self.tabs.iter().position(|t| t.kind == kind) {
+                self.pin_tab(idx, cx);
+            }
+        }
+        if let Some(active_key) = value["active"].as_str()
+            && let Some(idx) = self
+                .tabs
+                .iter()
+                .position(|t| Self::tab_key(&t.kind).as_deref() == Some(active_key))
+        {
+            self.activate_tab(idx, window, cx);
+        }
+        self.restoring_session = false;
+        self.save_session();
+        cx.notify();
+    }
+
     pub(super) fn activate_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         if idx >= self.tabs.len() {
             return;
         }
-        self.active = idx;
+        self.tabs.active = idx;
+        if idx >= PERMANENT_TABS && !self.tabs[idx].pinned {
+            let strip_ix = idx - PERMANENT_TABS - self.pinned_count();
+            self.tab_scroll.scroll_to_item(strip_ix);
+        }
+        self.tab_menu = None;
         self.focus_active(window, cx);
+        self.save_session();
         cx.notify();
     }
 
@@ -369,6 +578,10 @@ impl AppView {
             return; // Home/Library tabs are permanent
         }
         let tab = self.tabs.remove(idx);
+        self.remember_closed(ClosedTab {
+            kind: tab.kind.clone(),
+            pinned: tab.pinned,
+        });
         match &tab.view {
             TabView::Reader(v) => {
                 let v = v.clone();
@@ -380,12 +593,13 @@ impl AppView {
             }
             TabView::Home => {}
         }
-        if self.active >= self.tabs.len() {
-            self.active = self.tabs.len() - 1;
-        } else if idx < self.active {
-            self.active -= 1;
+        if self.tabs.active >= self.tabs.len() {
+            self.tabs.active = self.tabs.len() - 1;
+        } else if idx < self.tabs.active {
+            self.tabs.active -= 1;
         }
         self.focus_active(window, cx);
+        self.save_session();
         cx.notify();
     }
 
@@ -466,16 +680,17 @@ impl AppView {
                 }
             }
         };
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
+        let id = self.tabs.allocate_id();
         self.tabs.push(Tab {
             id,
             label: doc.display_name.clone(),
             kind: TabKind::Document(doc_id),
             view,
+            pinned: false,
         });
-        self.active = self.tabs.len() - 1;
+        self.tabs.active = self.tabs.len() - 1;
         self.focus_active(window, cx);
+        self.save_session();
         cx.notify();
     }
 
@@ -501,16 +716,17 @@ impl AppView {
                         cx,
                     )
                 });
-                let id = self.next_tab_id;
-                self.next_tab_id += 1;
+                let id = self.tabs.allocate_id();
                 self.tabs.push(Tab {
                     id,
                     label: title.unwrap_or_else(|| "Untitled".into()),
                     kind: TabKind::Note(note_id),
                     view: TabView::Notes(entity),
+                    pinned: false,
                 });
-                self.active = self.tabs.len() - 1;
+                self.tabs.active = self.tabs.len() - 1;
                 self.focus_active(window, cx);
+                self.save_session();
             }
             Err(e) => self.status = Some(format!("Could not open note: {e}")),
         }
@@ -566,16 +782,17 @@ impl AppView {
             Some(self.effective_supersample()),
             cx,
         );
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
+        let id = self.tabs.allocate_id();
         self.tabs.push(Tab {
             id,
             label,
             kind: TabKind::Direct(path),
             view: tab_view,
+            pinned: false,
         });
-        self.active = self.tabs.len() - 1;
+        self.tabs.active = self.tabs.len() - 1;
         self.focus_active(window, cx);
+        self.save_session();
         cx.notify();
     }
 

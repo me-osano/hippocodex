@@ -6,9 +6,10 @@ use crate::tooltip::TipExt;
 
 impl AppView {
     pub(super) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let on_home = self.active == 0;
-        let on_library = self.tabs[self.active].kind == TabKind::Library && !self.library_trash;
-        let on_trash = self.tabs[self.active].kind == TabKind::Library && self.library_trash;
+        let on_home = self.tabs.active == 0;
+        let on_library =
+            self.tabs[self.tabs.active].kind == TabKind::Library && !self.library_trash;
+        let on_trash = self.tabs[self.tabs.active].kind == TabKind::Library && self.library_trash;
         if !self.sidebar_open {
             // Rail mode (v1): icon buttons only.
             let rail_item =
