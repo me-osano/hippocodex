@@ -25,3 +25,7 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features =
 # Pin to gpui's image minor so Frame unifies with RenderImage::new.
 image = "=0.25"
 serde_json = "1"
+unicode-segmentation = "1"
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }

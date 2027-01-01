@@ -45,15 +45,21 @@ impl Render for NotesView {
                 let modified = ks.modifiers.control || ks.modifiers.platform;
                 if modified && ks.key == "z" {
                     let res = if ks.modifiers.shift {
-                        this.history.redo(&mut this.doc)
+                        this.history.redo_with_selection(&mut this.doc)
                     } else {
-                        this.history.undo(&mut this.doc)
+                        this.history.undo_with_selection(&mut this.doc)
                     };
                     match res {
-                        Ok(_) => {
-                            this.anchor = None;
+                        Ok((changed, selection)) => {
+                            if let Some(selection) = selection {
+                                this.set_selection(selection);
+                            } else {
+                                this.anchor = None;
+                            }
                             this.clamp_cursor();
-                            this.schedule_save(cx);
+                            if changed {
+                                this.schedule_save(cx);
+                            }
                         }
                         Err(e) => this.status = Some(format!("History rejected: {e}")),
                     }
@@ -68,24 +74,36 @@ impl Render for NotesView {
                 match ks.key.as_str() {
                     "backspace" => {
                         let sel = this.sel();
-                        let r = commands::delete_backward(&mut this.doc, &sel);
+                        let r = if sel.is_empty(&this.doc)
+                            && let Some(previous) = this.previous_grapheme_position()
+                        {
+                            commands::delete_selection(
+                                &mut this.doc,
+                                &Selection::Text {
+                                    anchor: previous,
+                                    head: this.cursor,
+                                },
+                            )
+                        } else {
+                            commands::delete_backward(&mut this.doc, &sel)
+                        };
                         this.after_edit(r, false, cx);
                     }
                     "delete" => {
-                        let (lo, hi) = text_bounds(&this.doc);
-                        if this.sel().is_empty(&this.doc) && this.cursor < hi {
+                        let sel = this.sel();
+                        if sel.is_empty(&this.doc)
+                            && let Some(next) = this.next_grapheme_position()
+                        {
                             let sel = Selection::Text {
                                 anchor: this.cursor,
-                                head: this.cursor + 1,
+                                head: next,
                             };
                             let r = commands::delete_selection(&mut this.doc, &sel);
                             this.after_edit(r, false, cx);
                         } else {
-                            let sel = this.sel();
                             let r = commands::delete_selection(&mut this.doc, &sel);
                             this.after_edit(r, false, cx);
                         }
-                        let _ = lo;
                     }
                     "left" => this.move_cursor(-1, ks.modifiers.shift, cx),
                     "right" => this.move_cursor(1, ks.modifiers.shift, cx),
@@ -95,10 +113,12 @@ impl Render for NotesView {
                         if let Some(r) = resolve(&this.doc, this.cursor)
                             && let Some(path) = r.block_path()
                         {
-                            this.cursor = path_open_pos(&this.doc, &path).unwrap_or(1) + 1;
-                            if !ks.modifiers.shift {
+                            if ks.modifiers.shift && this.anchor.is_none() {
+                                this.anchor = Some(this.cursor);
+                            } else if !ks.modifiers.shift {
                                 this.anchor = None;
                             }
+                            this.cursor = path_open_pos(&this.doc, &path).unwrap_or(1) + 1;
                             cx.notify();
                         }
                     }
@@ -108,10 +128,12 @@ impl Render for NotesView {
                             && let Some(block) = hippo_notes::position::node_at(&this.doc, &path)
                         {
                             let start = path_open_pos(&this.doc, &path).unwrap_or(1) + 1;
-                            this.cursor = start + block.plain_text().chars().count();
-                            if !ks.modifiers.shift {
+                            if ks.modifiers.shift && this.anchor.is_none() {
+                                this.anchor = Some(this.cursor);
+                            } else if !ks.modifiers.shift {
                                 this.anchor = None;
                             }
+                            this.cursor = start + hippo_notes::step::flatten_inline(block).len();
                             cx.notify();
                         }
                     }
@@ -159,21 +181,55 @@ fn inline_render(
     cursor_char: usize,
     path: &[usize],
 ) -> AnyElement {
-    let _ = view;
     let _ = path;
     if is_cursor_block {
-        let text = node.plain_text();
-        let mut shown = String::new();
-        for (i, ch) in text.chars().enumerate() {
-            if i == cursor_char {
-                shown.push('|');
+        let units = hippo_notes::step::flatten_inline(node);
+        let selection = view.anchor.map(|anchor| {
+            let (start, end) = (anchor.min(view.cursor), anchor.max(view.cursor));
+            let block_start = path_open_pos(&view.doc, path).unwrap_or(0) + 1;
+            (
+                start.saturating_sub(block_start).min(units.len()),
+                end.saturating_sub(block_start).min(units.len()),
+            )
+        });
+        let mut row = div().flex().flex_wrap().items_baseline();
+        let cursor = cursor_char.min(units.len());
+        let mut index = 0;
+        while index <= units.len() {
+            if index == cursor {
+                row = row.child(div().w(px(1.0)).h(px(18.0)).bg(theme().text).flex_none());
             }
-            shown.push(ch);
+            if index == units.len() {
+                break;
+            }
+            match &units[index] {
+                hippo_notes::step::Unit::Ch(ch, marks) => {
+                    let selected =
+                        selection.is_some_and(|(start, end)| start <= index && index < end);
+                    let mut text = ch.to_string();
+                    index += 1;
+                    while index < units.len()
+                        && index != cursor
+                        && matches!(&units[index], hippo_notes::step::Unit::Ch(next, next_marks)
+                        if next_marks == marks
+                            && selection.is_some_and(|(start, end)| {
+                                (start <= index && index < end) == selected
+                            }))
+                    {
+                        if let hippo_notes::step::Unit::Ch(next, _) = &units[index] {
+                            text.push(*next);
+                        }
+                        index += 1;
+                    }
+                    row = row.child(render_marked_text(&text, marks, selected));
+                }
+                hippo_notes::step::Unit::Leaf(leaf) => {
+                    row = row.child(inline_node(leaf));
+                    index += 1;
+                }
+            }
         }
-        if cursor_char >= text.chars().count() {
-            shown.push('|');
-        }
-        return div().child(shown).into_any();
+        return row.into_any();
     }
     let mut row = div().flex().flex_wrap();
     for child in &node.content {
@@ -184,16 +240,7 @@ fn inline_render(
 
 fn inline_node(node: &Node) -> AnyElement {
     if let Some(t) = &node.text {
-        let mut d = div().child(t.clone());
-        for m in &node.marks {
-            match m.kind.as_str() {
-                "strong" => d = d.font_weight(gpui::FontWeight::BOLD),
-                "em" => d = d.italic(),
-                "code" => d = d.font_family("monospace"),
-                _ => {}
-            }
-        }
-        return d.into_any();
+        return render_marked_text(t, &node.marks, false);
     }
     match &node.kind {
         NodeKind::HardBreak => div().child("\n").into_any(),
@@ -226,6 +273,49 @@ fn inline_node(node: &Node) -> AnyElement {
             }
             row.into_any()
         }
+    }
+}
+
+fn render_marked_text(text: &str, marks: &[hippo_notes::Mark], selected: bool) -> AnyElement {
+    let mut element = div().child(text.to_string());
+    for mark in marks {
+        match mark.kind.as_str() {
+            "strong" => element = element.font_weight(gpui::FontWeight::BOLD),
+            "em" => element = element.italic(),
+            "code" => element = element.font_family("monospace"),
+            "underline" | "link" => element = element.underline(),
+            "textColor" => {
+                if let Some(color) = mark.attrs.get("color").and_then(|value| match value {
+                    AttrValue::Str(key) => palette_mark_color(key),
+                    _ => None,
+                }) {
+                    element = element.text_color(color);
+                }
+            }
+            "highlight" => {
+                if let Some(color) = mark.attrs.get("color").and_then(|value| match value {
+                    AttrValue::Str(key) => palette_mark_color(key),
+                    _ => Some(theme().mark_yellow),
+                }) {
+                    element = element.bg(color);
+                }
+            }
+            _ => {}
+        }
+    }
+    if selected {
+        element = element.bg(theme().sel_done);
+    }
+    element.into_any()
+}
+
+fn palette_mark_color(key: &str) -> Option<gpui::Hsla> {
+    match key {
+        "red" => Some(theme().mark_red),
+        "green" => Some(theme().mark_green),
+        "blue" => Some(theme().mark_blue),
+        "yellow" => Some(theme().mark_yellow),
+        _ => None,
     }
 }
 

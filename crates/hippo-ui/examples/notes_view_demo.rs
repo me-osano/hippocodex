@@ -42,6 +42,7 @@ fn sample() -> Document {
     code = code.with_id(&doc.alloc_id());
 
     doc.root.content = vec![heading, para, task_list, code];
+    doc.normalize_ids().expect("valid demo document");
     let _ = node_to_json(&doc.root); // exercise JSON path in demo build
     doc
 }

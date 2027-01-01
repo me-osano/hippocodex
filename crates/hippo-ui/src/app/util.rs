@@ -98,6 +98,7 @@ pub(super) fn ephemeral_document(bytes: &[u8], filename: &str) -> Option<hippo_n
             if doc.root.content.is_empty() {
                 doc.root.content.push(hippo_notes::Node::paragraph(""));
             }
+            doc.normalize_ids().ok()?;
             Some(doc)
         }
         _ => None,

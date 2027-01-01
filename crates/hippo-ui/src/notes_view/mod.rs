@@ -1,15 +1,14 @@
 //! GPUI notes view (NOTESEDITOR phase 2, slice 1): renders the structured
 //! document tree as styled blocks and edits it through `hippo-notes`
-//! commands. Keyboard editing with a `|` caret inserted at the cursor
-//! char; autosaves (debounced, revision-checked) into `hippo-store`.
+//! commands. Autosaves (debounced, revision-checked) into `hippo-store`.
 //!
-//! Owed in phase 2b (custom shaped-line Element): accurate caret/selection
-//! painting, mouse hit-testing to place the cursor, IME composition via
-//! `EntityInputHandler`, and marks styling inside the cursor block
-//! (rendered as plain text with the caret while editing).
+//! The active block preserves inline marks and uses grapheme-aware keyboard
+//! movement. Shaped-line hit-testing and native IME composition remain future
+//! work.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use unicode_segmentation::UnicodeSegmentation;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Render, ScrollHandle, Window, div, px};
@@ -24,6 +23,13 @@ use crate::theme;
 
 type SharedStore = Arc<std::sync::Mutex<hippo_store::Store>>;
 
+fn serialize_document(doc: &Document) -> Result<(String, String), String> {
+    hippo_notes::schema::validate(doc)?;
+    let json = serde_json::to_string(&doc.to_json())
+        .map_err(|e| format!("note serialization failed: {e}"))?;
+    Ok((json, extract::plain_text(doc)))
+}
+
 pub struct NotesView {
     doc: Document,
     title: Option<String>,
@@ -37,25 +43,69 @@ pub struct NotesView {
     store: Option<SharedStore>,
     note_id: Option<i64>,
     revision: i64,
+    recovery_note: Option<(i64, i64)>,
     save_gen: Arc<AtomicU64>,
     status: Option<String>,
 }
 
 fn text_bounds(doc: &Document) -> (usize, usize) {
-    let size = doc_size(doc);
-    let mut first = None;
-    let mut last = 1usize;
-    for pos in 0..=size {
-        if let Some(r) = resolve(doc, pos)
-            && r.text_offset.is_some()
-        {
-            if first.is_none() {
-                first = Some(pos);
+    fn collect(
+        doc: &Document,
+        node: &Node,
+        path: &mut Vec<usize>,
+        bounds: &mut Option<(usize, usize)>,
+    ) {
+        if matches!(
+            node.kind,
+            NodeKind::Paragraph | NodeKind::Heading | NodeKind::CodeBlock
+        ) {
+            let start = path_open_pos(doc, path).unwrap_or(0) + 1;
+            let end = start + hippo_notes::step::flatten_inline(node).len();
+            match bounds {
+                Some((_, last)) => *last = end,
+                None => *bounds = Some((start, end)),
             }
-            last = pos;
+            return;
+        }
+        for (index, child) in node.content.iter().enumerate() {
+            path.push(index);
+            collect(doc, child, path, bounds);
+            path.pop();
         }
     }
-    (first.unwrap_or(1), last)
+    let mut bounds = None;
+    collect(doc, &doc.root, &mut Vec::new(), &mut bounds);
+    bounds.unwrap_or((1, 1))
+}
+
+fn textblock_paths(doc: &Document) -> Vec<Vec<usize>> {
+    fn collect(node: &Node, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        if matches!(
+            node.kind,
+            NodeKind::Paragraph | NodeKind::Heading | NodeKind::CodeBlock
+        ) {
+            out.push(path.clone());
+            return;
+        }
+        for (index, child) in node.content.iter().enumerate() {
+            path.push(index);
+            collect(child, path, out);
+            path.pop();
+        }
+    }
+    let mut paths = Vec::new();
+    collect(&doc.root, &mut Vec::new(), &mut paths);
+    paths
+}
+
+fn block_text(node: &Node) -> String {
+    hippo_notes::step::flatten_inline(node)
+        .into_iter()
+        .map(|unit| match unit {
+            hippo_notes::step::Unit::Ch(ch, _) => ch,
+            hippo_notes::step::Unit::Leaf(_) => '\u{fffc}',
+        })
+        .collect()
 }
 
 mod render;
@@ -90,6 +140,7 @@ impl NotesView {
             store,
             note_id,
             revision,
+            recovery_note: None,
             save_gen: Arc::new(AtomicU64::new(0)),
             status: None,
         }
@@ -108,7 +159,7 @@ impl NotesView {
         .ok_or_else(|| format!("note {note_id} not found"))?;
         let value: serde_json::Value =
             serde_json::from_str(&rec.body_json).map_err(|e| format!("note JSON: {e}"))?;
-        let doc = Document::from_json(&value).ok_or("note JSON: missing doc")?;
+        let doc = Document::try_from_json(&value)?;
         Ok((doc, rec.title.clone(), rec.revision))
     }
 
@@ -138,15 +189,21 @@ impl NotesView {
 
     pub(super) fn after_edit(
         &mut self,
-        result: Result<Vec<hippo_notes::Step>, String>,
+        result: Result<commands::EditOutcome, String>,
         typing: bool,
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(inverse) => {
-                if !inverse.is_empty() {
-                    self.history.push(inverse, typing);
-                    self.anchor = None;
+            Ok(edit) => {
+                if !edit.inverse.is_empty() {
+                    let before = self.sel();
+                    self.history.push_edit(
+                        edit.inverse,
+                        typing,
+                        Some(before),
+                        Some(edit.selection),
+                    );
+                    self.set_selection(edit.selection);
                     self.clamp_cursor();
                     self.schedule_save(cx);
                 }
@@ -154,6 +211,23 @@ impl NotesView {
             Err(e) => self.status = Some(format!("Rejected: {e}")),
         }
         cx.notify();
+    }
+
+    pub(super) fn set_selection(&mut self, selection: Selection) {
+        match selection {
+            Selection::Text { anchor, head } => {
+                self.cursor = head;
+                self.anchor = (anchor != head).then_some(anchor);
+            }
+            Selection::Node { pos } => {
+                self.cursor = pos;
+                self.anchor = None;
+            }
+            Selection::All => {
+                self.anchor = Some(0);
+                self.cursor = doc_size(&self.doc);
+            }
+        }
     }
 
     pub(super) fn schedule_save(&mut self, cx: &mut Context<Self>) {
@@ -171,21 +245,24 @@ impl NotesView {
             let Ok((doc_snapshot, expected)) = snapshot else {
                 return;
             };
-            let (json, plain) = cx
+            let doc_for_save = doc_snapshot.clone();
+            let serialized = cx
                 .background_executor()
-                .spawn(async move {
-                    (
-                        serde_json::to_string(&doc_snapshot.to_json()).unwrap_or_default(),
-                        extract::plain_text(&doc_snapshot),
-                    )
-                })
+                .spawn(async move { crate::notes_view::serialize_document(&doc_for_save) })
                 .await;
             if counter.load(Ordering::SeqCst) != generation {
                 return; // a newer edit superseded this save
             }
-            let result = {
-                let mut guard = store.lock().expect("store poisoned");
-                guard.update_note(note_id, &json, &plain, expected)
+            let result = match serialized {
+                Ok((json, plain)) => store
+                    .lock()
+                    .map_err(|_| "store lock poisoned".to_string())
+                    .and_then(|mut guard| {
+                        guard
+                            .update_note(note_id, &json, &plain, expected)
+                            .map_err(|e| e.to_string())
+                    }),
+                Err(error) => Err(error),
             };
             let _ = this.update(cx, |this, cx| {
                 if counter.load(Ordering::SeqCst) == generation {
@@ -194,7 +271,17 @@ impl NotesView {
                             this.revision = rec.revision;
                             this.status = Some("Saved".into());
                         }
-                        Err(e) => this.status = Some(format!("Save failed: {e}")),
+                        Err(error) => {
+                            let status = match this.persist_recovery_copy(&doc_snapshot) {
+                                Ok(id) => format!(
+                                    "Save failed: {error}. Draft preserved as recovery note #{id}."
+                                ),
+                                Err(recovery_error) => format!(
+                                    "Save failed: {error}. Recovery copy failed: {recovery_error}"
+                                ),
+                            };
+                            this.status = Some(status);
+                        }
                     }
                     cx.notify();
                 }
@@ -210,28 +297,157 @@ impl NotesView {
             return;
         };
         self.save_gen.fetch_add(1, Ordering::SeqCst);
-        let json = serde_json::to_string(&self.doc.to_json()).unwrap_or_default();
-        let plain = extract::plain_text(&self.doc);
-        let mut guard = store.lock().expect("store poisoned");
-        match guard.update_note(note_id, &json, &plain, self.revision) {
+        let serialized = serialize_document(&self.doc);
+        let result = match serialized {
+            Ok((json, plain)) => store
+                .lock()
+                .map_err(|_| "store lock poisoned".to_string())
+                .and_then(|mut guard| {
+                    guard
+                        .update_note(note_id, &json, &plain, self.revision)
+                        .map_err(|e| e.to_string())
+                }),
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(rec) => {
                 self.revision = rec.revision;
                 self.status = Some("Saved".into());
             }
-            Err(e) => self.status = Some(format!("Save failed: {e}")),
+            Err(error) => {
+                let snapshot = self.doc.clone();
+                self.status = Some(match self.persist_recovery_copy(&snapshot) {
+                    Ok(id) => {
+                        format!("Save failed: {error}. Draft preserved as recovery note #{id}.")
+                    }
+                    Err(recovery_error) => {
+                        format!("Save failed: {error}. Recovery copy failed: {recovery_error}")
+                    }
+                });
+            }
         }
+    }
+
+    fn persist_recovery_copy(&mut self, doc: &Document) -> Result<i64, String> {
+        let Some(store) = &self.store else {
+            return Err("no note store is available".into());
+        };
+        let (json, plain) = serialize_document(doc)?;
+        let mut guard = store
+            .lock()
+            .map_err(|_| "store lock poisoned".to_string())?;
+        let record = if let Some((id, revision)) = self.recovery_note {
+            guard
+                .update_note(id, &json, &plain, revision)
+                .map_err(|e| e.to_string())?
+        } else {
+            let title = format!(
+                "{} (recovered draft)",
+                self.title.as_deref().unwrap_or("Untitled note")
+            );
+            guard
+                .create_note(None, Some(&title), &json, &plain)
+                .map_err(|e| e.to_string())?
+        };
+        self.recovery_note = Some((record.id, record.revision));
+        Ok(record.id)
     }
 
     pub(super) fn move_cursor(&mut self, delta: i32, extend: bool, cx: &mut Context<Self>) {
         if !extend {
+            if let Some(anchor) = self.anchor {
+                self.cursor = if delta < 0 {
+                    anchor.min(self.cursor)
+                } else {
+                    anchor.max(self.cursor)
+                };
+                self.anchor = None;
+                cx.notify();
+                return;
+            }
             self.anchor = None;
         } else if self.anchor.is_none() {
             self.anchor = Some(self.cursor);
         }
-        let (lo, hi) = text_bounds(&self.doc);
-        let next = (self.cursor as i64 + i64::from(delta)).clamp(lo as i64, hi as i64);
-        self.cursor = next as usize;
+        let paths = textblock_paths(&self.doc);
+        if let Some(resolved) = resolve(&self.doc, self.cursor)
+            && let Some(path) = resolved.block_path()
+            && let Some(index) = paths.iter().position(|candidate| *candidate == path)
+        {
+            let block = hippo_notes::position::node_at(&self.doc, &path);
+            let start = path_open_pos(&self.doc, &path).unwrap_or(0) + 1;
+            let text = block.map(block_text).unwrap_or_default();
+            let local = self.cursor.saturating_sub(start).min(text.chars().count());
+            let boundaries: Vec<usize> = text
+                .grapheme_indices(true)
+                .map(|(byte, _)| text[..byte].chars().count())
+                .chain(std::iter::once(text.chars().count()))
+                .collect();
+            let target = if delta < 0 {
+                boundaries
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|pos| *pos < local)
+                    .map(|pos| start + pos)
+                    .or_else(|| {
+                        index
+                            .checked_sub(1)
+                            .and_then(|prev| paths.get(prev))
+                            .and_then(|prev| {
+                                let node = hippo_notes::position::node_at(&self.doc, prev)?;
+                                Some(
+                                    path_open_pos(&self.doc, prev)?
+                                        + 1
+                                        + hippo_notes::step::flatten_inline(node).len(),
+                                )
+                            })
+                    })
+            } else {
+                boundaries
+                    .iter()
+                    .copied()
+                    .find(|pos| *pos > local)
+                    .map(|pos| start + pos)
+                    .or_else(|| {
+                        paths
+                            .get(index + 1)
+                            .and_then(|next| path_open_pos(&self.doc, next).map(|open| open + 1))
+                    })
+            };
+            if let Some(target) = target {
+                self.cursor = target;
+            }
+        }
         cx.notify();
+    }
+
+    pub(super) fn previous_grapheme_position(&self) -> Option<usize> {
+        self.adjacent_grapheme_position(false)
+    }
+
+    pub(super) fn next_grapheme_position(&self) -> Option<usize> {
+        self.adjacent_grapheme_position(true)
+    }
+
+    fn adjacent_grapheme_position(&self, forward: bool) -> Option<usize> {
+        let resolved = resolve(&self.doc, self.cursor)?;
+        let path = resolved.block_path()?;
+        let block = hippo_notes::position::node_at(&self.doc, &path)?;
+        let start = path_open_pos(&self.doc, &path)? + 1;
+        let text = block_text(block);
+        let local = self.cursor.saturating_sub(start).min(text.chars().count());
+        let boundaries: Vec<usize> = text
+            .grapheme_indices(true)
+            .map(|(byte, _)| text[..byte].chars().count())
+            .chain(std::iter::once(text.chars().count()))
+            .collect();
+        let target = if forward {
+            boundaries.into_iter().find(|pos| *pos > local)
+        } else {
+            boundaries.into_iter().rev().find(|pos| *pos < local)
+        }?;
+        Some(start + target)
     }
 
     pub(super) fn move_line(&mut self, delta: i32, extend: bool, cx: &mut Context<Self>) {
@@ -302,5 +518,221 @@ impl NotesView {
             acc += hippo_notes::position::size(child);
         }
         acc
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    fn document_with_paragraphs(paragraphs: &[&str]) -> Document {
+        let mut doc = Document::empty();
+        doc.root.content = paragraphs
+            .iter()
+            .map(|text| Node::paragraph(text))
+            .collect();
+        doc.normalize_ids().unwrap();
+        doc
+    }
+
+    fn new_view(cx: &mut TestAppContext, doc: Document) -> gpui::Entity<NotesView> {
+        cx.new(|cx| NotesView::new(doc, None, None, None, 0, cx))
+    }
+
+    #[gpui::test]
+    fn typing_advances_cursor_and_replaces_selection(cx: &mut TestAppContext) {
+        let view = new_view(cx, document_with_paragraphs(&["hello"]));
+        view.update(cx, |view, cx| {
+            view.cursor = 3;
+            view.anchor = Some(5);
+            let selection = view.sel();
+            let edit = commands::insert_text(&mut view.doc, &selection, "X");
+            view.after_edit(edit, true, cx);
+        });
+        let (text, cursor, anchor) = view.read_with(cx, |view, _| {
+            (
+                view.doc.root.content[0].plain_text(),
+                view.cursor,
+                view.anchor,
+            )
+        });
+        assert_eq!(text, "hXlo");
+        assert_eq!(cursor, 4);
+        assert_eq!(anchor, None);
+    }
+
+    #[gpui::test]
+    fn enter_splits_and_backspace_merges_with_mapped_cursors(cx: &mut TestAppContext) {
+        let view = new_view(cx, document_with_paragraphs(&["hello"]));
+        view.update(cx, |view, cx| {
+            view.cursor = 4;
+            let selection = view.sel();
+            let edit = commands::split_block(&mut view.doc, &selection);
+            view.after_edit(edit, false, cx);
+        });
+        let (left, right, split_cursor) = view.read_with(cx, |view, _| {
+            (
+                view.doc.root.content[0].plain_text(),
+                view.doc.root.content[1].plain_text(),
+                view.cursor,
+            )
+        });
+        assert_eq!((left.as_str(), right.as_str()), ("he", "llo"));
+        assert_eq!(split_cursor, 6);
+
+        view.update(cx, |view, cx| {
+            let selection = view.sel();
+            let edit = commands::delete_backward(&mut view.doc, &selection);
+            view.after_edit(edit, false, cx);
+        });
+        let (text, cursor, blocks) = view.read_with(cx, |view, _| {
+            (
+                view.doc.root.content[0].plain_text(),
+                view.cursor,
+                view.doc.root.content.len(),
+            )
+        });
+        assert_eq!(text, "hello");
+        assert_eq!(cursor, 7);
+        assert_eq!(blocks, 1);
+    }
+
+    #[gpui::test]
+    fn horizontal_navigation_uses_grapheme_boundaries(cx: &mut TestAppContext) {
+        let view = new_view(cx, document_with_paragraphs(&["e\u{301}x"]));
+        view.update(cx, |view, cx| {
+            view.cursor = 5;
+            view.move_cursor(-1, false, cx);
+        });
+        assert_eq!(view.read_with(cx, |view, _| view.cursor), 4);
+        view.update(cx, |view, cx| {
+            view.move_cursor(-1, false, cx);
+        });
+        assert_eq!(view.read_with(cx, |view, _| view.cursor), 2);
+    }
+
+    #[gpui::test]
+    fn stale_save_preserves_the_local_draft_as_a_recovery_note(cx: &mut TestAppContext) {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "hippo-notes-recovery-{}-{stamp}",
+            std::process::id()
+        ));
+        let store = Arc::new(std::sync::Mutex::new(
+            hippo_store::Store::open(&root).unwrap(),
+        ));
+        let original = document_with_paragraphs(&["original"]);
+        let (json, plain) = serialize_document(&original).unwrap();
+        let record = store
+            .lock()
+            .unwrap()
+            .create_note(None, Some("Recovery test"), &json, &plain)
+            .unwrap();
+        store
+            .lock()
+            .unwrap()
+            .update_note(record.id, &json, &plain, record.revision)
+            .unwrap();
+
+        let view = cx.new(|cx| {
+            NotesView::new(
+                document_with_paragraphs(&["local draft"]),
+                record.title.clone(),
+                Some(store.clone()),
+                Some(record.id),
+                record.revision,
+                cx,
+            )
+        });
+        view.update(cx, |view, _| view.save_now());
+
+        let (recovery_id, status) = view.read_with(cx, |view, _| {
+            (
+                view.recovery_note.map(|(id, _)| id),
+                view.status.clone().unwrap_or_default(),
+            )
+        });
+        let recovery_id = recovery_id.expect("stale save should create a recovery note");
+        assert!(status.contains("Draft preserved as recovery note"));
+        let recovered = store
+            .lock()
+            .unwrap()
+            .get_note(recovery_id)
+            .unwrap()
+            .unwrap();
+        let recovered_json: serde_json::Value = serde_json::from_str(&recovered.body_json).unwrap();
+        let recovered_doc = Document::try_from_json(&recovered_json).unwrap();
+        assert_eq!(recovered_doc.root.content[0].plain_text(), "local draft");
+
+        drop(view);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[gpui::test]
+    fn undo_redo_and_task_toggle_update_the_view_document(cx: &mut TestAppContext) {
+        let mut doc = document_with_paragraphs(&["note"]);
+        let mut task = Node::new(NodeKind::TaskItem).with_id("n4");
+        task.attrs.insert("checked".into(), AttrValue::Bool(false));
+        task.content.push(Node::paragraph("todo").with_id("n3"));
+        let mut list = Node::new(NodeKind::TaskList).with_id("n5");
+        list.content.push(task);
+        doc.root.content = vec![doc.root.content.remove(0), list];
+        doc.meta.next_id = 6;
+        let view = new_view(cx, doc);
+
+        view.update(cx, |view, cx| {
+            view.cursor = 6;
+            let selection = view.sel();
+            let edit = commands::insert_text(&mut view.doc, &selection, "!").unwrap();
+            view.after_edit(Ok(edit), true, cx);
+        });
+        view.update(cx, |view, cx| {
+            let (changed, selection) = view.history.undo_with_selection(&mut view.doc).unwrap();
+            assert!(changed);
+            view.set_selection(selection.unwrap());
+            let task_pos = path_open_pos(&view.doc, &[1, 0, 0]).unwrap() + 1;
+            assert!(
+                resolve(&view.doc, task_pos).is_some(),
+                "task position {task_pos}, size {}",
+                doc_size(&view.doc)
+            );
+            let edit = commands::toggle_task(&mut view.doc, task_pos).unwrap();
+            view.after_edit(Ok(edit), false, cx);
+        });
+        let checked = view.read_with(cx, |view, _| {
+            matches!(
+                view.doc.root.content[1].content[0].attrs.get("checked"),
+                Some(AttrValue::Bool(true))
+            )
+        });
+        assert!(checked);
+
+        view.update(cx, |view, _| {
+            let (changed, _) = view.history.undo_with_selection(&mut view.doc).unwrap();
+            assert!(changed);
+        });
+        let checked = view.read_with(cx, |view, _| {
+            matches!(
+                view.doc.root.content[1].content[0].attrs.get("checked"),
+                Some(AttrValue::Bool(false))
+            )
+        });
+        assert!(checked);
+        view.update(cx, |view, _| {
+            let (changed, _) = view.history.redo_with_selection(&mut view.doc).unwrap();
+            assert!(changed);
+        });
+        let checked = view.read_with(cx, |view, _| {
+            matches!(
+                view.doc.root.content[1].content[0].attrs.get("checked"),
+                Some(AttrValue::Bool(true))
+            )
+        });
+        assert!(checked);
     }
 }
