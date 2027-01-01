@@ -356,6 +356,52 @@ pub fn set_block_type(
     })
 }
 
+/// Turn a paragraph's leading `## ` into a level-two heading when the
+/// selection is immediately after the prefix.
+pub fn autoformat_heading(
+    doc: &mut Document,
+    selection: &Selection,
+) -> Result<Option<EditOutcome>, String> {
+    let (from, to) = selection.range(doc);
+    if from != to {
+        return Ok(None);
+    }
+    let (path, offset, _) = locate_range(doc, from, to)?;
+    let Some(block) = node_at(doc, &path) else {
+        return Ok(None);
+    };
+    if block.kind != NodeKind::Paragraph || offset != 3 {
+        return Ok(None);
+    }
+    let units = flatten_inline(block);
+    let prefix_matches = matches!(units.first(), Some(Unit::Ch('#', marks)) if marks.is_empty())
+        && matches!(units.get(1), Some(Unit::Ch('#', marks)) if marks.is_empty())
+        && matches!(units.get(2), Some(Unit::Ch(' ', marks)) if marks.is_empty());
+    if !prefix_matches {
+        return Ok(None);
+    }
+
+    let mut heading = block.clone();
+    heading.kind = NodeKind::Heading;
+    heading.attrs.insert("level".into(), AttrValue::Int(2));
+    heading.content = units_to_nodes(&units[3..]);
+    let (&index, parent_path) = path.split_last().ok_or("cannot format document root")?;
+    let inverse = apply_seq(
+        doc,
+        vec![Step::ReplaceChildren {
+            parent_path: parent_path.to_vec(),
+            index,
+            old: vec![block.clone()],
+            new: vec![heading],
+        }],
+    )?;
+    let cursor = path_open_pos(doc, &path).ok_or("formatted heading not found")? + 1;
+    Ok(Some(EditOutcome {
+        inverse,
+        selection: Selection::cursor(cursor),
+    }))
+}
+
 /// Toggle a blockquote around the active text block.
 pub fn toggle_blockquote(doc: &mut Document, selection: &Selection) -> Result<EditOutcome, String> {
     let (path, block_id, relative_selection) = active_textblock(doc, selection)?;
@@ -796,6 +842,39 @@ mod tests {
             .insert("level".into(), AttrValue::Int(1));
         split_block(&mut doc, &Selection::cursor(4)).unwrap();
         assert_eq!(doc.root.content[1].kind, NodeKind::Paragraph);
+    }
+
+    #[test]
+    fn autoformat_heading_converts_only_a_leading_level_two_prefix() {
+        let mut doc = para_doc("##");
+        let inserted = insert_text(&mut doc, &Selection::cursor(4), " ").unwrap();
+        let formatted = autoformat_heading(&mut doc, &inserted.selection)
+            .unwrap()
+            .unwrap();
+        assert_eq!(doc.root.content[0].kind, NodeKind::Heading);
+        assert_eq!(
+            doc.root.content[0].attrs.get("level"),
+            Some(&AttrValue::Int(2))
+        );
+        assert_eq!(doc.root.content[0].plain_text(), "");
+        assert_eq!(formatted.selection, Selection::cursor(2));
+
+        for inverse in formatted.inverse.iter().chain(inserted.inverse.iter()) {
+            crate::step::apply_step(&mut doc, inverse).unwrap();
+        }
+        assert_eq!(doc.root.content[0].kind, NodeKind::Paragraph);
+        assert_eq!(doc.root.content[0].plain_text(), "##");
+        assert!(crate::schema::validate(&doc).is_ok());
+
+        let mut doc = para_doc("text ##");
+        let inserted = insert_text(&mut doc, &Selection::cursor(9), " ").unwrap();
+        assert!(
+            autoformat_heading(&mut doc, &inserted.selection)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(doc.root.content[0].kind, NodeKind::Paragraph);
+        assert_eq!(doc.root.content[0].plain_text(), "text ## ");
     }
 
     #[test]

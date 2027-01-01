@@ -959,14 +959,21 @@ mod tests {
             view
         });
         let note_id = view.update(cx, |view, cx| {
-            let body = serde_json::to_string(&hippo_notes::Document::empty().to_json()).unwrap();
+            let mut doc = hippo_notes::Document::empty();
+            doc.root.content = vec![hippo_notes::Node::paragraph("First line title")];
+            doc.normalize_ids().unwrap();
+            let body = serde_json::to_string(&doc.to_json()).unwrap();
             let note = view
                 .store
                 .lock()
                 .unwrap()
-                .create_note(None, Some("Library note"), &body, "Note excerpt")
+                .create_note(None, Some("Old stored title"), &body, "Note excerpt")
                 .unwrap();
             view.refresh_docs(cx);
+            assert_eq!(
+                view.notes_list[0].title.as_deref(),
+                Some("First line title")
+            );
             note.id
         });
         cx.run_until_parked();

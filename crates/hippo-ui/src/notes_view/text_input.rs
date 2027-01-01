@@ -5,7 +5,6 @@ use gpui::{
     SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
     Window, fill, point, px, relative, size,
 };
-use hippo_notes::commands;
 use hippo_notes::doc::{AttrValue, Node};
 use hippo_notes::position::{node_at, path_open_pos, resolve};
 use hippo_notes::selection::Selection;
@@ -484,22 +483,7 @@ impl EntityInputHandler for NotesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((_, start, block)) = active_block(self) else {
-            return;
-        };
-        let block_text = block_text(block);
-        let range = range_utf16
-            .map(|range| utf16_range_to_chars(&block_text, range))
-            .unwrap_or_else(|| local_selection_range(self, start, block_text.chars().count()));
-        let selection = Selection::Text {
-            anchor: start + range.start,
-            head: start + range.end,
-        };
-        self.marked_range = None;
-        let edit = commands::insert_text(&mut self.doc, &selection, text);
-        self.after_edit(edit, true, cx);
-        window.notify_text_input_changed(&self.focus);
-        window.notify_text_selection_changed(&self.focus);
+        self.replace_text_range(range_utf16, text, window, cx, true);
     }
 
     fn replace_and_mark_text_in_range(
@@ -519,7 +503,7 @@ impl EntityInputHandler for NotesView {
             .unwrap_or_else(|| local_selection_range(self, start, current_text.chars().count()));
         let marked_start = utf16_offset(&current_text, replace_range.start);
         let inserted_len = new_text.encode_utf16().count();
-        self.replace_text_in_range(
+        self.replace_text_range(
             Some(
                 marked_start
                     ..marked_start + utf16_offset(&current_text, replace_range.end) - marked_start,
@@ -527,6 +511,7 @@ impl EntityInputHandler for NotesView {
             new_text,
             window,
             cx,
+            false,
         );
         self.marked_range = Some(marked_start..marked_start + inserted_len);
         if let Some(selected) = new_selected_range_utf16 {
@@ -606,6 +591,34 @@ impl EntityInputHandler for NotesView {
     ) -> Option<usize> {
         let (_, _, block) = active_block(self)?;
         Some(block_text(block).encode_utf16().count())
+    }
+}
+
+impl NotesView {
+    fn replace_text_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        autoformat: bool,
+    ) {
+        let Some((_, start, block)) = active_block(self) else {
+            return;
+        };
+        let block_text = block_text(block);
+        let range = range_utf16
+            .map(|range| utf16_range_to_chars(&block_text, range))
+            .unwrap_or_else(|| local_selection_range(self, start, block_text.chars().count()));
+        let selection = Selection::Text {
+            anchor: start + range.start,
+            head: start + range.end,
+        };
+        self.marked_range = None;
+        let edit = self.insert_text_at_selection(&selection, text, autoformat);
+        self.after_edit(edit, true, cx);
+        window.notify_text_input_changed(&self.focus);
+        window.notify_text_selection_changed(&self.focus);
     }
 }
 

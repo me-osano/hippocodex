@@ -547,11 +547,7 @@ impl Render for NotesView {
                     .gap_3()
                     .px_3()
                     .py_2()
-                    .child(
-                        div()
-                            .text_lg()
-                            .child(self.title.clone().unwrap_or_else(|| "Untitled note".into())),
-                    )
+                    .child(div().text_lg().child(self.note_title()))
                     .child(
                         div()
                             .text_color(theme().muted)

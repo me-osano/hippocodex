@@ -43,21 +43,48 @@ impl Store {
         fts_text: &str,
         expected_revision: i64,
     ) -> Result<NoteRecord, StoreError> {
+        self.update_note_inner(id, None, body_json, fts_text, expected_revision)
+    }
+
+    /// Revision-checked update that also replaces the note title.
+    pub fn update_note_with_title(
+        &mut self,
+        id: i64,
+        title: &str,
+        body_json: &str,
+        fts_text: &str,
+        expected_revision: i64,
+    ) -> Result<NoteRecord, StoreError> {
+        self.update_note_inner(id, Some(title), body_json, fts_text, expected_revision)
+    }
+
+    fn update_note_inner(
+        &mut self,
+        id: i64,
+        title: Option<&str>,
+        body_json: &str,
+        fts_text: &str,
+        expected_revision: i64,
+    ) -> Result<NoteRecord, StoreError> {
         validate_note_body(body_json)?;
         let tx = self.conn.transaction()?;
-        let title: Option<String> = tx
+        let current_title: Option<Option<String>> = tx
             .query_row("SELECT title FROM notes WHERE id = ?1", params![id], |r| {
                 r.get(0)
             })
             .optional()?;
-        let Some(title) = title else {
+        let Some(current_title) = current_title else {
             return Err(StoreError::NoteNotFound(id));
         };
+        let title = title
+            .map(str::to_owned)
+            .or(current_title)
+            .unwrap_or_default();
         let new_rev = expected_revision + 1;
         let n = tx.execute(
-            "UPDATE notes SET body_json = ?1, revision = ?2, updated_at = datetime('now') \
-             WHERE id = ?3 AND revision = ?4",
-            params![body_json, new_rev, id, expected_revision],
+            "UPDATE notes SET title = ?1, body_json = ?2, revision = ?3, updated_at = datetime('now') \
+             WHERE id = ?4 AND revision = ?5",
+            params![title, body_json, new_rev, id, expected_revision],
         )?;
         if n == 0 {
             let current: i64 = tx.query_row(
@@ -231,4 +258,48 @@ pub(crate) fn row_to_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRecor
         schema_version: row.get(4)?,
         revision: row.get(5)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_note_with_title_updates_record_summary_and_search_atomically() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("hippo-note-title-{}-{stamp}", std::process::id()));
+        let mut store = Store::open(&root).unwrap();
+        let created = store
+            .create_note(None, Some("Old title"), "{}", "Old title")
+            .unwrap();
+
+        let updated = store
+            .update_note_with_title(
+                created.id,
+                "First line title",
+                "{}",
+                "First line title body",
+                created.revision,
+            )
+            .unwrap();
+        assert_eq!(updated.title.as_deref(), Some("First line title"));
+        assert_eq!(
+            store.list_note_summaries().unwrap()[0].title.as_deref(),
+            Some("First line title")
+        );
+        assert!(
+            store
+                .search_notes("First line title", 10)
+                .unwrap()
+                .iter()
+                .any(|hit| hit.note_id == created.id)
+        );
+
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

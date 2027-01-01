@@ -389,7 +389,6 @@ impl AppView {
             .filter(|title| !title.trim().is_empty())
             .unwrap_or("Untitled note")
             .to_owned();
-        let excerpt = note.excerpt.clone();
         div()
             .id(format!("library-note-row-{note_id}"))
             .debug_selector(|| "library-note-row".to_owned())
@@ -405,15 +404,7 @@ impl AppView {
                 this.open_note(note_id, window, cx);
             }))
             .child(icon_el("note", 18.0))
-            .child(
-                div().flex_1().min_w_0().child(title).child(
-                    div()
-                        .text_sm()
-                        .text_color(theme().muted)
-                        .overflow_hidden()
-                        .child(excerpt),
-                ),
-            )
+            .child(div().flex_1().min_w_0().child(title))
             .child(
                 div()
                     .flex_none()

@@ -116,6 +116,36 @@ fn block_text(node: &Node) -> String {
         .collect()
 }
 
+pub(crate) fn first_line_title(doc: &Document) -> Option<String> {
+    let text = extract::plain_text(doc);
+    let body = if let Some(frontmatter) = &doc.meta.frontmatter {
+        text.strip_prefix(frontmatter)
+            .unwrap_or(&text)
+            .trim_start_matches('\n')
+    } else {
+        &text
+    };
+    body.lines()
+        .next()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+pub(crate) fn title_from_json(body_json: &str, fallback: Option<&str>) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(body_json)
+        .ok()
+        .and_then(|value| Document::try_from_json(&value).ok())
+        .and_then(|doc| first_line_title(&doc))
+        .or_else(|| fallback.map(str::to_owned))
+}
+
+fn note_title_for(doc: &Document, fallback: Option<&str>) -> String {
+    first_line_title(doc)
+        .or_else(|| fallback.map(str::to_owned))
+        .unwrap_or_else(|| "Untitled".into())
+}
+
 mod render;
 mod text_input;
 
@@ -173,11 +203,16 @@ impl NotesView {
         let value: serde_json::Value =
             serde_json::from_str(&rec.body_json).map_err(|e| format!("note JSON: {e}"))?;
         let doc = Document::try_from_json(&value)?;
-        Ok((doc, rec.title.clone(), rec.revision))
+        let title = first_line_title(&doc).or(rec.title.clone());
+        Ok((doc, title, rec.revision))
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
+    }
+
+    pub(super) fn note_title(&self) -> String {
+        note_title_for(&self.doc, self.title.as_deref())
     }
 
     /// Set the editor font from Settings (None = inherit the UI font).
@@ -227,6 +262,31 @@ impl NotesView {
         cx.notify();
     }
 
+    pub(super) fn insert_text_at_selection(
+        &mut self,
+        selection: &Selection,
+        text: &str,
+        autoformat: bool,
+    ) -> Result<commands::EditOutcome, String> {
+        let collapsed = selection.is_empty(&self.doc);
+        let mut edit = commands::insert_text(&mut self.doc, selection, text)?;
+        if autoformat && collapsed && text == " " {
+            match commands::autoformat_heading(&mut self.doc, &edit.selection) {
+                Ok(Some(format)) => {
+                    let mut inverse = format.inverse;
+                    inverse.extend(edit.inverse);
+                    edit.inverse = inverse;
+                    edit.selection = format.selection;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.status = Some(format!("Heading autoformat failed: {error}"));
+                }
+            }
+        }
+        Ok(edit)
+    }
+
     pub(super) fn set_selection(&mut self, selection: Selection) {
         self.desired_x = None;
         match selection {
@@ -256,10 +316,13 @@ impl NotesView {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(700))
                 .await;
-            let snapshot = this.update(cx, |this, _cx| (this.doc.clone(), this.revision));
-            let Ok((doc_snapshot, expected)) = snapshot else {
+            let snapshot = this.update(cx, |this, _cx| {
+                (this.doc.clone(), this.revision, this.title.clone())
+            });
+            let Ok((doc_snapshot, expected, title_fallback)) = snapshot else {
                 return;
             };
+            let title = note_title_for(&doc_snapshot, title_fallback.as_deref());
             let doc_for_save = doc_snapshot.clone();
             let serialized = cx
                 .background_executor()
@@ -274,7 +337,7 @@ impl NotesView {
                     .map_err(|_| "store lock poisoned".to_string())
                     .and_then(|mut guard| {
                         guard
-                            .update_note(note_id, &json, &plain, expected)
+                            .update_note_with_title(note_id, &title, &json, &plain, expected)
                             .map_err(|e| e.to_string())
                     }),
                 Err(error) => Err(error),
@@ -284,6 +347,7 @@ impl NotesView {
                     match result {
                         Ok(rec) => {
                             this.revision = rec.revision;
+                            this.title = rec.title;
                             this.status = Some("Saved".into());
                         }
                         Err(error) => {
@@ -312,6 +376,7 @@ impl NotesView {
             return;
         };
         self.save_gen.fetch_add(1, Ordering::SeqCst);
+        let title = self.note_title();
         let serialized = serialize_document(&self.doc);
         let result = match serialized {
             Ok((json, plain)) => store
@@ -319,7 +384,7 @@ impl NotesView {
                 .map_err(|_| "store lock poisoned".to_string())
                 .and_then(|mut guard| {
                     guard
-                        .update_note(note_id, &json, &plain, self.revision)
+                        .update_note_with_title(note_id, &title, &json, &plain, self.revision)
                         .map_err(|e| e.to_string())
                 }),
             Err(error) => Err(error),
@@ -327,6 +392,7 @@ impl NotesView {
         match result {
             Ok(rec) => {
                 self.revision = rec.revision;
+                self.title = rec.title;
                 self.status = Some("Saved".into());
             }
             Err(error) => {
@@ -358,7 +424,7 @@ impl NotesView {
         } else {
             let title = format!(
                 "{} (recovered draft)",
-                self.title.as_deref().unwrap_or("Untitled note")
+                note_title_for(doc, self.title.as_deref())
             );
             guard
                 .create_note(None, Some(&title), &json, &plain)
@@ -584,6 +650,83 @@ mod tests {
         assert_eq!(text, "hXlo");
         assert_eq!(cursor, 4);
         assert_eq!(anchor, None);
+    }
+
+    #[gpui::test]
+    fn space_autoformats_markdown_heading_and_uses_first_line_as_title(cx: &mut TestAppContext) {
+        let view = new_view(cx, document_with_paragraphs(&["##"]));
+        view.update(cx, |view, cx| {
+            view.cursor = 4;
+            let selection = view.sel();
+            let edit = view.insert_text_at_selection(&selection, " ", true);
+            view.after_edit(edit, true, cx);
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.doc.root.content[0].kind, NodeKind::Heading);
+            assert_eq!(
+                view.doc.root.content[0].attrs.get("level"),
+                Some(&AttrValue::Int(2))
+            );
+            assert_eq!(view.doc.root.content[0].plain_text(), "");
+            assert_eq!(view.cursor, 2);
+            assert_eq!(view.note_title(), "Untitled");
+        });
+
+        view.update(cx, |view, cx| {
+            let edit = view.insert_text_at_selection(&view.sel(), "Heading title", true);
+            view.after_edit(edit, true, cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |view, _| view.note_title()),
+            "Heading title"
+        );
+    }
+
+    #[gpui::test]
+    fn save_persists_first_line_as_note_title(cx: &mut TestAppContext) {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "hippo-note-first-line-title-{}-{stamp}",
+            std::process::id()
+        ));
+        let store = Arc::new(std::sync::Mutex::new(
+            hippo_store::Store::open(&root).unwrap(),
+        ));
+        let empty = Document::empty();
+        let (json, plain) = serialize_document(&empty).unwrap();
+        let record = store
+            .lock()
+            .unwrap()
+            .create_note(None, Some("Old title"), &json, &plain)
+            .unwrap();
+        let view = cx.new(|cx| {
+            NotesView::new(
+                document_with_paragraphs(&["New first line"]),
+                record.title.clone(),
+                Some(store.clone()),
+                Some(record.id),
+                record.revision,
+                cx,
+            )
+        });
+        view.update(cx, |view, _| view.save_now());
+        assert_eq!(
+            store
+                .lock()
+                .unwrap()
+                .get_note(record.id)
+                .unwrap()
+                .unwrap()
+                .title
+                .as_deref(),
+            Some("New first line")
+        );
+        drop(view);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[gpui::test]

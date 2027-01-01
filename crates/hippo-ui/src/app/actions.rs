@@ -23,7 +23,21 @@ impl AppView {
     pub(super) fn refresh_docs(&mut self, cx: &mut Context<Self>) {
         if let Ok(store) = self.store.lock() {
             self.docs = store.list_documents(false).unwrap_or_default();
-            self.notes_list = store.list_note_summaries().unwrap_or_default();
+            self.notes_list = store
+                .list_all_notes()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|note| hippo_store::NoteSummary {
+                    id: note.id,
+                    doc_id: note.doc_id,
+                    title: crate::notes_view::title_from_json(
+                        &note.body_json,
+                        note.title.as_deref(),
+                    ),
+                    excerpt: String::new(),
+                    revision: note.revision,
+                })
+                .collect();
         }
         self.schedule_search(cx);
     }
@@ -645,6 +659,9 @@ impl AppView {
     pub(super) fn activate_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         if idx >= self.tabs.len() {
             return;
+        }
+        if idx == 1 {
+            self.refresh_docs(cx);
         }
         self.tabs.active = idx;
         if idx >= PERMANENT_TABS && !self.tabs[idx].pinned {

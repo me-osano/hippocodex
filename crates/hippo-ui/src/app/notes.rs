@@ -6,7 +6,6 @@ use crate::tooltip::TipExt;
 struct NoteRow {
     id: i64,
     title: String,
-    excerpt: String,
 }
 
 const NOTES_LIST_MIN_WIDTH: f32 = 220.0;
@@ -100,39 +99,47 @@ impl NotesWorkspace {
             .lock()
             .map_err(|_| "note store lock poisoned".to_string())?;
         if !query.is_empty() {
-            return store
+            let hits = store
                 .search_notes(query, 100)
-                .map(|hits| {
-                    hits.into_iter()
-                        .map(|hit| NoteRow {
-                            id: hit.note_id,
-                            title: if hit.title.trim().is_empty() {
-                                "Untitled".into()
-                            } else {
-                                hit.title
-                            },
-                            excerpt: hit.snippet,
-                        })
-                        .collect()
-                })
                 .map_err(|error| error.to_string());
+            return hits?
+                .into_iter()
+                .map(|hit| {
+                    let note = store
+                        .get_note(hit.note_id)
+                        .map_err(|error| error.to_string())?
+                        .ok_or_else(|| format!("note {} not found", hit.note_id))?;
+                    Ok(NoteRow {
+                        id: note.id,
+                        title: crate::notes_view::title_from_json(
+                            &note.body_json,
+                            note.title.as_deref().or(Some(hit.title.as_str())),
+                        )
+                        .filter(|title| !title.trim().is_empty())
+                        .unwrap_or_else(|| "Untitled".into()),
+                    })
+                })
+                .collect();
         }
         store
-            .list_note_summaries()
-            .map(|notes| {
+            .list_all_notes()
+            .map_err(|error| error.to_string())
+            .and_then(|notes| {
                 notes
                     .into_iter()
-                    .map(|note| NoteRow {
-                        id: note.id,
-                        title: note
-                            .title
+                    .map(|note| {
+                        Ok(NoteRow {
+                            id: note.id,
+                            title: crate::notes_view::title_from_json(
+                                &note.body_json,
+                                note.title.as_deref(),
+                            )
                             .filter(|title| !title.trim().is_empty())
                             .unwrap_or_else(|| "Untitled".into()),
-                        excerpt: note.excerpt,
+                        })
                     })
                     .collect()
             })
-            .map_err(|error| error.to_string())
     }
 
     fn select_note(&mut self, note_id: i64, cx: &mut Context<Self>) {
@@ -404,14 +411,7 @@ impl Render for NotesWorkspace {
                                         window.focus(&focus, cx);
                                     }
                                 }))
-                                .child(div().text_sm().child(row.title))
-                                .child(div().text_xs().text_color(theme().muted).child(
-                                    if row.excerpt.is_empty() {
-                                        "Empty note".to_string()
-                                    } else {
-                                        row.excerpt
-                                    },
-                                )),
+                                .child(div().text_sm().child(row.title)),
                         );
                     }
                     list.child(scroller)
@@ -556,7 +556,9 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("hippo-notes-list-{}-{stamp}", std::process::id()));
         let store = Arc::new(Mutex::new(Store::open(&root).unwrap()));
-        let doc = hippo_notes::Document::empty();
+        let mut doc = hippo_notes::Document::empty();
+        doc.root.content = vec![hippo_notes::Node::paragraph("First line title")];
+        doc.normalize_ids().unwrap();
         let body = serde_json::to_string(&doc.to_json()).unwrap();
         let note = store
             .lock()
@@ -567,7 +569,7 @@ mod tests {
 
         let first = workspace.read_with(cx, |view, _| view.rows().unwrap());
         assert_eq!(first.len(), 1);
-        assert_eq!(first[0].title, "Search target");
+        assert_eq!(first[0].title, "First line title");
 
         workspace.update(cx, |view, cx| {
             view.query = "needle".into();
@@ -581,7 +583,7 @@ mod tests {
             )
         });
         assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].excerpt, "needle excerpt");
+        assert_eq!(filtered[0].title, "First line title");
         assert_eq!(selected, Some(note.id));
         assert!(has_editor);
 

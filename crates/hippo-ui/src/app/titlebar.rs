@@ -21,10 +21,14 @@ impl AppView {
         let active = idx == self.tabs.active;
         let permanent = idx < PERMANENT_TABS;
         let pinned = tab.pinned;
+        let tab_label = match &tab.view {
+            TabView::Notes(view) => view.read(cx).note_title(),
+            _ => tab.label.clone(),
+        };
         let tip = if pinned {
-            format!("Pinned · {}", tab.label)
+            format!("Pinned · {tab_label}")
         } else {
-            tab.label.clone()
+            tab_label.clone()
         };
         let icon: AnyElement = if pinned {
             icon_el("pin", 13.0)
@@ -36,7 +40,7 @@ impl AppView {
                 TabKind::Note(_) => icon_el("note", 14.0),
                 TabKind::Document(_) | TabKind::Direct(_) => doc_icon_img(
                     crate::icons::doc_icon_for_filename(
-                        &tab.label,
+                        &tab_label,
                         crate::icons::DocIconStyle::Classic,
                         16,
                     ),
@@ -51,7 +55,7 @@ impl AppView {
                 .h(px(18.0))
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(tab.label.clone())
+                .child(tab_label.clone())
                 .into_any()
         } else {
             div()
@@ -59,7 +63,7 @@ impl AppView {
                 .h(px(18.0))
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(tab.label.clone())
+                .child(tab_label.clone())
                 .into_any()
         };
         let mut tab_el = div()
