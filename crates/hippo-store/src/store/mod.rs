@@ -16,9 +16,11 @@ mod documents;
 mod marks;
 mod notes;
 mod reading;
+mod search;
 mod settings;
 mod text;
 
+pub(crate) use search::upsert_document_search_tx;
 pub(crate) use text::insert_page_text_tx;
 
 #[derive(Debug, thiserror::Error)]
@@ -63,6 +65,7 @@ pub enum StoreError {
 
 /// Max canonical note JSON size, enforced here per NOTESEDITOR.md §9/§10.
 pub const MAX_BODY_JSON_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_SEARCH_RESULTS: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentRecord {
@@ -117,6 +120,7 @@ pub struct NoteHit {
     pub note_id: i64,
     pub title: String,
     pub snippet: String,
+    pub snippet_range: Option<(u32, u32)>,
     pub score: f32,
 }
 

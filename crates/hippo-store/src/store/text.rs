@@ -1,6 +1,6 @@
 //! Per-page text storage, FTS indexing, and library search.
+use super::search::{matching_text_range, snippet_for_match, to_fts_query};
 use super::*;
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 impl Store {
     // ---- page text + FTS ----
@@ -11,19 +11,16 @@ impl Store {
         page: u32,
         text: &str,
     ) -> Result<(), StoreError> {
-        let title: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT display_name FROM documents WHERE id = ?1",
-                params![doc as i64],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(title) = title else {
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM documents WHERE id = ?1)",
+            params![doc as i64],
+            |r| r.get(0),
+        )?;
+        if !exists {
             return Err(StoreError::DocumentNotFound(doc));
-        };
+        }
         let tx = self.conn.transaction()?;
-        insert_page_text_tx(&tx, doc as i64, page, &title, text)?;
+        insert_page_text_tx(&tx, doc as i64, page, text)?;
         Ok(tx.commit()?)
     }
 
@@ -45,6 +42,8 @@ impl Store {
         if query.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
+        let result_limit = limit.min(MAX_SEARCH_RESULTS);
+        let sql_limit = result_limit as i64;
         let fts_query = to_fts_query(query);
         let mut out = Vec::new();
 
@@ -52,12 +51,14 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT doc_id, page, body, rank FROM pages_fts \
-                 WHERE pages_fts MATCH ?1 ORDER BY rank LIMIT ?2",
+                "SELECT pages_fts.doc_id, pages_fts.page, pages_fts.body, pages_fts.rank \
+                 FROM pages_fts JOIN documents d ON d.id = pages_fts.doc_id \
+                 WHERE pages_fts MATCH ?1 AND d.trash_at IS NULL \
+                 ORDER BY pages_fts.rank LIMIT ?2",
             )
             .map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
         let rows = stmt
-            .query_map(params![body_expression, limit as i64], |r| {
+            .query_map(params![body_expression, sql_limit], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, i64>(1)?,
@@ -70,13 +71,12 @@ impl Store {
             let (doc_id, page, text, bm25) =
                 row.map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
             let range = matching_text_range(&text, query);
-            let snippet = range
-                .map(|range| text_snippet(&text, range))
-                .unwrap_or_else(|| text.chars().take(120).collect());
+            let (snippet, snippet_range) = snippet_for_match(&text, range);
             out.push(SearchHit {
                 document: doc_id as DocumentId,
                 page: Some(page as u32),
                 snippet,
+                snippet_range,
                 char_range: range.map(|(start, end)| (start as u32, end as u32)),
                 score: (-bm25) as f32,
             });
@@ -86,12 +86,15 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT doc_id, title, rank FROM pages_fts \
-                 WHERE pages_fts MATCH ?1 GROUP BY doc_id, title ORDER BY rank LIMIT ?2",
+                "SELECT documents_fts.doc_id, \
+                        COALESCE(NULLIF(d.title, ''), d.display_name), documents_fts.rank \
+                 FROM documents_fts JOIN documents d ON d.id = documents_fts.doc_id \
+                 WHERE documents_fts MATCH ?1 AND d.trash_at IS NULL \
+                 ORDER BY documents_fts.rank LIMIT ?2",
             )
             .map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
         let rows = stmt
-            .query_map(params![title_expression, limit as i64], |r| {
+            .query_map(params![title_expression, sql_limit], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
@@ -101,10 +104,13 @@ impl Store {
             .map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
         for row in rows {
             let (doc_id, title, bm25) = row.map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
+            let snippet_range =
+                matching_text_range(&title, query).map(|(start, end)| (start as u32, end as u32));
             out.push(SearchHit {
                 document: doc_id as DocumentId,
                 page: None,
                 snippet: title,
+                snippet_range,
                 char_range: None,
                 score: (-bm25) as f32,
             });
@@ -116,140 +122,15 @@ impl Store {
                 .then_with(|| a.document.cmp(&b.document))
                 .then_with(|| a.page.cmp(&b.page))
         });
-        out.truncate(limit);
+        out.truncate(result_limit);
         Ok(out)
     }
-}
-
-fn matching_text_range(text: &str, query: &str) -> Option<(usize, usize)> {
-    let terms = search_terms(query);
-    let folded_text: Vec<(char, usize, usize)> = text
-        .chars()
-        .enumerate()
-        .flat_map(|(char_index, character)| {
-            character
-                .to_string()
-                .nfd()
-                .filter(|character| !is_combining_mark(*character))
-                .flat_map(char::to_lowercase)
-                .map(move |folded| (folded, char_index, char_index + 1))
-                .collect::<Vec<_>>()
-                .into_iter()
-        })
-        .collect();
-
-    terms.into_iter().find_map(|term| {
-        let folded_term: Vec<char> = term
-            .nfd()
-            .filter(|character| !is_combining_mark(*character))
-            .flat_map(char::to_lowercase)
-            .collect();
-        if folded_term.is_empty() {
-            return None;
-        }
-        folded_text
-            .windows(folded_term.len())
-            .position(|window| {
-                window
-                    .iter()
-                    .map(|(character, _, _)| *character)
-                    .eq(folded_term.iter().copied())
-            })
-            .map(|start| {
-                (
-                    folded_text[start].1,
-                    folded_text[start + folded_term.len() - 1].2,
-                )
-            })
-    })
-}
-
-fn search_terms(query: &str) -> Vec<String> {
-    let mut terms = Vec::new();
-    let mut rest = query.trim();
-    while !rest.is_empty() {
-        if let Some(quoted) = rest.strip_prefix('"') {
-            if let Some(end) = quoted.find('"') {
-                terms.push(quoted[..end].to_owned());
-                rest = quoted[end + 1..].trim_start();
-            } else {
-                terms.push(quoted.to_owned());
-                break;
-            }
-        } else {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let term = rest[..end].trim_matches(|ch: char| matches!(ch, '(' | ')' | '*'));
-            if !matches!(term, "AND" | "OR" | "NOT" | "NEAR") && !term.is_empty() {
-                terms.push(term.to_owned());
-                terms.extend(
-                    term.split(|character: char| !character.is_alphanumeric())
-                        .filter(|token| !token.is_empty() && *token != term)
-                        .map(str::to_owned),
-                );
-            }
-            rest = rest[end..].trim_start();
-        }
-    }
-    terms
-}
-
-fn text_snippet(text: &str, range: (usize, usize)) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let start = range.0.saturating_sub(56);
-    let end = (range.1 + 56).min(chars.len());
-    let mut snippet = String::new();
-    if start > 0 {
-        snippet.push('…');
-    }
-    snippet.extend(chars[start..end].iter());
-    if end < chars.len() {
-        snippet.push('…');
-    }
-    snippet
-}
-
-/// quoted as phrases (so hyphens/colons can't become column syntax), while
-/// Boolean operators and already-quoted phrases pass through unchanged.
-pub(crate) fn to_fts_query(query: &str) -> String {
-    let mut out = String::new();
-    let mut rest = query.trim();
-    while !rest.is_empty() {
-        if let Some(stripped) = rest.strip_prefix('"') {
-            // Quoted phrase: pass through up to the closing quote.
-            match stripped.find('"') {
-                Some(end) => {
-                    out.push_str(&rest[..rest.len() - stripped.len() + end + 1]);
-                    rest = rest[rest.len() - stripped.len() + end + 1..].trim_start();
-                }
-                None => {
-                    out.push_str(rest);
-                    break;
-                }
-            }
-        } else {
-            let term_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let term = &rest[..term_end];
-            if matches!(term, "AND" | "OR" | "NOT" | "NEAR") {
-                out.push_str(term);
-            } else {
-                out.push('"');
-                out.push_str(&term.replace('"', "\"\""));
-                out.push('"');
-            }
-            rest = rest[term_end..].trim_start();
-        }
-        if !rest.is_empty() {
-            out.push(' ');
-        }
-    }
-    out
 }
 
 pub(crate) fn insert_page_text_tx(
     tx: &rusqlite::Transaction<'_>,
     doc: i64,
     page: u32,
-    title: &str,
     text: &str,
 ) -> Result<(), StoreError> {
     tx.execute(
@@ -262,8 +143,8 @@ pub(crate) fn insert_page_text_tx(
         params![doc, page as i64],
     )?;
     tx.execute(
-        "INSERT INTO pages_fts (doc_id, page, title, body) VALUES (?1, ?2, ?3, ?4)",
-        params![doc, page as i64, title, text],
+        "INSERT INTO pages_fts (doc_id, page, body) VALUES (?1, ?2, ?3)",
+        params![doc, page as i64, text],
     )?;
     Ok(())
 }

@@ -1,4 +1,5 @@
 //! Document import/listing/trash operations.
+use super::search::upsert_document_search_tx;
 use super::text::insert_page_text_tx;
 use super::*;
 
@@ -42,8 +43,9 @@ impl Store {
             params![hex, meta.title, meta.display_name, meta.mime, meta.page_count.map(|p| p as i64), size as i64],
         )?;
         let id = tx.last_insert_rowid();
+        upsert_document_search_tx(&tx, id, meta.title.as_deref(), &meta.display_name)?;
         for (page, text) in &meta.page_texts {
-            insert_page_text_tx(&tx, id, *page, &meta.display_name, text)?;
+            insert_page_text_tx(&tx, id, *page, text)?;
         }
         tx.commit()?;
         self.get_document(id as DocumentId)?
@@ -146,14 +148,25 @@ impl Store {
                 "document title must not be empty".into(),
             ));
         }
-        let n = self.conn.execute(
+        let display_name: String = self
+            .conn
+            .query_row(
+                "SELECT display_name FROM documents WHERE id = ?1",
+                params![id as i64],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::DocumentNotFound(id))?;
+        let tx = self.conn.transaction()?;
+        let n = tx.execute(
             "UPDATE documents SET title = ?2 WHERE id = ?1",
             params![id as i64, title],
         )?;
         if n == 0 {
             return Err(StoreError::DocumentNotFound(id));
         }
-        Ok(())
+        upsert_document_search_tx(&tx, id as i64, Some(title), &display_name)?;
+        Ok(tx.commit()?)
     }
 
     /// Permanently delete a document and its dependent rows. Linked
@@ -167,6 +180,7 @@ impl Store {
         )?;
         let tx = self.conn.transaction()?;
         for sql in [
+            "DELETE FROM documents_fts WHERE doc_id = ?1",
             "DELETE FROM pages_fts WHERE doc_id = ?1",
             "DELETE FROM page_texts WHERE doc_id = ?1",
             "DELETE FROM marks WHERE doc_id = ?1",

@@ -29,7 +29,7 @@ fn meta() -> ImportMeta {
 fn import_search_and_dedupe() {
     let dir = temp_workspace("import");
     let mut store = Store::open(&dir).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(store.schema_version().unwrap(), 2);
 
     let doc = store.import_bytes(b"pdf-bytes", meta()).unwrap();
     assert_eq!(doc.display_name, "paper.pdf");
@@ -58,7 +58,7 @@ fn import_search_and_dedupe() {
     let title_hits = store.search("paper", 10).unwrap();
     assert_eq!(title_hits.len(), 1);
     assert_eq!(title_hits[0].page, None);
-    assert_eq!(title_hits[0].snippet, "paper.pdf");
+    assert_eq!(title_hits[0].snippet, "A Paper");
     assert!(store.search("AND (", 10).is_err());
 
     // Same bytes again: shared blob, distinct document row.
@@ -93,6 +93,16 @@ fn search_provenance_targets_match_in_long_text_with_literal_markers() {
     assert_eq!(matched, "needle-spike-42");
     assert!(hits[0].snippet.contains(&matched));
     assert!(hits[0].snippet.contains("[literal] …"));
+    let (snippet_start, snippet_end) = hits[0].snippet_range.expect("snippet match range");
+    assert_eq!(
+        hits[0]
+            .snippet
+            .chars()
+            .skip(snippet_start as usize)
+            .take((snippet_end - snippet_start) as usize)
+            .collect::<String>(),
+        "needle-spike-42"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -145,6 +155,54 @@ fn page_text_update_keeps_fts_in_sync() {
         store.set_page_text(9999, 0, "nope"),
         Err(hippo_store::StoreError::DocumentNotFound(9999))
     ));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn document_title_search_tracks_renames_and_keeps_filename_searchable() {
+    let dir = temp_workspace("title-search");
+    let mut store = Store::open(&dir).unwrap();
+    let doc = store.import_bytes(b"title-search", meta()).unwrap();
+
+    store.rename_document(doc.id, "Renamed handbook").unwrap();
+    for query in ["Renamed handbook", "paper.pdf"] {
+        let hits = store.search(query, 10).unwrap();
+        assert_eq!(hits.len(), 1, "query {query:?} returned {hits:?}");
+        assert_eq!(hits[0].document, doc.id);
+        assert_eq!(hits[0].page, None);
+        assert_eq!(hits[0].snippet, "Renamed handbook");
+    }
+
+    let title_only = store
+        .import_bytes(
+            b"title-without-page-text",
+            ImportMeta {
+                display_name: "image.bin".into(),
+                title: Some("Searchable standalone title".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let hits = store.search("standalone", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].document, title_only.id);
+    assert_eq!(hits[0].page, None);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn search_excludes_trashed_documents_for_body_and_title_matches() {
+    let dir = temp_workspace("trash-search");
+    let mut store = Store::open(&dir).unwrap();
+    let doc = store.import_bytes(b"trash-search", meta()).unwrap();
+    store.trash_document(doc.id).unwrap();
+
+    assert!(store.search("needle-spike-42", 10).unwrap().is_empty());
+    assert!(store.search("paper.pdf", 10).unwrap().is_empty());
+    store.restore_document(doc.id).unwrap();
+    assert!(!store.search("needle-spike-42", 10).unwrap().is_empty());
+
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -226,7 +284,7 @@ fn reading_state_trash_and_collections() {
 }
 
 #[test]
-fn schema_v1_tables_match_snapshot() {
+fn schema_v2_tables_match_snapshot() {
     let dir = temp_workspace("snapshot");
     {
         let _store = Store::open(&dir).unwrap();
@@ -236,6 +294,7 @@ fn schema_v1_tables_match_snapshot() {
         .prepare(
             "SELECT name FROM sqlite_master WHERE type = 'table' \
              AND name NOT LIKE 'pages_fts_%' AND name NOT LIKE 'notes_fts_%' \
+             AND name NOT LIKE 'documents_fts_%' \
              AND name != 'sqlite_sequence' ORDER BY name",
         )
         .unwrap();
@@ -253,6 +312,7 @@ fn schema_v1_tables_match_snapshot() {
             "doc_collections",
             "doc_tags",
             "documents",
+            "documents_fts",
             "jobs",
             "marks",
             "note_attachments",
@@ -355,6 +415,32 @@ fn notes_lifecycle_revision_and_fts() {
         store.create_note(None, None, &huge, ""),
         Err(hippo_store::StoreError::BodyTooLarge { .. })
     ));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn note_search_preserves_source_text_and_match_provenance() {
+    let dir = temp_workspace("note-search-provenance");
+    let mut store = Store::open(&dir).unwrap();
+    let body = format!("{}needle [literal] …", "prefix [literal] … ".repeat(20));
+    store
+        .create_note(None, Some("Search note"), "{}", &body)
+        .unwrap();
+
+    let hits = store.search_notes("needle", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].snippet.contains("[literal] …"));
+    let (start, end) = hits[0].snippet_range.expect("note snippet match range");
+    assert_eq!(
+        hits[0]
+            .snippet
+            .chars()
+            .skip(start as usize)
+            .take((end - start) as usize)
+            .collect::<String>(),
+        "needle"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 

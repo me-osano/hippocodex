@@ -1,6 +1,7 @@
 //! Notes CRUD with revision-checked updates and note search.
 
-use super::text::to_fts_query;
+use super::MAX_SEARCH_RESULTS;
+use super::search::{matching_text_range, snippet_for_match, to_fts_query};
 use super::*;
 
 impl Store {
@@ -194,16 +195,17 @@ impl Store {
         if query.trim().is_empty() {
             return Ok(Vec::new());
         }
+        let limit = limit.min(MAX_SEARCH_RESULTS) as i64;
         let fts_query = to_fts_query(query);
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT note_id, title, snippet(notes_fts, 2, '[', ']', '…', 16), bm25(notes_fts) \
+                "SELECT note_id, title, body, bm25(notes_fts) \
                  FROM notes_fts WHERE notes_fts MATCH ?1 ORDER BY rank LIMIT ?2",
             )
             .map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
         let rows = stmt
-            .query_map(params![fts_query, limit as i64], |r| {
+            .query_map(params![fts_query, limit], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
@@ -214,18 +216,15 @@ impl Store {
             .map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
         let mut out = Vec::new();
         for row in rows {
-            let (note_id, title, snippet, bm25) =
+            let (note_id, title, body, bm25) =
                 row.map_err(|e| StoreError::InvalidQuery(e.to_string()))?;
-            let clean: String = snippet
-                .chars()
-                .filter(|c| *c != '[' && *c != ']' && *c != '…')
-                .collect::<String>()
-                .trim()
-                .to_string();
+            let (snippet, snippet_range) =
+                snippet_for_match(&body, matching_text_range(&body, query));
             out.push(NoteHit {
                 note_id,
                 title,
-                snippet: clean,
+                snippet,
+                snippet_range,
                 score: (-bm25) as f32,
             });
         }

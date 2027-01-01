@@ -14,7 +14,7 @@ use hippo_core::BlobHash;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use crate::store::{Store, StoreError, insert_page_text_tx};
+use crate::store::{Store, StoreError, insert_page_text_tx, upsert_document_search_tx};
 
 pub const BUNDLE_FORMAT: &str = "hippocodex-bundle";
 pub const BUNDLE_VERSION: u32 = 2;
@@ -315,15 +315,10 @@ impl Store {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![d.id, d.blob_sha256, d.title, d.display_name, d.mime, d.page_count, d.size_bytes, d.imported_at, d.last_opened_at, d.trash_at],
             )?;
+            upsert_document_search_tx(&tx, d.id, d.title.as_deref(), &d.display_name)?;
         }
-        let titles: HashMap<i64, String> = data
-            .documents
-            .iter()
-            .map(|d| (d.id, d.display_name.clone()))
-            .collect();
         for p in &data.page_texts {
-            let title = titles.get(&p.doc_id).map(String::as_str).unwrap_or("");
-            insert_page_text_tx(&tx, p.doc_id, p.page as u32, title, &p.text)?;
+            insert_page_text_tx(&tx, p.doc_id, p.page as u32, &p.text)?;
         }
         for c in &data.collections {
             tx.execute(

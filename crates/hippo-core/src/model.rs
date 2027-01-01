@@ -40,6 +40,9 @@ pub struct SearchHit {
     pub document: DocumentId,
     pub page: Option<PageIndex>,
     pub snippet: String,
+    /// Character range of the match relative to `snippet`.
+    pub snippet_range: Option<(u32, u32)>,
+    /// Character range of the match relative to the stored page text.
     pub char_range: Option<(u32, u32)>,
     /// BM25 score from FTS5 (higher is better); ordering is the caller's.
     pub score: f32,
