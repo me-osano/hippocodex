@@ -17,7 +17,7 @@ licence clearly allows.
 |---|---|
 | What is the document? | A tree of typed nodes and marks (`hippo-notes`) |
 | Canonical storage | Versioned JSON document (`notes.body_json`, schema v1) in SQLite; Markdown is import/export, never canonical for notes |
-| Markdown files opened from disk/library | Still files/blobs, viewed via `hippo-md`; imported into a note only via the linked-note twin (§9) |
+| Markdown files opened from disk/library | Still files/blobs, viewed via `hippo-md`; disk opens are read-only, library opens edit via the linked-note twin (§9) |
 | Editor engine | Our own headless Rust crate; GPUI is one frontend (`hippo-ui` view) |
 | ProseMirror compatibility | Document-JSON level only: Tiptap/gpdoc-style camelCase node/mark names and attrs. Transaction/step formats are internal, not PM-compatible |
 | Markdown dialect | `hippo-md` (pulldown-cmark, pinned GFM extension set) is the single parser for files, import, export validation, and FTS text extraction |
@@ -224,6 +224,13 @@ operation: bytes → CAS blob → `image` node transaction.
   at import. Editing the note does **not** rewrite the twin blob
   (v1 synced hash/size; v2 exports Markdown on demand instead —
   one source of truth, the tree).
+- Opening source decides editability (ARCHITECTURE principle 6): a
+  `.md` opened directly from disk gets only the read-only `hippo-md`
+  view — no note row, no edit controls. Editing begins only once the
+  document is in the library; "Add to library" on a disk tab promotes
+  it in place (bytes → CAS, twin note created, scroll/selection kept).
+  `hippo-ui` derives per-tab capabilities from (source × kind) rather
+  than scattering `in_library` checks through views.
 
 ## 10. Performance and hostile-input rules
 
