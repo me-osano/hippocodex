@@ -15,10 +15,15 @@ MVP = M1–M4 in ROADMAP.md. Nothing in MVP requires a native library.
 | Library: CAS import, drag-and-drop, collections/tags, trash+undo, bulk actions | H | Originals read-only; SHA-256 blobs |
 | Library FTS5 search (BM25, phrase/Boolean/field, snippets w/ provenance) | H | Transactional with page-text writes; typo fallback |
 | Reading position + session/tab restore | H+K | Per-doc page/zoom/layout persisted |
-| Markdown viewer + split edit/preview | K | pulldown-cmark block tree; reload on external change |
+| Markdown viewer + split edit/preview | K | pulldown-cmark block tree; disk opens read-only (reload on external change), library opens edit via linked note |
 | EPUB/TXT viewer (reflow) | K pattern | Via guarded parsers; typography controls later |
 | PDF tools: merge/split/rotate/extract text·images·Markdown | H+K | lopdf byte-in/byte-out; CLI-first implementation |
 | Command palette (Ctrl+K), themes, single instance | K | Theme tokens in `hippo-theme` only |
+
+**Editing rule (all formats):** disk opens are read-only; library opens
+are read + edit via layers over the immutable blob (linked note / marks
+overlay), never by mutating the blob or the original file. See
+ARCHITECTURE.md principle 6.
 
 ## P1 — fast follows (design for, don't block MVP on)
 
@@ -27,12 +32,12 @@ MVP = M1–M4 in ROADMAP.md. Nothing in MVP requires a native library.
 | Marks/highlights/notes on PDF text; export annotated copy | H | lopdf writes live annotations; never mutate source blob |
 | Fillable AcroForms (display + host-owns-input editing) | K+gpui-pdf | Hayro draws `/AP` only; lopdf normalises bare widgets/`NeedAppearances` |
 | Versioned notes: own structured engine `hippo-notes`, JSON canonical, Markdown import/export (ADR-0004) | H+K pattern | Revision-checked saves + version history in store (live); engine/UI phased per NOTESEDITOR §11 (spike-gated vs gpdoc) |
-| Watched folders / “collection from folder” | K | Cheap once CAS import exists |
+| Watched folders / “collection from folder” | K | Cheap once CAS import exists — **landed-lite**: poll-import while running, hash-deduped, no sync-delete/collection-from-folder yet |
 | Reading stats (today/week, streak) | K | Store session intervals; UI bar chart |
 | CLI beyond tools: `info/text/markdown/search/render/pages/sign-verify` | K | `--json`, stable exit codes; agent skill file |
 | Hippobundle v2 export/import (unencrypted first) | H | Then encrypted variant (v1 used SQLCipher separately — do not repeat that coupling early) |
 | CSV/TSV table viewer, DOCX/XLSX/PPTX text search+preview | H | Guarded parsers; PPTX native drawn slides deferred (below) |
-| Print via OS dialog | K pattern | Per-OS glue crate later; no shell-outs (`lp` per K, or native APIs) |
+| Print via OS dialog | K pattern | `hippo-print` crate: whole-document CUPS (`lp`, argv only) on Unix + Ctrl+P landed; Windows system-dialog path owed |
 
 ## P2 — deferred with explicit re-entry criteria
 

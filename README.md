@@ -14,7 +14,7 @@ SPIKE_PDF_PASSWORD=spike cargo run -p hippo-ui -- tests/fixtures/pdf/spike/04-en
 cargo run -p hippo-ui   # no arg = library home
 ```
 
-Interactions: wheel scroll · `−`/`+`/`Fit` or Ctrl `+`/`−`/`0` zoom ·
+Interactions: wheel scroll · `−`/`+`/`Fit` or Ctrl `+`/`−`/`0` zoom · `2-page` spread toggle · Ctrl+P print (Unix/CUPS) ·
 sidebar Contents/thumbnails click-to-page · `Find`/Ctrl+F ·
 drag text to select, Ctrl+C copy, Esc clear.
 

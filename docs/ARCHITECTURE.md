@@ -14,6 +14,14 @@
 5. **Small files, enforced.** No source file over ~1,500 lines without a
    recorded exception (v1's 3.7k-line `App.svelte` and Kitab's 9.8k-line
    `shell.rs` are the anti-patterns).
+6. **Opening source decides editability.** Documents opened directly from
+   disk are read-only viewers (no edit controls, no dirty state);
+   documents opened from the library are read + edit — editing is a layer
+   over the immutable blob (linked note for Markdown, marks overlay for
+   PDF), never a write to the blob or the original file. "Add to library"
+   promotes a disk tab to its editable library twin. Per-tab capabilities
+   are derived from (source × kind) in `hippo-ui`; other formats
+   (EPUB/DOCX/CSV/TXT/code) stay read-only in both modes for MVP.
 
 ## Stack choices (see ADR-0001 for rationale)
 
@@ -47,6 +55,8 @@ hippo-md        Markdown/AsciiDoc parse → sanitised blocks, highlighting (view
 hippo-notes     structured note engine (doc/schema/steps/history/commands), headless — M3, spike-gated (ADR-0004)
 hippo-formats   guarded zip parsers: docx/xlsx/epub/pptx text extraction
 hippo-theme     colour tokens, themes (JSON), density — colours live ONLY here
+hippo-print     OS print spooler glue (CUPS on Unix; Windows owed) — the only
+                crate allowed to shell out, args-as-argv only
 hippo-ui        GPUI views: shell, tabs, reader, library, notes, settings
 hippo-cli       `hippo` command (shares core/pdf/store; no gpui)
 hippo (bin)     startup, single instance, window/cloaked-first-frame trick

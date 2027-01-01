@@ -1,8 +1,9 @@
 # Hippocodex v2 — documentation index
 
-Status: **pre-code**. This directory is the canonical design record for the
-GPUI + Hayro/lopdf rebuild. No Cargo workspace exists yet; the first buildable
-artifact is the spike described below.
+Status: **implemented through M1/M2** (reader, library/store, CLI, notes
+engine + view, formats text extraction, theme tokens, bench baseline).
+This directory remains the canonical design record for the GPUI + Hayro/lopdf
+rebuild; [`../TODO.md`](../TODO.md) is the live status checklist.
 
 ## Read in this order
 
@@ -32,7 +33,7 @@ Project-level: [`../ROADMAP.md`](../ROADMAP.md) (phases + exit criteria),
 
 ## Source projects (references, not dependencies)
 
-- Hippocodex v1 (`~/Projects/hippocodex`, v0.4.0, MIT/Apache-2.0): data model,
+- Hippocodex v1 (`~/Projects/hippocodex-tauri`, v0.4.0, MIT/Apache-2.0): data model,
   CAS store, FTS5, guarded parsers, tools — code *may* be reused.
 - Kitab (`~/Projects/kitab`, v1.70.2, AGPL-3.0): GPUI shell patterns, perf
   discipline, CLI/mardown design — **ideas only, clean-room rewrite**.
