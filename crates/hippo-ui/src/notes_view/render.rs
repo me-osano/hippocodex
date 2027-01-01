@@ -20,6 +20,119 @@ enum ToolbarAction {
     Table,
 }
 
+#[derive(Clone, Copy)]
+enum SlashCommandKind {
+    Paragraph,
+    Heading(i64),
+    CodeBlock,
+    BulletList,
+    OrderedList,
+    TaskList,
+    Blockquote,
+    Divider,
+    Table,
+}
+
+#[derive(Clone, Copy)]
+struct SlashCommand {
+    name: &'static str,
+    alias: &'static str,
+    label: &'static str,
+    description: &'static str,
+    kind: SlashCommandKind,
+}
+
+const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "paragraph",
+        alias: "p",
+        label: "Paragraph",
+        description: "Plain text block",
+        kind: SlashCommandKind::Paragraph,
+    },
+    SlashCommand {
+        name: "h1",
+        alias: "heading1",
+        label: "Heading 1",
+        description: "Large section heading",
+        kind: SlashCommandKind::Heading(1),
+    },
+    SlashCommand {
+        name: "h2",
+        alias: "heading2",
+        label: "Heading 2",
+        description: "Section heading",
+        kind: SlashCommandKind::Heading(2),
+    },
+    SlashCommand {
+        name: "h3",
+        alias: "heading3",
+        label: "Heading 3",
+        description: "Small heading",
+        kind: SlashCommandKind::Heading(3),
+    },
+    SlashCommand {
+        name: "code",
+        alias: "codeblock",
+        label: "Code block",
+        description: "Monospaced block",
+        kind: SlashCommandKind::CodeBlock,
+    },
+    SlashCommand {
+        name: "bullet",
+        alias: "ul",
+        label: "Bullet list",
+        description: "Unordered list",
+        kind: SlashCommandKind::BulletList,
+    },
+    SlashCommand {
+        name: "ordered",
+        alias: "ol",
+        label: "Numbered list",
+        description: "Ordered list",
+        kind: SlashCommandKind::OrderedList,
+    },
+    SlashCommand {
+        name: "task",
+        alias: "todo",
+        label: "Task list",
+        description: "Checklist",
+        kind: SlashCommandKind::TaskList,
+    },
+    SlashCommand {
+        name: "quote",
+        alias: "blockquote",
+        label: "Blockquote",
+        description: "Quoted block",
+        kind: SlashCommandKind::Blockquote,
+    },
+    SlashCommand {
+        name: "divider",
+        alias: "hr",
+        label: "Divider",
+        description: "Horizontal rule",
+        kind: SlashCommandKind::Divider,
+    },
+    SlashCommand {
+        name: "table",
+        alias: "",
+        label: "Table",
+        description: "Insert a 3×3 table",
+        kind: SlashCommandKind::Table,
+    },
+];
+
+fn slash_commands(query: &str) -> Vec<SlashCommand> {
+    SLASH_COMMANDS
+        .iter()
+        .copied()
+        .filter(|command| {
+            command.name.starts_with(query)
+                || (!command.alias.is_empty() && command.alias.starts_with(query))
+        })
+        .collect()
+}
+
 impl NotesView {
     fn apply_toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
@@ -77,6 +190,72 @@ impl NotesView {
             }
         }
         cx.notify();
+    }
+
+    fn execute_slash_command(&mut self, kind: SlashCommandKind, cx: &mut Context<Self>) {
+        let Some(menu) = self.slash_menu.take() else {
+            return;
+        };
+        let snapshot = self.doc.clone();
+        let query_end = self.cursor;
+        let result = (|| {
+            let deletion = commands::delete_selection(
+                &mut self.doc,
+                &Selection::Text {
+                    anchor: menu.start,
+                    head: query_end,
+                },
+            )?;
+            let selection = deletion.selection;
+            let mut action = match kind {
+                SlashCommandKind::Paragraph => {
+                    commands::set_block_type(&mut self.doc, &selection, NodeKind::Paragraph, None)?
+                }
+                SlashCommandKind::Heading(level) => commands::set_block_type(
+                    &mut self.doc,
+                    &selection,
+                    NodeKind::Heading,
+                    Some(level),
+                )?,
+                SlashCommandKind::CodeBlock => {
+                    commands::set_block_type(&mut self.doc, &selection, NodeKind::CodeBlock, None)?
+                }
+                SlashCommandKind::BulletList => {
+                    commands::toggle_list(&mut self.doc, &selection, NodeKind::BulletList)?
+                }
+                SlashCommandKind::OrderedList => {
+                    commands::toggle_list(&mut self.doc, &selection, NodeKind::OrderedList)?
+                }
+                SlashCommandKind::TaskList => {
+                    commands::toggle_list(&mut self.doc, &selection, NodeKind::TaskList)?
+                }
+                SlashCommandKind::Blockquote => {
+                    commands::toggle_blockquote(&mut self.doc, &selection)?
+                }
+                SlashCommandKind::Divider => {
+                    commands::insert_horizontal_rule(&mut self.doc, &selection)?
+                }
+                SlashCommandKind::Table => commands::insert_table(&mut self.doc, &selection)?,
+            };
+            action.inverse.extend(deletion.inverse);
+            Ok(action)
+        })();
+        if result.is_err() {
+            self.doc = snapshot;
+        }
+        self.after_edit(result, false, cx);
+    }
+
+    fn move_slash_selection(&mut self, delta: isize) {
+        let Some(menu) = &mut self.slash_menu else {
+            return;
+        };
+        let count = slash_commands(&menu.query).len();
+        if count == 0 {
+            menu.selected = 0;
+        } else {
+            menu.selected = (menu.selected as isize + delta).rem_euclid(count as isize) as usize;
+        }
     }
 }
 
@@ -402,7 +581,96 @@ fn render_toolbar(view: &NotesView, cx: &mut Context<NotesView>) -> AnyElement {
             ToolbarAction::Save,
             cx,
         ));
+    if let Some(status) = &view.status {
+        toolbar = toolbar.child(
+            div()
+                .ml_auto()
+                .text_xs()
+                .text_color(theme().muted)
+                .child(status.clone()),
+        );
+    }
     toolbar.into_any()
+}
+
+fn render_slash_menu(view: &NotesView, cx: &mut Context<NotesView>) -> AnyElement {
+    let Some(menu) = &view.slash_menu else {
+        return div().into_any();
+    };
+    let matches = slash_commands(&menu.query);
+    let mut list = div()
+        .id("notes-slash-menu")
+        .debug_selector(|| "notes-slash-menu".to_owned())
+        .absolute()
+        .top(px(44.0))
+        .left_3()
+        .w(px(280.0))
+        .max_h(px(320.0))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_1()
+        .rounded_md()
+        .border_1()
+        .border_color(theme().overlay(0.16))
+        .bg(theme().surface)
+        .shadow_md();
+    if matches.is_empty() {
+        list = list.child(
+            div()
+                .px_2()
+                .py_2()
+                .text_sm()
+                .text_color(theme().muted)
+                .child("No matching commands"),
+        );
+    } else {
+        for (index, command) in matches.into_iter().enumerate() {
+            let selected = index == menu.selected;
+            list = list.child(
+                div()
+                    .id(format!("slash-command-{}", command.name))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(if selected {
+                        theme().overlay(0.12)
+                    } else {
+                        theme().overlay(0.0)
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.execute_slash_command(command.kind, cx);
+                        window.focus(&this.focus, cx);
+                        window.notify_text_input_changed(&this.focus);
+                        window.notify_text_selection_changed(&this.focus);
+                    }))
+                    .child(
+                        div()
+                            .w(px(72.0))
+                            .flex_none()
+                            .font_family("monospace")
+                            .text_sm()
+                            .child(format!("/{}", command.name)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(div().text_sm().child(command.label))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme().muted)
+                                    .child(command.description),
+                            ),
+                    ),
+            );
+        }
+    }
+    list.into_any()
 }
 
 impl Render for NotesView {
@@ -426,6 +694,8 @@ impl Render for NotesView {
         }
 
         div()
+            .id("notes-editor-shell")
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -434,6 +704,43 @@ impl Render for NotesView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let ks = &event.keystroke;
                 let modified = ks.modifiers.control || ks.modifiers.platform;
+                if this.slash_menu.is_some() && !modified {
+                    match ks.key.as_str() {
+                        "up" => {
+                            this.move_slash_selection(-1);
+                            cx.stop_propagation();
+                            cx.notify();
+                            return;
+                        }
+                        "down" => {
+                            this.move_slash_selection(1);
+                            cx.stop_propagation();
+                            cx.notify();
+                            return;
+                        }
+                        "escape" => {
+                            this.slash_menu = None;
+                            cx.stop_propagation();
+                            cx.notify();
+                            return;
+                        }
+                        "enter" => {
+                            let selected = this.slash_menu.as_ref().and_then(|menu| {
+                                slash_commands(&menu.query).get(menu.selected).copied()
+                            });
+                            if let Some(command) = selected {
+                                this.execute_slash_command(command.kind, cx);
+                                window.notify_text_input_changed(&this.focus);
+                                window.notify_text_selection_changed(&this.focus);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            this.slash_menu = None;
+                        }
+                        "left" | "right" | "home" | "end" => this.slash_menu = None,
+                        _ => {}
+                    }
+                }
                 if modified && ks.key == "z" {
                     let res = if ks.modifiers.shift {
                         this.history.redo_with_selection(&mut this.doc)
@@ -540,21 +847,8 @@ impl Render for NotesView {
                 window.notify_text_input_changed(&this.focus);
                 window.notify_text_selection_changed(&this.focus);
             }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .child(div().text_lg().child(self.note_title()))
-                    .child(
-                        div()
-                            .text_color(theme().muted)
-                            .child(self.status.clone().unwrap_or_default()),
-                    ),
-            )
             .child(render_toolbar(self, cx))
+            .child(render_slash_menu(self, cx))
             .child(body)
     }
 }
@@ -972,5 +1266,76 @@ mod tests {
         assert!(unmarked);
         assert_eq!(selection, Selection::Text { anchor: 2, head: 5 });
         assert!(can_redo);
+    }
+
+    #[gpui::test]
+    fn slash_command_filters_executes_and_undo_restores_invocation(cx: &mut TestAppContext) {
+        let mut doc = Document::empty();
+        doc.root.content = vec![Node::paragraph("")];
+        doc.normalize_ids().unwrap();
+        let view = cx.new(|cx| NotesView::new(doc, None, None, None, 0, cx));
+
+        view.update(cx, |view, cx| {
+            view.cursor = 2;
+            let selection = view.sel();
+            let edit = view.insert_text_at_selection(&selection, "/h2", false);
+            view.after_edit(edit, true, cx);
+        });
+        view.read_with(cx, |view, _| {
+            let menu = view.slash_menu.as_ref().expect("slash command menu opens");
+            assert_eq!(menu.query, "h2");
+            assert_eq!(slash_commands(&menu.query).len(), 1);
+        });
+
+        view.update(cx, |view, cx| {
+            view.execute_slash_command(SlashCommandKind::Heading(2), cx);
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.doc.root.content[0].kind, NodeKind::Heading);
+            assert_eq!(view.doc.root.content[0].plain_text(), "");
+            assert!(view.slash_menu.is_none());
+            assert!(view.history.can_undo());
+        });
+
+        view.update(cx, |view, _cx| {
+            let (changed, selection) = view.history.undo_with_selection(&mut view.doc).unwrap();
+            assert!(changed);
+            view.set_selection(selection.unwrap());
+            view.refresh_slash_menu();
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.doc.root.content[0].kind, NodeKind::Paragraph);
+            assert_eq!(view.doc.root.content[0].plain_text(), "/h2");
+            assert_eq!(
+                view.slash_menu.as_ref().map(|menu| menu.query.as_str()),
+                Some("h2")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn slash_menu_supports_keyboard_navigation_and_execution(cx: &mut TestAppContext) {
+        let mut doc = Document::empty();
+        doc.root.content = vec![Node::paragraph("")];
+        doc.normalize_ids().unwrap();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let view = NotesView::new(doc, None, None, None, 0, cx);
+            window.focus(&view.focus_handle(), cx);
+            view
+        });
+
+        cx.simulate_input("/");
+        assert!(cx.debug_bounds("notes-slash-menu").is_some());
+        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.doc.root.content[0].kind, NodeKind::Heading);
+            assert_eq!(
+                view.doc.root.content[0].attrs.get("level"),
+                Some(&AttrValue::Int(1))
+            );
+            assert_eq!(view.doc.root.content[0].plain_text(), "");
+            assert!(view.slash_menu.is_none());
+        });
     }
 }

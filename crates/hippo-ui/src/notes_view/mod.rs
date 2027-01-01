@@ -54,6 +54,14 @@ pub struct NotesView {
     marked_range: Option<Range<usize>>,
     mouse_selecting: bool,
     desired_x: Option<Pixels>,
+    slash_menu: Option<SlashMenuState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SlashMenuState {
+    pub start: usize,
+    pub query: String,
+    pub selected: usize,
 }
 
 fn text_bounds(doc: &Document) -> (usize, usize) {
@@ -186,6 +194,7 @@ impl NotesView {
             marked_range: None,
             mouse_selecting: false,
             desired_x: None,
+            slash_menu: None,
         }
     }
 
@@ -254,12 +263,64 @@ impl NotesView {
                     );
                     self.set_selection(edit.selection);
                     self.clamp_cursor();
+                    self.refresh_slash_menu();
                     self.schedule_save(cx);
                 }
             }
             Err(e) => self.status = Some(format!("Rejected: {e}")),
         }
         cx.notify();
+    }
+
+    fn refresh_slash_menu(&mut self) {
+        let selection = self.sel();
+        if !selection.is_empty(&self.doc) {
+            self.slash_menu = None;
+            return;
+        }
+        let Some(path) = resolve(&self.doc, self.cursor).and_then(|resolved| resolved.block_path())
+        else {
+            self.slash_menu = None;
+            return;
+        };
+        let Some(block) = hippo_notes::position::node_at(&self.doc, &path) else {
+            self.slash_menu = None;
+            return;
+        };
+        if block.kind != NodeKind::Paragraph {
+            self.slash_menu = None;
+            return;
+        }
+        let Some(start) = path_open_pos(&self.doc, &path).map(|pos| pos + 1) else {
+            self.slash_menu = None;
+            return;
+        };
+        if self.cursor < start {
+            self.slash_menu = None;
+            return;
+        }
+        let text = block_text(block);
+        let cursor = self.cursor - start;
+        let prefix: String = text.chars().take(cursor).collect();
+        if cursor != text.chars().count()
+            || !prefix.starts_with('/')
+            || prefix[1..].chars().any(|ch| !ch.is_ascii_alphanumeric())
+        {
+            self.slash_menu = None;
+            return;
+        }
+        let query = prefix[1..].to_ascii_lowercase();
+        let selected = self
+            .slash_menu
+            .as_ref()
+            .filter(|menu| menu.start == start && menu.query == query)
+            .map(|menu| menu.selected)
+            .unwrap_or(0);
+        self.slash_menu = Some(SlashMenuState {
+            start,
+            query,
+            selected,
+        });
     }
 
     pub(super) fn insert_text_at_selection(
