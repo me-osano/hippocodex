@@ -322,6 +322,169 @@ impl AppView {
             .into_any()
     }
 
+    pub(super) fn render_notifications_overlay(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if !self.notifications_open {
+            return div().into_any();
+        }
+
+        let win_w = f32::from(window.bounds().size.width);
+        let panel_width = 360.0_f32.min((win_w - 16.0).max(240.0));
+        let left = (win_w - panel_width - 8.0).max(8.0);
+        let mut list = div()
+            .id("notifications-list")
+            .max_h(px(320.0))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .overflow_y_scroll();
+        if self.notifications.is_empty() {
+            list = list.child(
+                div()
+                    .py_6()
+                    .text_sm()
+                    .text_color(theme().muted)
+                    .child("No notifications yet. Recent activity will appear here."),
+            );
+        } else {
+            for notice in &self.notifications {
+                let heading = if notice.is_error {
+                    "Attention"
+                } else {
+                    "Activity"
+                };
+                list = list.child(
+                    div()
+                        .id(format!("notification-{}", notice.id))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .border_b_1()
+                        .border_color(theme().overlay(0.08))
+                        .pb_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_xs()
+                                .text_color(if notice.is_error {
+                                    theme().danger_text
+                                } else {
+                                    theme().muted
+                                })
+                                .child(heading)
+                                .child(notification_age(notice.created_at)),
+                        )
+                        .child(div().text_sm().child(notice.message.clone())),
+                );
+            }
+        }
+
+        div()
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.notifications_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id("notifications-dialog")
+                    .absolute()
+                    .left(px(left))
+                    .top(px(40.0))
+                    .w(px(panel_width))
+                    .max_h(px(420.0))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme().overlay(0.14))
+                    .bg(theme().surface)
+                    .shadow_md()
+                    .text_color(theme().text)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .child("Notifications"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme().muted)
+                                            .child(self.notifications.len().to_string()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .id("notifications-clear")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .text_color(if self.notifications.is_empty() {
+                                                theme().muted
+                                            } else {
+                                                theme().text
+                                            })
+                                            .hover(|style| style.bg(theme().overlay(0.10)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.notifications.clear();
+                                                cx.notify();
+                                            }))
+                                            .child("Clear all"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("notifications-close")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .hover(|style| style.bg(theme().overlay(0.10)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.notifications_open = false;
+                                                cx.notify();
+                                            }))
+                                            .child(icon_el("close", 14.0)),
+                                    ),
+                            ),
+                    )
+                    .child(list),
+            )
+            .into_any()
+    }
+
     pub(super) fn render_titlebar(
         &mut self,
         window: &Window,
@@ -360,6 +523,7 @@ impl AppView {
                 this.open_document_action(window, cx);
             }))
             .child("+");
+        scroll_strip = scroll_strip.child(new_tab);
         let strip = div()
             .flex()
             .flex_1()
@@ -367,8 +531,7 @@ impl AppView {
             .items_center()
             .gap_1()
             .child(fixed)
-            .child(scroll_strip)
-            .child(new_tab);
+            .child(scroll_strip);
 
         // Ephemeral previews are not in the library yet: offer the
         // explicit import (v1 external-preview parity).
@@ -421,6 +584,45 @@ impl AppView {
                     .bg(theme().overlay(0.15))
                     .child("Ctrl K"),
             );
+
+        let notifications = div()
+            .id("notifications-toggle")
+            .relative()
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(32.0))
+            .h(px(28.0))
+            .rounded_md()
+            .bg(if self.notifications_open {
+                theme().overlay(0.14)
+            } else {
+                theme().overlay(0.0)
+            })
+            .hover(|style| style.bg(theme().overlay(0.10)))
+            .tip("Notifications")
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.notifications_open {
+                    this.palette_open = false;
+                    this.settings_open = false;
+                }
+                this.notifications_open = !this.notifications_open;
+                cx.notify();
+            }))
+            .child(icon_el("bell", 16.0))
+            .when(!self.notifications.is_empty(), |element| {
+                element.child(
+                    div()
+                        .absolute()
+                        .top(px(4.0))
+                        .right(px(4.0))
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .rounded_full()
+                        .bg(theme().danger_text),
+                )
+            });
 
         let window_controls = div()
             .id("window-controls")
@@ -538,6 +740,7 @@ impl AppView {
                     .flex_none()
                     .gap_2()
                     .child(add_to_library)
+                    .child(notifications)
                     .child(search)
                     .child(window_controls),
             )
@@ -570,5 +773,16 @@ impl AppView {
             }))
             .child(label.to_string())
             .into_any()
+    }
+}
+
+fn notification_age(created_at: std::time::Instant) -> String {
+    let seconds = created_at.elapsed().as_secs();
+    if seconds < 60 {
+        "Just now".into()
+    } else if seconds < 3_600 {
+        format!("{}m ago", seconds / 60)
+    } else {
+        format!("{}h ago", seconds / 3_600)
     }
 }

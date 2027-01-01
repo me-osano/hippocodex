@@ -41,6 +41,7 @@ impl AppView {
 
     pub(super) fn toggle_settings(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.settings_open = !self.settings_open;
+        self.notifications_open = false;
         cx.notify();
     }
 

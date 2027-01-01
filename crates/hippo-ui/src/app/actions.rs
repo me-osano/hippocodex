@@ -4,6 +4,22 @@ use super::util::*;
 use super::*;
 
 impl AppView {
+    pub(super) fn report_activity(&mut self, message: impl Into<String>, is_error: bool) {
+        let message = message.into();
+        self.status = Some(message.clone());
+        self.next_notification_id = self.next_notification_id.wrapping_add(1).max(1);
+        self.notifications.insert(
+            0,
+            AppNotification {
+                id: self.next_notification_id,
+                message,
+                is_error,
+                created_at: std::time::Instant::now(),
+            },
+        );
+        self.notifications.truncate(MAX_RECENT_NOTIFICATIONS);
+    }
+
     pub(super) fn refresh_docs(&mut self) {
         if let Ok(store) = self.store.lock() {
             self.docs = store.list_documents(false).unwrap_or_default();
@@ -62,7 +78,10 @@ impl AppView {
                 .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 this.refresh_docs();
-                this.status = Some(messages.join(" · "));
+                let is_error = messages
+                    .iter()
+                    .any(|message| message.starts_with("Failed "));
+                this.report_activity(messages.join(" · "), is_error);
                 cx.notify();
             });
         })
@@ -124,7 +143,7 @@ impl AppView {
                     }
                 }
                 if !skipped.is_empty() {
-                    this.status = Some(format!("Unsupported: {}", skipped.join(", ")));
+                    this.report_activity(format!("Unsupported: {}", skipped.join(", ")), true);
                 }
                 cx.notify();
             });
@@ -203,17 +222,27 @@ impl AppView {
                     .collect::<Vec<_>>(),
             )
             .unwrap_or_else(|_| "[]".into());
-            if let Ok(mut s) = self.store.lock()
-                && let Err(e) = s.set_setting("watched_folders", &raw)
-            {
-                self.status = Some(format!("Could not register folder: {e}"));
+            let result = self
+                .store
+                .lock()
+                .map_err(|error| error.to_string())
+                .and_then(|mut store| {
+                    store
+                        .set_setting("watched_folders", &raw)
+                        .map_err(|error| error.to_string())
+                });
+            if let Err(e) = result {
+                self.report_activity(format!("Could not register folder: {e}"), true);
                 return;
             }
         }
-        self.status = Some(format!(
-            "Watching {} — new documents import automatically while Hippocodex runs",
-            folder.display()
-        ));
+        self.report_activity(
+            format!(
+                "Watching {} — new documents import automatically while Hippocodex runs",
+                folder.display()
+            ),
+            false,
+        );
         self.last_watch_poll = None;
         self.poll_watched_folders(window, cx);
     }
@@ -282,16 +311,16 @@ impl AppView {
             let _ = this.update_in(cx, |this, _window, cx| {
                 if imported.0 > 0 {
                     this.refresh_docs();
-                    this.status = Some(format!(
-                        "Watched folders: imported {} new document(s)",
-                        imported.0
-                    ));
+                    this.report_activity(
+                        format!("Watched folders: imported {} new document(s)", imported.0),
+                        false,
+                    );
                 }
                 if !imported.1.is_empty() {
-                    this.status = Some(format!(
-                        "Watched folders had failures: {}",
-                        imported.1.join(" · ")
-                    ));
+                    this.report_activity(
+                        format!("Watched folders had failures: {}", imported.1.join(" · ")),
+                        true,
+                    );
                 }
                 cx.notify();
             });
@@ -327,10 +356,10 @@ impl AppView {
                             this.close_tab(idx, window, cx);
                         }
                         this.open_document(id, None, window, cx);
-                        this.status = Some("Added to library.".into());
+                        this.report_activity("Added to library.", false);
                     }
                     Err(e) => {
-                        this.status = Some(format!("Could not add to library: {e}"));
+                        this.report_activity(format!("Could not add to library: {e}"), true);
                     }
                 }
                 cx.notify();
@@ -372,9 +401,10 @@ impl AppView {
             return;
         }
         if self.pinned_count() >= MAX_PINNED {
-            self.status = Some(format!(
-                "Up to {MAX_PINNED} tabs can be pinned. Unpin one first."
-            ));
+            self.report_activity(
+                format!("Up to {MAX_PINNED} tabs can be pinned. Unpin one first."),
+                true,
+            );
             cx.notify();
             return;
         }
@@ -661,15 +691,16 @@ impl AppView {
             });
             TabView::Reader(reader)
         } else {
-            let bytes = {
+            let read_result = {
                 let store = self.store.lock().expect("store poisoned");
-                match store.blobs().read(doc.blob) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        self.status = Some(format!("Could not read document: {e}"));
-                        cx.notify();
-                        return;
-                    }
+                store.blobs().read(doc.blob)
+            };
+            let bytes = match read_result {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    self.report_activity(format!("Could not read document: {e}"), true);
+                    cx.notify();
+                    return;
                 }
             };
             match ephemeral_document(&bytes, &doc.display_name) {
@@ -687,7 +718,7 @@ impl AppView {
                     TabView::Notes(entity)
                 }
                 None => {
-                    self.status = Some(format!("Unsupported format: {}", doc.display_name));
+                    self.report_activity(format!("Unsupported format: {}", doc.display_name), true);
                     cx.notify();
                     return;
                 }
@@ -741,7 +772,7 @@ impl AppView {
                 self.focus_active(window, cx);
                 self.save_session();
             }
-            Err(e) => self.status = Some(format!("Could not open note: {e}")),
+            Err(e) => self.report_activity(format!("Could not open note: {e}"), true),
         }
         cx.notify();
     }
@@ -758,7 +789,7 @@ impl AppView {
                 self.open_note(rec.id, window, cx);
             }
             Err(e) => {
-                self.status = Some(format!("Could not create note: {e}"));
+                self.report_activity(format!("Could not create note: {e}"), true);
                 cx.notify();
             }
         }
@@ -942,7 +973,7 @@ impl AppView {
         let new_store = match self.registry.open_store(id) {
             Ok(s) => s,
             Err(e) => {
-                self.status = Some(format!("Could not open workspace: {e}"));
+                self.report_activity(format!("Could not open workspace: {e}"), true);
                 cx.notify();
                 return;
             }
@@ -952,7 +983,7 @@ impl AppView {
             self.close_tab(idx, window, cx);
         }
         if let Err(e) = self.registry.switch(id) {
-            self.status = Some(format!("Could not switch workspace: {e}"));
+            self.report_activity(format!("Could not switch workspace: {e}"), true);
             cx.notify();
             return;
         }
@@ -965,7 +996,7 @@ impl AppView {
         self.search_active = false;
         self.library_trash = false;
         self.refresh_docs();
-        self.status = Some(format!("Workspace: {}", self.registry.active().name));
+        self.report_activity(format!("Workspace: {}", self.registry.active().name), false);
         self.activate_tab(0, window, cx);
     }
 
@@ -981,7 +1012,7 @@ impl AppView {
                 self.switch_workspace(&id, window, cx);
             }
             Err(e) => {
-                self.status = Some(format!("Could not create workspace: {e}"));
+                self.report_activity(format!("Could not create workspace: {e}"), true);
                 cx.notify();
             }
         }

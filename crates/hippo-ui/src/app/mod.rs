@@ -174,8 +174,17 @@ struct TabMenu {
     y: f32,
 }
 
+#[derive(Clone)]
+struct AppNotification {
+    id: u64,
+    message: String,
+    is_error: bool,
+    created_at: std::time::Instant,
+}
+
 /// Most tabs that can be pinned at once (Kitab's MAX_PINNED).
 const MAX_PINNED: usize = 3;
+const MAX_RECENT_NOTIFICATIONS: usize = 8;
 /// How many closed tabs Ctrl+Shift+T can walk back through.
 const CLOSED_MAX: usize = 20;
 /// Fixed width of a pinned tab.
@@ -242,6 +251,9 @@ pub struct AppView {
     palette_query: String,
     palette_index: usize,
     settings_open: bool,
+    notifications_open: bool,
+    notifications: Vec<AppNotification>,
+    next_notification_id: u64,
     settings_tab: SettingsTab,
     settings_scroll: ScrollHandle,
     ui_font: String,
@@ -332,6 +344,9 @@ impl AppView {
             palette_query: String::new(),
             palette_index: 0,
             settings_open: false,
+            notifications_open: false,
+            notifications: Vec::new(),
+            next_notification_id: 0,
             settings_tab: SettingsTab::Appearance,
             settings_scroll: ScrollHandle::new(),
             ui_font,
@@ -582,6 +597,7 @@ impl Render for AppView {
 
         let settings_overlay = self.render_settings_overlay(window, cx);
         let tab_menu_overlay = self.render_tab_menu(window, cx);
+        let notifications_overlay = self.render_notifications_overlay(window, cx);
 
         div()
             .id("app-root")
@@ -607,6 +623,13 @@ impl Render for AppView {
                 if this.tab_menu.is_some() && ks.key == "escape" {
                     this.tab_menu = None;
                     cx.notify();
+                    return;
+                }
+                if this.notifications_open {
+                    if ks.key == "escape" {
+                        this.notifications_open = false;
+                        cx.notify();
+                    }
                     return;
                 }
                 if this.palette_open {
@@ -806,6 +829,7 @@ impl Render for AppView {
             .child(palette_overlay)
             .child(settings_overlay)
             .child(tab_menu_overlay)
+            .child(notifications_overlay)
     }
 }
 

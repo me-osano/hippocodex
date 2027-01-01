@@ -130,13 +130,17 @@ impl AppView {
         draft: &str,
         cx: &mut Context<Self>,
     ) {
-        match self.store.lock() {
-            Ok(mut store) => {
-                if let Err(e) = store.rename_document(id, draft) {
-                    self.status = Some(format!("Rename failed: {e}"));
-                }
-            }
-            Err(_) => self.status = Some("Rename failed: store unavailable".into()),
+        let result = self
+            .store
+            .lock()
+            .map_err(|_| "store unavailable".to_string())
+            .and_then(|mut store| {
+                store
+                    .rename_document(id, draft)
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = result {
+            self.report_activity(format!("Rename failed: {error}"), true);
         }
         self.refresh_docs();
         cx.notify();

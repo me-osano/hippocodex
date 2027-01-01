@@ -108,6 +108,7 @@ impl AppView {
 
     pub(super) fn open_palette(&mut self, cx: &mut Context<Self>) {
         self.palette_open = true;
+        self.notifications_open = false;
         self.palette_query.clear();
         self.palette_index = 0;
         self.search_active = false;
