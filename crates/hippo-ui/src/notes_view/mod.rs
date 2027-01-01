@@ -244,6 +244,34 @@ impl NotesView {
         self.cursor = self.cursor.clamp(lo, hi.max(lo));
     }
 
+    pub(super) fn place_cursor_below_content(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let trailing_empty_paragraph =
+            self.doc.root.content.last().is_some_and(|node| {
+                node.kind == NodeKind::Paragraph && node.plain_text().is_empty()
+            });
+        if trailing_empty_paragraph {
+            let path = [self.doc.root.content.len() - 1];
+            if let Some(pos) = path_open_pos(&self.doc, &path).map(|pos| pos + 1) {
+                self.set_selection(Selection::cursor(pos));
+                self.slash_menu = None;
+                self.mouse_selecting = false;
+                cx.notify();
+            }
+        } else {
+            self.marked_range = None;
+            let result = commands::append_paragraph(&mut self.doc);
+            self.after_edit(result, false, cx);
+        }
+        self.marked_range = None;
+        window.focus(&self.focus, cx);
+        window.notify_text_input_changed(&self.focus);
+        window.notify_text_selection_changed(&self.focus);
+    }
+
     pub(super) fn after_edit(
         &mut self,
         result: Result<commands::EditOutcome, String>,

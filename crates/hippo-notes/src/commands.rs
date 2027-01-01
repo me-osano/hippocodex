@@ -611,7 +611,7 @@ fn table_column_count(table: &Node) -> Result<usize, String> {
     Ok(column_count)
 }
 
-fn finish_table_edit(
+fn finish_focus_edit(
     doc: &mut Document,
     snapshot: Document,
     step: Step,
@@ -660,7 +660,7 @@ pub fn table_add_row(doc: &mut Document, selection: &Selection) -> Result<EditOu
         *doc = snapshot;
         return Err("table has no cells".into());
     };
-    finish_table_edit(
+    finish_focus_edit(
         doc,
         snapshot,
         Step::ReplaceChildren {
@@ -696,7 +696,7 @@ pub fn table_add_column(doc: &mut Document, selection: &Selection) -> Result<Edi
         return Err("inserted table cell not found".into());
     };
     let (&table_index, parent_path) = table_path.split_last().ok_or("table has no parent")?;
-    finish_table_edit(
+    finish_focus_edit(
         doc,
         snapshot,
         Step::ReplaceChildren {
@@ -737,7 +737,7 @@ pub fn table_remove_row(doc: &mut Document, selection: &Selection) -> Result<Edi
         .get(cell_index.min(focus_row.content.len() - 1))
         .ok_or("focus cell not found")?;
     let focus_id = first_textblock_id(focus_cell).ok_or("focus cell has no text block")?;
-    finish_table_edit(
+    finish_focus_edit(
         doc,
         snapshot,
         Step::ReplaceChildren {
@@ -779,7 +779,7 @@ pub fn table_remove_column(
         .ok_or("focus cell not found")?;
     let focus_id = first_textblock_id(focus_cell).ok_or("focus cell has no text block")?;
     let (&table_index, parent_path) = table_path.split_last().ok_or("table has no parent")?;
-    finish_table_edit(
+    finish_focus_edit(
         doc,
         snapshot,
         Step::ReplaceChildren {
@@ -822,6 +822,28 @@ pub fn insert_table(doc: &mut Document, selection: &Selection) -> Result<EditOut
         table.content.push(row);
     }
     insert_blocks_after(doc, selection, vec![table], snapshot)
+}
+
+/// Append an empty paragraph after the document's final top-level block.
+pub fn append_paragraph(doc: &mut Document) -> Result<EditOutcome, String> {
+    let snapshot = doc.clone();
+    let index = doc.root.content.len();
+    let paragraph = Node::paragraph("").with_id(&doc.alloc_id());
+    let Some(focus_id) = paragraph.id().map(str::to_owned) else {
+        *doc = snapshot;
+        return Err("appended paragraph has no id".into());
+    };
+    finish_focus_edit(
+        doc,
+        snapshot,
+        Step::ReplaceChildren {
+            parent_path: Vec::new(),
+            index,
+            old: Vec::new(),
+            new: vec![paragraph],
+        },
+        &focus_id,
+    )
 }
 
 fn insert_blocks_after(

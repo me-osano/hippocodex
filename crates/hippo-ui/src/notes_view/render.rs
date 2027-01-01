@@ -855,6 +855,20 @@ impl Render for NotesView {
         for (i, child) in self.doc.root.content.clone().iter().enumerate() {
             body = body.child(render_block(child, &[i], cursor_block.as_deref(), cx));
         }
+        body = body.child(
+            div()
+                .id("notes-append-area")
+                .debug_selector(|| "notes-append-area".to_owned())
+                .w_full()
+                .flex_1()
+                .min_h(px(24.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                        this.place_cursor_below_content(window, cx);
+                    }),
+                ),
+        );
 
         div()
             .id("notes-editor-shell")
@@ -1611,6 +1625,66 @@ mod tests {
                 resolve(&view.doc, view.cursor).unwrap().block_path(),
                 Some(vec![1, 2, 1, 0])
             );
+        });
+    }
+
+    #[gpui::test]
+    fn clicking_below_note_content_appends_and_focuses_one_blank_paragraph(
+        cx: &mut TestAppContext,
+    ) {
+        let mut doc = Document::empty();
+        doc.root.content = vec![Node::paragraph("Last line")];
+        doc.normalize_ids().unwrap();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let view = NotesView::new(doc, None, None, None, 0, cx);
+            window.focus(&view.focus_handle(), cx);
+            view
+        });
+
+        let below_content = cx
+            .debug_bounds("notes-append-area")
+            .expect("an editable area follows note content");
+        cx.simulate_click(
+            point(
+                below_content.left() + px(20.0),
+                below_content.top() + px(12.0),
+            ),
+            Modifiers::default(),
+        );
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.doc.root.content.len(), 2);
+            assert_eq!(view.doc.root.content[1].plain_text(), "");
+            assert_eq!(
+                resolve(&view.doc, view.cursor).unwrap().block_path(),
+                Some(vec![1])
+            );
+            assert!(view.history.can_undo());
+        });
+
+        let below_new_paragraph = cx
+            .debug_bounds("notes-append-area")
+            .expect("append area remains after the new paragraph");
+        cx.simulate_click(
+            point(
+                below_new_paragraph.left() + px(20.0),
+                below_new_paragraph.top() + px(12.0),
+            ),
+            Modifiers::default(),
+        );
+        view.read_with(cx, |view, _| assert_eq!(view.doc.root.content.len(), 2));
+        cx.simulate_input("continued");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.doc.root.content[1].plain_text(), "continued");
+        });
+        view.update(cx, |view, _| {
+            for _ in 0..2 {
+                let (changed, selection) = view.history.undo_with_selection(&mut view.doc).unwrap();
+                assert!(changed);
+                if let Some(selection) = selection {
+                    view.set_selection(selection);
+                }
+            }
+            assert_eq!(view.doc.root.content.len(), 1);
         });
     }
 }
