@@ -1,7 +1,11 @@
 # hippo-theme
 
-Colour tokens for the GPUI shell: the only crate allowed colour literals
-(enforced by `scripts/check_source.py`, Kitab-style).
+Colour tokens and bundled fonts for the GPUI shell: the only crate
+allowed colour literals (enforced by `scripts/check_source.py`,
+Kitab-style), and home of `fonts` (subset TTF registration + the
+UI/note font option lists: Inter, Geist, Google Sans, Comic Relief,
+Handwriting).
+
 
 `Theme::dark()` is the built-in palette (extracted verbatim from the
 shell's original hard-coded colours). Views read tokens at paint time via

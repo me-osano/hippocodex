@@ -5,6 +5,8 @@
 //! Only the built-in dark theme exists today (the app's original hard-coded
 //! palette); a light theme would swap these values with no call-site change.
 
+pub mod fonts;
+
 use gpui::{Hsla, Rgba, hsla, rgb};
 
 /// Colour tokens for one appearance. Opaque tokens are `Rgba`; tokens with

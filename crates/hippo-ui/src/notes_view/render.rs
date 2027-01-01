@@ -20,6 +20,9 @@ impl Render for NotesView {
             .p_4()
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
+        if let Some(family) = &self.font_family {
+            body = body.font_family(family.clone());
+        }
         for (i, child) in self.doc.root.content.clone().iter().enumerate() {
             body = body.child(render_block(
                 self,

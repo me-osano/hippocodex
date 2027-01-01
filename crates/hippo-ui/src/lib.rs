@@ -2,7 +2,6 @@
 //! PDF reader viewport.
 
 pub mod app;
-pub mod fonts;
 pub mod icons;
 pub mod notes_view;
 pub mod reader;
@@ -11,6 +10,9 @@ mod tooltip;
 
 pub use app::{AppView, workspace_dir};
 pub use fonts::{UI_FONT_FAMILY, register_fonts};
+/// Bundled fonts live in `hippo-theme` (registration + options); this
+/// alias keeps `crate::fonts::…` paths working inside the UI crate.
+pub(crate) use hippo_theme::fonts;
 pub use icons::{Assets, DocIconStyle, doc_icon_for_filename, icon};
 pub use notes_view::NotesView;
 pub use reader::ReaderView;

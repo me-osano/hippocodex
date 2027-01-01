@@ -27,6 +27,8 @@ type SharedStore = Arc<std::sync::Mutex<hippo_store::Store>>;
 pub struct NotesView {
     doc: Document,
     title: Option<String>,
+    /// Editor font family from `notes.font_family` (None = inherit UI font).
+    font_family: Option<String>,
     cursor: usize,
     anchor: Option<usize>,
     history: History,
@@ -68,9 +70,18 @@ impl NotesView {
         cx: &mut Context<Self>,
     ) -> Self {
         let cursor = text_bounds(&doc).0;
+        let font_family = store
+            .as_ref()
+            .and_then(|s| {
+                s.lock()
+                    .ok()
+                    .and_then(|g| g.get_setting("notes.font_family").ok().flatten())
+            })
+            .filter(|v| crate::fonts::is_note_font_family(v) && !v.is_empty());
         Self {
             doc,
             title,
+            font_family,
             cursor,
             anchor: None,
             history: History::default(),
@@ -103,6 +114,11 @@ impl NotesView {
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
+    }
+
+    /// Set the editor font from Settings (None = inherit the UI font).
+    pub fn set_font_family(&mut self, family: Option<String>) {
+        self.font_family = family;
     }
 
     pub(super) fn sel(&self) -> Selection {

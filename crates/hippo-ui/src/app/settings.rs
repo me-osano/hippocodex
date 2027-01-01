@@ -12,7 +12,7 @@ pub(super) fn load_preferences(store: &hippo_store::Store) -> (String, f32) {
         .get_setting("ui.font_family")
         .ok()
         .flatten()
-        .filter(|v| v == crate::fonts::UI_FONT_FAMILY || v == crate::fonts::ALT_FONT_FAMILY)
+        .filter(|v| crate::fonts::is_ui_font_family(v))
         .unwrap_or_else(|| crate::fonts::UI_FONT_FAMILY.to_string());
     let supersample = store
         .get_setting("pdf.supersample")
@@ -52,12 +52,70 @@ impl AppView {
         cx.notify();
     }
 
-    fn set_font_inter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.set_ui_font(crate::fonts::UI_FONT_FAMILY, cx);
+    /// Persisted note-editor font ("" = inherit the UI font).
+    fn current_note_font(&self) -> String {
+        self.store
+            .lock()
+            .ok()
+            .and_then(|s| s.get_setting("notes.font_family").ok().flatten())
+            .filter(|v| crate::fonts::is_note_font_family(v))
+            .unwrap_or_default()
     }
 
-    fn set_font_geist(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.set_ui_font(crate::fonts::ALT_FONT_FAMILY, cx);
+    fn set_note_font(&mut self, family: &str, cx: &mut Context<Self>) {
+        if crate::fonts::is_note_font_family(family)
+            && let Ok(mut store) = self.store.lock()
+        {
+            let _ = store.set_setting("notes.font_family", family);
+        }
+        // Live-update open note views (empty = inherit UI font).
+        let notes: Vec<_> = self
+            .tabs
+            .iter()
+            .filter_map(|t| match &t.view {
+                TabView::Notes(e) => Some(e.clone()),
+                _ => None,
+            })
+            .collect();
+        let owned = (!family.is_empty()).then(|| family.to_string());
+        for e in notes {
+            e.update(cx, |v, cx| {
+                v.set_font_family(owned.clone());
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    fn font_button(
+        &self,
+        id: String,
+        label: &str,
+        active: bool,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(if active {
+                theme().overlay(0.35)
+            } else {
+                theme().overlay(0.12)
+            })
+            .bg(if active {
+                theme().overlay(0.14)
+            } else {
+                theme().overlay(0.0)
+            })
+            .hover(|s| s.bg(theme().overlay(0.10)))
+            .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
+            .child(label.to_string())
+            .into_any()
     }
 
     fn set_pdf_supersample(&mut self, value: f32, cx: &mut Context<Self>) {
@@ -282,6 +340,29 @@ impl AppView {
     }
 
     fn appearance_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let mut ui_row = div().flex().flex_wrap().gap_2();
+        for opt in crate::fonts::UI_FONT_OPTIONS {
+            let family = opt.family;
+            ui_row = ui_row.child(self.font_button(
+                format!("font-{family}"),
+                opt.label,
+                self.ui_font == family,
+                cx,
+                move |this, cx| this.set_ui_font(family, cx),
+            ));
+        }
+        let current_note = self.current_note_font();
+        let mut note_row = div().flex().flex_wrap().gap_2();
+        for opt in crate::fonts::NOTE_FONT_OPTIONS {
+            let family = opt.family;
+            note_row = note_row.child(self.font_button(
+                format!("note-font-{label}", label = opt.label.replace(' ', "-")),
+                opt.label,
+                current_note == family,
+                cx,
+                move |this, cx| this.set_note_font(family, cx),
+            ));
+        }
         div()
             .flex()
             .flex_col()
@@ -289,24 +370,12 @@ impl AppView {
             .child(setting_row(
                 "UI font",
                 "Bundled with the app; applies immediately.",
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(self.seg_button(
-                        "font-inter".into(),
-                        crate::fonts::UI_FONT_FAMILY,
-                        self.ui_font == crate::fonts::UI_FONT_FAMILY,
-                        cx,
-                        Self::set_font_inter,
-                    ))
-                    .child(self.seg_button(
-                        "font-geist".into(),
-                        crate::fonts::ALT_FONT_FAMILY,
-                        self.ui_font == crate::fonts::ALT_FONT_FAMILY,
-                        cx,
-                        Self::set_font_geist,
-                    ))
-                    .into_any(),
+                ui_row.into_any(),
+            ))
+            .child(setting_row(
+                "Note font",
+                "Editor face for notes (Handwriting = Edu VIC WA NT Hand).",
+                note_row.into_any(),
             ))
             .into_any()
     }
