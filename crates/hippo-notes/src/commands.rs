@@ -562,6 +562,246 @@ pub fn insert_horizontal_rule(
     insert_blocks_after(doc, selection, vec![rule], snapshot)
 }
 
+fn table_context(
+    doc: &Document,
+    selection: &Selection,
+) -> Result<(Vec<usize>, usize, usize), String> {
+    let (path, _, _) = active_textblock(doc, selection)?;
+    let table_depth = (1..=path.len())
+        .rev()
+        .find(|depth| {
+            node_at(doc, &path[..*depth]).is_some_and(|node| node.kind == NodeKind::Table)
+        })
+        .ok_or("selection is not inside a table")?;
+    if path.len() < table_depth + 2 {
+        return Err("table cell path is incomplete".into());
+    }
+    let table_path = path[..table_depth].to_vec();
+    let row_index = path[table_depth];
+    let cell_index = path[table_depth + 1];
+    let table = node_at(doc, &table_path).ok_or("table not found")?;
+    let row = table.content.get(row_index).ok_or("table row not found")?;
+    if cell_index >= row.content.len() {
+        return Err("table cell not found".into());
+    }
+    Ok((table_path, row_index, cell_index))
+}
+
+fn empty_table_cell(doc: &mut Document) -> Result<(Node, String), String> {
+    let paragraph = Node::paragraph("").with_id(&doc.alloc_id());
+    let focus_id = paragraph
+        .id()
+        .ok_or("inserted table paragraph has no id")?
+        .to_owned();
+    let mut cell = Node::new(NodeKind::TableCell).with_id(&doc.alloc_id());
+    cell.content.push(paragraph);
+    Ok((cell, focus_id))
+}
+
+fn table_column_count(table: &Node) -> Result<usize, String> {
+    let column_count = table.content.first().map_or(0, |row| row.content.len());
+    if column_count == 0
+        || table
+            .content
+            .iter()
+            .any(|row| row.content.len() != column_count)
+    {
+        return Err("table rows have inconsistent column counts".into());
+    }
+    Ok(column_count)
+}
+
+fn finish_table_edit(
+    doc: &mut Document,
+    snapshot: Document,
+    step: Step,
+    focus_id: &str,
+) -> Result<EditOutcome, String> {
+    let inverse = match apply_seq(doc, vec![step]) {
+        Ok(inverse) => inverse,
+        Err(error) => {
+            *doc = snapshot;
+            return Err(error);
+        }
+    };
+    let Some(path) = path_for_id(&doc.root, focus_id, &mut Vec::new()) else {
+        *doc = snapshot;
+        return Err("edited table cell not found".into());
+    };
+    let Some(pos) = path_open_pos(doc, &path).map(|pos| pos + 1) else {
+        *doc = snapshot;
+        return Err("edited table cell position not found".into());
+    };
+    Ok(EditOutcome {
+        inverse,
+        selection: Selection::cursor(pos),
+    })
+}
+
+/// Insert a body row immediately after the row containing the selection.
+pub fn table_add_row(doc: &mut Document, selection: &Selection) -> Result<EditOutcome, String> {
+    let snapshot = doc.clone();
+    let (table_path, row_index, cell_index) = table_context(doc, selection)?;
+    let table = node_at(doc, &table_path).ok_or("table not found")?;
+    if table.content.len() >= crate::schema::MAX_TABLE_ROWS {
+        return Err("table row limit reached".into());
+    }
+    let column_count = table_column_count(table)?;
+    let mut row = Node::new(NodeKind::TableRow).with_id(&doc.alloc_id());
+    let mut focus_id = None;
+    for column in 0..column_count {
+        let (cell, id) = empty_table_cell(doc)?;
+        if column == cell_index {
+            focus_id = Some(id);
+        }
+        row.content.push(cell);
+    }
+    let Some(focus_id) = focus_id else {
+        *doc = snapshot;
+        return Err("table has no cells".into());
+    };
+    finish_table_edit(
+        doc,
+        snapshot,
+        Step::ReplaceChildren {
+            parent_path: table_path,
+            index: row_index + 1,
+            old: Vec::new(),
+            new: vec![row],
+        },
+        &focus_id,
+    )
+}
+
+/// Insert a column immediately after the cell containing the selection.
+pub fn table_add_column(doc: &mut Document, selection: &Selection) -> Result<EditOutcome, String> {
+    let snapshot = doc.clone();
+    let (table_path, row_index, cell_index) = table_context(doc, selection)?;
+    let table = node_at(doc, &table_path).ok_or("table not found")?.clone();
+    let column_count = table_column_count(&table)?;
+    if column_count >= crate::schema::MAX_TABLE_COLUMNS {
+        return Err("table column limit reached".into());
+    }
+    let mut replacement = table.clone();
+    let mut focus_id = None;
+    for (current_row, row) in replacement.content.iter_mut().enumerate() {
+        let (cell, id) = empty_table_cell(doc)?;
+        if current_row == row_index {
+            focus_id = Some(id);
+        }
+        row.content.insert(cell_index + 1, cell);
+    }
+    let Some(focus_id) = focus_id else {
+        *doc = snapshot;
+        return Err("inserted table cell not found".into());
+    };
+    let (&table_index, parent_path) = table_path.split_last().ok_or("table has no parent")?;
+    finish_table_edit(
+        doc,
+        snapshot,
+        Step::ReplaceChildren {
+            parent_path: parent_path.to_vec(),
+            index: table_index,
+            old: vec![table],
+            new: vec![replacement],
+        },
+        &focus_id,
+    )
+}
+
+/// Remove the selected body row; the required header row cannot be removed.
+pub fn table_remove_row(doc: &mut Document, selection: &Selection) -> Result<EditOutcome, String> {
+    let snapshot = doc.clone();
+    let (table_path, row_index, cell_index) = table_context(doc, selection)?;
+    let table = node_at(doc, &table_path).ok_or("table not found")?.clone();
+    table_column_count(&table)?;
+    if row_index == 0 {
+        return Err("the header row cannot be removed".into());
+    }
+    if table.content.len() <= 1 {
+        return Err("a table must keep its header row".into());
+    }
+    let row = table
+        .content
+        .get(row_index)
+        .ok_or("table row not found")?
+        .clone();
+    let focus_row_index = if row_index + 1 < table.content.len() {
+        row_index + 1
+    } else {
+        row_index - 1
+    };
+    let focus_row = &table.content[focus_row_index];
+    let focus_cell = focus_row
+        .content
+        .get(cell_index.min(focus_row.content.len() - 1))
+        .ok_or("focus cell not found")?;
+    let focus_id = first_textblock_id(focus_cell).ok_or("focus cell has no text block")?;
+    finish_table_edit(
+        doc,
+        snapshot,
+        Step::ReplaceChildren {
+            parent_path: table_path,
+            index: row_index,
+            old: vec![row],
+            new: Vec::new(),
+        },
+        &focus_id,
+    )
+}
+
+/// Remove the selected column, keeping at least one cell in every row.
+pub fn table_remove_column(
+    doc: &mut Document,
+    selection: &Selection,
+) -> Result<EditOutcome, String> {
+    let snapshot = doc.clone();
+    let (table_path, row_index, cell_index) = table_context(doc, selection)?;
+    let table = node_at(doc, &table_path).ok_or("table not found")?.clone();
+    table_column_count(&table)?;
+    if table.content.iter().any(|row| row.content.len() <= 1) {
+        return Err("a table must keep at least one column".into());
+    }
+    let mut replacement = table.clone();
+    for row in &mut replacement.content {
+        if cell_index >= row.content.len() {
+            return Err("table rows have inconsistent column counts".into());
+        }
+        row.content.remove(cell_index);
+    }
+    let focus_row = replacement
+        .content
+        .get(row_index)
+        .ok_or("table row not found")?;
+    let focus_cell = focus_row
+        .content
+        .get(cell_index.min(focus_row.content.len() - 1))
+        .ok_or("focus cell not found")?;
+    let focus_id = first_textblock_id(focus_cell).ok_or("focus cell has no text block")?;
+    let (&table_index, parent_path) = table_path.split_last().ok_or("table has no parent")?;
+    finish_table_edit(
+        doc,
+        snapshot,
+        Step::ReplaceChildren {
+            parent_path: parent_path.to_vec(),
+            index: table_index,
+            old: vec![table],
+            new: vec![replacement],
+        },
+        &focus_id,
+    )
+}
+
+fn first_textblock_id(node: &Node) -> Option<String> {
+    if matches!(
+        node.kind,
+        NodeKind::Paragraph | NodeKind::Heading | NodeKind::CodeBlock
+    ) {
+        return node.id().map(str::to_owned);
+    }
+    node.content.iter().find_map(first_textblock_id)
+}
+
 /// Insert a small editable 3×3 table after the active text block.
 pub fn insert_table(doc: &mut Document, selection: &Selection) -> Result<EditOutcome, String> {
     let snapshot = doc.clone();
@@ -960,6 +1200,78 @@ mod tests {
         assert_eq!(doc.root.content.len(), 1);
         assert_eq!(doc.root.content[0].plain_text(), "text");
         assert!(crate::schema::validate(&doc).is_ok());
+    }
+
+    #[test]
+    fn table_row_and_column_commands_preserve_valid_structure_and_invert() {
+        let mut doc = para_doc("before table");
+        let _inserted = insert_table(&mut doc, &Selection::cursor(14)).unwrap();
+        let initial_table_doc = doc.clone();
+        let first_cell_path = [1, 0, 0, 0];
+        let first_cell_pos = path_open_pos(&doc, &first_cell_path).unwrap() + 1;
+
+        let add_row = table_add_row(&mut doc, &Selection::cursor(first_cell_pos)).unwrap();
+        assert_eq!(doc.root.content[1].content.len(), 4);
+        assert_eq!(
+            resolve(&doc, add_row.selection.range(&doc).0)
+                .unwrap()
+                .block_path(),
+            Some(vec![1, 1, 0, 0])
+        );
+        assert!(crate::schema::validate(&doc).is_ok());
+
+        let add_column = table_add_column(&mut doc, &add_row.selection).unwrap();
+        assert!(
+            doc.root.content[1]
+                .content
+                .iter()
+                .all(|row| row.content.len() == 4)
+        );
+        assert!(crate::schema::validate(&doc).is_ok());
+
+        let remove_column = table_remove_column(&mut doc, &add_column.selection).unwrap();
+        assert!(
+            doc.root.content[1]
+                .content
+                .iter()
+                .all(|row| row.content.len() == 3)
+        );
+        assert!(crate::schema::validate(&doc).is_ok());
+
+        let remove_row = table_remove_row(&mut doc, &remove_column.selection).unwrap();
+        assert_eq!(doc.root.content[1].content.len(), 3);
+        assert!(crate::schema::validate(&doc).is_ok());
+
+        for inverse in remove_row
+            .inverse
+            .iter()
+            .chain(remove_column.inverse.iter())
+            .chain(add_column.inverse.iter())
+            .chain(add_row.inverse.iter())
+        {
+            crate::step::apply_step(&mut doc, inverse).unwrap();
+        }
+        assert_eq!(doc.root, initial_table_doc.root);
+        assert!(doc.meta.next_id >= initial_table_doc.meta.next_id);
+
+        let header_pos = path_open_pos(&doc, &[1, 0, 0, 0]).unwrap() + 1;
+        let before_invalid_edit = doc.clone();
+        assert!(table_remove_row(&mut doc, &Selection::cursor(header_pos)).is_err());
+        assert_eq!(doc, before_invalid_edit);
+    }
+
+    #[test]
+    fn table_commands_reject_inconsistent_rows_without_mutating_the_document() {
+        let mut doc = para_doc("before table");
+        insert_table(&mut doc, &Selection::cursor(14)).unwrap();
+        doc.root.content[1].content[2].content.pop();
+        let first_cell_pos = path_open_pos(&doc, &[1, 0, 0, 0]).unwrap() + 1;
+        let before_invalid_edit = doc.clone();
+
+        assert!(table_add_row(&mut doc, &Selection::cursor(first_cell_pos)).is_err());
+        assert_eq!(doc, before_invalid_edit);
+        assert!(table_add_column(&mut doc, &Selection::cursor(first_cell_pos)).is_err());
+        assert_eq!(doc, before_invalid_edit);
     }
 
     #[test]

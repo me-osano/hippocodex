@@ -18,6 +18,10 @@ enum ToolbarAction {
     Blockquote,
     Divider,
     Table,
+    TableAddRow,
+    TableAddColumn,
+    TableRemoveRow,
+    TableRemoveColumn,
 }
 
 #[derive(Clone, Copy)]
@@ -188,6 +192,26 @@ impl NotesView {
                 let result = commands::insert_table(&mut self.doc, &selection);
                 self.after_edit(result, false, cx);
             }
+            ToolbarAction::TableAddRow => {
+                let selection = self.sel();
+                let result = commands::table_add_row(&mut self.doc, &selection);
+                self.after_edit(result, false, cx);
+            }
+            ToolbarAction::TableAddColumn => {
+                let selection = self.sel();
+                let result = commands::table_add_column(&mut self.doc, &selection);
+                self.after_edit(result, false, cx);
+            }
+            ToolbarAction::TableRemoveRow => {
+                let selection = self.sel();
+                let result = commands::table_remove_row(&mut self.doc, &selection);
+                self.after_edit(result, false, cx);
+            }
+            ToolbarAction::TableRemoveColumn => {
+                let selection = self.sel();
+                let result = commands::table_remove_column(&mut self.doc, &selection);
+                self.after_edit(result, false, cx);
+            }
         }
         cx.notify();
     }
@@ -257,6 +281,66 @@ impl NotesView {
             menu.selected = (menu.selected as isize + delta).rem_euclid(count as isize) as usize;
         }
     }
+
+    fn move_table_cell(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let Some(block_path) =
+            resolve(&self.doc, self.cursor).and_then(|resolved| resolved.block_path())
+        else {
+            return false;
+        };
+        let Some((table_path, row_index, cell_index)) = table_coordinates(&self.doc, &block_path)
+        else {
+            return false;
+        };
+        let Some(table) = hippo_notes::position::node_at(&self.doc, &table_path) else {
+            return false;
+        };
+        let cell_count: usize = table.content.iter().map(|row| row.content.len()).sum();
+        let current_index: usize = table.content[..row_index]
+            .iter()
+            .map(|row| row.content.len())
+            .sum::<usize>()
+            + cell_index;
+        let target = if forward {
+            current_index + 1
+        } else if current_index > 0 {
+            current_index - 1
+        } else {
+            return false;
+        };
+
+        if target < cell_count {
+            if let Some(pos) = table_cell_cursor(&self.doc, &table_path, target) {
+                self.cursor = pos;
+                self.anchor = None;
+                self.slash_menu = None;
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+
+        if !forward {
+            return false;
+        }
+        let selection = self.sel();
+        match commands::table_add_row(&mut self.doc, &selection) {
+            Ok(edit) => {
+                self.after_edit(Ok(edit), false, cx);
+                if let Some(pos) = table_cell_cursor(&self.doc, &table_path, cell_count) {
+                    self.cursor = pos;
+                    self.anchor = None;
+                }
+                cx.notify();
+                true
+            }
+            Err(error) => {
+                self.status = Some(format!("Could not add table row: {error}"));
+                cx.notify();
+                true
+            }
+        }
+    }
 }
 
 fn toolbar_button(
@@ -270,6 +354,7 @@ fn toolbar_button(
 ) -> AnyElement {
     let button = div()
         .id(id)
+        .debug_selector(|| id.to_owned())
         .px_2()
         .py_1()
         .rounded_sm()
@@ -322,6 +407,37 @@ fn has_ancestor(doc: &Document, path: &[usize], kind: NodeKind) -> bool {
     })
 }
 
+fn table_coordinates(doc: &Document, path: &[usize]) -> Option<(Vec<usize>, usize, usize)> {
+    let depth = (1..=path.len()).rev().find(|depth| {
+        hippo_notes::position::node_at(doc, &path[..*depth])
+            .is_some_and(|node| node.kind == NodeKind::Table)
+    })?;
+    if path.len() < depth + 2 {
+        return None;
+    }
+    Some((path[..depth].to_vec(), path[depth], path[depth + 1]))
+}
+
+fn table_cell_cursor(doc: &Document, table_path: &[usize], index: usize) -> Option<usize> {
+    let table = hippo_notes::position::node_at(doc, table_path)?;
+    let mut remaining = index;
+    for (row_index, row) in table.content.iter().enumerate() {
+        for cell_index in 0..row.content.len() {
+            if remaining == 0 {
+                let mut cell_path = table_path.to_vec();
+                cell_path.extend([row_index, cell_index]);
+                return textblock_paths(doc)
+                    .into_iter()
+                    .find(|path| path.starts_with(&cell_path))
+                    .and_then(|path| path_open_pos(doc, &path))
+                    .map(|pos| pos + 1);
+            }
+            remaining -= 1;
+        }
+    }
+    None
+}
+
 fn mark_is_active(doc: &Document, selection: &Selection, mark: &Mark) -> bool {
     let (from, to) = selection.range(doc);
     if from == to {
@@ -361,6 +477,9 @@ fn render_toolbar(view: &NotesView, cx: &mut Context<NotesView>) -> AnyElement {
         .map(|block| block.kind.clone());
     let can_undo = view.history.can_undo();
     let can_redo = view.history.can_redo();
+    let table_context = block_path
+        .as_deref()
+        .and_then(|path| table_coordinates(&view.doc, path));
     let mut toolbar = div()
         .id("notes-toolbar")
         .flex()
@@ -570,17 +689,61 @@ fn render_toolbar(view: &NotesView, cx: &mut Context<NotesView>) -> AnyElement {
             false,
             ToolbarAction::Table,
             cx,
-        ))
-        .child(toolbar_separator())
-        .child(toolbar_button(
-            "notes-toolbar-save",
-            "Save",
-            "Save note",
-            false,
-            false,
-            ToolbarAction::Save,
-            cx,
         ));
+    if let Some((table_path, row_index, cell_index)) = table_context {
+        let table = hippo_notes::position::node_at(&view.doc, &table_path);
+        let row_count = table.map_or(0, |table| table.content.len());
+        let column_count = table
+            .and_then(|table| table.content.get(row_index))
+            .map_or(0, |row| row.content.len());
+        toolbar = toolbar
+            .child(toolbar_separator())
+            .child(toolbar_button(
+                "notes-toolbar-add-row",
+                "+ Row",
+                "Insert row below",
+                false,
+                row_count >= hippo_notes::schema::MAX_TABLE_ROWS,
+                ToolbarAction::TableAddRow,
+                cx,
+            ))
+            .child(toolbar_button(
+                "notes-toolbar-add-column",
+                "+ Col",
+                "Insert column after current",
+                false,
+                column_count >= hippo_notes::schema::MAX_TABLE_COLUMNS,
+                ToolbarAction::TableAddColumn,
+                cx,
+            ))
+            .child(toolbar_button(
+                "notes-toolbar-remove-row",
+                "− Row",
+                "Remove current row",
+                false,
+                row_index == 0 || row_count <= 1,
+                ToolbarAction::TableRemoveRow,
+                cx,
+            ))
+            .child(toolbar_button(
+                "notes-toolbar-remove-column",
+                "− Col",
+                "Remove current column",
+                false,
+                column_count <= 1 || cell_index >= column_count,
+                ToolbarAction::TableRemoveColumn,
+                cx,
+            ));
+    }
+    toolbar = toolbar.child(toolbar_separator()).child(toolbar_button(
+        "notes-toolbar-save",
+        "Save",
+        "Save note",
+        false,
+        false,
+        ToolbarAction::Save,
+        cx,
+    ));
     if let Some(status) = &view.status {
         toolbar = toolbar.child(
             div()
@@ -704,6 +867,12 @@ impl Render for NotesView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let ks = &event.keystroke;
                 let modified = ks.modifiers.control || ks.modifiers.platform;
+                if ks.key == "tab" && this.move_table_cell(!ks.modifiers.shift, cx) {
+                    cx.stop_propagation();
+                    window.notify_text_input_changed(&this.focus);
+                    window.notify_text_selection_changed(&this.focus);
+                    return;
+                }
                 if this.slash_menu.is_some() && !modified {
                     match ks.key.as_str() {
                         "up" => {
@@ -1111,36 +1280,78 @@ fn render_block(
             col.into_any()
         }
         NodeKind::Table => {
-            let mut col = div().flex().flex_col().gap_1();
+            let mut grid = div()
+                .id(format!("notes-table-{}", node.id().unwrap_or("table")))
+                .min_w(px(420.0))
+                .flex()
+                .flex_col()
+                .rounded_md()
+                .border_1()
+                .border_color(theme().overlay(0.16))
+                .overflow_hidden();
             for (i, row) in node.content.iter().enumerate() {
-                let mut p = path.to_vec();
-                p.push(i);
-                let mut cells = div().flex().gap_1();
+                let mut row_path = path.to_vec();
+                row_path.push(i);
+                let is_header = row.kind == NodeKind::TableHeader;
+                let mut row_el = div()
+                    .flex()
+                    .w_full()
+                    .border_b_1()
+                    .border_color(theme().overlay(0.12));
                 for (j, cell) in row.content.iter().enumerate() {
-                    let mut cp = p.clone();
+                    let mut cp = row_path.clone();
                     cp.push(j);
-                    let mut cell_col = div()
+                    let active = cursor_block.is_some_and(|active| active.starts_with(&cp));
+                    let mut cell_el = div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(140.0))
+                        .min_h(px(48.0))
+                        .p_2()
+                        .border_r_1()
+                        .border_color(theme().overlay(0.12))
+                        .bg(if active {
+                            theme().overlay(0.10)
+                        } else if is_header {
+                            theme().overlay(0.09)
+                        } else if i % 2 == 0 {
+                            theme().overlay(0.025)
+                        } else {
+                            theme().overlay(0.0)
+                        });
+                    if active {
+                        cell_el = cell_el.border_l_1().border_color(theme().check_on_border);
+                    }
+                    if is_header {
+                        cell_el = cell_el.font_weight(gpui::FontWeight::BOLD);
+                    }
+                    let mut content = div()
+                        .w_full()
+                        .min_h(px(28.0))
                         .flex()
                         .flex_col()
-                        .gap_1()
-                        .p_1()
-                        .border_1()
-                        .border_color(theme().line);
+                        .justify_center()
+                        .gap_1();
                     for (k, child) in cell.content.iter().enumerate() {
-                        let mut cpp = cp.clone();
-                        cpp.push(k);
-                        cell_col = cell_col.child(render_block(child, &cpp, cursor_block, cx));
+                        let mut cell_block_path = cp.clone();
+                        cell_block_path.push(k);
+                        content =
+                            content.child(render_block(child, &cell_block_path, cursor_block, cx));
                     }
-                    if row.kind == NodeKind::TableHeader {
-                        cell_col = cell_col.font_weight(gpui::FontWeight::BOLD);
-                    }
-                    cells = cells.child(cell_col);
+                    cell_el = cell_el.child(content);
+                    row_el = row_el.child(cell_el);
                 }
-                col = col.child(cells);
+                grid = grid.child(row_el);
             }
-            col.into_any()
+            div()
+                .id(format!(
+                    "notes-table-scroll-{}",
+                    node.id().unwrap_or("table")
+                ))
+                .debug_selector(|| "notes-table-scroll".to_owned())
+                .w_full()
+                .overflow_x_scroll()
+                .child(grid)
+                .into_any()
         }
         NodeKind::TableRow | NodeKind::TableHeader | NodeKind::TableCell => {
             let mut col = div().flex().flex_col().gap_1();
@@ -1222,7 +1433,7 @@ fn raw_plain_text(v: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use gpui::{Modifiers, TestAppContext, point};
 
     #[gpui::test]
     fn toolbar_mark_action_preserves_selection_and_supports_undo(cx: &mut TestAppContext) {
@@ -1336,6 +1547,70 @@ mod tests {
             );
             assert_eq!(view.doc.root.content[0].plain_text(), "");
             assert!(view.slash_menu.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn table_tab_moves_between_cells_and_adds_a_row_at_the_end(cx: &mut TestAppContext) {
+        let mut doc = Document::empty();
+        commands::insert_table(&mut doc, &Selection::cursor(2)).unwrap();
+        let end_cell = path_open_pos(&doc, &[1, 2, 2, 0]).unwrap() + 1;
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let mut view = NotesView::new(doc, None, None, None, 0, cx);
+            view.cursor = end_cell;
+            window.focus(&view.focus_handle(), cx);
+            view
+        });
+
+        assert!(cx.debug_bounds("notes-table-scroll").is_some());
+        cx.simulate_keystrokes("tab");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.doc.root.content[1].content.len(), 4);
+            assert_eq!(
+                resolve(&view.doc, view.cursor).unwrap().block_path(),
+                Some(vec![1, 3, 0, 0])
+            );
+        });
+        cx.simulate_input("next row");
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.doc.root.content[1].content[3].content[0].content[0].plain_text(),
+                "next row"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn table_toolbar_controls_insert_a_row(cx: &mut TestAppContext) {
+        let mut doc = Document::empty();
+        commands::insert_table(&mut doc, &Selection::cursor(2)).unwrap();
+        let cell = path_open_pos(&doc, &[1, 1, 1, 0]).unwrap() + 1;
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let mut view = NotesView::new(doc, None, None, None, 0, cx);
+            view.cursor = cell;
+            window.focus(&view.focus_handle(), cx);
+            view
+        });
+
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                resolve(&view.doc, view.cursor).unwrap().block_path(),
+                Some(vec![1, 1, 1, 0])
+            );
+        });
+        let bounds = cx
+            .debug_bounds("notes-toolbar-add-row")
+            .expect("table controls are visible when editing a cell");
+        cx.simulate_click(
+            point(bounds.left() + px(12.0), bounds.top() + px(12.0)),
+            Modifiers::default(),
+        );
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.doc.root.content[1].content.len(), 4);
+            assert_eq!(
+                resolve(&view.doc, view.cursor).unwrap().block_path(),
+                Some(vec![1, 2, 1, 0])
+            );
         });
     }
 }
