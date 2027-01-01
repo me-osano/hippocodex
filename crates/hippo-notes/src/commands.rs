@@ -223,6 +223,369 @@ pub fn toggle_mark(
     })
 }
 
+fn active_textblock(
+    doc: &Document,
+    selection: &Selection,
+) -> Result<(Vec<usize>, String, Selection), String> {
+    let (from, to) = selection.range(doc);
+    let (path, _, _) = locate_range(doc, from, to)?;
+    let block = node_at(doc, &path).ok_or("block not found")?;
+    if !matches!(
+        block.kind,
+        NodeKind::Paragraph | NodeKind::Heading | NodeKind::CodeBlock
+    ) {
+        return Err("toolbar action requires a text block".into());
+    }
+    let id = block.id().ok_or("text block has no stable id")?.to_owned();
+    let start = path_open_pos(doc, &path).ok_or("text block position not found")? + 1;
+    let relative = match *selection {
+        Selection::Text { anchor, head } => Selection::Text {
+            anchor: anchor
+                .checked_sub(start)
+                .ok_or("selection before text block")?,
+            head: head
+                .checked_sub(start)
+                .ok_or("selection before text block")?,
+        },
+        _ => return Err("toolbar action requires a text selection".into()),
+    };
+    Ok((path, id, relative))
+}
+
+fn path_for_id(node: &Node, id: &str, path: &mut Vec<usize>) -> Option<Vec<usize>> {
+    if node.id() == Some(id) {
+        return Some(path.clone());
+    }
+    for (index, child) in node.content.iter().enumerate() {
+        path.push(index);
+        if let Some(found) = path_for_id(child, id, path) {
+            return Some(found);
+        }
+        path.pop();
+    }
+    None
+}
+
+fn selection_in_block(doc: &Document, id: &str, relative: Selection) -> Result<Selection, String> {
+    let path = path_for_id(&doc.root, id, &mut Vec::new()).ok_or("edited block not found")?;
+    let start = path_open_pos(doc, &path).ok_or("edited block position not found")? + 1;
+    let len = flatten_inline(node_at(doc, &path).ok_or("edited block not found")?).len();
+    let absolute = |pos: usize| {
+        if pos > len {
+            Err("selection moved outside edited block".to_string())
+        } else {
+            Ok(start + pos)
+        }
+    };
+    match relative {
+        Selection::Text { anchor, head } => Ok(Selection::Text {
+            anchor: absolute(anchor)?,
+            head: absolute(head)?,
+        }),
+        _ => Err("toolbar action requires a text selection".into()),
+    }
+}
+
+fn finish_block_replace(
+    doc: &mut Document,
+    snapshot: Document,
+    step: Step,
+    block_id: &str,
+    relative_selection: Selection,
+) -> Result<EditOutcome, String> {
+    let inverse = match apply_seq(doc, vec![step]) {
+        Ok(inverse) => inverse,
+        Err(error) => {
+            *doc = snapshot;
+            return Err(error);
+        }
+    };
+    match selection_in_block(doc, block_id, relative_selection) {
+        Ok(selection) => Ok(EditOutcome { inverse, selection }),
+        Err(error) => {
+            *doc = snapshot;
+            Err(error)
+        }
+    }
+}
+
+/// Change the active text block to a paragraph, heading, or code block.
+pub fn set_block_type(
+    doc: &mut Document,
+    selection: &Selection,
+    kind: NodeKind,
+    heading_level: Option<i64>,
+) -> Result<EditOutcome, String> {
+    if !matches!(
+        kind,
+        NodeKind::Paragraph | NodeKind::Heading | NodeKind::CodeBlock
+    ) {
+        return Err("unsupported text block type".into());
+    }
+    let (path, _, _) = active_textblock(doc, selection)?;
+    let current = node_at(doc, &path).ok_or("block not found")?.clone();
+    let mut replacement = current.clone();
+    replacement.kind = kind.clone();
+    if kind == NodeKind::Heading {
+        let level = heading_level.unwrap_or(1).clamp(1, 6);
+        replacement
+            .attrs
+            .insert("level".into(), AttrValue::Int(level));
+    } else {
+        replacement.attrs.remove("level");
+    }
+    if replacement == current {
+        return Ok(EditOutcome {
+            inverse: Vec::new(),
+            selection: *selection,
+        });
+    }
+    let (&index, parent_path) = path.split_last().ok_or("cannot format document root")?;
+    let inverse = apply_seq(
+        doc,
+        vec![Step::ReplaceChildren {
+            parent_path: parent_path.to_vec(),
+            index,
+            old: vec![current],
+            new: vec![replacement],
+        }],
+    )?;
+    Ok(EditOutcome {
+        inverse,
+        selection: *selection,
+    })
+}
+
+/// Toggle a blockquote around the active text block.
+pub fn toggle_blockquote(doc: &mut Document, selection: &Selection) -> Result<EditOutcome, String> {
+    let (path, block_id, relative_selection) = active_textblock(doc, selection)?;
+    let (&index, parent_path) = path.split_last().ok_or("cannot quote document root")?;
+    let parent = node_at(doc, parent_path).ok_or("block parent not found")?;
+    let snapshot = doc.clone();
+    let (replace_path, replace_index, old, new) = if parent.kind == NodeKind::Blockquote {
+        let (&quote_index, quote_parent_path) = parent_path
+            .split_last()
+            .ok_or("cannot unwrap document root")?;
+        let quote = node_at(doc, parent_path)
+            .ok_or("blockquote not found")?
+            .clone();
+        (
+            quote_parent_path.to_vec(),
+            quote_index,
+            vec![quote.clone()],
+            quote.content,
+        )
+    } else {
+        let block = node_at(doc, &path).ok_or("block not found")?.clone();
+        let mut quote = Node::new(NodeKind::Blockquote).with_id(&doc.alloc_id());
+        quote.content.push(block.clone());
+        (parent_path.to_vec(), index, vec![block], vec![quote])
+    };
+    let step = Step::ReplaceChildren {
+        parent_path: replace_path,
+        index: replace_index,
+        old,
+        new,
+    };
+    finish_block_replace(doc, snapshot, step, &block_id, relative_selection)
+}
+
+/// Toggle a bullet, ordered, or task list around the active text block.
+pub fn toggle_list(
+    doc: &mut Document,
+    selection: &Selection,
+    kind: NodeKind,
+) -> Result<EditOutcome, String> {
+    if !matches!(
+        kind,
+        NodeKind::BulletList | NodeKind::OrderedList | NodeKind::TaskList
+    ) {
+        return Err("unsupported list type".into());
+    }
+    let (path, block_id, relative_selection) = active_textblock(doc, selection)?;
+    let list_path = (1..=path.len()).rev().find_map(|depth| {
+        let candidate = &path[..depth];
+        node_at(doc, candidate)
+            .filter(|node| {
+                matches!(
+                    node.kind,
+                    NodeKind::BulletList | NodeKind::OrderedList | NodeKind::TaskList
+                )
+            })
+            .map(|_| candidate.to_vec())
+    });
+    let snapshot = doc.clone();
+    if let Some(list_path) = list_path {
+        let (&list_index, parent_path) = list_path.split_last().ok_or("list has no parent")?;
+        let list = node_at(doc, &list_path).ok_or("list not found")?.clone();
+        if list.kind == kind {
+            let blocks = list
+                .content
+                .iter()
+                .flat_map(|item| item.content.iter().cloned())
+                .collect();
+            return finish_block_replace(
+                doc,
+                snapshot,
+                Step::ReplaceChildren {
+                    parent_path: parent_path.to_vec(),
+                    index: list_index,
+                    old: vec![list],
+                    new: blocks,
+                },
+                &block_id,
+                relative_selection,
+            );
+        }
+
+        let mut replacement = list.clone();
+        replacement.kind = kind.clone();
+        if kind == NodeKind::OrderedList {
+            replacement
+                .attrs
+                .entry("start".into())
+                .or_insert(AttrValue::Int(1));
+        } else {
+            replacement.attrs.remove("start");
+        }
+        for item in &mut replacement.content {
+            if kind == NodeKind::TaskList {
+                item.kind = NodeKind::TaskItem;
+                item.attrs
+                    .entry("checked".into())
+                    .or_insert(AttrValue::Bool(false));
+            } else {
+                item.kind = NodeKind::ListItem;
+                item.attrs.remove("checked");
+            }
+        }
+        return finish_block_replace(
+            doc,
+            snapshot,
+            Step::ReplaceChildren {
+                parent_path: parent_path.to_vec(),
+                index: list_index,
+                old: vec![list],
+                new: vec![replacement],
+            },
+            &block_id,
+            relative_selection,
+        );
+    }
+
+    let (&index, parent_path) = path.split_last().ok_or("cannot list document root")?;
+    let block = node_at(doc, &path).ok_or("block not found")?.clone();
+    let item_kind = if kind == NodeKind::TaskList {
+        NodeKind::TaskItem
+    } else {
+        NodeKind::ListItem
+    };
+    let mut item = Node::new(item_kind).with_id(&doc.alloc_id());
+    if kind == NodeKind::TaskList {
+        item.attrs.insert("checked".into(), AttrValue::Bool(false));
+    }
+    item.content.push(block.clone());
+    let mut list = Node::new(kind.clone()).with_id(&doc.alloc_id());
+    if kind == NodeKind::OrderedList {
+        list.attrs.insert("start".into(), AttrValue::Int(1));
+    }
+    list.content.push(item);
+    finish_block_replace(
+        doc,
+        snapshot,
+        Step::ReplaceChildren {
+            parent_path: parent_path.to_vec(),
+            index,
+            old: vec![block],
+            new: vec![list],
+        },
+        &block_id,
+        relative_selection,
+    )
+}
+
+/// Insert a divider and a following editable paragraph after the active block.
+pub fn insert_horizontal_rule(
+    doc: &mut Document,
+    selection: &Selection,
+) -> Result<EditOutcome, String> {
+    let snapshot = doc.clone();
+    let rule_id = doc.alloc_id();
+    let mut rule = Node::new(NodeKind::HorizontalRule);
+    rule.attrs.insert("id".into(), AttrValue::Str(rule_id));
+    insert_blocks_after(doc, selection, vec![rule], snapshot)
+}
+
+/// Insert a small editable 3×3 table after the active text block.
+pub fn insert_table(doc: &mut Document, selection: &Selection) -> Result<EditOutcome, String> {
+    let snapshot = doc.clone();
+    let mut table = Node::new(NodeKind::Table).with_id(&doc.alloc_id());
+    for row_index in 0..3 {
+        let row_kind = if row_index == 0 {
+            NodeKind::TableHeader
+        } else {
+            NodeKind::TableRow
+        };
+        let mut row = Node::new(row_kind).with_id(&doc.alloc_id());
+        for _ in 0..3 {
+            let mut cell = Node::new(NodeKind::TableCell).with_id(&doc.alloc_id());
+            cell.content
+                .push(Node::paragraph("").with_id(&doc.alloc_id()));
+            row.content.push(cell);
+        }
+        table.content.push(row);
+    }
+    insert_blocks_after(doc, selection, vec![table], snapshot)
+}
+
+fn insert_blocks_after(
+    doc: &mut Document,
+    selection: &Selection,
+    inserted: Vec<Node>,
+    snapshot: Document,
+) -> Result<EditOutcome, String> {
+    let result = insert_blocks_after_inner(doc, selection, inserted);
+    if result.is_err() {
+        *doc = snapshot;
+    }
+    result
+}
+
+fn insert_blocks_after_inner(
+    doc: &mut Document,
+    selection: &Selection,
+    mut inserted: Vec<Node>,
+) -> Result<EditOutcome, String> {
+    let (path, _, _) = active_textblock(doc, selection)?;
+    let (&index, parent_path) = path.split_last().ok_or("cannot insert at document root")?;
+    let block = node_at(doc, &path).ok_or("block not found")?.clone();
+    let trailing = Node::paragraph("").with_id(&doc.alloc_id());
+    let trailing_id = trailing
+        .id()
+        .ok_or("inserted paragraph has no id")?
+        .to_owned();
+    let mut replacement = vec![block.clone()];
+    replacement.append(&mut inserted);
+    replacement.push(trailing);
+    let step = Step::ReplaceChildren {
+        parent_path: parent_path.to_vec(),
+        index,
+        old: vec![block],
+        new: replacement,
+    };
+    let inverse = apply_seq(doc, vec![step])?;
+    let Some(paragraph_path) = path_for_id(&doc.root, &trailing_id, &mut Vec::new()) else {
+        return Err("inserted paragraph not found".into());
+    };
+    let Some(cursor) = path_open_pos(doc, &paragraph_path).map(|pos| pos + 1) else {
+        return Err("inserted paragraph position not found".into());
+    };
+    Ok(EditOutcome {
+        inverse,
+        selection: Selection::cursor(cursor),
+    })
+}
+
 pub fn set_attrs(doc: &mut Document, pos: usize, attrs: Attrs) -> Result<EditOutcome, String> {
     Ok(EditOutcome {
         inverse: apply_seq(doc, vec![Step::SetAttrs { pos, attrs }])?,
@@ -433,6 +796,91 @@ mod tests {
             .insert("level".into(), AttrValue::Int(1));
         split_block(&mut doc, &Selection::cursor(4)).unwrap();
         assert_eq!(doc.root.content[1].kind, NodeKind::Paragraph);
+    }
+
+    #[test]
+    fn block_toolbar_commands_preserve_selection_and_roundtrip() {
+        let mut doc = para_doc("abc");
+        let selection = Selection::Text { anchor: 2, head: 4 };
+
+        let heading = set_block_type(&mut doc, &selection, NodeKind::Heading, Some(2)).unwrap();
+        assert_eq!(doc.root.content[0].kind, NodeKind::Heading);
+        assert_eq!(
+            doc.root.content[0].attrs.get("level"),
+            Some(&AttrValue::Int(2))
+        );
+        assert_eq!(heading.selection, selection);
+
+        let quote = toggle_blockquote(&mut doc, &heading.selection).unwrap();
+        assert_eq!(doc.root.content[0].kind, NodeKind::Blockquote);
+        let list = toggle_list(&mut doc, &quote.selection, NodeKind::TaskList).unwrap();
+        assert_eq!(doc.root.content[0].content[0].kind, NodeKind::TaskList);
+        assert_eq!(
+            doc.root.content[0].content[0].content[0].kind,
+            NodeKind::TaskItem
+        );
+        assert_eq!(
+            doc.root.content[0].content[0].content[0].content[0].kind,
+            NodeKind::Heading
+        );
+        assert!(crate::schema::validate(&doc).is_ok());
+
+        let unlist = toggle_list(&mut doc, &list.selection, NodeKind::TaskList).unwrap();
+        assert_eq!(doc.root.content[0].content[0].kind, NodeKind::Heading);
+        let unquote = toggle_blockquote(&mut doc, &unlist.selection).unwrap();
+        assert_eq!(doc.root.content[0].kind, NodeKind::Heading);
+        assert_eq!(unquote.selection, selection);
+        assert!(crate::schema::validate(&doc).is_ok());
+
+        for inverse in unquote
+            .inverse
+            .iter()
+            .chain(unlist.inverse.iter())
+            .chain(list.inverse.iter())
+            .chain(quote.inverse.iter())
+            .chain(heading.inverse.iter())
+        {
+            crate::step::apply_step(&mut doc, inverse).unwrap();
+        }
+        assert_eq!(doc.root.content[0].kind, NodeKind::Paragraph);
+        assert_eq!(doc.root.content[0].plain_text(), "abc");
+        assert!(crate::schema::validate(&doc).is_ok());
+    }
+
+    #[test]
+    fn toolbar_insertions_add_valid_blocks_and_a_following_cursor_target() {
+        let mut doc = para_doc("text");
+        let divider = insert_horizontal_rule(&mut doc, &Selection::cursor(4)).unwrap();
+        assert_eq!(doc.root.content.len(), 3);
+        assert_eq!(doc.root.content[1].kind, NodeKind::HorizontalRule);
+        assert_eq!(doc.root.content[2].kind, NodeKind::Paragraph);
+        assert_eq!(
+            resolve(&doc, divider.selection.range(&doc).0)
+                .and_then(|resolved| resolved.block_path())
+                .and_then(|path| node_at(&doc, &path))
+                .map(|block| block.kind.clone()),
+            Some(NodeKind::Paragraph)
+        );
+        assert!(crate::schema::validate(&doc).is_ok());
+
+        let table = insert_table(&mut doc, &divider.selection).unwrap();
+        let table_node = doc
+            .root
+            .content
+            .iter()
+            .find(|node| node.kind == NodeKind::Table)
+            .unwrap();
+        assert_eq!(table_node.content.len(), 3);
+        assert_eq!(table_node.content[0].kind, NodeKind::TableHeader);
+        assert!(table_node.content.iter().all(|row| row.content.len() == 3));
+        assert!(crate::schema::validate(&doc).is_ok());
+
+        for inverse in table.inverse.iter().chain(divider.inverse.iter()) {
+            crate::step::apply_step(&mut doc, inverse).unwrap();
+        }
+        assert_eq!(doc.root.content.len(), 1);
+        assert_eq!(doc.root.content[0].plain_text(), "text");
+        assert!(crate::schema::validate(&doc).is_ok());
     }
 
     #[test]

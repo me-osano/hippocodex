@@ -25,6 +25,14 @@ pub struct History {
 }
 
 impl History {
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     /// Record a transaction's inverse steps (already in undo order).
     pub fn push(&mut self, inverse_steps: Vec<Step>, typing: bool) {
         self.push_edit(inverse_steps, typing, None, None);
