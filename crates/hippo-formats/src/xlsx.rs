@@ -7,7 +7,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::archive::{ZResult, normalize_path, open_zip, read_entry};
-use crate::xml::{attr_value, element_texts, local_name};
+use crate::xml::{attr_value, element_texts, local_name, ref_text};
 
 pub(crate) fn extract_xlsx(bytes: &[u8]) -> ZResult<Vec<(u32, String)>> {
     let mut archive = open_zip(bytes)?;
@@ -85,9 +85,9 @@ fn sheet_rids(workbook: &[u8]) -> Vec<String> {
                 if local_name(&e) == "sheet" {
                     // r:id attribute (local name "id" after the namespace prefix).
                     for a in e.attributes().flatten() {
-                        let k = String::from_utf8_lossy(a.key.as_ref()).to_string();
+                        let k = a.key.as_ref().to_string();
                         if (k == "r:id" || k.ends_with(":id"))
-                            && let Ok(v) = a.unescape_value()
+                            && let Ok(v) = a.normalized_value(quick_xml::XmlVersion::Explicit1_0)
                         {
                             out.push(v.into_owned());
                         }
@@ -147,8 +147,14 @@ fn sheet_text(xml: &[u8], shared: &[String]) -> String {
                 }
                 _ => {}
             },
+            Ok(Event::GeneralRef(r)) => {
+                if in_cell {
+                    let s = ref_text(&r);
+                    cell_text.push_str(&s);
+                }
+            }
             Ok(Event::Text(t)) => {
-                if in_cell && let Ok(s) = t.unescape() {
+                if in_cell && let Ok(s) = quick_xml::escape::unescape(&t) {
                     cell_text.push_str(&s);
                 }
             }

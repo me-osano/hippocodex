@@ -11,5 +11,5 @@ workspace = true
 
 [dependencies]
 hippo-md = { path = "../hippo-md" }
-quick-xml = "0.31"
+quick-xml = "0.43"
 zip = { version = "2", default-features = false, features = ["deflate"] }

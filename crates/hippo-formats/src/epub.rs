@@ -7,7 +7,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::archive::{ZResult, normalize_path, open_zip, read_entry};
-use crate::xml::{attr_value, local_name};
+use crate::xml::{attr_value, local_name, ref_text};
 
 pub(crate) fn extract_epub(bytes: &[u8]) -> ZResult<Vec<(u32, String)>> {
     let mut archive = open_zip(bytes)?;
@@ -118,15 +118,17 @@ fn xhtml_text(xml: &[u8]) -> String {
     let mut out = String::new();
     loop {
         match reader.read_event_into(&mut buf) {
+            Ok(Event::GeneralRef(r)) => {
+                let s = ref_text(&r);
+                out.push_str(&s);
+            }
             Ok(Event::Text(t)) => {
-                if let Ok(s) = t.unescape() {
+                if let Ok(s) = quick_xml::escape::unescape(&t) {
                     out.push_str(&s);
                 }
             }
             Ok(Event::CData(c)) => {
-                if let Ok(s) = std::str::from_utf8(c.as_ref()) {
-                    out.push_str(s);
-                }
+                out.push_str(c.as_ref());
             }
             Ok(Event::Start(e)) => {
                 if local_name(&e) == "br" {

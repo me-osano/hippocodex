@@ -12,7 +12,8 @@ pub(crate) trait LocalName {
 
 impl LocalName for BytesStart<'_> {
     fn local_name(&self) -> String {
-        String::from_utf8_lossy(self.name().as_ref())
+        self.name()
+            .as_ref()
             .rsplit(':')
             .next()
             .unwrap_or("")
@@ -22,12 +23,23 @@ impl LocalName for BytesStart<'_> {
 
 impl LocalName for quick_xml::events::BytesEnd<'_> {
     fn local_name(&self) -> String {
-        String::from_utf8_lossy(self.name().as_ref())
+        self.name()
+            .as_ref()
             .rsplit(':')
             .next()
             .unwrap_or("")
             .to_string()
     }
+}
+
+/// Decode a `GeneralRef` event body (`amp`, `#42`, `#x2A`) back to its
+/// character. quick-xml >= 0.38 splits entity references out of text
+/// events, so text loops must handle `Event::GeneralRef` explicitly or
+/// `&amp;` silently vanishes from extracted text.
+pub(crate) fn ref_text(name: &str) -> String {
+    quick_xml::escape::unescape(&format!("&{name};"))
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| format!("&{name};"))
 }
 
 pub(crate) fn local_name<T: LocalName + ?Sized>(e: &T) -> String {
@@ -36,13 +48,12 @@ pub(crate) fn local_name<T: LocalName + ?Sized>(e: &T) -> String {
 
 pub(crate) fn attr_value(e: &BytesStart<'_>, key: &str) -> Option<String> {
     for a in e.attributes().flatten() {
-        let k = String::from_utf8_lossy(a.key.as_ref())
-            .rsplit(':')
-            .next()
-            .unwrap_or("")
-            .to_string();
+        let k = a.key.as_ref().rsplit(':').next().unwrap_or("").to_string();
         if k == key {
-            return a.unescape_value().ok().map(|v| v.into_owned());
+            return a
+                .normalized_value(quick_xml::XmlVersion::Explicit1_0)
+                .ok()
+                .map(|v| v.into_owned());
         }
     }
     None
@@ -76,18 +87,22 @@ pub(crate) fn element_texts(xml: &[u8], target: &str) -> Vec<String> {
                 }
                 let _ = e;
             }
+            Ok(Event::GeneralRef(r)) => {
+                if depth.is_some() {
+                    let s = ref_text(&r);
+                    current.push_str(&s);
+                }
+            }
             Ok(Event::Text(t)) => {
                 if depth.is_some()
-                    && let Ok(s) = t.unescape()
+                    && let Ok(s) = quick_xml::escape::unescape(&t)
                 {
                     current.push_str(&s);
                 }
             }
             Ok(Event::CData(c)) => {
-                if depth.is_some()
-                    && let Ok(s) = std::str::from_utf8(c.as_ref())
-                {
-                    current.push_str(s);
+                if depth.is_some() {
+                    current.push_str(c.as_ref());
                 }
             }
             Ok(Event::Eof) => break,

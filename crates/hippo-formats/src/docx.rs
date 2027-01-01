@@ -6,7 +6,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::archive::{ZResult, open_zip, read_entry};
-use crate::xml::local_name;
+use crate::xml::{local_name, ref_text};
 
 pub(crate) fn extract_docx(bytes: &[u8]) -> ZResult<Vec<(u32, String)>> {
     let mut archive = open_zip(bytes)?;
@@ -51,9 +51,15 @@ fn docx_paragraphs(xml: &[u8]) -> Vec<String> {
                     }
                 }
             }
+            Ok(Event::GeneralRef(r)) => {
+                if in_depth > 1 {
+                    let s = ref_text(&r);
+                    current.push_str(&s);
+                }
+            }
             Ok(Event::Text(t)) => {
                 if in_depth > 1
-                    && let Ok(s) = t.unescape()
+                    && let Ok(s) = quick_xml::escape::unescape(&t)
                 {
                     current.push_str(&s);
                 }
