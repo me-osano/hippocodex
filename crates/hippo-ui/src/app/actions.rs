@@ -20,30 +20,76 @@ impl AppView {
         self.notifications.truncate(MAX_RECENT_NOTIFICATIONS);
     }
 
-    pub(super) fn refresh_docs(&mut self) {
+    pub(super) fn refresh_docs(&mut self, cx: &mut Context<Self>) {
         if let Ok(store) = self.store.lock() {
             self.docs = store.list_documents(false).unwrap_or_default();
             self.notes_list = store.list_note_summaries().unwrap_or_default();
         }
-        if !self.query.is_empty() {
-            self.run_search();
-        }
+        self.schedule_search(cx);
     }
 
-    pub(super) fn run_search(&mut self) {
-        if self.query.trim().is_empty() {
+    pub(super) fn schedule_search(&mut self, cx: &mut Context<Self>) {
+        let generation = self
+            .search_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let query = self.query.trim().to_owned();
+        if query.is_empty() {
             self.hits.clear();
+            if self
+                .status
+                .as_deref()
+                .is_some_and(|status| status.starts_with("Search failed:"))
+            {
+                self.status = None;
+            }
+            cx.notify();
             return;
         }
-        if let Ok(store) = self.store.lock() {
-            match store.search(&self.query, 20) {
-                Ok(hits) => self.hits = hits,
-                Err(e) => {
-                    self.hits.clear();
-                    self.status = Some(format!("Search failed: {e}"));
-                }
+
+        let counter = self.search_generation.clone();
+        let store = self.store.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(180))
+                .await;
+            if counter.load(std::sync::atomic::Ordering::SeqCst) != generation {
+                return;
             }
-        }
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let store = store.lock().map_err(|error| error.to_string())?;
+                    store.search(&query, 20).map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .search_generation
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    == generation
+                {
+                    match result {
+                        Ok(hits) => {
+                            this.hits = hits;
+                            if this
+                                .status
+                                .as_deref()
+                                .is_some_and(|status| status.starts_with("Search failed:"))
+                            {
+                                this.status = None;
+                            }
+                        }
+                        Err(error) => {
+                            this.hits.clear();
+                            this.status = Some(format!("Search failed: {error}"));
+                        }
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Import files into the library (no tabs opened). Duplicates are
@@ -77,7 +123,7 @@ impl AppView {
                 })
                 .await;
             let _ = this.update_in(cx, |this, _window, cx| {
-                this.refresh_docs();
+                this.refresh_docs(cx);
                 let is_error = messages
                     .iter()
                     .any(|message| message.starts_with("Failed "));
@@ -310,7 +356,7 @@ impl AppView {
                 .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 if imported.0 > 0 {
-                    this.refresh_docs();
+                    this.refresh_docs(cx);
                     this.report_activity(
                         format!("Watched folders: imported {} new document(s)", imported.0),
                         false,
@@ -351,7 +397,7 @@ impl AppView {
             let _ = this.update_in(cx, |this, window, cx| {
                 match imported {
                     Ok(id) => {
-                        this.refresh_docs();
+                        this.refresh_docs(cx);
                         if let Some(idx) = this.tabs.iter().position(|t| t.id == old_tab_id) {
                             this.close_tab(idx, window, cx);
                         }
@@ -785,7 +831,7 @@ impl AppView {
         };
         match created {
             Ok(rec) => {
-                self.refresh_docs();
+                self.refresh_docs(cx);
                 self.open_note(rec.id, window, cx);
             }
             Err(e) => {
@@ -992,10 +1038,12 @@ impl AppView {
         self.ws_creating = false;
         self.ws_name_input.clear();
         self.query.clear();
+        self.query_cursor = 0;
+        self.query_anchor = None;
+        self.query_marked_range = None;
         self.hits.clear();
-        self.search_active = false;
         self.library_trash = false;
-        self.refresh_docs();
+        self.refresh_docs(cx);
         self.report_activity(format!("Workspace: {}", self.registry.active().name), false);
         self.activate_tab(0, window, cx);
     }

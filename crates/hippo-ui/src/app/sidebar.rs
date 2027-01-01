@@ -261,7 +261,6 @@ impl AppView {
                         .py_1()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.ws_creating = true;
-                            this.search_active = false;
                             cx.notify();
                         }))
                         .child("+ New workspace"),

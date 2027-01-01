@@ -10,9 +10,14 @@ struct NoteRow {
 
 pub(super) struct NotesWorkspace {
     store: Arc<Mutex<Store>>,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     list_scroll: ScrollHandle,
-    query: String,
+    pub(super) query: String,
+    pub(super) query_cursor: usize,
+    pub(super) query_anchor: Option<usize>,
+    pub(super) query_marked_range: Option<std::ops::Range<usize>>,
+    pub(super) query_geometry: Rc<RefCell<Option<search_input::SearchGeometry>>>,
+    pub(super) mouse_selecting: bool,
     editor: Option<gpui::Entity<NotesView>>,
     selected_id: Option<i64>,
     status: Option<String>,
@@ -25,6 +30,11 @@ impl NotesWorkspace {
             focus: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
             query: String::new(),
+            query_cursor: 0,
+            query_anchor: None,
+            query_marked_range: None,
+            query_geometry: Rc::new(RefCell::new(None)),
+            mouse_selecting: false,
             editor: None,
             selected_id: None,
             status: None,
@@ -181,27 +191,34 @@ impl Render for NotesWorkspace {
             .child(
                 div()
                     .id("notes-search")
-                    .cursor_text()
+                    .h(px(32.0))
                     .px_2()
                     .py_1()
                     .rounded_md()
                     .border_1()
                     .border_color(theme().overlay(0.12))
                     .bg(theme().overlay(0.04))
-                    .text_color(if self.query.is_empty() {
-                        theme().muted
-                    } else {
-                        theme().text
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        window.focus(&this.focus, cx);
-                        cx.notify();
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        search_input::handle_key_down(this, event, window, cx);
                     }))
-                    .child(if self.query.is_empty() {
-                        "Search notes…".to_string()
-                    } else {
-                        self.query.clone()
-                    }),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            search_input::mouse_down(this, event.position, window, cx);
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        search_input::mouse_move(this, event.position, window, cx);
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _cx| search_input::mouse_up(this)),
+                    )
+                    .child(search_input::SearchInputElement::new(
+                        cx.entity(),
+                        "Search notes…",
+                    )),
             );
 
         list = match rows {
@@ -305,31 +322,6 @@ impl Render for NotesWorkspace {
             .size_full()
             .flex()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if !this.focus.is_focused(window) {
-                    return;
-                }
-                let key = &event.keystroke;
-                let modified = key.modifiers.control || key.modifiers.platform;
-                match key.key.as_str() {
-                    "backspace" if !modified => {
-                        this.query.pop();
-                        cx.notify();
-                    }
-                    "escape" if !this.query.is_empty() => {
-                        this.query.clear();
-                        cx.notify();
-                    }
-                    _ if !modified && !key.modifiers.alt => {
-                        if let Some(chars) = &key.key_char {
-                            this.query.push_str(chars);
-                            cx.notify();
-                        }
-                    }
-
-                    _ => {}
-                }
-            }))
             .child(list)
             .child(editor)
     }

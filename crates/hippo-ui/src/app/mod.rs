@@ -6,7 +6,10 @@
 //! persistence). Single-instance forwarding lives in `single_instance`;
 //! Windows named pipes are owed at packaging time.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use gpui::prelude::*;
@@ -27,6 +30,7 @@ mod home;
 mod library;
 mod notes;
 mod palette;
+mod search_input;
 mod settings;
 mod sidebar;
 mod titlebar;
@@ -274,7 +278,12 @@ pub struct AppView {
     docs: Vec<DocumentRecord>,
     notes_list: Vec<hippo_store::NoteSummary>,
     query: String,
-    search_active: bool,
+    query_cursor: usize,
+    query_anchor: Option<usize>,
+    query_marked_range: Option<std::ops::Range<usize>>,
+    query_geometry: Rc<RefCell<Option<search_input::SearchGeometry>>>,
+    search_mouse_selecting: bool,
+    search_generation: Arc<AtomicU64>,
     hits: Vec<SearchHit>,
     list_scroll: ScrollHandle,
     home_scroll: ScrollHandle,
@@ -367,7 +376,12 @@ impl AppView {
             docs: Vec::new(),
             notes_list: Vec::new(),
             query: String::new(),
-            search_active: false,
+            query_cursor: 0,
+            query_anchor: None,
+            query_marked_range: None,
+            query_geometry: Rc::new(RefCell::new(None)),
+            search_mouse_selecting: false,
+            search_generation: Arc::new(AtomicU64::new(0)),
             hits: Vec::new(),
             list_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
@@ -380,7 +394,7 @@ impl AppView {
             restoring_session: false,
             pending_session_restore: false,
         };
-        view.refresh_docs();
+        view.refresh_docs(cx);
         view.pending_session_restore = view
             .store
             .lock()
@@ -760,29 +774,6 @@ impl Render for AppView {
                         }
                     }
                     cx.notify();
-                    return;
-                }
-                if this.tabs.active != 0 || !this.search_active {
-                    return;
-                }
-                match ks.key.as_str() {
-                    "escape" => {
-                        this.search_active = false;
-                        cx.notify();
-                    }
-                    "backspace" => {
-                        if this.query.pop().is_some() {
-                            this.run_search();
-                            cx.notify();
-                        }
-                    }
-                    _ => {
-                        if !modified && let Some(chars) = &ks.key_char {
-                            this.query.push_str(chars);
-                            this.run_search();
-                            cx.notify();
-                        }
-                    }
                 }
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
@@ -836,6 +827,7 @@ impl Render for AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{Modifiers, point, px};
 
     fn document_tab(id: u64, label: &str) -> Tab {
         Tab {
@@ -892,5 +884,60 @@ mod tests {
         assert!(!manager.pin(1));
         assert_eq!(manager.entries[0].kind, TabKind::Home);
         assert_eq!(manager.entries[1].kind, TabKind::Library);
+    }
+
+    #[gpui::test]
+    fn library_search_accepts_input_on_permanent_library_tab(cx: &mut gpui::TestAppContext) {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let workspace = std::env::temp_dir().join(format!(
+            "hippo-library-search-ui-{}-{stamp}",
+            std::process::id()
+        ));
+        let root = workspace.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = AppView::new(root, None, None, None, cx);
+            view.tabs.active = 1;
+            view.pending_session_restore = false;
+            view
+        });
+        view.update(cx, |view, _| {
+            view.store
+                .lock()
+                .unwrap()
+                .import_bytes(
+                    b"library-search-ui",
+                    hippo_store::ImportMeta {
+                        display_name: "needle-file.pdf".into(),
+                        page_texts: vec![(0, "body contains needle".into())],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        });
+
+        let bounds = cx
+            .debug_bounds("library-search-input")
+            .expect("search field is rendered");
+        cx.simulate_click(
+            point(bounds.left() + px(12.0), bounds.top() + px(12.0)),
+            Modifiers::default(),
+        );
+        cx.simulate_input("needle");
+
+        view.read_with(cx, |view, _| assert_eq!(view.query, "needle"));
+        cx.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(view.hits.iter().any(|hit| hit.page == Some(0)));
+            assert!(view.hits.iter().any(|hit| hit.page.is_none()));
+        });
+
+        drop(view);
+        std::fs::remove_dir_all(workspace).unwrap();
     }
 }

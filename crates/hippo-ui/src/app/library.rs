@@ -142,7 +142,7 @@ impl AppView {
         if let Err(error) = result {
             self.report_activity(format!("Rename failed: {error}"), true);
         }
-        self.refresh_docs();
+        self.refresh_docs(cx);
         cx.notify();
     }
 
@@ -196,7 +196,7 @@ impl AppView {
                 self.close_tab(idx, window, cx);
             }
         }
-        self.refresh_docs();
+        self.refresh_docs(cx);
         cx.notify();
     }
 
@@ -339,7 +339,7 @@ impl AppView {
                         if let Ok(mut store) = this.store.lock() {
                             let _ = store.restore_document(doc_id);
                         }
-                        this.refresh_docs();
+                        this.refresh_docs(cx);
                         cx.notify();
                     },
                 ))
@@ -436,7 +436,7 @@ impl AppView {
                         if let Ok(mut store) = this.store.lock() {
                             let _ = store.restore_document(doc_id);
                         }
-                        this.refresh_docs();
+                        this.refresh_docs(cx);
                         cx.notify();
                     },
                 ))
@@ -766,24 +766,37 @@ impl AppView {
             .child(
                 div()
                     .id("library-search")
-                    .cursor_pointer()
+                    .debug_selector(|| "library-search-input".to_owned())
                     .w_full()
                     .min_w(px(280.0))
                     .px_2()
                     .py_1()
+                    .h(px(32.0))
                     .rounded_md()
                     .border_1()
                     .border_color(theme().overlay(0.15))
                     .bg(theme().overlay(0.08))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.search_active = true;
-                        cx.notify();
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        search_input::handle_key_down(this, event, window, cx);
                     }))
-                    .child(if self.query.is_empty() {
-                        "Search library…".to_string()
-                    } else {
-                        self.query.clone()
-                    }),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            search_input::mouse_down(this, event.position, window, cx);
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        search_input::mouse_move(this, event.position, window, cx);
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _cx| search_input::mouse_up(this)),
+                    )
+                    .child(search_input::SearchInputElement::new(
+                        cx.entity(),
+                        "Search library…",
+                    )),
             );
 
         if let Some(status) = &self.status {
@@ -845,7 +858,7 @@ impl AppView {
                                 }
                             }
                             this.library_checked.clear();
-                            this.refresh_docs();
+                            this.refresh_docs(cx);
                             cx.notify();
                         },
                     ))
@@ -911,13 +924,10 @@ impl AppView {
                 let doc_id = hit.document;
                 let page = hit.page;
                 let name = self.doc_name(doc_id);
-                let label = format!(
-                    "{} · p{} — {}",
-                    name,
-                    page.map(|p| (p + 1).to_string())
-                        .unwrap_or_else(|| "?".into()),
-                    hit.snippet
-                );
+                let location = page
+                    .map(|p| format!("p{}", p + 1))
+                    .unwrap_or_else(|| "title".into());
+                let label = format!("{name} · {location} — {}", hit.snippet);
                 list_col = list_col.child(
                     div()
                         .id(format!("hit-{i}"))

@@ -111,7 +111,6 @@ impl AppView {
         self.notifications_open = false;
         self.palette_query.clear();
         self.palette_index = 0;
-        self.search_active = false;
         cx.notify();
     }
 
