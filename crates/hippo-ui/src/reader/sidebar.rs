@@ -13,7 +13,7 @@ impl ReaderView {
             return div().into_any();
         };
         let doc = doc.clone();
-        let top = self.list.logical_scroll_top().item_ix;
+        let top = self.top_page();
 
         let mut col = div()
             .id("reader-sidebar")

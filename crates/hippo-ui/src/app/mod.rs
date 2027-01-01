@@ -137,6 +137,8 @@ pub struct AppView {
     home_scroll: ScrollHandle,
     focus: FocusHandle,
     status: Option<String>,
+    /// Last watched-folder poll (60 s cadence, driven from render).
+    last_watch_poll: Option<std::time::Instant>,
 }
 
 const SIDEBAR_MIN: f32 = 180.0;
@@ -226,6 +228,7 @@ impl AppView {
             home_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             status: None,
+            last_watch_poll: None,
         };
         view.refresh_docs();
         if let Some(path) = initial_file {
@@ -323,6 +326,7 @@ impl AppView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.poll_watched_folders(window, cx);
         let weak = cx.weak_entity();
         let titlebar = self.render_titlebar(window, cx);
         let sidebar = self.render_sidebar(cx);

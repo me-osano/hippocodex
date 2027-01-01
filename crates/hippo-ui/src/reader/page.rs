@@ -3,6 +3,22 @@
 
 use super::*;
 
+/// X origin of page `slot` inside a list item of width `item_w` whose
+/// `slots` pages (each `page_w` wide, `gap` apart) are centered as a row.
+/// Pure geometry for selection hit-testing; unit-tested below.
+pub(super) fn spread_origin(
+    item_x: f32,
+    item_w: f32,
+    page_w: f32,
+    gap: f32,
+    slots: usize,
+    slot: usize,
+) -> f32 {
+    let slots = slots.max(1);
+    let total = page_w * slots as f32 + gap * (slots - 1) as f32;
+    item_x + (item_w - total) / 2.0 + slot as f32 * (page_w + gap)
+}
+
 impl ReaderView {
     /// Convert a window-space point to normalized page coords for `ix`,
     /// using the list item bounds (item is centered, py_4 = 16px top pad).
@@ -15,10 +31,29 @@ impl ReaderView {
             return None;
         };
         let (pt_w, pt_h) = doc.page_dims().get(ix).copied()?;
-        let bounds = self.list.bounds_for_item(ix)?;
+        let pages = doc.page_count();
+        let (item_ix, slot, slots) = if self.spread {
+            // A lone last page (odd page count) centers as a single slot.
+            let slots = if ix.is_multiple_of(2) && ix + 1 >= pages {
+                1
+            } else {
+                2
+            };
+            (ix / 2, ix % 2, slots)
+        } else {
+            (ix, 0, 1)
+        };
+        let bounds = self.list.bounds_for_item(item_ix)?;
         let page_w = self.page_width;
         let page_h = page_w * (pt_h / pt_w.max(1.0));
-        let origin_x = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - page_w) / 2.0;
+        let origin_x = spread_origin(
+            f32::from(bounds.origin.x),
+            f32::from(bounds.size.width),
+            page_w,
+            if self.spread { SPREAD_GAP } else { 0.0 },
+            slots,
+            slot,
+        );
         let origin_y = f32::from(bounds.origin.y) + 16.0;
         Some((
             ((f32::from(pos.x) - origin_x) / page_w).clamp(0.0, 1.0),
@@ -61,7 +96,9 @@ impl ReaderView {
         cx.notify();
     }
 
-    pub(super) fn page_element(
+    /// One page's stack (bitmap/tiles + selection handlers + overlays),
+    /// without the centering wrapper — shared by single and spread modes.
+    pub(super) fn page_stack(
         &mut self,
         ix: usize,
         window: &mut Window,
@@ -246,16 +283,76 @@ impl ReaderView {
                         .top(px(y * page_h))
                         .w(px((a.0 - b.0).abs() * page_w))
                         .h(px((a.1 - b.1).abs() * page_h))
-                        .bg(gpui::hsla(0.58, 0.8, 0.6, 0.25)),
+                        .bg(theme().sel_drag),
                 );
             }
         }
+        stack.into_any()
+    }
+
+    pub(super) fn page_element(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .w_full()
             .flex()
             .justify_center()
             .py_4()
-            .child(stack)
+            .child(self.page_stack(ix, window, cx))
             .into_any()
+    }
+
+    /// One spread row: pages `2*item_ix` and (when present) `2*item_ix+1`
+    /// side by side, top-aligned (mixed page sizes keep their own heights).
+    pub(super) fn spread_element(
+        &mut self,
+        item_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pages = match &self.state {
+            LoadState::Ready(doc) => doc.page_count(),
+            _ => return div().into_any(),
+        };
+        let left = item_ix * 2;
+        let mut row = div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .items_start()
+            .gap(px(SPREAD_GAP))
+            .py_4()
+            .child(self.page_stack(left, window, cx));
+        if left + 1 < pages {
+            row = row.child(self.page_stack(left + 1, window, cx));
+        }
+        row.into_any()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spread_origin;
+
+    #[test]
+    fn single_page_is_centered() {
+        // Item 100..900, page 600 wide -> origin 200.
+        assert_eq!(spread_origin(100.0, 800.0, 600.0, 0.0, 1, 0), 200.0);
+    }
+
+    #[test]
+    fn spread_pair_centers_as_a_row() {
+        // Two 300px pages + 12px gap = 612 total in 800px item at x=100:
+        // row starts at 100 + (800-612)/2 = 194; slot 1 at 194+312=506.
+        assert_eq!(spread_origin(100.0, 800.0, 300.0, 12.0, 2, 0), 194.0);
+        assert_eq!(spread_origin(100.0, 800.0, 300.0, 12.0, 2, 1), 506.0);
+    }
+
+    #[test]
+    fn lone_last_page_centers_alone() {
+        assert_eq!(spread_origin(100.0, 800.0, 300.0, 12.0, 1, 0), 350.0);
     }
 }

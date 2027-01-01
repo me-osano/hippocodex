@@ -55,12 +55,12 @@ impl ReaderView {
         let next = (self.find_index as i32 + delta).rem_euclid(len);
         self.find_index = next as usize;
         let page = self.find_hits[self.find_index].page;
-        self.list.scroll_to_reveal_item(page);
+        self.list.scroll_to_reveal_item(self.to_item(page));
         cx.notify();
     }
 
     pub(super) fn scroll_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
-        self.list.scroll_to_reveal_item(page);
+        self.list.scroll_to_reveal_item(self.to_item(page));
         cx.notify();
     }
 }

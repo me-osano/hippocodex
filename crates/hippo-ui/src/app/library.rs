@@ -657,12 +657,27 @@ impl AppView {
                     .py_1()
                     .rounded_md()
                     .border_1()
-                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.40))
+                    .border_color(theme().overlay(0.40))
                     .font_weight(gpui::FontWeight::BOLD)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.import_via_dialog(window, cx);
                     }))
                     .child("Import…"),
+            )
+            .child(
+                div()
+                    .id("library-watch")
+                    .cursor_pointer()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme().overlay(0.20))
+                    .tip("Auto-import new documents from a folder while Hippocodex runs")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.prompt_watch_folder(window, cx);
+                    }))
+                    .child("Watch folder…"),
             )
             .child(
                 div()

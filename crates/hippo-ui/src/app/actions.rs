@@ -157,6 +157,148 @@ impl AppView {
         self.prompt_paths("Import documents", true, window, cx);
     }
 
+    // ---- watched folders (poll-import while running; no daemon) ----
+
+    /// Folders registered via "Watch folder…", persisted as a JSON string
+    /// array in the `watched_folders` setting (no schema change).
+    pub(super) fn watched_folders(&self) -> Vec<PathBuf> {
+        let raw = self
+            .store
+            .lock()
+            .ok()
+            .and_then(|s| s.get_setting("watched_folders").ok().flatten())
+            .unwrap_or_default();
+        serde_json::from_str::<Vec<String>>(&raw)
+            .map(|v| v.into_iter().map(PathBuf::from).collect())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn prompt_watch_folder(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Watch folder for new documents".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(folder) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.add_watched_folder(folder, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn add_watched_folder(&mut self, folder: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        let mut folders = self.watched_folders();
+        if !folders.contains(&folder) {
+            folders.push(folder.clone());
+            let raw = serde_json::to_string(
+                &folders
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or_else(|_| "[]".into());
+            if let Ok(mut s) = self.store.lock()
+                && let Err(e) = s.set_setting("watched_folders", &raw)
+            {
+                self.status = Some(format!("Could not register folder: {e}"));
+                return;
+            }
+        }
+        self.status = Some(format!(
+            "Watching {} — new documents import automatically while Hippocodex runs",
+            folder.display()
+        ));
+        self.last_watch_poll = None;
+        self.poll_watched_folders(window, cx);
+    }
+
+    /// Every 60 s (called from render, guarded by `last_watch_poll`):
+    /// scan each watched folder's top level and import supported files
+    /// whose content hash is not already in the library. Files removed
+    /// from a folder stay in the library (no sync-delete in v1 of this).
+    pub(super) fn poll_watched_folders(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self
+            .last_watch_poll
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(60))
+        {
+            return;
+        }
+        self.last_watch_poll = Some(std::time::Instant::now());
+        let folders = self.watched_folders();
+        if folders.is_empty() {
+            return;
+        }
+        let store = self.store.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let imported = cx
+                .background_executor()
+                .spawn(async move {
+                    let blobs_root = store
+                        .lock()
+                        .map(|s| s.blobs().root().to_path_buf())
+                        .unwrap_or_default();
+                    let blobs = hippo_store::BlobStore::new(&blobs_root);
+                    let mut count = 0usize;
+                    let mut failures: Vec<String> = Vec::new();
+                    for folder in &folders {
+                        let Ok(rd) = std::fs::read_dir(folder) else {
+                            continue;
+                        };
+                        let mut entries: Vec<PathBuf> = rd
+                            .flatten()
+                            .map(|e| e.path())
+                            .filter(|p| p.is_file())
+                            .collect();
+                        entries.sort();
+                        for path in entries {
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            if !is_pdf_name(&name) && !hippo_formats::is_supported(&name) {
+                                continue;
+                            }
+                            let known = blobs.hash_file(&path).ok().and_then(|h| {
+                                store.lock().ok().and_then(|s| s.document_by_hash(h).ok())
+                            });
+                            if known.is_some() {
+                                continue;
+                            }
+                            match import_one(&store, &path, name) {
+                                Ok(_) => count += 1,
+                                Err(e) => failures.push(format!("{}: {e}", path.display())),
+                            }
+                        }
+                    }
+                    (count, failures)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, _window, cx| {
+                if imported.0 > 0 {
+                    this.refresh_docs();
+                    this.status = Some(format!(
+                        "Watched folders: imported {} new document(s)",
+                        imported.0
+                    ));
+                }
+                if !imported.1.is_empty() {
+                    this.status = Some(format!(
+                        "Watched folders had failures: {}",
+                        imported.1.join(" · ")
+                    ));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Copy the currently previewed external (Direct) document into the
     /// library and continue reading the managed copy (v1 parity).
     pub(super) fn add_active_to_library(&mut self, window: &Window, cx: &mut Context<Self>) {
