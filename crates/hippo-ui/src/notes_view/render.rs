@@ -3,7 +3,407 @@
 
 use super::text_input::EditorTextElement;
 use super::*;
+use crate::tooltip::TipExt;
 use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, px};
+use hippo_notes::Mark;
+
+#[derive(Clone)]
+enum ToolbarAction {
+    Undo,
+    Redo,
+    Save,
+    Mark(Mark),
+    Block(NodeKind, Option<i64>),
+    List(NodeKind),
+    Blockquote,
+    Divider,
+    Table,
+}
+
+impl NotesView {
+    fn apply_toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
+        match action {
+            ToolbarAction::Undo | ToolbarAction::Redo => {
+                let result = if matches!(action, ToolbarAction::Redo) {
+                    self.history.redo_with_selection(&mut self.doc)
+                } else {
+                    self.history.undo_with_selection(&mut self.doc)
+                };
+                match result {
+                    Ok((changed, selection)) => {
+                        if let Some(selection) = selection {
+                            self.set_selection(selection);
+                        } else {
+                            self.anchor = None;
+                        }
+                        self.clamp_cursor();
+                        if changed {
+                            self.schedule_save(cx);
+                        }
+                    }
+                    Err(error) => self.status = Some(format!("History rejected: {error}")),
+                }
+            }
+            ToolbarAction::Save => self.save_now(),
+            ToolbarAction::Mark(mark) => {
+                let selection = self.sel();
+                let result = commands::toggle_mark(&mut self.doc, &selection, &mark);
+                self.after_edit(result, false, cx);
+            }
+            ToolbarAction::Block(kind, level) => {
+                let selection = self.sel();
+                let result = commands::set_block_type(&mut self.doc, &selection, kind, level);
+                self.after_edit(result, false, cx);
+            }
+            ToolbarAction::List(kind) => {
+                let selection = self.sel();
+                let result = commands::toggle_list(&mut self.doc, &selection, kind);
+                self.after_edit(result, false, cx);
+            }
+            ToolbarAction::Blockquote => {
+                let selection = self.sel();
+                let result = commands::toggle_blockquote(&mut self.doc, &selection);
+                self.after_edit(result, false, cx);
+            }
+            ToolbarAction::Divider => {
+                let selection = self.sel();
+                let result = commands::insert_horizontal_rule(&mut self.doc, &selection);
+                self.after_edit(result, false, cx);
+            }
+            ToolbarAction::Table => {
+                let selection = self.sel();
+                let result = commands::insert_table(&mut self.doc, &selection);
+                self.after_edit(result, false, cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+fn toolbar_button(
+    id: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    active: bool,
+    disabled: bool,
+    action: ToolbarAction,
+    cx: &mut Context<NotesView>,
+) -> AnyElement {
+    let button = div()
+        .id(id)
+        .px_2()
+        .py_1()
+        .rounded_sm()
+        .border_1()
+        .border_color(if active {
+            theme().overlay(0.3)
+        } else {
+            theme().overlay(0.08)
+        })
+        .bg(if active {
+            theme().overlay(0.14)
+        } else {
+            theme().overlay(0.03)
+        })
+        .text_sm()
+        .text_color(if disabled {
+            theme().muted
+        } else {
+            theme().text
+        })
+        .child(label);
+    if disabled {
+        return button.opacity(0.45).into_any();
+    }
+    let button = button.on_click(cx.listener(move |this, _, window, cx| {
+        this.apply_toolbar_action(action.clone(), cx);
+        window.focus(&this.focus, cx);
+        window.notify_text_input_changed(&this.focus);
+        window.notify_text_selection_changed(&this.focus);
+    }));
+    if hint.is_empty() {
+        button.tip(label).into_any()
+    } else {
+        button.tip_with_hint(label, hint).into_any()
+    }
+}
+
+fn toolbar_separator() -> AnyElement {
+    div()
+        .mx_1()
+        .h(px(22.0))
+        .w(px(1.0))
+        .bg(theme().faint_line)
+        .into_any()
+}
+
+fn has_ancestor(doc: &Document, path: &[usize], kind: NodeKind) -> bool {
+    (1..=path.len()).rev().any(|depth| {
+        hippo_notes::position::node_at(doc, &path[..depth]).is_some_and(|node| node.kind == kind)
+    })
+}
+
+fn mark_is_active(doc: &Document, selection: &Selection, mark: &Mark) -> bool {
+    let (from, to) = selection.range(doc);
+    if from == to {
+        return false;
+    }
+    let Some(start_path) = resolve(doc, from).and_then(|resolved| resolved.block_path()) else {
+        return false;
+    };
+    let Some(end_path) = resolve(doc, to).and_then(|resolved| resolved.block_path()) else {
+        return false;
+    };
+    if start_path != end_path {
+        return false;
+    }
+    let Some(block) = hippo_notes::position::node_at(doc, &start_path) else {
+        return false;
+    };
+    let Some(start) = path_open_pos(doc, &start_path).map(|pos| pos + 1) else {
+        return false;
+    };
+    let units = hippo_notes::step::flatten_inline(block);
+    let first = from.saturating_sub(start);
+    let last = to.saturating_sub(start).min(units.len());
+    first < last
+        && units[first..last].iter().all(
+            |unit| matches!(unit, hippo_notes::step::Unit::Ch(_, marks) if marks.contains(mark)),
+        )
+}
+
+fn render_toolbar(view: &NotesView, cx: &mut Context<NotesView>) -> AnyElement {
+    let selection = view.sel();
+    let has_selection = !selection.is_empty(&view.doc);
+    let block_path = resolve(&view.doc, view.cursor).and_then(|resolved| resolved.block_path());
+    let block_kind = block_path
+        .as_deref()
+        .and_then(|path| hippo_notes::position::node_at(&view.doc, path))
+        .map(|block| block.kind.clone());
+    let can_undo = view.history.can_undo();
+    let can_redo = view.history.can_redo();
+    let mut toolbar = div()
+        .id("notes-toolbar")
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(theme().faint_line);
+
+    toolbar = toolbar
+        .child(toolbar_button(
+            "notes-toolbar-undo",
+            "↶",
+            "Undo",
+            false,
+            !can_undo,
+            ToolbarAction::Undo,
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-redo",
+            "↷",
+            "Redo",
+            false,
+            !can_redo,
+            ToolbarAction::Redo,
+            cx,
+        ))
+        .child(toolbar_separator())
+        .child(toolbar_button(
+            "notes-toolbar-paragraph",
+            "P",
+            "Paragraph",
+            block_kind == Some(NodeKind::Paragraph),
+            false,
+            ToolbarAction::Block(NodeKind::Paragraph, None),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-heading-1",
+            "H1",
+            "Heading 1",
+            block_kind == Some(NodeKind::Heading)
+                && block_path
+                    .as_deref()
+                    .and_then(|path| hippo_notes::position::node_at(&view.doc, path))
+                    .and_then(|block| block.attrs.get("level"))
+                    == Some(&AttrValue::Int(1)),
+            false,
+            ToolbarAction::Block(NodeKind::Heading, Some(1)),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-heading-2",
+            "H2",
+            "Heading 2",
+            block_kind == Some(NodeKind::Heading)
+                && block_path
+                    .as_deref()
+                    .and_then(|path| hippo_notes::position::node_at(&view.doc, path))
+                    .and_then(|block| block.attrs.get("level"))
+                    == Some(&AttrValue::Int(2)),
+            false,
+            ToolbarAction::Block(NodeKind::Heading, Some(2)),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-heading-3",
+            "H3",
+            "Heading 3",
+            block_kind == Some(NodeKind::Heading)
+                && block_path
+                    .as_deref()
+                    .and_then(|path| hippo_notes::position::node_at(&view.doc, path))
+                    .and_then(|block| block.attrs.get("level"))
+                    == Some(&AttrValue::Int(3)),
+            false,
+            ToolbarAction::Block(NodeKind::Heading, Some(3)),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-code-block",
+            "</>",
+            "Code block",
+            block_kind == Some(NodeKind::CodeBlock),
+            false,
+            ToolbarAction::Block(NodeKind::CodeBlock, None),
+            cx,
+        ))
+        .child(toolbar_separator())
+        .child(toolbar_button(
+            "notes-toolbar-bold",
+            "B",
+            "Bold",
+            mark_is_active(&view.doc, &selection, &Mark::new("strong")),
+            !has_selection,
+            ToolbarAction::Mark(Mark::new("strong")),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-italic",
+            "I",
+            "Italic",
+            mark_is_active(&view.doc, &selection, &Mark::new("em")),
+            !has_selection,
+            ToolbarAction::Mark(Mark::new("em")),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-underline",
+            "U",
+            "Underline",
+            mark_is_active(&view.doc, &selection, &Mark::new("underline")),
+            !has_selection,
+            ToolbarAction::Mark(Mark::new("underline")),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-strike",
+            "S",
+            "Strikethrough",
+            mark_is_active(&view.doc, &selection, &Mark::new("strike")),
+            !has_selection,
+            ToolbarAction::Mark(Mark::new("strike")),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-highlight",
+            "H",
+            "Highlight",
+            mark_is_active(&view.doc, &selection, &Mark::new("highlight")),
+            !has_selection,
+            ToolbarAction::Mark(Mark::new("highlight")),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-inline-code",
+            "`",
+            "Inline code",
+            mark_is_active(&view.doc, &selection, &Mark::new("code")),
+            !has_selection,
+            ToolbarAction::Mark(Mark::new("code")),
+            cx,
+        ))
+        .child(toolbar_separator())
+        .child(toolbar_button(
+            "notes-toolbar-bullet-list",
+            "•",
+            "Bullet list",
+            block_path
+                .as_deref()
+                .is_some_and(|path| has_ancestor(&view.doc, path, NodeKind::BulletList)),
+            false,
+            ToolbarAction::List(NodeKind::BulletList),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-numbered-list",
+            "1.",
+            "Numbered list",
+            block_path
+                .as_deref()
+                .is_some_and(|path| has_ancestor(&view.doc, path, NodeKind::OrderedList)),
+            false,
+            ToolbarAction::List(NodeKind::OrderedList),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-task-list",
+            "☐",
+            "Task list",
+            block_path
+                .as_deref()
+                .is_some_and(|path| has_ancestor(&view.doc, path, NodeKind::TaskList)),
+            false,
+            ToolbarAction::List(NodeKind::TaskList),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-blockquote",
+            "❞",
+            "Blockquote",
+            block_path
+                .as_deref()
+                .is_some_and(|path| has_ancestor(&view.doc, path, NodeKind::Blockquote)),
+            false,
+            ToolbarAction::Blockquote,
+            cx,
+        ))
+        .child(toolbar_separator())
+        .child(toolbar_button(
+            "notes-toolbar-divider",
+            "—",
+            "Insert divider",
+            false,
+            false,
+            ToolbarAction::Divider,
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-table",
+            "▦",
+            "Insert 3×3 table",
+            false,
+            false,
+            ToolbarAction::Table,
+            cx,
+        ))
+        .child(toolbar_separator())
+        .child(toolbar_button(
+            "notes-toolbar-save",
+            "Save",
+            "Save note",
+            false,
+            false,
+            ToolbarAction::Save,
+            cx,
+        ));
+    toolbar.into_any()
+}
 
 impl Render for NotesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -158,6 +558,7 @@ impl Render for NotesView {
                             .child(self.status.clone().unwrap_or_default()),
                     ),
             )
+            .child(render_toolbar(self, cx))
             .child(body)
     }
 }
@@ -493,6 +894,7 @@ fn render_block(
                 div().into_any()
             }
         }
+
         NodeKind::HardBreak | NodeKind::MathInline | NodeKind::Text => inline_node(node),
         NodeKind::Doc => {
             let mut col = div().flex().flex_col().gap_2();
@@ -524,5 +926,55 @@ fn raw_plain_text(v: &serde_json::Value) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn toolbar_mark_action_preserves_selection_and_supports_undo(cx: &mut TestAppContext) {
+        let mut doc = Document::empty();
+        doc.root.content = vec![Node::paragraph("hello")];
+        doc.normalize_ids().unwrap();
+        let view = cx.new(|cx| NotesView::new(doc, None, None, None, 0, cx));
+
+        view.update(cx, |view, cx| {
+            view.anchor = Some(2);
+            view.cursor = 5;
+            view.apply_toolbar_action(ToolbarAction::Mark(Mark::new("strong")), cx);
+        });
+        let (marked, selection, can_undo) = view.read_with(cx, |view, _| {
+            let units = hippo_notes::step::flatten_inline(&view.doc.root.content[0]);
+            (
+                units[..3].iter().all(
+                    |unit| matches!(unit, hippo_notes::step::Unit::Ch(_, marks) if marks.contains(&Mark::new("strong"))),
+                ),
+                view.sel(),
+                view.history.can_undo(),
+            )
+        });
+        assert!(marked);
+        assert_eq!(selection, Selection::Text { anchor: 2, head: 5 });
+        assert!(can_undo);
+
+        view.update(cx, |view, cx| {
+            view.apply_toolbar_action(ToolbarAction::Undo, cx);
+        });
+        let (unmarked, selection, can_redo) = view.read_with(cx, |view, _| {
+            let units = hippo_notes::step::flatten_inline(&view.doc.root.content[0]);
+            (
+                units.iter().all(
+                    |unit| matches!(unit, hippo_notes::step::Unit::Ch(_, marks) if !marks.contains(&Mark::new("strong"))),
+                ),
+                view.sel(),
+                view.history.can_redo(),
+            )
+        });
+        assert!(unmarked);
+        assert_eq!(selection, Selection::Text { anchor: 2, head: 5 });
+        assert!(can_redo);
     }
 }
