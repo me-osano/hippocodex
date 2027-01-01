@@ -7,32 +7,35 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::archive::{ZResult, normalize_path, open_zip, read_entry};
-use crate::xml::{attr_value, local_name, ref_text};
+use crate::xml::{attr_value, local_name, ref_text, validate_xml};
 
 pub(crate) fn extract_epub(bytes: &[u8]) -> ZResult<Vec<(u32, String)>> {
     let mut archive = open_zip(bytes)?;
     let container = read_entry(&mut archive, "META-INF/container.xml")?;
-    let opf_path = find_rootfile(&container).ok_or("epub: no rootfile in container.xml")?;
+    let opf_path = find_rootfile(&container)?.ok_or("epub: no rootfile in container.xml")?;
     let opf_dir = opf_path
         .rsplit_once('/')
         .map(|(d, _)| format!("{d}/"))
         .unwrap_or_default();
     let opf = read_entry(&mut archive, &opf_path)?;
-    let manifest = parse_manifest(&opf);
-    let spine = parse_spine(&opf);
+    let manifest = parse_manifest(&opf)?;
+    let spine = parse_spine(&opf)?;
     if spine.is_empty() {
         return Err("epub: empty spine".into());
     }
     let mut pages = Vec::new();
     for (i, idref) in spine.iter().enumerate() {
-        let Some(href) = manifest.get(idref) else {
-            continue;
-        };
-        let entry_name = normalize_path(&format!("{opf_dir}{href}"));
-        let Ok(xhtml) = read_entry(&mut archive, &entry_name) else {
-            continue;
-        };
-        let text = xhtml_text(&xhtml);
+        let href = manifest
+            .get(idref)
+            .ok_or_else(|| format!("epub: spine item {idref} is missing from manifest"))?;
+        let resource_path = href
+            .split(['?', '#'])
+            .next()
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| format!("epub: invalid spine path for item {idref}"))?;
+        let entry_name = normalize_path(&format!("{opf_dir}{resource_path}"));
+        let xhtml = read_entry(&mut archive, &entry_name)?;
+        let text = xhtml_text(&xhtml)?;
         if !text.is_empty() {
             pages.push((i as u32, text));
         }
@@ -43,7 +46,8 @@ pub(crate) fn extract_epub(bytes: &[u8]) -> ZResult<Vec<(u32, String)>> {
     Ok(pages)
 }
 
-fn find_rootfile(container_xml: &[u8]) -> Option<String> {
+fn find_rootfile(container_xml: &[u8]) -> ZResult<Option<String>> {
+    validate_xml(container_xml, "epub: container XML")?;
     let mut reader = Reader::from_reader(Cursor::new(container_xml));
     let mut buf = Vec::new();
     loop {
@@ -52,18 +56,19 @@ fn find_rootfile(container_xml: &[u8]) -> Option<String> {
                 if local_name(&e) == "rootfile"
                     && let Some(fp) = attr_value(&e, "full-path")
                 {
-                    return Some(normalize_path(&fp));
+                    return Ok(Some(normalize_path(&fp)));
                 }
             }
-            Ok(Event::Eof) => return None,
+            Ok(Event::Eof) => return Ok(None),
             Ok(_) => {}
-            Err(_) => return None,
+            Err(error) => return Err(format!("epub: invalid container XML: {error}")),
         }
         buf.clear();
     }
 }
 
-fn parse_manifest(opf: &[u8]) -> HashMap<String, String> {
+fn parse_manifest(opf: &[u8]) -> ZResult<HashMap<String, String>> {
+    validate_xml(opf, "epub: package XML")?;
     let mut map = HashMap::new();
     let mut reader = Reader::from_reader(Cursor::new(opf));
     let mut buf = Vec::new();
@@ -78,14 +83,15 @@ fn parse_manifest(opf: &[u8]) -> HashMap<String, String> {
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
-            Err(_) => break,
+            Err(error) => return Err(format!("epub: invalid package XML: {error}")),
         }
         buf.clear();
     }
-    map
+    Ok(map)
 }
 
-fn parse_spine(opf: &[u8]) -> Vec<String> {
+fn parse_spine(opf: &[u8]) -> ZResult<Vec<String>> {
+    validate_xml(opf, "epub: package XML")?;
     let mut out = Vec::new();
     let mut reader = Reader::from_reader(Cursor::new(opf));
     let mut buf = Vec::new();
@@ -104,15 +110,16 @@ fn parse_spine(opf: &[u8]) -> Vec<String> {
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
-            Err(_) => break,
+            Err(error) => return Err(format!("epub: invalid package XML: {error}")),
         }
         buf.clear();
     }
-    out
+    Ok(out)
 }
 
 /// XHTML -> plain text: block boundaries become blank lines.
-fn xhtml_text(xml: &[u8]) -> String {
+fn xhtml_text(xml: &[u8]) -> ZResult<String> {
+    validate_xml(xml, "epub: XHTML")?;
     let mut reader = Reader::from_reader(Cursor::new(xml));
     let mut buf = Vec::new();
     let mut out = String::new();
@@ -154,11 +161,11 @@ fn xhtml_text(xml: &[u8]) -> String {
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
-            Err(_) => break,
+            Err(error) => return Err(format!("epub: invalid XHTML: {error}")),
         }
         buf.clear();
     }
-    collapse_blank_lines(&out)
+    Ok(collapse_blank_lines(&out))
 }
 
 fn collapse_blank_lines(s: &str) -> String {
@@ -177,4 +184,14 @@ fn collapse_blank_lines(s: &str) -> String {
         }
     }
     out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_xhtml_is_not_returned_as_partial_text() {
+        assert!(xhtml_text(b"<html><body><p>partial").is_err());
+    }
 }

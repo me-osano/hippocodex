@@ -340,22 +340,33 @@ pub(crate) fn run(cli: Cli) -> Result<(), CliError> {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "document".into());
-                let (page_count, page_texts) = match open_pdf(&file) {
-                    Ok(doc) => {
-                        let texts = (0..doc.page_count() as u32)
-                            .map(|p| (p, doc.page_text(p).map(|t| t.text).unwrap_or_default()))
-                            .collect();
-                        (Some(doc.page_count() as u32), texts)
-                    }
-                    Err(_) => {
-                        let pages = hippo_formats::extract_for_index(&bytes, &display_name);
-                        let count = if pages.is_empty() {
-                            None
-                        } else {
-                            Some(pages.len() as u32)
-                        };
-                        (count, pages)
-                    }
+                let extension = display_name
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let (page_count, page_texts) = if extension == "pdf" {
+                    let doc = open_pdf(&file)?;
+                    let texts = (0..doc.page_count() as u32)
+                        .map(|page| {
+                            doc.page_text(page)
+                                .map(|text| (page, text.text))
+                                .ok_or_else(|| {
+                                    CliError::Message(format!(
+                                        "Could not extract text from PDF page {}",
+                                        page + 1
+                                    ))
+                                })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    (Some(doc.page_count() as u32), texts)
+                } else if hippo_formats::is_supported(&display_name) {
+                    let pages = hippo_formats::extract_for_index(&bytes, &display_name)
+                        .map_err(CliError::Message)?;
+                    let count = (!pages.is_empty()).then_some(pages.len() as u32);
+                    (count, pages)
+                } else {
+                    (None, Vec::new())
                 };
                 let mime = match display_name
                     .rsplit('.')
@@ -370,8 +381,8 @@ pub(crate) fn run(cli: Cli) -> Result<(), CliError> {
                     }
                     "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     "md" | "markdown" => "text/markdown",
-                    "txt" => "text/plain",
-                    _ => "application/pdf",
+                    "txt" | "text" => "text/plain",
+                    _ => "application/octet-stream",
                 };
                 let mut store = open_library_store(workspace)?.0;
                 let meta = hippo_store::ImportMeta {

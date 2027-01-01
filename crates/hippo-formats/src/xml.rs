@@ -6,6 +6,8 @@ use std::io::Cursor;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
+const MAX_XML_DEPTH: usize = 512;
+
 pub(crate) trait LocalName {
     fn local_name(&self) -> String;
 }
@@ -59,9 +61,39 @@ pub(crate) fn attr_value(e: &BytesStart<'_>, key: &str) -> Option<String> {
     None
 }
 
+pub(crate) fn validate_xml(xml: &[u8], context: &str) -> Result<(), String> {
+    let mut reader = Reader::from_reader(Cursor::new(xml));
+    let mut buf = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(event)) => {
+                if stack.len() >= MAX_XML_DEPTH {
+                    return Err(format!("{context}: XML nesting exceeds depth limit"));
+                }
+                stack.push(event.name().as_ref().to_owned());
+            }
+            Ok(Event::End(event)) => {
+                if stack.pop().as_deref() != Some(event.name().as_ref()) {
+                    return Err(format!("{context}: unbalanced XML elements"));
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(error) => return Err(format!("{context}: invalid XML: {error}")),
+        }
+        buf.clear();
+    }
+    if !stack.is_empty() {
+        return Err(format!("{context}: XML ended before all elements closed"));
+    }
+    Ok(())
+}
+
 /// Text contents of every element with local name `target`, in order.
 /// Nested same-name elements are handled by depth counting.
-pub(crate) fn element_texts(xml: &[u8], target: &str) -> Vec<String> {
+pub(crate) fn element_texts(xml: &[u8], target: &str) -> Result<Vec<String>, String> {
+    validate_xml(xml, "XML")?;
     let mut reader = Reader::from_reader(Cursor::new(xml));
     let mut out = Vec::new();
     let mut buf = Vec::new();
@@ -107,9 +139,21 @@ pub(crate) fn element_texts(xml: &[u8], target: &str) -> Vec<String> {
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
-            Err(_) => break,
+            Err(error) => return Err(format!("invalid XML while reading {target}: {error}")),
         }
         buf.clear();
     }
-    out
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xml_nesting_is_bounded() {
+        let mut xml = "<n>".repeat(MAX_XML_DEPTH + 1);
+        xml.push_str(&"</n>".repeat(MAX_XML_DEPTH + 1));
+        assert!(validate_xml(xml.as_bytes(), "test").is_err());
+    }
 }

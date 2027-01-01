@@ -53,6 +53,6 @@ fn txt_and_md_and_garbage() {
     assert_eq!(pages[0].1, "plain text");
 
     assert!(hippo_formats::extract_text(b"not a zip", "x.epub").is_err());
-    assert!(hippo_formats::extract_for_index(b"not a zip", "x.epub").is_empty());
+    assert!(hippo_formats::extract_for_index(b"not a zip", "x.epub").is_err());
     assert!(hippo_formats::extract_text(b"%PDF", "x.pdf").is_err());
 }

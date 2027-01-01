@@ -34,9 +34,9 @@ pub fn extract_text(bytes: &[u8], filename: &str) -> ZResult<Vec<(u32, String)>>
     }
 }
 
-/// Best-effort extraction for search indexing: any failure yields no pages.
-pub fn extract_for_index(bytes: &[u8], filename: &str) -> Vec<(u32, String)> {
-    extract_text(bytes, filename).unwrap_or_default()
+/// Extract text for search indexing without hiding format or parse failures.
+pub fn extract_for_index(bytes: &[u8], filename: &str) -> Result<Vec<(u32, String)>, String> {
+    extract_text(bytes, filename)
 }
 
 /// Whether `filename` is a format this crate can extract text from.

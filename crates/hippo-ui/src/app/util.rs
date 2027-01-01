@@ -60,7 +60,7 @@ pub(super) fn mime_for(name: &str) -> &'static str {
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "md" | "markdown" => "text/markdown",
-        "txt" => "text/plain",
+        "txt" | "text" => "text/plain",
         _ => "application/octet-stream",
     }
 }
@@ -111,26 +111,27 @@ pub(super) fn import_one(
     display_name: String,
 ) -> Result<DocumentRecord, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let (page_count, page_texts) = match hippo_pdf::PdfDocument::open_with_password(
-        Arc::new(bytes.clone()),
-        &std::env::var("HIPPO_PDF_PASSWORD").unwrap_or_default(),
-    ) {
-        Ok(doc) => {
-            let texts = (0..doc.page_count() as u32)
-                .map(|p| (p, doc.page_text(p).map(|t| t.text).unwrap_or_default()))
-                .collect();
-            (Some(doc.page_count() as u32), texts)
-        }
-        Err(_) => {
-            // Non-PDF formats: guarded text extraction for indexing.
-            let pages = hippo_formats::extract_for_index(&bytes, &display_name);
-            let count = if pages.is_empty() {
-                None
-            } else {
-                Some(pages.len() as u32)
-            };
-            (count, pages)
-        }
+    let (page_count, page_texts) = if is_pdf_name(&display_name) {
+        let doc = hippo_pdf::PdfDocument::open_with_password(
+            Arc::new(bytes.clone()),
+            &std::env::var("HIPPO_PDF_PASSWORD").unwrap_or_default(),
+        )
+        .map_err(|error| format!("Could not extract PDF text: {error}"))?;
+        let texts = (0..doc.page_count() as u32)
+            .map(|page| {
+                doc.page_text(page)
+                    .map(|text| (page, text.text))
+                    .ok_or_else(|| format!("Could not extract text from PDF page {}", page + 1))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        (Some(doc.page_count() as u32), texts)
+    } else if hippo_formats::is_supported(&display_name) {
+        let pages = hippo_formats::extract_for_index(&bytes, &display_name)
+            .map_err(|error| format!("Could not extract document text: {error}"))?;
+        let count = (!pages.is_empty()).then_some(pages.len() as u32);
+        (count, pages)
+    } else {
+        (None, Vec::new())
     };
     let mime = mime_for(&display_name).to_string();
     let mut guard = store.lock().map_err(|_| "store locked".to_string())?;
