@@ -6,6 +6,10 @@ Kitab-style), and home of `fonts` (subset TTF registration + the
 UI/note font option lists: Inter, Geist, Google Sans, Comic Relief,
 Handwriting).
 
+Layout: `lib.rs` is a thin facade (`pub mod theme; pub mod fonts;`
++ `Theme` re-export); `theme.rs` holds the `Theme` tokens;
+`fonts/options.rs` the family constants and option lists,
+`fonts/embedded.rs` the embedded TTF bytes and registration.
 
 `Theme::dark()` is the built-in palette (extracted verbatim from the
 shell's original hard-coded colours). Views read tokens at paint time via
