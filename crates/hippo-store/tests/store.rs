@@ -85,6 +85,38 @@ fn page_text_update_keeps_fts_in_sync() {
 }
 
 #[test]
+fn list_all_notes_includes_document_and_standalone_notes() {
+    let dir = temp_workspace("all-notes");
+    let mut store = Store::open(&dir).unwrap();
+    let document = store.import_bytes(b"notes-document", meta()).unwrap();
+    let associated = store
+        .create_note(Some(document.id), Some("Attached"), "{}", "attached")
+        .unwrap();
+    let standalone = store
+        .create_note(None, Some("Standalone"), "{}", "standalone")
+        .unwrap();
+
+    let all = store.list_all_notes().unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().any(|note| note.id == associated.id));
+    assert!(all.iter().any(|note| note.id == standalone.id));
+    let summaries = store.list_note_summaries().unwrap();
+    assert_eq!(summaries.len(), 2);
+    assert!(summaries.iter().any(|note| note.id == associated.id));
+    assert!(summaries.iter().any(|note| note.id == standalone.id));
+    let standalone_only = store.list_notes(None).unwrap();
+    assert_eq!(
+        standalone_only
+            .iter()
+            .map(|note| note.id)
+            .collect::<Vec<_>>(),
+        vec![standalone.id]
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn reading_state_trash_and_collections() {
     let dir = temp_workspace("state");
     let mut store = Store::open(&dir).unwrap();

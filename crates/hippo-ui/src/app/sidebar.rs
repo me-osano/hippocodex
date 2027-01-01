@@ -9,6 +9,10 @@ impl AppView {
         let on_home = self.tabs.active == 0;
         let on_library =
             self.tabs[self.tabs.active].kind == TabKind::Library && !self.library_trash;
+        let on_notes = matches!(
+            &self.tabs[self.tabs.active].kind,
+            TabKind::NotesWorkspace | TabKind::Note(_)
+        );
         let on_trash = self.tabs[self.tabs.active].kind == TabKind::Library && self.library_trash;
         if !self.sidebar_open {
             // Rail mode (v1): icon buttons only.
@@ -90,6 +94,15 @@ impl AppView {
                     Self::goto_library,
                 ))
                 .child(rail_item(
+                    "rail-notes",
+                    "note",
+                    "Notes",
+                    None,
+                    on_notes,
+                    cx,
+                    Self::goto_notes,
+                ))
+                .child(rail_item(
                     "rail-import",
                     "plus",
                     "Import…",
@@ -156,6 +169,7 @@ impl AppView {
                 cx,
                 Self::goto_library,
             ))
+            .child(self.nav_row("nav-notes".into(), "Notes", on_notes, cx, Self::goto_notes))
             .child(self.nav_row("nav-trash".into(), "Trash", on_trash, cx, Self::goto_trash))
             .child(self.nav_row(
                 "nav-open".into(),

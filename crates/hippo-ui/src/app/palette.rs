@@ -10,6 +10,11 @@ impl AppView {
                 action: PaletteAction::GoLibrary,
             },
             PaletteItem {
+                label: "Go to Notes".into(),
+                section: "Navigation",
+                action: PaletteAction::GoNotes,
+            },
+            PaletteItem {
                 label: "Toggle sidebar".into(),
                 section: "Navigation",
                 action: PaletteAction::ToggleSidebar,
@@ -126,6 +131,7 @@ impl AppView {
         match action {
             PaletteAction::GoLibrary => self.goto_library(window, cx),
             PaletteAction::GoTrash => self.goto_trash(window, cx),
+            PaletteAction::GoNotes => self.goto_notes(window, cx),
             PaletteAction::ToggleSidebar => self.toggle_sidebar(cx),
             PaletteAction::ImportFiles => {
                 self.activate_tab(0, window, cx);

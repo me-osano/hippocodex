@@ -13,7 +13,7 @@ pub use bundle::BundleReport;
 pub use schema::{SCHEMA_VERSION, current_version};
 pub use store::{
     BookmarkRecord, DocumentRecord, ImportMeta, MAX_BODY_JSON_BYTES, MarkRecord, NoteHit,
-    NoteRecord, NoteVersion, ReadingState, Store, StoreError,
+    NoteRecord, NoteSummary, NoteVersion, ReadingState, Store, StoreError,
 };
 pub use workspaces::{WorkspaceInfo, WorkspaceRegistry, cache_dir, data_root};
 

@@ -73,16 +73,22 @@ impl AppView {
             .tabs
             .iter()
             .filter_map(|t| match &t.view {
-                TabView::Notes(e) => Some(e.clone()),
+                TabView::Notes(e) => Some((Some(e.clone()), None)),
+                TabView::NotesWorkspace(e) => Some((None, Some(e.clone()))),
                 _ => None,
             })
             .collect();
         let owned = (!family.is_empty()).then(|| family.to_string());
-        for e in notes {
-            e.update(cx, |v, cx| {
-                v.set_font_family(owned.clone());
-                cx.notify();
-            });
+        for (note, workspace) in notes {
+            if let Some(note) = note {
+                note.update(cx, |v, cx| {
+                    v.set_font_family(owned.clone());
+                    cx.notify();
+                });
+            }
+            if let Some(workspace) = workspace {
+                workspace.update(cx, |v, cx| v.set_font_family(owned.clone(), cx));
+            }
         }
         cx.notify();
     }

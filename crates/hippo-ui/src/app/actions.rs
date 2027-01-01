@@ -7,7 +7,7 @@ impl AppView {
     pub(super) fn refresh_docs(&mut self) {
         if let Ok(store) = self.store.lock() {
             self.docs = store.list_documents(false).unwrap_or_default();
-            self.notes_list = store.list_notes(None).unwrap_or_default();
+            self.notes_list = store.list_note_summaries().unwrap_or_default();
         }
         if !self.query.is_empty() {
             self.run_search();
@@ -352,6 +352,10 @@ impl AppView {
                 let f = v.read(cx).focus_handle();
                 window.focus(&f, cx);
             }
+            TabView::NotesWorkspace(v) => {
+                let f = v.read(cx).focus_handle();
+                window.focus(&f, cx);
+            }
         }
     }
 
@@ -425,6 +429,7 @@ impl AppView {
             TabKind::Note(id) => self.open_note(*id, window, cx),
             TabKind::Direct(p) => self.open_direct_path(p.clone(), window, cx),
             TabKind::Home | TabKind::Library => {}
+            TabKind::NotesWorkspace => self.goto_notes(window, cx),
         }
         if closed.pinned
             && self.pinned_count() < MAX_PINNED
@@ -468,6 +473,7 @@ impl AppView {
             TabKind::Document(id) => Some(format!("doc:{id}")),
             TabKind::Note(id) => Some(format!("note:{id}")),
             TabKind::Direct(p) => Some(format!("direct:{}", p.display())),
+            TabKind::NotesWorkspace => Some("notes-workspace".into()),
             TabKind::Home | TabKind::Library => None,
         }
     }
@@ -529,6 +535,9 @@ impl AppView {
                 {
                     self.open_note(id, window, cx);
                     TabKind::Note(id)
+                } else if key == "notes-workspace" {
+                    self.goto_notes(window, cx);
+                    TabKind::NotesWorkspace
                 } else if let Some(path) = key.strip_prefix("direct:") {
                     let path = PathBuf::from(path);
                     if !path.exists() {
@@ -590,6 +599,10 @@ impl AppView {
             TabView::Notes(v) => {
                 let v = v.clone();
                 v.update(cx, |view, _cx| view.save_now());
+            }
+            TabView::NotesWorkspace(v) => {
+                let v = v.clone();
+                v.update(cx, |view, cx| view.save_now(cx));
             }
             TabView::Home => {}
         }
@@ -865,6 +878,31 @@ impl AppView {
 
     pub(super) fn goto_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.activate_tab(0, window, cx);
+    }
+
+    pub(super) fn goto_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.kind == TabKind::NotesWorkspace)
+        {
+            self.activate_tab(index, window, cx);
+            return;
+        }
+        let store = self.store.clone();
+        let view = cx.new(|cx| notes::NotesWorkspace::new(store, cx));
+        let id = self.tabs.allocate_id();
+        self.tabs.push(Tab {
+            id,
+            label: "Notes".into(),
+            kind: TabKind::NotesWorkspace,
+            view: TabView::NotesWorkspace(view),
+            pinned: false,
+        });
+        self.tabs.active = self.tabs.len() - 1;
+        self.focus_active(window, cx);
+        self.save_session();
+        cx.notify();
     }
 
     pub(super) fn goto_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {

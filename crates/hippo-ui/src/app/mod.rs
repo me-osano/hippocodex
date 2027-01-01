@@ -25,6 +25,7 @@ use crate::theme;
 mod actions;
 mod home;
 mod library;
+mod notes;
 mod palette;
 mod settings;
 mod sidebar;
@@ -37,6 +38,7 @@ pub use util::workspace_dir;
 enum TabKind {
     Home,
     Library,
+    NotesWorkspace,
     Document(DocumentId),
     Note(i64),
     Direct(PathBuf),
@@ -144,6 +146,7 @@ enum TabView {
     Home,
     Reader(gpui::Entity<ReaderView>),
     Notes(gpui::Entity<crate::notes_view::NotesView>),
+    NotesWorkspace(gpui::Entity<notes::NotesWorkspace>),
 }
 
 struct Tab {
@@ -186,6 +189,7 @@ const PERMANENT_TABS: usize = 2;
 enum PaletteAction {
     GoLibrary,
     GoTrash,
+    GoNotes,
     ToggleSidebar,
     ImportFiles,
     NewNote,
@@ -256,7 +260,7 @@ pub struct AppView {
     library_rename_draft: String,
     library_confirm: Option<LibraryConfirm>,
     docs: Vec<DocumentRecord>,
-    notes_list: Vec<hippo_store::NoteRecord>,
+    notes_list: Vec<hippo_store::NoteSummary>,
     query: String,
     search_active: bool,
     hits: Vec<SearchHit>,
@@ -493,6 +497,7 @@ impl Render for AppView {
                 div().flex_1().min_w_0().child(view).into_any()
             }
             TabView::Notes(view) => div().flex_1().min_w_0().child(view).into_any(),
+            TabView::NotesWorkspace(view) => div().flex_1().min_w_0().child(view).into_any(),
         };
 
         let palette_overlay: AnyElement = if self.palette_open {

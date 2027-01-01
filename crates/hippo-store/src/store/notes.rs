@@ -109,6 +109,41 @@ impl Store {
         Ok(out)
     }
 
+    pub fn list_all_notes(&self) -> Result<Vec<NoteRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, doc_id, title, body_json, schema_version, revision FROM notes \
+             ORDER BY updated_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([], row_to_note)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_note_summaries(&self) -> Result<Vec<NoteSummary>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT n.id, n.doc_id, n.title, COALESCE(substr(f.body, 1, 160), ''), n.revision \
+             FROM notes n LEFT JOIN notes_fts f ON f.note_id = n.id \
+             ORDER BY n.updated_at DESC, n.id DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(NoteSummary {
+                id: row.get(0)?,
+                doc_id: row.get::<_, Option<i64>>(1)?.map(|id| id as DocumentId),
+                title: row.get(2)?,
+                excerpt: row.get(3)?,
+                revision: row.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     pub fn note_versions(&self, id: i64) -> Result<Vec<NoteVersion>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT revision, body_json, saved_at FROM note_versions \

@@ -32,6 +32,7 @@ impl AppView {
             match &tab.kind {
                 TabKind::Home => icon_el("home", 14.0),
                 TabKind::Library => icon_el("book", 14.0),
+                TabKind::NotesWorkspace => icon_el("note", 14.0),
                 TabKind::Note(_) => icon_el("note", 14.0),
                 TabKind::Document(_) | TabKind::Direct(_) => doc_icon_img(
                     crate::icons::doc_icon_for_filename(

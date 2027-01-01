@@ -97,6 +97,15 @@ pub struct NoteRecord {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct NoteSummary {
+    pub id: i64,
+    pub doc_id: Option<DocumentId>,
+    pub title: Option<String>,
+    pub excerpt: String,
+    pub revision: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct NoteVersion {
     pub revision: i64,
     pub body_json: String,
