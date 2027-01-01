@@ -71,9 +71,10 @@ fn safe_attr(tag: &str, name: &str, value: &str) -> bool {
         "width" | "height" => value.chars().all(|c| c.is_ascii_alphanumeric() || c == '%'),
         "align" => matches!(value, "left" | "right" | "center" | "justify"),
         "colspan" | "rowspan" => value.chars().all(|c| c.is_ascii_digit()),
-        "data-hippo-color" => value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '#')),
+        "data-hippo-color" if tag == "span" => {
+            matches!(value, "red" | "green" | "blue" | "yellow")
+        }
+        "data-hippo-highlight" if tag == "span" => value == "true",
         "open" if tag == "details" => true,
         _ => false,
     }

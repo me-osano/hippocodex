@@ -23,6 +23,7 @@ pub enum Block {
         language: Option<String>,
         code: String,
     },
+    DisplayMath(String),
     BlockQuote {
         children: Vec<Block>,
     },
@@ -67,6 +68,15 @@ pub enum Span {
     Emphasis(Vec<Span>),
     Strong(Vec<Span>),
     Strikethrough(Vec<Span>),
+    Underline(Vec<Span>),
+    TextColor {
+        color: String,
+        children: Vec<Span>,
+    },
+    Highlight {
+        color: Option<String>,
+        children: Vec<Span>,
+    },
     Link {
         href: String,
         title: Option<String>,
@@ -90,8 +100,11 @@ pub fn spans_plain_text(spans: &[Span]) -> String {
     for span in spans {
         match span {
             Span::Text(t) | Span::Code(t) => out.push_str(t),
-            Span::Emphasis(s) | Span::Strong(s) | Span::Strikethrough(s) => {
+            Span::Emphasis(s) | Span::Strong(s) | Span::Strikethrough(s) | Span::Underline(s) => {
                 out.push_str(&spans_plain_text(s))
+            }
+            Span::TextColor { children, .. } | Span::Highlight { children, .. } => {
+                out.push_str(&spans_plain_text(children))
             }
             Span::Link { children, .. } => out.push_str(&spans_plain_text(children)),
             Span::Image { alt, .. } => out.push_str(alt),
@@ -116,6 +129,7 @@ pub fn blocks_plain_text(blocks: &[Block]) -> String {
                 parts.push(spans_plain_text(spans))
             }
             Block::CodeBlock { code, .. } => parts.push(code.clone()),
+            Block::DisplayMath(latex) => parts.push(latex.clone()),
             Block::BlockQuote { children } => parts.push(blocks_plain_text(children)),
             Block::List { items, .. } => {
                 for item in items {

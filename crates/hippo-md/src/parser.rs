@@ -102,9 +102,7 @@ impl<'a> MdParser<'a> {
                 Event::Start(Tag::Paragraph) => {
                     self.pos += 1;
                     let spans = self.parse_spans(&TagEnd::Paragraph);
-                    if !spans_plain_text(&spans).trim().is_empty() || !spans.is_empty() {
-                        blocks.push(Block::Paragraph { spans });
-                    }
+                    blocks.extend(paragraph_blocks(spans));
                 }
                 Event::Start(Tag::Heading { level, .. }) => {
                     self.pos += 1;
@@ -194,6 +192,10 @@ impl<'a> MdParser<'a> {
                 Event::Rule => {
                     self.pos += 1;
                     blocks.push(Block::ThematicBreak);
+                }
+                Event::DisplayMath(latex) => {
+                    self.pos += 1;
+                    blocks.push(Block::DisplayMath(latex.to_string()));
                 }
                 Event::Text(t) => {
                     self.pos += 1;
@@ -411,8 +413,143 @@ impl<'a> MdParser<'a> {
                 }
             }
         }
-        spans
+        interpret_inline_html(spans)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum InlineHtmlMark {
+    Underline,
+    TextColor(String),
+    Highlight(Option<String>),
+}
+
+fn palette_color(value: &str) -> bool {
+    matches!(value, "red" | "green" | "blue" | "yellow")
+}
+
+fn inline_html_mark(raw: &str) -> Option<(bool, Option<InlineHtmlMark>)> {
+    let tag = raw.trim();
+    if matches!(tag, "</u>" | "</span>") {
+        return Some((false, None));
+    }
+    if tag == "<u>" {
+        return Some((true, Some(InlineHtmlMark::Underline)));
+    }
+    if !tag.starts_with("<span ") || !tag.ends_with('>') {
+        return None;
+    }
+    let color = tag
+        .split("data-hippo-color=\"")
+        .nth(1)
+        .and_then(|tail| tail.split('"').next())
+        .filter(|value| palette_color(value))
+        .map(str::to_string);
+    let highlight = tag.contains("data-hippo-highlight=\"true\"");
+    let mark = if highlight {
+        InlineHtmlMark::Highlight(color)
+    } else {
+        InlineHtmlMark::TextColor(color?)
+    };
+    Some((true, Some(mark)))
+}
+
+fn wrap_inline_mark(mark: InlineHtmlMark, children: Vec<Span>) -> Span {
+    match mark {
+        InlineHtmlMark::Underline => Span::Underline(children),
+        InlineHtmlMark::TextColor(color) => Span::TextColor { color, children },
+        InlineHtmlMark::Highlight(color) => Span::Highlight { color, children },
+    }
+}
+
+fn highlight_spans(text: &str) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut rest = text;
+    loop {
+        let Some(open) = rest.find("==") else {
+            if !rest.is_empty() {
+                spans.push(Span::Text(rest.to_string()));
+            }
+            break;
+        };
+        let after_open = open + 2;
+        let Some(close_rel) = rest[after_open..].find("==") else {
+            spans.push(Span::Text(rest.to_string()));
+            break;
+        };
+        let close = after_open + close_rel;
+        if open > 0 {
+            spans.push(Span::Text(rest[..open].to_string()));
+        }
+        spans.push(Span::Highlight {
+            color: None,
+            children: vec![Span::Text(rest[after_open..close].to_string())],
+        });
+        rest = &rest[close + 2..];
+    }
+    spans
+}
+
+fn interpret_inline_html(spans: Vec<Span>) -> Vec<Span> {
+    let mut result = Vec::new();
+    let mut stack: Vec<(InlineHtmlMark, Vec<Span>)> = Vec::new();
+    for span in spans {
+        if let Span::Text(text) = &span {
+            let parsed = highlight_spans(text);
+            if let Some((_, children)) = stack.last_mut() {
+                children.extend(parsed);
+            } else {
+                result.extend(parsed);
+            }
+            continue;
+        }
+        let parsed = match &span {
+            Span::HtmlInline(raw) => inline_html_mark(raw),
+            _ => None,
+        };
+        match parsed {
+            Some((true, Some(mark))) => stack.push((mark, Vec::new())),
+            Some((false, None))
+                if match &span {
+                    Span::HtmlInline(raw) if raw.trim() == "</u>" => stack
+                        .last()
+                        .is_some_and(|(mark, _)| matches!(mark, InlineHtmlMark::Underline)),
+                    Span::HtmlInline(_) => stack.last().is_some_and(|(mark, _)| {
+                        matches!(
+                            mark,
+                            InlineHtmlMark::TextColor(_) | InlineHtmlMark::Highlight(_)
+                        )
+                    }),
+                    _ => false,
+                } =>
+            {
+                if let Some((mark, children)) = stack.pop() {
+                    let wrapped = wrap_inline_mark(mark, children);
+                    if let Some((_, parent)) = stack.last_mut() {
+                        parent.push(wrapped);
+                    } else {
+                        result.push(wrapped);
+                    }
+                }
+            }
+            _ => {
+                if let Some((_, children)) = stack.last_mut() {
+                    children.push(span);
+                } else {
+                    result.push(span);
+                }
+            }
+        }
+    }
+    while let Some((mark, children)) = stack.pop() {
+        let wrapped = wrap_inline_mark(mark, children);
+        if let Some((_, parent)) = stack.last_mut() {
+            parent.push(wrapped);
+        } else {
+            result.push(wrapped);
+        }
+    }
+    result
 }
 
 fn push_text(spans: &mut Vec<Span>, text: String) {
@@ -421,6 +558,29 @@ fn push_text(spans: &mut Vec<Span>, text: String) {
     } else if !text.is_empty() {
         spans.push(Span::Text(text));
     }
+}
+
+fn paragraph_blocks(spans: Vec<Span>) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut inline = Vec::new();
+    let flush = |inline: &mut Vec<Span>, blocks: &mut Vec<Block>| {
+        if !spans_plain_text(inline).trim().is_empty() || !inline.is_empty() {
+            blocks.push(Block::Paragraph {
+                spans: std::mem::take(inline),
+            });
+        }
+    };
+    for span in spans {
+        match span {
+            Span::DisplayMath(latex) => {
+                flush(&mut inline, &mut blocks);
+                blocks.push(Block::DisplayMath(latex));
+            }
+            other => inline.push(other),
+        }
+    }
+    flush(&mut inline, &mut blocks);
+    blocks
 }
 
 /// Parse Markdown source into the sanitised block tree.

@@ -163,3 +163,52 @@ fn empty_and_plain_inputs() {
     assert_eq!(doc.blocks.len(), 1);
     assert!(matches!(&doc.blocks[0], Block::Paragraph { .. }));
 }
+
+#[test]
+fn display_math_is_a_block() {
+    let doc = parse_markdown("before\n\n$$\nx^2 + 1\n$$\n\nafter\n");
+    assert!(
+        doc.blocks
+            .iter()
+            .any(|block| matches!(block, Block::DisplayMath(latex) if latex.trim() == "x^2 + 1")),
+        "{:?}",
+        doc.blocks
+    );
+}
+
+#[test]
+fn supported_html_marks_import_and_hostile_markup_stays_inert() {
+    let doc = parse_markdown(
+        "Text <u>under</u> <span data-hippo-color=\"red\">red</span> \
+         <span data-hippo-color=\"blue\" data-hippo-highlight=\"true\">marked</span> \
+         ==highlighted== <script>alert(1)</script><img src=\"javascript:alert(1)\">\n",
+    );
+    let rendered = format!("{:?}", doc.blocks);
+    assert!(
+        rendered.contains("Underline([Text(\"under\")])"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("TextColor { color: \"red\""),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Highlight { color: Some(\"blue\")"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("Highlight { color: None"), "{rendered}");
+    assert!(!rendered.contains("alert(1)"), "{rendered}");
+    assert!(!rendered.contains("javascript:"), "{rendered}");
+}
+
+#[test]
+fn malformed_html_is_safe_to_parse() {
+    let doc = parse_markdown(
+        "<span data-hippo-color=\"#fff\" onclick=\"evil()\">open \
+         </u><script>drop<div>nested</script>tail</span>\n",
+    );
+    let rendered = format!("{:?}", doc.blocks);
+    assert!(!rendered.contains("onclick"), "{rendered}");
+    assert!(!rendered.contains("evil()"), "{rendered}");
+    assert!(!rendered.contains("drop"), "{rendered}");
+}

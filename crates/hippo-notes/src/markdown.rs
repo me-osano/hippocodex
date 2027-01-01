@@ -40,6 +40,23 @@ fn convert_spans(doc: &mut Document, spans: &[MdSpan]) -> Vec<Node> {
             MdSpan::Strikethrough(inner) => {
                 out.extend(with_mark(convert_spans(doc, inner), Mark::new("strike")));
             }
+            MdSpan::Underline(inner) => {
+                out.extend(with_mark(convert_spans(doc, inner), Mark::new("underline")));
+            }
+            MdSpan::TextColor { color, children } => {
+                out.extend(with_mark(
+                    convert_spans(doc, children),
+                    Mark::with_attr("textColor", "color", AttrValue::Str(color.clone())),
+                ));
+            }
+            MdSpan::Highlight { color, children } => {
+                let mut mark = Mark::new("highlight");
+                if let Some(color) = color {
+                    mark.attrs
+                        .insert("color".into(), AttrValue::Str(color.clone()));
+                }
+                out.extend(with_mark(convert_spans(doc, children), mark));
+            }
             MdSpan::Link {
                 href,
                 title,
@@ -62,11 +79,14 @@ fn convert_spans(doc: &mut Document, spans: &[MdSpan]) -> Vec<Node> {
                 }
                 out.push(n);
             }
-            MdSpan::InlineMath(latex) | MdSpan::DisplayMath(latex) => {
+            MdSpan::InlineMath(latex) => {
                 let mut n = Node::new(NodeKind::MathInline);
                 n.attrs
                     .insert("latex".into(), AttrValue::Str(latex.clone()));
                 out.push(n);
+            }
+            MdSpan::DisplayMath(latex) => {
+                out.push(Node::text_node(&format!("$${latex}$$")));
             }
             MdSpan::HardBreak => out.push(Node::new(NodeKind::HardBreak)),
             MdSpan::SoftBreak => out.push(Node::text_node(" ")),
@@ -110,6 +130,12 @@ fn convert_block(doc: &mut Document, block: &MdBlock) -> Node {
             if !code.is_empty() {
                 n.content.push(Node::text_node(code));
             }
+            n.with_id(&doc.alloc_id())
+        }
+        MdBlock::DisplayMath(latex) => {
+            let mut n = Node::new(NodeKind::MathBlock);
+            n.attrs
+                .insert("latex".into(), AttrValue::Str(latex.clone()));
             n.with_id(&doc.alloc_id())
         }
         MdBlock::BlockQuote { children } => {
@@ -218,11 +244,14 @@ fn convert_block(doc: &mut Document, block: &MdBlock) -> Node {
 pub fn import_markdown(md: &MdDocument) -> Document {
     let mut doc = Document::empty();
     doc.meta.frontmatter = md.frontmatter.clone();
-    doc.root.content = md
+    let imported = md
         .blocks
         .iter()
         .map(|b| convert_block(&mut doc, b))
-        .collect();
+        .collect::<Vec<_>>();
+    if !imported.is_empty() {
+        doc.root.content = imported;
+    }
     doc
 }
 
@@ -240,11 +269,38 @@ fn escape_text(s: &str) -> String {
 }
 
 fn code_span(s: &str) -> String {
-    if s.contains('`') {
-        format!("`` {} ``", s.replace('`', "\\`"))
+    let longest = s.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    let padded = s.starts_with('`')
+        || s.ends_with('`')
+        || (s.starts_with(' ') && s.ends_with(' ') && s.chars().any(|c| c != ' '));
+    if padded {
+        format!("{fence} {s} {fence}")
     } else {
-        format!("`{s}`")
+        format!("{fence}{s}{fence}")
     }
+}
+
+fn escape_destination(destination: &str) -> String {
+    destination
+        .replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)")
+        .replace(' ', "%20")
+}
+
+fn escape_title(title: &str) -> String {
+    let delimiter = if !title.contains('"') {
+        '"'
+    } else if !title.contains('\'') {
+        '\''
+    } else {
+        '"'
+    };
+    let escaped = title
+        .replace('\\', "\\\\")
+        .replace(delimiter, &format!("\\{delimiter}"));
+    format!("{delimiter}{escaped}{delimiter}")
 }
 
 fn inline_md(nodes: &[Node]) -> String {
@@ -306,10 +362,10 @@ fn inline_node_md(node: &Node) -> String {
         && let Some(AttrValue::Str(href)) = m.attrs.get("href")
     {
         let title = match m.attrs.get("title") {
-            Some(AttrValue::Str(t)) => format!(" \"{}\"", t.replace('"', "\\\"")),
+            Some(AttrValue::Str(t)) => format!(" {}", escape_title(t)),
             _ => String::new(),
         };
-        s = format!("[{s}]({href}{title})");
+        s = format!("[{s}]({}{title})", escape_destination(href));
     }
     s
 }
@@ -329,10 +385,10 @@ fn leaf_md(node: &Node, inline: bool) -> String {
     match node.kind {
         NodeKind::HardBreak => "\\\n".into(),
         NodeKind::Image => {
-            let alt = attr_str(node, "alt").unwrap_or("");
-            let src = attr_str(node, "src").unwrap_or("");
+            let alt = escape_text(attr_str(node, "alt").unwrap_or(""));
+            let src = escape_destination(attr_str(node, "src").unwrap_or(""));
             match attr_str(node, "title") {
-                Some(t) => format!("![{alt}]({src} \"{t}\")"),
+                Some(t) => format!("![{alt}]({src} {})", escape_title(t)),
                 None => format!("![{alt}]({src})"),
             }
         }
@@ -544,5 +600,48 @@ mod tests {
         let out = to_markdown(&doc);
         assert!(out.contains("[^1]:"), "{out}");
         assert!(out.contains("note body"), "{out}");
+    }
+
+    #[test]
+    fn markdown_roundtrip_preserves_structured_edges() {
+        let src = r#"---
+title: Interop
+---
+
+Code ``a`b`` and [link](https://example.test/a_(b) "a \"quoted\" title").
+
+$$
+x^2 + 1
+$$
+
+<u>underlined</u> <span data-hippo-color="red">red</span> ==highlighted==
+
+| A | B |
+|:--|--:|
+| 1 | 2 |
+"#;
+        let first = import_markdown(&hippo_md::parse_markdown(src));
+        let exported = to_markdown(&first);
+        let second = import_markdown(&hippo_md::parse_markdown(&exported));
+        assert_eq!(first, second, "{exported}");
+        assert!(
+            first
+                .root
+                .content
+                .iter()
+                .any(|node| node.kind == NodeKind::MathBlock)
+        );
+        assert!(!exported.contains("`` a\\`b ``"), "{exported}");
+    }
+
+    #[test]
+    fn hostile_html_does_not_import_as_active_marks() {
+        let doc = import_markdown(&hippo_md::parse_markdown(
+            r##"<span data-hippo-color="#fff" onclick="evil()">safe</span><script>drop</script>"##,
+        ));
+        let exported = to_markdown(&doc);
+        assert!(!exported.contains("onclick"), "{exported}");
+        assert!(!exported.contains("evil()"), "{exported}");
+        assert!(!exported.contains("drop"), "{exported}");
     }
 }
