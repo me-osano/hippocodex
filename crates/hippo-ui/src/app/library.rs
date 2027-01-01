@@ -117,6 +117,14 @@ impl AppView {
         rows
     }
 
+    fn library_note_rows(&self) -> Vec<hippo_store::NoteSummary> {
+        if self.library_trash {
+            Vec::new()
+        } else {
+            self.notes_list.clone()
+        }
+    }
+
     fn toggle_library_checked(&mut self, id: DocumentId, cx: &mut Context<Self>) {
         if !self.library_checked.insert(id) {
             self.library_checked.remove(&id);
@@ -369,6 +377,53 @@ impl AppView {
         row.into_any()
     }
 
+    fn library_note_row(
+        &mut self,
+        note: &hippo_store::NoteSummary,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let note_id = note.id;
+        let title = note
+            .title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or("Untitled note")
+            .to_owned();
+        let excerpt = note.excerpt.clone();
+        div()
+            .id(format!("library-note-row-{note_id}"))
+            .debug_selector(|| "library-note-row".to_owned())
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_2()
+            .rounded_md()
+            .hover(|style| style.bg(theme().overlay(0.06)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_note(note_id, window, cx);
+            }))
+            .child(icon_el("note", 18.0))
+            .child(
+                div().flex_1().min_w_0().child(title).child(
+                    div()
+                        .text_sm()
+                        .text_color(theme().muted)
+                        .overflow_hidden()
+                        .child(excerpt),
+                ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme().muted)
+                    .child("Note"),
+            )
+            .into_any()
+    }
+
     fn library_card(&mut self, doc: &DocumentRecord, cx: &mut Context<Self>) -> AnyElement {
         let doc_id = doc.id;
         let selected = self.library_selected == Some(doc.id);
@@ -600,6 +655,11 @@ impl AppView {
         } else {
             self.library_rows()
         };
+        let note_rows = if searching {
+            Vec::new()
+        } else {
+            self.library_note_rows()
+        };
         if self.library_selected.is_none()
             && let Some(first) = doc_rows.first()
         {
@@ -610,7 +670,7 @@ impl AppView {
         } else if self.library_trash {
             format!("{} in trash", doc_rows.len())
         } else {
-            format!("{} documents", self.docs.len())
+            format!("{} documents · {} notes", doc_rows.len(), note_rows.len())
         };
 
         let mut header =
@@ -907,8 +967,22 @@ impl AppView {
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll);
 
+        if !note_rows.is_empty() {
+            list_col = list_col.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(theme().muted)
+                    .child("NOTES"),
+            );
+            for note in &note_rows {
+                list_col = list_col.child(self.library_note_row(note, cx));
+            }
+        }
+
         if searching {
-            if self.hits.is_empty() {
+            if self.hits.is_empty() && note_rows.is_empty() {
                 list_col = list_col.child(
                     div()
                         .w_full()
@@ -953,7 +1027,7 @@ impl AppView {
                         .child(div().flex_1().min_w_0().child(label)),
                 );
             }
-        } else if doc_rows.is_empty() {
+        } else if doc_rows.is_empty() && note_rows.is_empty() {
             list_col = list_col.child(self.library_empty_state(cx));
         } else if self.library_grid {
             let mut grid = div().flex().flex_col().gap_3().p_1();
@@ -1019,6 +1093,18 @@ impl AppView {
                             .text_sm()
                             .text_color(theme().soft_text)
                             .child(doc_rows.len().to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(div().text_sm().child("Notes"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme().soft_text)
+                            .child(note_rows.len().to_string()),
                     ),
             )
             .child(

@@ -940,4 +940,84 @@ mod tests {
         drop(view);
         std::fs::remove_dir_all(workspace).unwrap();
     }
+
+    #[gpui::test]
+    fn library_lists_notes_and_opens_them_from_the_list(cx: &mut gpui::TestAppContext) {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let workspace = std::env::temp_dir().join(format!(
+            "hippo-library-notes-ui-{}-{stamp}",
+            std::process::id()
+        ));
+        let root = workspace.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = AppView::new(root, None, None, None, cx);
+            view.tabs.active = 1;
+            view.pending_session_restore = false;
+            view
+        });
+        let note_id = view.update(cx, |view, cx| {
+            let body = serde_json::to_string(&hippo_notes::Document::empty().to_json()).unwrap();
+            let note = view
+                .store
+                .lock()
+                .unwrap()
+                .create_note(None, Some("Library note"), &body, "Note excerpt")
+                .unwrap();
+            view.refresh_docs(cx);
+            note.id
+        });
+        cx.run_until_parked();
+
+        let bounds = cx
+            .debug_bounds("library-note-row")
+            .expect("note row is present in the library list");
+        cx.simulate_click(
+            point(bounds.left() + px(16.0), bounds.top() + px(16.0)),
+            Modifiers::default(),
+        );
+        view.read_with(cx, |view, _| {
+            assert!(
+                view.tabs
+                    .iter()
+                    .any(|tab| tab.kind == TabKind::Note(note_id))
+            );
+        });
+
+        drop(view);
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[gpui::test]
+    fn titlebar_search_and_window_controls_use_compact_widths(cx: &mut gpui::TestAppContext) {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let workspace = std::env::temp_dir().join(format!(
+            "hippo-titlebar-widths-{}-{stamp}",
+            std::process::id()
+        ));
+        let root = workspace.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| AppView::new(root, None, None, None, cx));
+        cx.run_until_parked();
+
+        let search = cx
+            .debug_bounds("title-search")
+            .expect("search command toggle is rendered");
+        let controls = cx
+            .debug_bounds("window-controls")
+            .expect("window actions are rendered");
+        assert!(
+            f32::from(search.size.width) < 130.0,
+            "search width was {}",
+            f32::from(search.size.width)
+        );
+        assert!(f32::from(controls.size.width) <= 126.0);
+
+        drop(view);
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
 }

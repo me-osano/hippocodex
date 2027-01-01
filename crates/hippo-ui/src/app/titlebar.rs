@@ -560,11 +560,13 @@ impl AppView {
 
         let search = div()
             .id("title-search")
+            .debug_selector(|| "title-search".to_owned())
             .cursor_pointer()
+            .flex_none()
             .flex()
             .items_center()
-            .gap_2()
-            .px_2()
+            .gap_1()
+            .px_1()
             .py_1()
             .rounded_md()
             .bg(theme().overlay(0.08))
@@ -576,14 +578,7 @@ impl AppView {
                 window.focus(&f, cx);
             }))
             .child(icon_el("search", 14.0))
-            .child("Search or run a command")
-            .child(
-                div()
-                    .px_1()
-                    .rounded_sm()
-                    .bg(theme().overlay(0.15))
-                    .child("Ctrl K"),
-            );
+            .child("Search");
 
         let notifications = div()
             .id("notifications-toggle")
@@ -626,9 +621,10 @@ impl AppView {
 
         let window_controls = div()
             .id("window-controls")
+            .debug_selector(|| "window-controls".to_owned())
             .flex()
             .items_center()
-            .gap_1()
+            .gap_0()
             .flex_none()
             .child(
                 div()
