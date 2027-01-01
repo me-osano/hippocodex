@@ -2,6 +2,7 @@
 //! window controls.
 use super::util::*;
 use super::*;
+use crate::tooltip::TipExt;
 
 impl AppView {
     pub(super) fn render_titlebar(
@@ -49,6 +50,9 @@ impl AppView {
                         .id(close_id)
                         .cursor_pointer()
                         .px_1()
+                        .rounded_sm()
+                        .hover(|s| s.bg(theme().overlay(0.18)))
+                        .tip("Close tab")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.close_tab(idx, window, cx);
@@ -64,6 +68,9 @@ impl AppView {
                 .cursor_pointer()
                 .px_2()
                 .py_1()
+                .rounded_md()
+                .hover(|s| s.bg(theme().overlay(0.10)))
+                .tip("New tab")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.activate_tab(0, window, cx);
                 }))
@@ -82,7 +89,9 @@ impl AppView {
                     .py_1()
                     .rounded_md()
                     .border_1()
-                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.35))
+                    .border_color(theme().overlay(0.35))
+                    .hover(|s| s.bg(theme().overlay(0.10)))
+                    .tip("Copy this preview into your library")
                     .text_sm()
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.add_active_to_library(window, cx);
@@ -112,6 +121,8 @@ impl AppView {
                     .py_1()
                     .border_1()
                     .rounded_md()
+                    .hover(|s| s.bg(theme().overlay(0.10)))
+                    .tip("Toggle sidebar")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_sidebar(cx);
                     }))
@@ -141,7 +152,9 @@ impl AppView {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .bg(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+                    .bg(theme().overlay(0.08))
+                    .hover(|s| s.bg(theme().overlay(0.16)))
+                    .tip_with_hint("Search or run a command", "Ctrl+K")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_palette(cx);
                         let f = this.focus.clone();
@@ -162,14 +175,20 @@ impl AppView {
                     .id("window-controls")
                     .flex()
                     .items_center()
+                    .gap_1()
                     .flex_none()
                     .child(
                         div()
                             .id("window-minimize")
                             .cursor_pointer()
-                            .px_3()
-                            .py_1()
-                            .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.12)))
+                            .w(px(42.0))
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_md()
+                            .hover(|s| s.bg(theme().overlay(0.12)))
+                            .tip("Minimize")
                             .on_click(cx.listener(|_this, _, window, _cx| {
                                 window.minimize_window();
                             }))
@@ -179,9 +198,18 @@ impl AppView {
                         div()
                             .id("window-maximize")
                             .cursor_pointer()
-                            .px_3()
-                            .py_1()
-                            .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.12)))
+                            .w(px(42.0))
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_md()
+                            .hover(|s| s.bg(theme().overlay(0.12)))
+                            .tip(if window.is_maximized() {
+                                "Restore"
+                            } else {
+                                "Maximize"
+                            })
                             .on_click(cx.listener(|_this, _, window, _cx| {
                                 window.zoom_window();
                             }))
@@ -198,9 +226,14 @@ impl AppView {
                         div()
                             .id("window-close")
                             .cursor_pointer()
-                            .px_3()
-                            .py_1()
-                            .hover(|s| s.bg(gpui::rgb(0xe81123)))
+                            .w(px(42.0))
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_md()
+                            .hover(|s| s.bg(theme().caption_close))
+                            .tip("Close")
                             .on_click(cx.listener(|_this, _, window, _cx| {
                                 window.remove_window();
                             }))

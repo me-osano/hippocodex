@@ -3,6 +3,7 @@
 //! the workspace store (`ui.font_family`, `pdf.supersample`).
 use super::util::*;
 use super::*;
+use crate::tooltip::TipExt;
 
 /// Load persisted UI preferences from a store: (font family, supersample).
 /// Supersample falls back to the env override, then the 1.5 default.
@@ -197,6 +198,8 @@ impl AppView {
                                             .px_2()
                                             .py_1()
                                             .rounded_md()
+                                            .hover(|s| s.bg(theme().overlay(0.10)))
+                                            .tip_with_hint("Close", "Esc")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.settings_open = false;
                                                 cx.notify();

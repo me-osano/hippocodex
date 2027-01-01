@@ -2,6 +2,7 @@
 //! recents, and the workspace switcher.
 use super::util::*;
 use super::*;
+use crate::tooltip::TipExt;
 
 impl AppView {
     pub(super) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -13,10 +14,12 @@ impl AppView {
             let rail_item =
                 |id: &str,
                  glyph: &str,
+                 tip: &str,
+                 hint: Option<&str>,
                  active: bool,
                  cx: &mut Context<Self>,
                  action: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-                    div()
+                    let base = div()
                         .id(id.to_string())
                         .cursor_pointer()
                         .size(px(40.0))
@@ -25,15 +28,25 @@ impl AppView {
                         .justify_center()
                         .rounded_md()
                         .bg(if active {
-                            gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                            theme().overlay(0.14)
                         } else {
-                            gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                            theme().overlay(0.0)
+                        })
+                        .hover(move |s| {
+                            s.bg(if active {
+                                theme().overlay(0.20)
+                            } else {
+                                theme().overlay(0.10)
+                            })
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             action(this, window, cx);
                         }))
-                        .child(icon_el(glyph, 18.0))
-                        .into_any()
+                        .child(icon_el(glyph, 18.0));
+                    match hint {
+                        Some(hint) => base.tip_with_hint(tip, hint).into_any(),
+                        None => base.tip(tip).into_any(),
+                    }
                 };
             return div()
                 .id("sidebar-rail")
@@ -51,6 +64,8 @@ impl AppView {
                 .child(rail_item(
                     "rail-open",
                     "↥",
+                    "Open Document…",
+                    Some("Ctrl+O"),
                     false,
                     cx,
                     Self::open_document_action,
@@ -58,6 +73,8 @@ impl AppView {
                 .child(rail_item(
                     "rail-home",
                     "⌂",
+                    "Home",
+                    None,
                     on_home,
                     cx,
                     Self::goto_home,
@@ -65,6 +82,8 @@ impl AppView {
                 .child(rail_item(
                     "rail-library",
                     "book",
+                    "Library",
+                    None,
                     on_library,
                     cx,
                     Self::goto_library,
@@ -72,6 +91,8 @@ impl AppView {
                 .child(rail_item(
                     "rail-import",
                     "plus",
+                    "Import…",
+                    None,
                     false,
                     cx,
                     |this, window, cx| {
@@ -82,6 +103,8 @@ impl AppView {
                 .child(rail_item(
                     "rail-trash",
                     "trash",
+                    "Trash",
+                    None,
                     on_trash,
                     cx,
                     Self::goto_trash,
@@ -89,6 +112,8 @@ impl AppView {
                 .child(rail_item(
                     "rail-workspace",
                     "user-circle",
+                    "Workspaces",
+                    None,
                     false,
                     cx,
                     |this, window, cx| {
@@ -102,6 +127,8 @@ impl AppView {
                 .child(rail_item(
                     "rail-settings",
                     "settings",
+                    "Settings",
+                    Some("Ctrl+,"),
                     self.settings_open,
                     cx,
                     Self::toggle_settings,
@@ -238,9 +265,10 @@ impl AppView {
             div()
                 .id("workspace-switcher")
                 .cursor_pointer()
+                .tip("Switch workspace")
                 .px_2()
                 .py_1()
-                .text_color(gpui::rgb(0x888888))
+                .text_color(theme().muted)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.ws_menu_open = !this.ws_menu_open;
                     if !this.ws_menu_open {

@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::tooltip::TipExt;
+
 impl ReaderView {
     /// Sidebar: outline (click-to-page) + thumbnails for pages around the
     /// current read position. Thumbnail jobs are only issued for that window,
@@ -85,6 +87,7 @@ impl ReaderView {
                 let row = div()
                     .id(format!("thumb-{ix}"))
                     .cursor_pointer()
+                    .tip(&format!("Go to page {}", ix + 1))
                     .flex()
                     .flex_col()
                     .gap_1()

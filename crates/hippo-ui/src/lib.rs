@@ -7,6 +7,7 @@ pub mod icons;
 pub mod notes_view;
 pub mod reader;
 pub mod single_instance;
+mod tooltip;
 
 pub use app::{AppView, workspace_dir};
 pub use fonts::{UI_FONT_FAMILY, register_fonts};

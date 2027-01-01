@@ -22,6 +22,7 @@ use hippo_core::NormRect;
 use hippo_pdf::{PdfDocument, PdfError, RawBitmap, SelectionInfo};
 
 use crate::theme;
+use crate::tooltip::TipExt;
 use image::{Frame, RgbaImage};
 
 const COLUMN_MARGIN: f32 = 48.0;
@@ -500,12 +501,15 @@ impl Render for ReaderView {
                                     .items_center()
                                     .gap_2()
                                     .p_2()
-                                    .text_color(gpui::white())
+                                    .text_color(theme().text)
                                     .child(
                                         div()
                                             .id("zoom-out")
                                             .cursor_pointer()
                                             .px_2()
+                                            .rounded_md()
+                                            .hover(|s| s.bg(theme().overlay(0.10)))
+                                            .tip_with_hint("Zoom out", "Ctrl+-")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 let z = this.zoom / 1.25;
                                                 this.set_zoom(z, cx);
@@ -518,6 +522,9 @@ impl Render for ReaderView {
                                             .id("zoom-in")
                                             .cursor_pointer()
                                             .px_2()
+                                            .rounded_md()
+                                            .hover(|s| s.bg(theme().overlay(0.10)))
+                                            .tip_with_hint("Zoom in", "Ctrl+=")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 let z = this.zoom * 1.25;
                                                 this.set_zoom(z, cx);
@@ -529,6 +536,9 @@ impl Render for ReaderView {
                                             .id("zoom-reset")
                                             .cursor_pointer()
                                             .px_2()
+                                            .rounded_md()
+                                            .hover(|s| s.bg(theme().overlay(0.10)))
+                                            .tip_with_hint("Reset zoom to 100%", "Ctrl+0")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.set_zoom(1.0, cx);
                                             }))

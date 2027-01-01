@@ -3,6 +3,7 @@
 //! with confirmed permanent deletion, and the notes panel.
 use super::util::*;
 use super::*;
+use crate::tooltip::TipExt;
 
 fn doc_meta(doc: &DocumentRecord) -> String {
     let mut parts = Vec::new();
@@ -206,19 +207,20 @@ impl AppView {
             .rounded_sm()
             .border_1()
             .border_color(if checked {
-                gpui::hsla(0.58, 0.7, 0.55, 0.9)
+                theme().check_on_border
             } else {
-                gpui::hsla(0.0, 0.0, 1.0, 0.30)
+                theme().overlay(0.30)
             })
             .bg(if checked {
-                gpui::hsla(0.58, 0.7, 0.5, 0.85)
+                theme().check_on
             } else {
-                gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                theme().overlay(0.0)
             })
             .flex()
             .items_center()
             .justify_center()
             .text_xs()
+            .tip(if checked { "Deselect" } else { "Select" })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.toggle_library_checked(id, cx);
