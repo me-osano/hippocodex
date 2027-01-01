@@ -1,8 +1,17 @@
 # hippo-bench
 
-> Placeholder — v0 lands in M1 (see `docs/PERFORMANCE.md`).
+Non-shipped headless engine bench (open / first render / scroll simulation /
+full text extraction over the spike corpus, JSON out). Window-level timings
+(startup-to-page, scroll frame times) still need the external black-box
+harness described in `docs/PERFORMANCE.md` — this crate measures the Hayro
+engine only.
 
-Non-shipped benchmark harness: black-box startup/scroll timings (fresh
-profile, timed externally) + in-process timings as JSON for regression
-diffing. Nightly CI job; >20% budget regression fails nightly.
-First baseline output goes to `docs/perf/` with date/machine/corpus.
+```sh
+cargo run --release -p hippo-bench -- --out docs/perf/baseline.json
+cargo run --release -p hippo-bench -- --strict   # exit 1 if over budget
+```
+
+Corpus roles: `01` text+outline · `15` text-dense · `06` large-format
+(+ tile stress) · `07` many-pages (800 pp) · `12` CMYK. Budgets come from
+`docs/PERFORMANCE.md`; the first recorded baseline lives in `docs/perf/`
+with date/machine notes. Nightly CI wiring is owed (see TODO M1).

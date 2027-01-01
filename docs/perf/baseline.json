@@ -1,0 +1,80 @@
+{
+  "generated_at_unix": 1798778135,
+  "scroll_pages_per_doc": 30,
+  "budgets_ms": {
+    "render_first": 250.0,
+    "scroll_per_page": 16.7
+  },
+  "corpus": [
+    {
+      "file": "01-text-outline.pdf",
+      "bytes": 2776,
+      "pages": 3,
+      "open_ms": 0.92754,
+      "render_first_ms": 13.707914,
+      "render_first_scale": 2.0,
+      "tile_ms": null,
+      "scroll_pages_rendered": 3,
+      "scroll_ms": 12.600004,
+      "scroll_per_page_ms": 4.200001333333334,
+      "extract_all_ms": 0.91382,
+      "text_chars": 231
+    },
+    {
+      "file": "15-text-dense.pdf",
+      "bytes": 6384,
+      "pages": 6,
+      "open_ms": 0.28262,
+      "render_first_ms": 14.672594,
+      "render_first_scale": 2.0,
+      "tile_ms": null,
+      "scroll_pages_rendered": 6,
+      "scroll_ms": 53.845985,
+      "scroll_per_page_ms": 8.974330833333333,
+      "extract_all_ms": 61.489488,
+      "text_chars": 24930
+    },
+    {
+      "file": "06-large-format.pdf",
+      "bytes": 2199,
+      "pages": 2,
+      "open_ms": 0.10019,
+      "render_first_ms": 30.175359,
+      "render_first_scale": 1.0,
+      "tile_ms": 4.314231,
+      "scroll_pages_rendered": 2,
+      "scroll_ms": 10.735823,
+      "scroll_per_page_ms": 5.3679115,
+      "extract_all_ms": 1.421611,
+      "text_chars": 330
+    },
+    {
+      "file": "07-many-pages.pdf",
+      "bytes": 381930,
+      "pages": 800,
+      "open_ms": 6.058082000000001,
+      "render_first_ms": 5.790342000000001,
+      "render_first_scale": 2.0,
+      "tile_ms": null,
+      "scroll_pages_rendered": 30,
+      "scroll_ms": 107.981512,
+      "scroll_per_page_ms": 3.599383733333333,
+      "extract_all_ms": 155.166165,
+      "text_chars": 24692
+    },
+    {
+      "file": "12-cmyk.pdf",
+      "bytes": 1488,
+      "pages": 1,
+      "open_ms": 0.10822000000000001,
+      "render_first_ms": 27.153988000000002,
+      "render_first_scale": 2.0,
+      "tile_ms": null,
+      "scroll_pages_rendered": 1,
+      "scroll_ms": 4.720432,
+      "scroll_per_page_ms": 4.720432,
+      "extract_all_ms": 0.56054,
+      "text_chars": 75
+    }
+  ]
+}

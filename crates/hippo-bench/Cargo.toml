@@ -1,0 +1,18 @@
+[package]
+name = "hippo-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "hippo-bench"
+path = "src/main.rs"
+
+[dependencies]
+hippo-pdf = { path = "../hippo-pdf" }
+serde_json = "1"

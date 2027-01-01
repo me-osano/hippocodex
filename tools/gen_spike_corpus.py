@@ -174,4 +174,32 @@ for off in offsets:
 pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs2) + 1, xref)
 (OUT / "11-form-needappearances.pdf").write_bytes(bytes(pdf))
 
+# --- 12 CMYK colour: filled rects + text in DeviceCMYK (Hayro colour-path probe) ---
+c = canvas.Canvas(str(OUT / "12-cmyk.pdf"), pagesize=LETTER)
+c.setTitle("Spike CMYK")
+for (cm, yy, label) in [
+    ((1, 0.5, 0, 0.2), 620, "CMYK rich blue needle-spike-42"),
+    ((0, 1, 0.9, 0.1), 520, "CMYK magenta-red"),
+    ((0.2, 0.3, 1, 0), 420, "CMYK yellow"),
+    ((0, 0, 0, 1), 320, "CMYK black text"),
+]:
+    c.setFillColorCMYK(*cm)
+    c.rect(72, yy, 468, 60, stroke=0, fill=1)
+    c.setFont("Helvetica", 14)
+    c.drawString(84, yy + 24, label)
+c.showPage()
+c.save()
+
+# --- 15 text-dense: 6 pages x 48 lines (glyph-cache / scroll stress) ---
+c = canvas.Canvas(str(OUT / "15-text-dense.pdf"), pagesize=LETTER)
+c.setTitle("Spike text dense")
+words = "alpha bravo charlie delta echo foxtrot golf hotel needle-spike-42".split()
+for page in range(6):
+    c.setFont("Helvetica", 8)
+    for line in range(48):
+        text = " ".join(words[(line + i) % len(words)] for i in range(11))
+        c.drawString(48, 740 - line * 15, f"p{page + 1}l{line:02d} {text}")
+    c.showPage()
+c.save()
+
 print("wrote:", sorted(p.name for p in OUT.glob("*.pdf")))

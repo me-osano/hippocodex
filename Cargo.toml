@@ -9,6 +9,7 @@ members = [
     "crates/hippo-pdf",
     "crates/hippo-ui",
     "crates/hippo-theme",
+    "crates/hippo-bench",
     "crates/hippo-store",
     "crates/hippo-cli",
 ]
