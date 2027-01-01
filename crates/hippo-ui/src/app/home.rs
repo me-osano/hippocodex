@@ -17,10 +17,10 @@ impl AppView {
             .flex_col()
             .gap_4()
             .p_6()
-            .text_color(gpui::white())
+            .text_color(theme().text)
             .overflow_y_scroll()
             .track_scroll(&self.home_scroll)
-            .child(div().text_color(gpui::rgb(0x888888)).child("Welcome"))
+            .child(div().text_color(theme().muted).child("Welcome"))
             .child(
                 div()
                     .text_2xl()
@@ -30,7 +30,7 @@ impl AppView {
             .child(
                 div()
                     .w(px(560.0))
-                    .text_color(gpui::rgb(0xaaaaaa))
+                    .text_color(theme().subtle_text)
                     .child("Open a paper, a chapter, or a page of notes. Hippocodex renders it here, on this device, without uploading a word."),
             )
             .child(
@@ -38,7 +38,7 @@ impl AppView {
                     .id("home-open")
                     .cursor_pointer()
                     .border_1()
-                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.18))
+                    .border_color(theme().overlay(0.18))
                     .rounded_lg()
                     .p_4()
                     .flex()
@@ -51,7 +51,7 @@ impl AppView {
                     .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child("Open a document"))
                     .child(
                         div()
-                            .text_color(gpui::rgb(0x888888))
+                            .text_color(theme().muted)
                             .child("Choose a file, or drop one anywhere in this window"),
                     )
                     .child({
@@ -82,7 +82,7 @@ impl AppView {
                     .child("+ Import into your library")
                     .child(
                         div()
-                            .text_color(gpui::rgb(0x888888))
+                            .text_color(theme().muted)
                             .child("Keep an immutable copy on this device"),
                     ),
             );
@@ -101,7 +101,7 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .text_color(gpui::rgb(0x888888))
+                            .text_color(theme().muted)
                             .child("Pick up where you left off"),
                     ),
             );
@@ -116,7 +116,7 @@ impl AppView {
                         .w(px(220.0))
                         .p_2()
                         .border_1()
-                        .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                        .border_color(theme().overlay(0.12))
                         .rounded_lg()
                         .flex()
                         .flex_col()
@@ -133,18 +133,13 @@ impl AppView {
                             24.0,
                         ))
                         .child(div().overflow_hidden().child(doc_primary_name(doc)))
+                        .child(div().text_color(theme().muted).text_sm().child(format!(
+                            "{kind_label} · {} page(s)",
+                            doc.page_count.unwrap_or(0)
+                        )))
                         .child(
                             div()
-                                .text_color(gpui::rgb(0x888888))
-                                .text_sm()
-                                .child(format!(
-                                    "{kind_label} · {} page(s)",
-                                    doc.page_count.unwrap_or(0)
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_color(gpui::rgb(0x888888))
+                                .text_color(theme().muted)
                                 .text_sm()
                                 .child("In your library"),
                         ),
@@ -155,7 +150,7 @@ impl AppView {
 
         col.child(
             div()
-                .text_color(gpui::rgb(0x888888))
+                .text_color(theme().muted)
                 .text_sm()
                 .child("Local identity only. No uploads. No telemetry."),
         )

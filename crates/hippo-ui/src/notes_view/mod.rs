@@ -20,6 +20,8 @@ use hippo_notes::history::History;
 use hippo_notes::position::{doc_size, path_open_pos, resolve};
 use hippo_notes::selection::Selection;
 
+use crate::theme;
+
 type SharedStore = Arc<std::sync::Mutex<hippo_store::Store>>;
 
 pub struct NotesView {

@@ -1,10 +1,11 @@
 # hippo-theme
 
-> Placeholder — crate lands in M1/M2.
+Colour tokens for the GPUI shell: the only crate allowed colour literals
+(enforced by `scripts/check_source.py`, Kitab-style).
 
-Colour tokens, theme definitions (JSON, user-overridable), accent/contrast
-maths, density. **The only crate allowed colour literals** — enforced by the
-source-hygiene CI script (TESTING.md), Kitab-style.
-
-Consumers read tokens at paint time (gpui-pdf's theme-closure pattern) so
-theme switching is live and per-window, with no push notifications.
+`Theme::dark()` is the built-in palette (extracted verbatim from the
+shell's original hard-coded colours). Views read tokens at paint time via
+`crate::theme()` in `hippo-ui` (alpha overlays: `theme().overlay(a)`;
+scrims: `theme().scrim(a)`), so a light theme later is a value swap, not a
+call-site sweep. JSON/user-overridable themes and density tokens are owed
+when a second theme lands.

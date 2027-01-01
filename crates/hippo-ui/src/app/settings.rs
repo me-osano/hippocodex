@@ -107,7 +107,7 @@ impl AppView {
             .gap_1()
             .p_3()
             .border_r_1()
-            .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08));
+            .border_color(theme().overlay(0.08));
         rail = rail.child(
             div()
                 .px_2()
@@ -143,7 +143,7 @@ impl AppView {
             .left_0()
             .right_0()
             .bottom_0()
-            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.55))
+            .bg(theme().scrim(0.55))
             .flex()
             .items_center()
             .justify_center()
@@ -160,9 +160,9 @@ impl AppView {
                     .flex_row()
                     .rounded_lg()
                     .border_1()
-                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.12))
-                    .bg(gpui::rgb(0x1e1e1e))
-                    .text_color(gpui::white())
+                    .border_color(theme().overlay(0.12))
+                    .bg(theme().surface)
+                    .text_color(theme().text)
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.stop_propagation();
                     }))
@@ -182,7 +182,7 @@ impl AppView {
                                     .px_4()
                                     .py_3()
                                     .border_b_1()
-                                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+                                    .border_color(theme().overlay(0.08))
                                     .child(
                                         div()
                                             .flex_1()
@@ -234,9 +234,9 @@ impl AppView {
             .py_1()
             .rounded_md()
             .bg(if active {
-                gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                theme().overlay(0.14)
             } else {
-                gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                theme().overlay(0.0)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.settings_tab = tab;
@@ -262,14 +262,14 @@ impl AppView {
             .rounded_md()
             .border_1()
             .border_color(if active {
-                gpui::hsla(0.0, 0.0, 1.0, 0.35)
+                theme().overlay(0.35)
             } else {
-                gpui::hsla(0.0, 0.0, 1.0, 0.12)
+                theme().overlay(0.12)
             })
             .bg(if active {
-                gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                theme().overlay(0.14)
             } else {
-                gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                theme().overlay(0.0)
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 action(this, window, cx);
@@ -349,7 +349,7 @@ impl AppView {
                     .px_2()
                     .py_1()
                     .text_sm()
-                    .text_color(gpui::rgb(0x888888))
+                    .text_color(theme().muted)
                     .child("HIPPO_PDF_SUPERSAMPLE is set in the environment and overrides this."),
             );
         }
@@ -372,9 +372,9 @@ impl AppView {
                     .py_2()
                     .rounded_md()
                     .bg(if is_active {
-                        gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                        theme().overlay(0.14)
                     } else {
-                        gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                        theme().overlay(0.0)
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.switch_workspace(&wid, window, cx);
@@ -388,13 +388,13 @@ impl AppView {
                     .child(
                         div()
                             .flex_1()
-                            .text_color(gpui::rgb(0x888888))
+                            .text_color(theme().muted)
                             .child(info.dir.display().to_string()),
                     )
                     .child(if info.is_default {
                         div()
                             .text_sm()
-                            .text_color(gpui::rgb(0x888888))
+                            .text_color(theme().muted)
                             .child("(default library)")
                             .into_any()
                     } else {
@@ -410,7 +410,7 @@ impl AppView {
                         .px_2()
                         .py_1()
                         .rounded_md()
-                        .bg(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                        .bg(theme().overlay(0.12))
                         .child(if self.ws_name_input.is_empty() {
                             "Workspace name…".to_string()
                         } else {
@@ -421,7 +421,7 @@ impl AppView {
                     div()
                         .px_2()
                         .text_sm()
-                        .text_color(gpui::rgb(0x888888))
+                        .text_color(theme().muted)
                         .child("Enter to create · Esc to cancel"),
                 );
         } else {
@@ -459,13 +459,9 @@ impl AppView {
                     .px_2()
                     .py_2()
                     .border_b_1()
-                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+                    .border_color(theme().overlay(0.08))
                     .child(div().flex_1().child(label.to_string()))
-                    .child(
-                        div()
-                            .text_color(gpui::rgb(0x888888))
-                            .child(binding.to_string()),
-                    ),
+                    .child(div().text_color(theme().muted).child(binding.to_string())),
             );
         }
         col.into_any()
@@ -506,9 +502,9 @@ impl AppView {
                     .px_2()
                     .py_2()
                     .border_b_1()
-                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+                    .border_color(theme().overlay(0.08))
                     .child(div().w(px(180.0)).flex_none().child(label))
-                    .child(div().text_color(gpui::rgb(0xcccccc)).child(value)),
+                    .child(div().text_color(theme().soft_text).child(value)),
             );
         }
         col.into_any()
@@ -529,13 +525,13 @@ impl AppView {
             .child(
                 div()
                     .text_sm()
-                    .text_color(gpui::rgb(0x888888))
+                    .text_color(theme().muted)
                     .child("Native GPUI document reader — Hayro PDF engine, SQLite library."),
             )
             .child(
                 div()
                     .text_sm()
-                    .text_color(gpui::rgb(0x888888))
+                    .text_color(theme().muted)
                     .child("Licence: MIT OR Apache-2.0"),
             )
             .into_any()
@@ -551,7 +547,7 @@ fn setting_row(label: &str, desc: &str, control: AnyElement) -> AnyElement {
         .px_2()
         .py_3()
         .border_b_1()
-        .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+        .border_color(theme().overlay(0.08))
         .child(
             div()
                 .flex_1()
@@ -562,7 +558,7 @@ fn setting_row(label: &str, desc: &str, control: AnyElement) -> AnyElement {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(gpui::rgb(0x888888))
+                        .text_color(theme().muted)
                         .child(desc.to_string()),
                 ),
         )

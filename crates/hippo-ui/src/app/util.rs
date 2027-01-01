@@ -8,7 +8,7 @@ pub(super) fn icon_el(name: &str, size: f32) -> AnyElement {
         .path(crate::icons::icon(name))
         .w(px(size))
         .h(px(size))
-        .text_color(gpui::white())
+        .text_color(theme().text)
         .into_any()
 }
 

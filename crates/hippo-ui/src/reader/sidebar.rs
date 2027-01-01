@@ -22,7 +22,7 @@ impl ReaderView {
             .flex_col()
             .gap_1()
             .p_2()
-            .text_color(gpui::white())
+            .text_color(theme().text)
             .overflow_y_scroll()
             .track_scroll(&self.sidebar_scroll);
 
@@ -44,7 +44,7 @@ impl ReaderView {
                         }));
                     col.child(row)
                 } else {
-                    col.child(row.text_color(gpui::rgb(0x888888)))
+                    col.child(row.text_color(theme().muted))
                 };
             }
         }
@@ -74,8 +74,8 @@ impl ReaderView {
                     None => div()
                         .w(px(THUMB_WIDTH))
                         .h(px(thumb_h))
-                        .bg(gpui::white())
-                        .text_color(gpui::black())
+                        .bg(theme().page_bg)
+                        .text_color(theme().page_fg)
                         .flex()
                         .items_center()
                         .justify_center()

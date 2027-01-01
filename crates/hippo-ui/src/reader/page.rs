@@ -97,7 +97,7 @@ impl ReaderView {
                                 None => div()
                                     .w(px(tw * disp))
                                     .h(px(th * disp))
-                                    .bg(gpui::white())
+                                    .bg(theme().page_bg)
                                     .into_any(),
                             };
                             stack = stack.child(
@@ -111,7 +111,7 @@ impl ReaderView {
                     }
                 }
                 None => {
-                    stack = stack.child(div().w(px(page_w)).h(px(page_h)).bg(gpui::white()));
+                    stack = stack.child(div().w(px(page_w)).h(px(page_h)).bg(theme().page_bg));
                 }
             }
         } else {
@@ -121,8 +121,8 @@ impl ReaderView {
                 None => div()
                     .w(px(page_w))
                     .h(px(page_h))
-                    .bg(gpui::white())
-                    .text_color(gpui::black())
+                    .bg(theme().page_bg)
+                    .text_color(theme().page_fg)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -192,9 +192,9 @@ impl ReaderView {
                         .w(px(rect.w * page_w))
                         .h(px(rect.h * page_h))
                         .bg(if current {
-                            gpui::hsla(0.12, 1.0, 0.55, 0.55)
+                            theme().find_current
                         } else {
-                            gpui::hsla(0.16, 1.0, 0.65, 0.35)
+                            theme().find_other
                         }),
                 );
             }
@@ -205,10 +205,10 @@ impl ReaderView {
                 continue;
             }
             let color = match rec.color.as_str() {
-                "red" => gpui::hsla(0.0, 1.0, 0.6, 0.35),
-                "green" => gpui::hsla(0.33, 1.0, 0.6, 0.35),
-                "blue" => gpui::hsla(0.58, 0.9, 0.65, 0.35),
-                _ => gpui::hsla(0.16, 1.0, 0.6, 0.35),
+                "red" => theme().mark_red,
+                "green" => theme().mark_green,
+                "blue" => theme().mark_blue,
+                _ => theme().mark_yellow,
             };
             for rect in rects {
                 stack = stack.child(
@@ -233,7 +233,7 @@ impl ReaderView {
                             .top(px(rect.y * page_h))
                             .w(px(rect.w * page_w))
                             .h(px(rect.h * page_h))
-                            .bg(gpui::hsla(0.58, 0.8, 0.6, 0.35)),
+                            .bg(theme().sel_done),
                     );
                 }
             } else if let (Some(a), Some(b)) = (self.sel_anchor, self.sel_current) {

@@ -20,9 +20,12 @@ use gpui::{
 };
 use hippo_core::NormRect;
 use hippo_pdf::{PdfDocument, PdfError, RawBitmap, SelectionInfo};
+
+use crate::theme;
 use image::{Frame, RgbaImage};
 
 const COLUMN_MARGIN: f32 = 48.0;
+/// Horizontal gap between the two pages of a spread.
 const KEEP_ABOVE: usize = 3;
 const KEEP_BELOW: usize = 12;
 const THUMB_WIDTH: f32 = 160.0;
@@ -329,7 +332,7 @@ impl Render for ReaderView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(gpui::white())
+                .text_color(theme().text)
                 .child("Loading PDF...")
                 .into_any(),
             LoadState::Locked => div()
@@ -337,7 +340,7 @@ impl Render for ReaderView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(gpui::white())
+                .text_color(theme().text)
                 .child("Password required")
                 .into_any(),
             LoadState::Failed(msg) => div()
@@ -345,7 +348,7 @@ impl Render for ReaderView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(gpui::white())
+                .text_color(theme().text)
                 .child(msg.clone())
                 .into_any(),
             LoadState::Ready(_) => {
@@ -554,7 +557,7 @@ impl Render for ReaderView {
                                     )
                                     .child(
                                         div()
-                                            .text_color(gpui::rgb(0x888888))
+                                            .text_color(theme().muted)
                                             .child(self.mark_status.clone().unwrap_or_default()),
                                     ),
                             )
@@ -571,13 +574,13 @@ impl Render for ReaderView {
                                     .items_center()
                                     .gap_2()
                                     .p_2()
-                                    .text_color(gpui::white())
+                                    .text_color(theme().text)
                                     .child("Find:")
                                     .child(
                                         div()
                                             .min_w(px(200.0))
                                             .px_2()
-                                            .bg(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                                            .bg(theme().overlay(0.12))
                                             .child(self.find_query.clone()),
                                     )
                                     .child(count_text)

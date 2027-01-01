@@ -13,3 +13,10 @@ pub use fonts::{UI_FONT_FAMILY, register_fonts};
 pub use icons::{Assets, DocIconStyle, doc_icon_for_filename, icon};
 pub use notes_view::NotesView;
 pub use reader::ReaderView;
+
+/// Active colour tokens (paint-time read; the built-in dark theme today).
+/// Colour literals belong in `hippo-theme` — `scripts/check_source.py`
+/// rejects them anywhere else.
+pub(crate) fn theme() -> hippo_theme::Theme {
+    hippo_theme::Theme::dark()
+}

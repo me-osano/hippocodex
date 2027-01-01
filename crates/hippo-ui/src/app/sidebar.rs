@@ -46,8 +46,8 @@ impl AppView {
                 .gap_2()
                 .py_2()
                 .border_r_1()
-                .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
-                .text_color(gpui::white())
+                .border_color(theme().overlay(0.08))
+                .text_color(theme().text)
                 .child(rail_item(
                     "rail-open",
                     "↥",
@@ -55,7 +55,13 @@ impl AppView {
                     cx,
                     Self::open_document_action,
                 ))
-                .child(rail_item("rail-home", "⌂", on_home, cx, Self::goto_home))
+                .child(rail_item(
+                    "rail-home",
+                    "⌂",
+                    on_home,
+                    cx,
+                    Self::goto_home,
+                ))
                 .child(rail_item(
                     "rail-library",
                     "book",
@@ -112,8 +118,8 @@ impl AppView {
             .gap_1()
             .p_2()
             .border_r_1()
-            .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
-            .text_color(gpui::white())
+            .border_color(theme().overlay(0.08))
+            .text_color(theme().text)
             .child(self.nav_row("nav-home".into(), "Home", on_home, cx, Self::goto_home))
             .child(self.nav_row(
                 "nav-library".into(),
@@ -131,12 +137,7 @@ impl AppView {
                 Self::open_document_action,
             ))
             .child(div().py_1().child("Recent"))
-            .child(
-                div()
-                    .px_2()
-                    .text_color(gpui::rgb(0x888888))
-                    .child("Documents"),
-            );
+            .child(div().px_2().text_color(theme().muted).child("Documents"));
         for doc in self.docs.iter().take(8) {
             let doc_id = doc.id;
             col = col.child(
@@ -170,12 +171,7 @@ impl AppView {
         }
         col = col.child(div().flex_1());
         if self.ws_menu_open {
-            col = col.child(
-                div()
-                    .px_2()
-                    .text_color(gpui::rgb(0x888888))
-                    .child("Workspaces"),
-            );
+            col = col.child(div().px_2().text_color(theme().muted).child("Workspaces"));
             for info in self.registry.list().to_vec() {
                 let wid = info.id.clone();
                 let is_active = info.id == self.registry.active_id();
@@ -187,9 +183,9 @@ impl AppView {
                         .py_1()
                         .rounded_md()
                         .bg(if is_active {
-                            gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                            theme().overlay(0.14)
                         } else {
-                            gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                            theme().overlay(0.0)
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.switch_workspace(&wid, window, cx);
@@ -207,7 +203,7 @@ impl AppView {
                         .id("ws-name-input")
                         .px_2()
                         .py_1()
-                        .bg(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                        .bg(theme().overlay(0.12))
                         .child(if self.ws_name_input.is_empty() {
                             "Workspace name…".to_string()
                         } else {

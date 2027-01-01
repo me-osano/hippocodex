@@ -29,9 +29,9 @@ impl AppView {
                 .rounded_md()
                 .text_sm()
                 .bg(if active {
-                    gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                    theme().overlay(0.14)
                 } else {
-                    gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                    theme().overlay(0.0)
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.activate_tab(idx, window, cx);
@@ -101,9 +101,9 @@ impl AppView {
             .py_1()
             .flex_none()
             .border_b_1()
-            .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
-            .bg(gpui::hsla(0.0, 0.0, 1.0, 0.03))
-            .text_color(gpui::white())
+            .border_color(theme().overlay(0.08))
+            .bg(theme().overlay(0.03))
+            .text_color(theme().text)
             .child(
                 div()
                     .id("brand-toggle")
@@ -153,7 +153,7 @@ impl AppView {
                         div()
                             .px_1()
                             .rounded_sm()
-                            .bg(gpui::hsla(0.0, 0.0, 1.0, 0.15))
+                            .bg(theme().overlay(0.15))
                             .child("Ctrl K"),
                     ),
             )
@@ -227,9 +227,9 @@ impl AppView {
             .py_1()
             .rounded_md()
             .bg(if active {
-                gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                theme().overlay(0.14)
             } else {
-                gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                theme().overlay(0.0)
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 action(this, window, cx);

@@ -35,7 +35,7 @@ impl Render for NotesView {
             .size_full()
             .flex()
             .flex_col()
-            .text_color(gpui::white())
+            .text_color(theme().text)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let ks = &event.keystroke;
@@ -141,7 +141,7 @@ impl Render for NotesView {
                     )
                     .child(
                         div()
-                            .text_color(gpui::rgb(0x888888))
+                            .text_color(theme().muted)
                             .child(self.status.clone().unwrap_or_default()),
                     ),
             )
@@ -253,7 +253,7 @@ fn render_block(
         }
         NodeKind::CodeBlock => div()
             .p_2()
-            .bg(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+            .bg(theme().overlay(0.08))
             .font_family("monospace")
             .child(inline_render(view, node, is_cursor, cursor_char, path))
             .into_any(),
@@ -264,7 +264,7 @@ fn render_block(
                 .gap_2()
                 .pl_3()
                 .border_l_1()
-                .border_color(gpui::rgb(0x666666));
+                .border_color(theme().faint_line);
             for (i, child) in node.content.iter().enumerate() {
                 let mut p = path.to_vec();
                 p.push(i);
@@ -353,7 +353,7 @@ fn render_block(
                         .gap_1()
                         .p_1()
                         .border_1()
-                        .border_color(gpui::rgb(0x444444));
+                        .border_color(theme().line);
                     for (k, child) in cell.content.iter().enumerate() {
                         let mut cpp = cp.clone();
                         cpp.push(k);
@@ -384,10 +384,7 @@ fn render_block(
             }
             col.into_any()
         }
-        NodeKind::HorizontalRule => div()
-            .h(px(1.0))
-            .bg(gpui::hsla(0.0, 0.0, 1.0, 0.25))
-            .into_any(),
+        NodeKind::HorizontalRule => div().h(px(1.0)).bg(theme().overlay(0.25)).into_any(),
         NodeKind::MathBlock => {
             let latex = match node.attrs.get("latex") {
                 Some(AttrValue::Str(s)) => s.clone(),
@@ -405,7 +402,7 @@ fn render_block(
                     .and_then(|s| s.as_str())
                     .unwrap_or("");
                 div()
-                    .text_color(gpui::rgb(0x888888))
+                    .text_color(theme().muted)
                     .child(src.to_string())
                     .into_any()
             } else if ty == "footnoteDefinition" {

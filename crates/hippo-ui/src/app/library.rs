@@ -36,14 +36,14 @@ where
         .text_sm()
         .border_1()
         .border_color(if active {
-            gpui::hsla(0.0, 0.0, 1.0, 0.35)
+            theme().overlay(0.35)
         } else {
-            gpui::hsla(0.0, 0.0, 1.0, 0.10)
+            theme().overlay(0.10)
         })
         .bg(if active {
-            gpui::hsla(0.0, 0.0, 1.0, 0.14)
+            theme().overlay(0.14)
         } else {
-            gpui::hsla(0.0, 0.0, 1.0, 0.0)
+            theme().overlay(0.0)
         })
         .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
         .child(label.to_string())
@@ -70,14 +70,14 @@ where
         .border_1()
         .text_sm()
         .text_color(if danger {
-            gpui::rgb(0xfca5a5)
+            theme().danger_text
         } else {
-            gpui::rgb(0xffffff)
+            theme().text
         })
         .border_color(if danger {
-            gpui::hsla(0.0, 0.7, 0.6, 0.45)
+            theme().danger_border
         } else {
-            gpui::hsla(0.0, 0.0, 1.0, 0.18)
+            theme().overlay(0.18)
         })
         .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
         .child(label.to_string())
@@ -235,12 +235,9 @@ impl AppView {
                 .px_2()
                 .py_1()
                 .rounded_md()
-                .bg(gpui::hsla(0.0, 0.0, 1.0, 0.12))
+                .bg(theme().overlay(0.12))
                 .child(if self.library_rename_draft.is_empty() {
-                    div()
-                        .text_color(gpui::rgb(0x888888))
-                        .child("Title…")
-                        .into_any()
+                    div().text_color(theme().muted).child("Title…").into_any()
                 } else {
                     div().child(self.library_rename_draft.clone()).into_any()
                 })
@@ -257,7 +254,7 @@ impl AppView {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(gpui::rgb(0x888888))
+                        .text_color(theme().muted)
                         .child(doc_meta(doc)),
                 )
                 .into_any()
@@ -271,7 +268,7 @@ impl AppView {
             .px_2()
             .py_2()
             .rounded_md()
-            .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.06)))
+            .hover(|s| s.bg(theme().overlay(0.06)))
             .child(self.library_checkbox(doc.id, cx))
             .child(doc_icon_img(
                 crate::icons::doc_icon_for_filename(
@@ -294,7 +291,7 @@ impl AppView {
                     .px_1()
                     .py_1()
                     .text_sm()
-                    .text_color(gpui::rgb(0x888888))
+                    .text_color(theme().muted)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.library_rename = Some(doc_id);
@@ -361,8 +358,8 @@ impl AppView {
             .gap_2()
             .rounded_lg()
             .border_1()
-            .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.08))
-            .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.06)))
+            .border_color(theme().overlay(0.08))
+            .hover(|s| s.bg(theme().overlay(0.06)))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_document(doc_id, None, window, cx);
@@ -386,7 +383,7 @@ impl AppView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(gpui::rgb(0x888888))
+                    .text_color(theme().muted)
                     .child(doc_meta(doc)),
             );
 
@@ -483,7 +480,7 @@ impl AppView {
             .left_0()
             .right_0()
             .bottom_0()
-            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.55))
+            .bg(theme().scrim(0.55))
             .flex()
             .items_center()
             .justify_center()
@@ -501,16 +498,16 @@ impl AppView {
                     .p_5()
                     .rounded_lg()
                     .border_1()
-                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.12))
-                    .bg(gpui::rgb(0x1e1e1e))
-                    .text_color(gpui::white())
+                    .border_color(theme().overlay(0.12))
+                    .bg(theme().surface)
+                    .text_color(theme().text)
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.stop_propagation();
                     }))
                     .child(
                         div()
                             .text_sm()
-                            .text_color(gpui::rgb(0x888888))
+                            .text_color(theme().muted)
                             .child(eyebrow.to_string()),
                     )
                     .child(
@@ -522,7 +519,7 @@ impl AppView {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(gpui::rgb(0xaaaaaa))
+                            .text_color(theme().subtle_text)
                             .child(body.to_string()),
                     )
                     .child(
@@ -549,7 +546,7 @@ impl AppView {
                                     .py_1()
                                     .rounded_md()
                                     .text_sm()
-                                    .bg(gpui::rgb(0xb91c1c))
+                                    .bg(theme().danger_bg)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.run_library_confirm(window, cx);
                                     }))
@@ -584,12 +581,7 @@ impl AppView {
             } else {
                 "Hippocodex Library"
             }))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(gpui::rgb(0x888888))
-                    .child(count_label),
-            )
+            .child(div().text_sm().text_color(theme().muted).child(count_label))
             .child(div().flex_1());
         if !searching {
             header = header
@@ -678,7 +670,7 @@ impl AppView {
                     .py_1()
                     .rounded_md()
                     .border_1()
-                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.20))
+                    .border_color(theme().overlay(0.20))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_document_action(window, cx);
                     }))
@@ -690,7 +682,7 @@ impl AppView {
             .flex_col()
             .gap_2()
             .p_4()
-            .text_color(gpui::white())
+            .text_color(theme().text)
             .child(header)
             .child(
                 div()
@@ -702,8 +694,8 @@ impl AppView {
                     .py_1()
                     .rounded_md()
                     .border_1()
-                    .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.15))
-                    .bg(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+                    .border_color(theme().overlay(0.15))
+                    .bg(theme().overlay(0.08))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.search_active = true;
                         cx.notify();
@@ -719,7 +711,7 @@ impl AppView {
             col = col.child(
                 div()
                     .text_sm()
-                    .text_color(gpui::rgb(0xaaaaaa))
+                    .text_color(theme().subtle_text)
                     .child(status.clone()),
             );
         }
@@ -756,7 +748,7 @@ impl AppView {
                 .px_3()
                 .py_2()
                 .rounded_md()
-                .bg(gpui::hsla(0.0, 0.0, 1.0, 0.08))
+                .bg(theme().overlay(0.08))
                 .child(div().flex_none().child(format!("{n} selected")));
             if self.library_trash {
                 let ids_restore = checked_ids.clone();
@@ -832,7 +824,7 @@ impl AppView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(gpui::rgb(0x888888))
+                        .text_color(theme().muted)
                         .child(format!("No results for “{}”", self.query)),
                 );
             }
@@ -857,7 +849,7 @@ impl AppView {
                         .px_2()
                         .py_2()
                         .rounded_md()
-                        .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.06)))
+                        .hover(|s| s.bg(theme().overlay(0.06)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_document(doc_id, page.map(|p| p as usize), window, cx);
                         }))
@@ -899,7 +891,7 @@ impl AppView {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(gpui::rgb(0x888888))
+                        .text_color(theme().muted)
                         .child(format!("{} notes", self.notes_list.len())),
                 )
                 .child(div().flex_1())
@@ -911,7 +903,7 @@ impl AppView {
                         .py_1()
                         .rounded_md()
                         .border_1()
-                        .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.25))
+                        .border_color(theme().overlay(0.25))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.create_note(window, cx);
                         }))
@@ -929,7 +921,7 @@ impl AppView {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .hover(|s| s.bg(gpui::hsla(0.0, 0.0, 1.0, 0.06)))
+                    .hover(|s| s.bg(theme().overlay(0.06)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_note(note.id, window, cx);
                     }))
@@ -941,7 +933,7 @@ impl AppView {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(gpui::rgb(0x888888))
+                            .text_color(theme().muted)
                             .child(format!("rev {}", note.revision)),
                     ),
             );
@@ -981,7 +973,7 @@ impl AppView {
                     .child("No documents in your library yet"),
             )
             .child(
-                div().text_sm().text_color(gpui::rgb(0x888888)).child(
+                div().text_sm().text_color(theme().muted).child(
                     "Import files to search and annotate them — or open one without importing.",
                 ),
             )
@@ -998,7 +990,7 @@ impl AppView {
                             .py_1()
                             .rounded_md()
                             .border_1()
-                            .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.40))
+                            .border_color(theme().overlay(0.40))
                             .font_weight(gpui::FontWeight::BOLD)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.import_via_dialog(window, cx);
@@ -1013,7 +1005,7 @@ impl AppView {
                             .py_1()
                             .rounded_md()
                             .border_1()
-                            .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.20))
+                            .border_color(theme().overlay(0.20))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_document_action(window, cx);
                             }))

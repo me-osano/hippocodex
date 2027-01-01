@@ -2854,8 +2854,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "thiserror 2.0.24",
+ "thiserror 2.0.30",
  "zip",
+]
+
+[[package]]
+name = "hippo-theme"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
 ]
 
 [[package]]
@@ -2869,7 +2876,9 @@ dependencies = [
  "hippo-md",
  "hippo-notes",
  "hippo-pdf",
+ "hippo-print",
  "hippo-store",
+ "hippo-theme",
  "image",
  "serde_json",
 ]

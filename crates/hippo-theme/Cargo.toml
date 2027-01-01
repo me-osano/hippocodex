@@ -1,0 +1,16 @@
+[package]
+name = "hippo-theme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Paint tokens are GPUI colours by construction; this crate is the single
+# place allowed colour literals (enforced by scripts/check_source.py).
+# Exact pin must match hippo-ui's GPUI line.
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.12" }

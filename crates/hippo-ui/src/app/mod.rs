@@ -19,6 +19,7 @@ use hippo_core::{DocumentId, SearchHit};
 use hippo_store::{DocumentRecord, Store, WorkspaceRegistry};
 
 use crate::reader::ReaderView;
+use crate::theme;
 
 /// Inline SVG icon element (currentColor inherits the div's text color).
 mod actions;
@@ -368,15 +369,15 @@ impl Render for AppView {
                 .p_2()
                 .rounded_lg()
                 .border_1()
-                .border_color(gpui::hsla(0.0, 0.0, 1.0, 0.12))
-                .bg(gpui::rgb(0x1e1e1e))
-                .text_color(gpui::white())
+                .border_color(theme().overlay(0.12))
+                .bg(theme().surface)
+                .text_color(theme().text)
                 .child(
                     div()
                         .px_2()
                         .py_1()
                         .rounded_md()
-                        .bg(gpui::hsla(0.0, 0.0, 1.0, 0.10))
+                        .bg(theme().overlay(0.10))
                         .child(if self.palette_query.is_empty() {
                             "Type a command or search…".to_string()
                         } else {
@@ -401,9 +402,9 @@ impl Render for AppView {
                             .py_1()
                             .rounded_md()
                             .bg(if selected {
-                                gpui::hsla(0.0, 0.0, 1.0, 0.14)
+                                theme().overlay(0.14)
                             } else {
-                                gpui::hsla(0.0, 0.0, 1.0, 0.0)
+                                theme().overlay(0.0)
                             })
                             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                                 if this.palette_index != gi {
@@ -417,7 +418,7 @@ impl Render for AppView {
                             .child(div().flex_1().child(item.label.clone()))
                             .child(
                                 div()
-                                    .text_color(gpui::rgb(0x888888))
+                                    .text_color(theme().muted)
                                     .child(item.section.to_string()),
                             ),
                     );
