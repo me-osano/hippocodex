@@ -1,8 +1,14 @@
 # Test fixtures corpus
 
-> Empty on purpose — generated fresh in the M0 spike / M1 (plan below).
-> Do **not** copy Kitab fixtures (AGPL); Hippocodex v1 fixtures may be reused
-> under its MIT/Apache licence.
+> Populated from the M0 spike onward (fresh-generated, never copied from
+> Kitab — AGPL). Current: `pdf/spike/` holds 15 PDFs (text/outline,
+> rotated, scanned, encrypted RC4/AES-128/AES-256, forms incl.
+> NeedAppearances, large-format, 800-page, RTL, CMYK, text-dense,
+> malformed/garbage); `formats/` holds office/EPUB generator fixtures.
+> The MANIFEST + `expected.json` oracle layer is M6 work
+> (`docs/COMPARISON.md` finding 2) — until then these files are inputs
+> for probe/unit tests, not yet a differential oracle.
+> Hippocodex v1 fixtures may be reused under its MIT/Apache licence.
 
 ## Layout (when populated)
 

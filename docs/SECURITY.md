@@ -7,6 +7,23 @@ outbound traffic ever planned is an **opt-in, off-by-default** manual update
 check (GitHub releases). Threat model priority #1 is not a network attacker —
 it is a **malicious or corrupt document file** the user opens.
 
+## Reporting a vulnerability
+
+Do not open a public issue for security reports. Use GitHub Private
+Vulnerability Reporting (Security → Advisories → Report a vulnerability)
+or contact the maintainer privately via their GitHub profile; include a
+reproduction (malformed file/bundle) if you have one — parser crashes on
+crafted documents are in scope. This section is inert until the repo is
+public; enabling private reporting is part of the M5 release checklist.
+
+## Supported versions
+
+Only the latest release receives fixes. Older databases migrate forward
+in place on open; a database stamped with a *newer* schema than the
+build is refused rather than rewritten. Export a Hippobundle backup
+before upgrading anyway — migration is tested, backups are the recovery
+path if it fails. (H SECURITY.md pattern, adapted.)
+
 ## Hostile-document rules (non-negotiable)
 
 | Rule | Detail | Lineage |
@@ -40,8 +57,10 @@ it is a **malicious or corrupt document file** the user opens.
   enable Dependabot (v1 TODO) from the first GitHub remote.
 - No fetch-scripts downloading binaries (v1's pinned+hashed `fetch-pdfium.sh`
   was good hygiene for a bad necessity; pure-Rust deps remove the need).
-- Fuzz targets ship from M1 (parse/render entry points), nightly campaigns
-  with committed corpus (see TESTING.md) — not v1's compile-only coverage.
+- Fuzz targets are owed (M6): parse/render entry points first, nightly
+  campaigns with committed corpus (see TESTING.md). Until campaigns run,
+  coverage claims must say compile-only where that is all that exists
+  (H's honesty rule — their campaigns are manual today, ours are absent).
 - Releases: SHA-256 sums for every artifact; signed updater only once key
   custody is documented (RELEASING.md). Unsigned ≠ silent: README states it.
 

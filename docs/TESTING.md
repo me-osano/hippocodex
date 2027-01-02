@@ -16,7 +16,9 @@ fuzz compile-only). If a gate isn't in CI on every PR, it doesn't exist.
 | CLI | Golden `--json` outputs, exit codes, input-never-mutated assertions | Every subcommand (K `kitab-cli/tests` pattern) |
 | GPUI UI | `#[gpui::test]`-style: real clicks/keys via test support — tab close, palette, find, selection query | Shell flows that caused bugs in v1/K (window_tests pattern); keep files split |
 | Perf smoke | `#[ignore]`d 1k/10k-doc search + 800-page scroll suites, run nightly via bench job | Budgets in PERFORMANCE.md |
-| Fuzz | cargo-fuzz targets: `zipguard`, office parsers, Hayro-render entry, lopdf-write round-trip, FTS query parser, bundle envelope | Nightly campaigns; corpus committed; crashes become regression fixtures same-day |
+| Fuzz | cargo-fuzz targets: `zipguard`, office parsers, Hayro-render entry, lopdf-write round-trip, FTS query parser, bundle envelope | Nightly campaigns; corpus committed; crashes become regression fixtures same-day. Honesty rule (H SECURITY.md): compile coverage is not campaign coverage — a target that never runs in a campaign is decoration |
+| Differential oracle | Hayro output (page counts/dims/text hashes/outline/form values) diffed against MuPDF/PDFium in the harness only (never shipped) | Informational until the per-char Device lands, then gating for text/selection paths (K `expected.json` model, fresh fixtures) |
+| Live GUI pass | Manual-but-recorded click-through per slice (malformed/textless/wrong-extension files, annotation persistence, tabs/session, watched folders, print, notes/settings/palette) | Log with date + build in `docs/perf/`; unit-verified is not click-verified (H TODO 1.5 debt, inherited honestly) |
 
 ## CI gates (every PR — deliberately unlike Kitab's tag-only build)
 
@@ -43,4 +45,10 @@ oracle extraction), covering: text/outline PDF, scanned PDF, encrypted
 malformed/truncated, zip bombs & traversal zips, hostile Markdown
 (script/event-handler payloads), RTL/CJK PDFs, >500-page doc. Oracle =
 page counts, extracted text hashes, outline JSON, form values — asserted
-verbatim, never retyped numbers.
+verbatim, never retyped numbers. Corpus status 2027-01-02: 15 spike PDFs
+(`tests/fixtures/pdf/spike/`) + formats fixtures; the ≥80-fixture oracle
+with MANIFEST is M6 work (COMPARISON.md finding 2). E2E flow checklist
+when a harness lands, adapted from K PLAN §7.3 (not copied): open/errors,
+password, navigation, find counts, tabs+session (pin/reopen/restore),
+library/watch, settings persistence, hostile-Markdown, annotations
+survive reopen, CLI tools, print plan (range/orientation).

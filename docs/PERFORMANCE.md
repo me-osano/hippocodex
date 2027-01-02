@@ -46,8 +46,17 @@ until `hippo-bench` measures it on the target machine.**
   as JSON for regression diffing.
 - Corpus: small text PDF, 800-page PDF, scanned/image PDF, large-format
   plan/map PDF (tile stress), hostile PDF (caps/quarantine check).
-- CI: nightly bench job publishing a trend artifact; **regression >20% on a
-  budget scenario fails the nightly** (K promised this in PLAN §6.4 but never
-  wired the job — v2 wires it or deletes the promise).
+- CI: nightly bench job publishing a trend artifact; **regression >10% median
+  vs last main fails the job** (K PLAN §6.4 shape: perf job on S1/S2/S6/S9/S11
+  subsets per PR-nightly, full matrix nightly + pre-release; release gate is
+  the reference-machine run, hosted runners are the noisy early warning).
+  Wire it or delete the promise (COMPARISON.md finding 7).
+- Window-level harness still owed: `hippo-bench` today measures the Hayro
+  engine only. Startup-to-first-page, idle CPU, and scroll frame percentiles
+  need the external black-box pattern (fresh profile, timed outside the
+  process; K `kitab-bench` — window-appears timing is the precise column,
+  page-visible is a bracket, never a midpoint). Startup anatomy also
+  applies (H PERFORMANCE.md): defer indexing/update checks/session-restore
+  opening costs until after first paint, and record what was deferred.
 - Every perf claim in README/docs must link a bench run (date, machine,
   corpus) — the v1/v2 comparison notes' unmeasured claims are the cautionary tale.
