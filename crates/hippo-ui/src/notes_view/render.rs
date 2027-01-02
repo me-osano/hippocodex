@@ -838,6 +838,7 @@ fn render_slash_menu(view: &NotesView, cx: &mut Context<NotesView>) -> AnyElemen
 
 impl Render for NotesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.mouse_geometry.borrow_mut().clear();
         let cursor_block = resolve(&self.doc, self.cursor).and_then(|r| r.block_path());
         let mut body = div()
             .id("notes-body")
@@ -1043,72 +1044,95 @@ fn inline_render(
     entity: gpui::Entity<NotesView>,
     cx: &mut Context<NotesView>,
 ) -> AnyElement {
-    if is_cursor_block {
+    let path_key = path
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join("-");
+    let content = if is_cursor_block {
         let text = super::block_text(node);
         let reserve = if text.is_empty() {
             div().w_full().h(px(18.0)).into_any()
         } else {
             div().w_full().child(text).into_any()
         };
-        return div()
-            .id(format!(
-                "active-note-block-{}",
-                path.iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join("-")
-            ))
+        div()
             .relative()
             .w_full()
             .child(div().w_full().opacity(0.0).child(reserve))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(EditorTextElement { view: entity }),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if let Some(cursor) = this.set_cursor_from_mouse(event.position) {
-                        this.cursor = cursor;
-                        this.anchor = Some(cursor);
-                        this.mouse_selecting = true;
-                        this.desired_x = None;
-                        window.focus(&this.focus, cx);
-                        window.notify_text_selection_changed(&this.focus);
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_move(
-                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                    if this.mouse_selecting
-                        && let Some(cursor) = this.set_cursor_from_mouse(event.position)
-                    {
-                        this.cursor = cursor;
-                        window.notify_text_selection_changed(&this.focus);
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.mouse_selecting = false;
-                    if this.anchor == Some(this.cursor) {
-                        this.anchor = None;
-                    }
+            .child(div().absolute().inset_0().child(EditorTextElement {
+                view: entity.clone(),
+                path: path.to_vec(),
+                active: true,
+            }))
+            .into_any()
+    } else {
+        let mut row = div().flex().flex_wrap();
+        for child in &node.content {
+            row = row.child(inline_node(child));
+        }
+        div()
+            .relative()
+            .w_full()
+            .child(row)
+            .child(div().absolute().inset_0().child(EditorTextElement {
+                view: entity.clone(),
+                path: path.to_vec(),
+                active: false,
+            }))
+            .into_any()
+    };
+
+    let element_id = if is_cursor_block {
+        format!("active-note-block-{path_key}")
+    } else {
+        format!("note-block-{path_key}")
+    };
+    let down_path = path.to_vec();
+    let move_path = path.to_vec();
+    let debug_id = element_id.clone();
+    div()
+        .id(element_id)
+        .debug_selector(move || debug_id.clone())
+        .relative()
+        .w_full()
+        .child(content)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if let Some(cursor) = this.set_cursor_from_mouse(event.position, &down_path) {
+                    this.cursor = cursor;
+                    this.anchor = Some(cursor);
+                    this.mouse_selecting = true;
+                    this.desired_x = None;
+                    window.focus(&this.focus, cx);
+                    window.notify_text_selection_changed(&this.focus);
                     cx.notify();
-                }),
-            )
-            .into_any();
-    }
-    let mut row = div().flex().flex_wrap();
-    for child in &node.content {
-        row = row.child(inline_node(child));
-    }
-    row.into_any()
+                }
+            }),
+        )
+        .on_mouse_move(
+            cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                if this.mouse_selecting
+                    && let Some(cursor) = this.set_cursor_from_mouse(event.position, &move_path)
+                {
+                    this.cursor = cursor;
+                    window.notify_text_selection_changed(&this.focus);
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.mouse_selecting = false;
+                if this.anchor == Some(this.cursor) {
+                    this.anchor = None;
+                }
+                cx.notify();
+            }),
+        )
+        .into_any()
 }
 
 fn inline_node(node: &Node) -> AnyElement {
@@ -1625,6 +1649,101 @@ mod tests {
                 resolve(&view.doc, view.cursor).unwrap().block_path(),
                 Some(vec![1, 2, 1, 0])
             );
+        });
+    }
+
+    #[gpui::test]
+    fn clicking_an_inactive_note_line_places_cursor_at_hit_position(cx: &mut TestAppContext) {
+        let mut doc = Document::empty();
+        doc.root.content = vec![
+            Node::paragraph("First line"),
+            Node::paragraph("Second line"),
+        ];
+        doc.normalize_ids().unwrap();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let view = NotesView::new(doc, None, None, None, 0, cx);
+            window.focus(&view.focus_handle(), cx);
+            view
+        });
+
+        let line_bounds = cx
+            .debug_bounds("note-block-1")
+            .expect("inactive note line has a hit-test target");
+        cx.simulate_click(
+            point(line_bounds.left() + px(32.0), line_bounds.top() + px(10.0)),
+            Modifiers::default(),
+        );
+        let insertion_index = view.read_with(cx, |view, _| {
+            assert_eq!(
+                resolve(&view.doc, view.cursor)
+                    .unwrap()
+                    .block_path()
+                    .as_deref(),
+                Some(&[1][..])
+            );
+            let start = path_open_pos(&view.doc, &[1]).unwrap() + 1;
+            let local = view.cursor - start;
+            assert!(local > 0 && local < "Second line".chars().count());
+            local
+        });
+
+        cx.simulate_input("X");
+        view.read_with(cx, |view, _| {
+            let mut expected = "Second line".chars().collect::<Vec<_>>();
+            expected.insert(insertion_index, 'X');
+            assert_eq!(
+                view.doc.root.content[1].plain_text(),
+                expected.into_iter().collect::<String>()
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn dragging_across_note_lines_extends_selection(cx: &mut TestAppContext) {
+        let mut doc = Document::empty();
+        doc.root.content = vec![
+            Node::paragraph("First line"),
+            Node::paragraph("Second line"),
+        ];
+        doc.normalize_ids().unwrap();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let view = NotesView::new(doc, None, None, None, 0, cx);
+            window.focus(&view.focus_handle(), cx);
+            view
+        });
+
+        let first = cx
+            .debug_bounds("active-note-block-0")
+            .expect("first line bounds");
+        let second = cx.debug_bounds("note-block-1").expect("second line bounds");
+        cx.simulate_mouse_down(
+            point(first.left() + px(30.0), first.top() + px(10.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_move(
+            point(second.left() + px(45.0), second.top() + px(10.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            point(second.left() + px(45.0), second.top() + px(10.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        view.read_with(cx, |view, _| {
+            let cursor_path = resolve(&view.doc, view.cursor)
+                .unwrap()
+                .block_path()
+                .expect("cursor in a block");
+            assert_eq!(cursor_path, vec![1], "drag end lands in the second line");
+            let anchor = view.anchor.expect("drag keeps the anchor");
+            assert_eq!(
+                resolve(&view.doc, anchor).unwrap().block_path(),
+                Some(vec![0]),
+                "anchor stays in the first line"
+            );
+            assert!(view.cursor > anchor, "selection spans both lines");
         });
     }
 

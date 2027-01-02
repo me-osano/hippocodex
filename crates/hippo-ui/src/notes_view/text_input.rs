@@ -125,11 +125,16 @@ fn utf16_range_to_chars(text: &str, range: Range<usize>) -> Range<usize> {
     char_index_from_utf16(text, range.start)..char_index_from_utf16(text, range.end)
 }
 
+fn block_at_path<'a>(view: &'a NotesView, path: &[usize]) -> Option<(usize, &'a Node)> {
+    let block = node_at(&view.doc, path)?;
+    let start = path_open_pos(&view.doc, path)? + 1;
+    Some((start, block))
+}
+
 fn active_block(view: &NotesView) -> Option<(Vec<usize>, usize, &Node)> {
     let resolved = resolve(&view.doc, view.cursor)?;
     let path = resolved.block_path()?;
-    let block = node_at(&view.doc, &path)?;
-    let start = path_open_pos(&view.doc, &path)? + 1;
+    let (start, block) = block_at_path(view, &path)?;
     Some((path, start, block))
 }
 
@@ -216,6 +221,8 @@ fn append_run(runs: &mut Vec<TextRun>, run: TextRun) {
 
 pub(super) struct EditorTextElement {
     pub view: Entity<NotesView>,
+    pub path: Vec<usize>,
+    pub active: bool,
 }
 
 pub(super) struct EditorTextPrepaint {
@@ -268,7 +275,7 @@ impl Element for EditorTextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let editor = self.view.read(cx);
-        let Some((_, block_start, block)) = active_block(editor) else {
+        let Some((block_start, block)) = block_at_path(editor, &self.path) else {
             return EditorTextPrepaint {
                 lines: Vec::new(),
                 line_height: window.line_height(),
@@ -280,9 +287,13 @@ impl Element for EditorTextElement {
         let text = block_text(block);
         let mut runs = Vec::new();
         let text_style = window.text_style();
-        let selection = editor
-            .anchor
-            .map(|anchor| anchor.min(editor.cursor)..anchor.max(editor.cursor));
+        let selection = if self.active {
+            editor
+                .anchor
+                .map(|anchor| anchor.min(editor.cursor)..anchor.max(editor.cursor))
+        } else {
+            None
+        };
         let mut byte_offset = 0;
         let mut char_offsets = vec![0];
         for (index, unit) in units.iter().enumerate() {
@@ -321,13 +332,20 @@ impl Element for EditorTextElement {
             .saturating_sub(block_start)
             .min(positions.len().saturating_sub(1));
         let cache_text = text.clone();
-        *editor.layout_cache.borrow_mut() = Some(EditorGeometry {
+        let geometry = EditorGeometry {
             bounds,
             block_start,
             text: cache_text,
             positions: positions.clone(),
             line_height,
-        });
+        };
+        editor
+            .mouse_geometry
+            .borrow_mut()
+            .insert(self.path.clone(), geometry.clone());
+        if self.active {
+            *editor.layout_cache.borrow_mut() = Some(geometry);
+        }
         let caret = positions.get(cursor_char).copied();
         EditorTextPrepaint {
             lines,
@@ -347,6 +365,9 @@ impl Element for EditorTextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if !self.active {
+            return;
+        }
         let focus = self.view.read(cx).focus_handle();
         window.handle_input(
             &focus,
@@ -623,9 +644,13 @@ impl NotesView {
 }
 
 impl NotesView {
-    pub(super) fn set_cursor_from_mouse(&mut self, point: Point<Pixels>) -> Option<usize> {
-        let cache = self.layout_cache.borrow();
-        let geometry = cache.as_ref()?;
+    pub(super) fn set_cursor_from_mouse(
+        &mut self,
+        point: Point<Pixels>,
+        path: &[usize],
+    ) -> Option<usize> {
+        let cache = self.mouse_geometry.borrow();
+        let geometry = cache.get(path)?;
         Some(geometry.block_start + geometry.char_for_point(point))
     }
 }

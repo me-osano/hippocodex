@@ -6,6 +6,7 @@
 //! selection, hit-testing, and native text input.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -51,6 +52,7 @@ pub struct NotesView {
     save_gen: Arc<AtomicU64>,
     status: Option<String>,
     layout_cache: Rc<RefCell<Option<text_input::EditorGeometry>>>,
+    mouse_geometry: Rc<RefCell<HashMap<Vec<usize>, text_input::EditorGeometry>>>,
     marked_range: Option<Range<usize>>,
     mouse_selecting: bool,
     desired_x: Option<Pixels>,
@@ -191,6 +193,7 @@ impl NotesView {
             save_gen: Arc::new(AtomicU64::new(0)),
             status: None,
             layout_cache: Rc::new(RefCell::new(None)),
+            mouse_geometry: Rc::new(RefCell::new(HashMap::new())),
             marked_range: None,
             mouse_selecting: false,
             desired_x: None,
