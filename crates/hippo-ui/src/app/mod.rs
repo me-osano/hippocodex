@@ -298,6 +298,11 @@ pub struct AppView {
     closed_tabs: Vec<ClosedTab>,
     /// Open tab context menu, if any.
     tab_menu: Option<TabMenu>,
+    /// Notes focus mode: shell chrome (titlebar/sidebar) hidden. The
+    /// editor entity owns the flag; this mirrors it for layout, and
+    /// switching/closing the tab exits (Tauri parity).
+    focus_mode: bool,
+    focus_tab_id: Option<u64>,
     /// True while restoring the previous session's tabs (session saves
     /// are suppressed so a half-restored list never overwrites the
     /// stored one).
@@ -393,6 +398,8 @@ impl AppView {
             tab_scroll: ScrollHandle::new(),
             closed_tabs: Vec::new(),
             tab_menu: None,
+            focus_mode: false,
+            focus_tab_id: None,
             restoring_session: false,
             pending_session_restore: false,
         };
@@ -503,9 +510,34 @@ impl Render for AppView {
             self.pending_session_restore = false;
             self.restore_session(window, cx);
         }
+        // Focus-mode sync: the notes editor owns the flag, the shell
+        // mirrors it to hide titlebar/sidebar.
+        {
+            let active_id = self.tabs[self.tabs.active].id;
+            let note_focus = match &self.tabs[self.tabs.active].view {
+                TabView::Notes(e) => e.read(cx).focus_mode(),
+                TabView::NotesWorkspace(w) => w.read(cx).focus_mode(cx),
+                _ => false,
+            };
+            if note_focus && !self.focus_mode {
+                self.focus_mode = true;
+                self.focus_tab_id = Some(active_id);
+            } else if self.focus_mode && self.focus_tab_id == Some(active_id) && !note_focus {
+                self.focus_mode = false;
+                self.focus_tab_id = None;
+            }
+        }
         let weak = cx.weak_entity();
-        let titlebar = self.render_titlebar(window, cx);
-        let sidebar = self.render_sidebar(cx);
+        let titlebar = if self.focus_mode {
+            div().into_any()
+        } else {
+            self.render_titlebar(window, cx)
+        };
+        let sidebar = if self.focus_mode {
+            div().into_any()
+        } else {
+            self.render_sidebar(cx)
+        };
         let active_view = self.tabs[self.tabs.active].view.clone();
         let is_library_tab = self.tabs[self.tabs.active].kind == TabKind::Library;
         let body: AnyElement = match active_view {
@@ -729,6 +761,10 @@ impl Render for AppView {
                 }
                 if modified && ks.key == "t" && ks.modifiers.shift {
                     this.reopen_closed_tab(window, cx);
+                    return;
+                }
+                if modified && ks.key == "f" && ks.modifiers.shift {
+                    this.toggle_focus_mode(window, cx);
                     return;
                 }
                 if this.ws_creating {

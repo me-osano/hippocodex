@@ -661,9 +661,69 @@ impl AppView {
         cx.notify();
     }
 
+    /// Leave notes focus mode, clearing the editor's own flag so
+    /// returning to that tab later does not re-enter focus (Tauri
+    /// exits focus mode whenever the surface changes).
+    fn exit_focus_mode(&mut self, cx: &mut Context<Self>) {
+        if self.focus_mode
+            && let Some(id) = self.focus_tab_id
+            && let Some(tab) = self.tabs.iter().find(|t| t.id == id)
+        {
+            match &tab.view {
+                TabView::Notes(e) => e.update(cx, |v, _| v.set_focus_mode(false)),
+                TabView::NotesWorkspace(w) => {
+                    if let Some(ed) = w.read(cx).editor_entity() {
+                        ed.update(cx, |v, _| v.set_focus_mode(false));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.focus_mode = false;
+        self.focus_tab_id = None;
+    }
+
+    /// Ctrl+Shift+F: toggle focus mode on the active notes surface.
+    pub(super) fn toggle_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_mode {
+            self.exit_focus_mode(cx);
+            cx.notify();
+            return;
+        }
+        let flipped = match &self.tabs[self.tabs.active].view {
+            TabView::Notes(e) => {
+                let on = !e.read(cx).focus_mode();
+                e.update(cx, |v, cx| {
+                    v.set_focus_mode(on);
+                    cx.notify();
+                });
+                true
+            }
+            TabView::NotesWorkspace(w) => match w.read(cx).editor_entity() {
+                Some(ed) => {
+                    let on = !ed.read(cx).focus_mode();
+                    ed.update(cx, |v, cx| {
+                        v.set_focus_mode(on);
+                        cx.notify();
+                    });
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        };
+        if flipped {
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
     pub(super) fn activate_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         if idx >= self.tabs.len() {
             return;
+        }
+        if self.focus_mode && idx != self.tabs.active {
+            self.exit_focus_mode(cx);
         }
         if idx == 1 {
             self.refresh_docs(cx);
@@ -685,6 +745,10 @@ impl AppView {
             return; // Home/Library tabs are permanent
         }
         let tab = self.tabs.remove(idx);
+        if self.focus_tab_id == Some(tab.id) {
+            self.focus_mode = false;
+            self.focus_tab_id = None;
+        }
         self.remember_closed(ClosedTab {
             kind: tab.kind.clone(),
             pinned: tab.pinned,

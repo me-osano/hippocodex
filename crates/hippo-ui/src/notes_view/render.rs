@@ -4,7 +4,7 @@
 use super::text_input::EditorTextElement;
 use super::*;
 use crate::tooltip::TipExt;
-use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, px};
+use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, px, svg};
 use hippo_notes::Mark;
 
 #[derive(Clone)]
@@ -22,6 +22,8 @@ enum ToolbarAction {
     TableAddColumn,
     TableRemoveRow,
     TableRemoveColumn,
+    ReadingWidth(super::ReadingWidth),
+    FocusToggle,
 }
 
 #[derive(Clone, Copy)]
@@ -162,6 +164,15 @@ impl NotesView {
                 }
             }
             ToolbarAction::Save => self.save_now(),
+            ToolbarAction::ReadingWidth(width) => {
+                self.reading_width = width;
+                self.persist_reading_width();
+                cx.notify();
+            }
+            ToolbarAction::FocusToggle => {
+                self.focus_mode = !self.focus_mode;
+                cx.notify();
+            }
             ToolbarAction::Mark(mark) => {
                 let selection = self.sel();
                 let result = commands::toggle_mark(&mut self.doc, &selection, &mark);
@@ -744,6 +755,80 @@ fn render_toolbar(view: &NotesView, cx: &mut Context<NotesView>) -> AnyElement {
         ToolbarAction::Save,
         cx,
     ));
+    // Reading width (Tauri toolbar parity): segmented column widths,
+    // persisted; content column only — toolbar stays full width.
+    toolbar = toolbar
+        .child(toolbar_separator())
+        .child(toolbar_button(
+            "notes-toolbar-width-comfortable",
+            "Comfortable",
+            "Reading width \u{2248}896px",
+            view.reading_width == super::ReadingWidth::Comfortable,
+            false,
+            ToolbarAction::ReadingWidth(super::ReadingWidth::Comfortable),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-width-wide",
+            "Wide",
+            "Reading width \u{2248}1152px",
+            view.reading_width == super::ReadingWidth::Wide,
+            false,
+            ToolbarAction::ReadingWidth(super::ReadingWidth::Wide),
+            cx,
+        ))
+        .child(toolbar_button(
+            "notes-toolbar-width-full",
+            "Full",
+            "Reading width: full pane",
+            view.reading_width == super::ReadingWidth::Full,
+            false,
+            ToolbarAction::ReadingWidth(super::ReadingWidth::Full),
+            cx,
+        ))
+        .child(toolbar_separator())
+        .child(
+            div()
+                .id("notes-toolbar-focus")
+                .debug_selector(|| "notes-toolbar-focus".to_owned())
+                .cursor_pointer()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(if view.focus_mode {
+                    theme().overlay(0.3)
+                } else {
+                    theme().overlay(0.08)
+                })
+                .bg(if view.focus_mode {
+                    theme().overlay(0.14)
+                } else {
+                    theme().overlay(0.03)
+                })
+                .hover(|s| s.bg(theme().overlay(0.10)))
+                .tip_with_hint(
+                    if view.focus_mode {
+                        "Exit focus mode"
+                    } else {
+                        "Enter focus mode"
+                    },
+                    "Ctrl+Shift+F",
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.apply_toolbar_action(ToolbarAction::FocusToggle, cx);
+                    window.focus(&this.focus, cx);
+                    window.notify_text_input_changed(&this.focus);
+                    window.notify_text_selection_changed(&this.focus);
+                }))
+                .child(
+                    svg()
+                        .path(crate::icons::icon("focus"))
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .text_color(theme().text),
+                ),
+        );
     if let Some(status) = &view.status {
         toolbar = toolbar.child(
             div()
@@ -853,9 +938,14 @@ impl Render for NotesView {
         if let Some(family) = &self.font_family {
             body = body.font_family(family.clone());
         }
-        for (i, child) in self.doc.root.content.clone().iter().enumerate() {
-            body = body.child(render_block(child, &[i], cursor_block.as_deref(), cx));
+        let mut column = div().flex().flex_col().gap_2().w_full();
+        if let Some(max_w) = self.reading_width.px() {
+            column = column.max_w(px(max_w)).mx_auto();
         }
+        for (i, child) in self.doc.root.content.clone().iter().enumerate() {
+            column = column.child(render_block(child, &[i], cursor_block.as_deref(), cx));
+        }
+        body = body.child(column);
         body = body.child(
             div()
                 .id("notes-append-area")
@@ -924,6 +1014,22 @@ impl Render for NotesView {
                         "left" | "right" | "home" | "end" => this.slash_menu = None,
                         _ => {}
                     }
+                }
+                if ks.key == "escape" && !modified && this.focus_mode {
+                    this.focus_mode = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                // Ctrl+Shift+F toggles focus mode here (the focused
+                // editor's IME handler intercepts the key before it can
+                // bubble to the app-level binding, which covers the
+                // workspace search field and other surfaces).
+                if modified && ks.modifiers.shift && ks.key == "f" {
+                    this.focus_mode = !this.focus_mode;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
                 }
                 if modified && ks.key == "z" {
                     let res = if ks.modifiers.shift {
@@ -1745,6 +1851,46 @@ mod tests {
             );
             assert!(view.cursor > anchor, "selection spans both lines");
         });
+    }
+
+    #[gpui::test]
+    fn reading_width_and_focus_toolbar_actions(cx: &mut TestAppContext) {
+        use super::super::ReadingWidth;
+
+        assert_eq!(
+            ReadingWidth::from_setting("bogus"),
+            ReadingWidth::Comfortable
+        );
+        assert_eq!(ReadingWidth::Comfortable.px(), Some(896.0));
+        assert_eq!(ReadingWidth::Wide.px(), Some(1152.0));
+        assert_eq!(ReadingWidth::Full.px(), None);
+
+        let mut doc = Document::empty();
+        doc.root.content = vec![Node::paragraph("A line of reading width")];
+        doc.normalize_ids().unwrap();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let view = NotesView::new(doc, None, None, None, 0, cx);
+            window.focus(&view.focus_handle(), cx);
+            view
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.reading_width, ReadingWidth::Comfortable);
+            assert!(!view.focus_mode());
+        });
+        view.update(cx, |view, cx| {
+            view.apply_toolbar_action(ToolbarAction::ReadingWidth(ReadingWidth::Full), cx);
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.reading_width, ReadingWidth::Full);
+        });
+        view.update(cx, |view, cx| {
+            view.apply_toolbar_action(ToolbarAction::FocusToggle, cx);
+        });
+        view.read_with(cx, |view, _| assert!(view.focus_mode()));
+        view.update(cx, |view, cx| {
+            view.apply_toolbar_action(ToolbarAction::FocusToggle, cx);
+        });
+        view.read_with(cx, |view, _| assert!(!view.focus_mode()));
     }
 
     #[gpui::test]

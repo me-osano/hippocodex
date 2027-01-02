@@ -77,6 +77,18 @@ impl NotesWorkspace {
         self.focus.clone()
     }
 
+    /// The embedded editor entity, if a note is open.
+    pub(super) fn editor_entity(&self) -> Option<gpui::Entity<NotesView>> {
+        self.editor.clone()
+    }
+
+    /// Whether the embedded editor is in focus mode (list pane hidden).
+    pub(super) fn focus_mode(&self, cx: &gpui::App) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).focus_mode())
+    }
+
     pub(super) fn save_now(&mut self, cx: &mut Context<Self>) {
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, _cx| editor.save_now());
@@ -229,6 +241,7 @@ impl NotesWorkspace {
 
 impl Render for NotesWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor_focus = self.focus_mode(cx);
         let rows = self.rows();
         let mut shell = div()
             .size_full()
@@ -268,7 +281,7 @@ impl Render for NotesWorkspace {
                 }),
             );
 
-        if self.list_visible {
+        if self.list_visible && !editor_focus {
             let mut list = div()
                 .id("notes-list-panel")
                 .debug_selector(|| "notes-list-panel".to_owned())
@@ -503,7 +516,7 @@ impl Render for NotesWorkspace {
                 .into_any(),
         };
 
-        if self.list_visible {
+        if self.list_visible || editor_focus {
             shell.child(editor)
         } else {
             shell.child(

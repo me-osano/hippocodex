@@ -35,11 +35,54 @@ fn serialize_document(doc: &Document) -> Result<(String, String), String> {
     Ok((json, extract::plain_text(doc)))
 }
 
+/// Editor reading column width (Tauri NotesSettings parity), persisted
+/// as `notes.reading_width`. Content stays centered; the toolbar and
+/// append area keep the full pane width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadingWidth {
+    Comfortable,
+    Wide,
+    Full,
+}
+
+impl ReadingWidth {
+    pub(super) fn from_setting(value: &str) -> Self {
+        match value {
+            "wide" => ReadingWidth::Wide,
+            "full" => ReadingWidth::Full,
+            _ => ReadingWidth::Comfortable,
+        }
+    }
+
+    pub(super) fn setting_value(self) -> &'static str {
+        match self {
+            ReadingWidth::Comfortable => "comfortable",
+            ReadingWidth::Wide => "wide",
+            ReadingWidth::Full => "full",
+        }
+    }
+
+    /// Column max width in px (None = full pane width).
+    pub(super) fn px(self) -> Option<f32> {
+        match self {
+            ReadingWidth::Comfortable => Some(896.0),
+            ReadingWidth::Wide => Some(1152.0),
+            ReadingWidth::Full => None,
+        }
+    }
+}
+
 pub struct NotesView {
     doc: Document,
     title: Option<String>,
     /// Editor font family from `notes.font_family` (None = inherit UI font).
     font_family: Option<String>,
+    /// Reading column width from `notes.reading_width`.
+    reading_width: ReadingWidth,
+    /// Focus mode: the app shell hides its chrome (titlebar/sidebar) and
+    /// the notes workspace hides its list pane while this is set. The
+    /// shell mirrors this flag (see AppView render sync).
+    focus_mode: bool,
     cursor: usize,
     anchor: Option<usize>,
     history: History,
@@ -177,10 +220,21 @@ impl NotesView {
                     .and_then(|g| g.get_setting("notes.font_family").ok().flatten())
             })
             .filter(|v| crate::fonts::is_note_font_family(v) && !v.is_empty());
+        let reading_width = store
+            .as_ref()
+            .and_then(|s| {
+                s.lock()
+                    .ok()
+                    .and_then(|g| g.get_setting("notes.reading_width").ok().flatten())
+            })
+            .map(|v| ReadingWidth::from_setting(&v))
+            .unwrap_or(ReadingWidth::Comfortable);
         Self {
             doc,
             title,
             font_family,
+            reading_width,
+            focus_mode: false,
             cursor,
             anchor: None,
             history: History::default(),
@@ -230,6 +284,22 @@ impl NotesView {
     /// Set the editor font from Settings (None = inherit the UI font).
     pub fn set_font_family(&mut self, family: Option<String>) {
         self.font_family = family;
+    }
+
+    pub fn focus_mode(&self) -> bool {
+        self.focus_mode
+    }
+
+    pub fn set_focus_mode(&mut self, on: bool) {
+        self.focus_mode = on;
+    }
+
+    fn persist_reading_width(&self) {
+        if let Some(store) = &self.store
+            && let Ok(mut guard) = store.lock()
+        {
+            let _ = guard.set_setting("notes.reading_width", self.reading_width.setting_value());
+        }
     }
 
     pub(super) fn sel(&self) -> Selection {
