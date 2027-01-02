@@ -16,7 +16,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, FocusHandle, KeyDownEvent, ListAlignment, ListState, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, RenderImage, ScrollHandle, Window, div,
-    img, list, px,
+    img, list, px, svg,
 };
 use hippo_core::NormRect;
 use hippo_pdf::{PdfDocument, PdfError, RawBitmap, SelectionInfo};
@@ -71,6 +71,9 @@ pub struct ReaderView {
     zoom: f32,
     /// Two-page spread: list items are page pairs instead of single pages.
     spread: bool,
+    /// Focus mode: the app shell hides titlebar/sidebar while set (the
+    /// shell mirrors this flag, Tauri parity).
+    focus_mode: bool,
     list: ListState,
     /// Rasterized pages by index (GPU textures freed on eviction).
     pages: HashMap<usize, Arc<RenderImage>>,
@@ -237,6 +240,7 @@ impl ReaderView {
             focus: cx.focus_handle(),
             zoom: 1.0,
             spread: false,
+            focus_mode: false,
             list: ListState::new(0, ListAlignment::Top, px(600.0)),
             pages: HashMap::new(),
             in_flight: HashSet::new(),
@@ -277,6 +281,14 @@ impl ReaderView {
 
     pub fn zoom(&self) -> f32 {
         self.zoom
+    }
+
+    pub fn focus_mode(&self) -> bool {
+        self.focus_mode
+    }
+
+    pub fn set_focus_mode(&mut self, on: bool) {
+        self.focus_mode = on;
     }
 
     /// Print the whole document via the OS spooler (`hippo-print`); the
@@ -533,6 +545,15 @@ impl Render for ReaderView {
                             }
                             return;
                         }
+                        if !modified
+                            && ks.key == "escape"
+                            && this.focus_mode
+                            && this.sel_info.is_none()
+                        {
+                            this.focus_mode = false;
+                            cx.notify();
+                            return;
+                        }
                         if !modified && ks.key == "escape" && this.sel_info.is_some() {
                             this.sel_info = None;
                             this.sel_page = None;
@@ -550,7 +571,7 @@ impl Render for ReaderView {
                                     this.set_zoom(z, cx);
                                 }
                                 "0" => this.set_zoom(1.0, cx),
-                                "f" => {
+                                "f" if !ks.modifiers.shift => {
                                     this.find_open = true;
                                     cx.notify();
                                 }
@@ -655,6 +676,39 @@ impl Render for ReaderView {
                                                 this.set_spread(on, cx);
                                             }))
                                             .child(if self.spread { "1-page" } else { "2-page" }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("reader-focus")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(if self.focus_mode {
+                                                theme().overlay(0.18)
+                                            } else {
+                                                theme().overlay(0.0)
+                                            })
+                                            .hover(|s| s.bg(theme().overlay(0.10)))
+                                            .tip_with_hint(
+                                                if self.focus_mode {
+                                                    "Exit focus mode"
+                                                } else {
+                                                    "Enter focus mode"
+                                                },
+                                                "Ctrl+Shift+F",
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.focus_mode = !this.focus_mode;
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                svg()
+                                                    .path(crate::icons::icon("focus"))
+                                                    .w(px(16.0))
+                                                    .h(px(16.0))
+                                                    .text_color(theme().text),
+                                            ),
                                     )
                                     .child(
                                         div()

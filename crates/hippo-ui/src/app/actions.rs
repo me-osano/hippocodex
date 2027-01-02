@@ -670,6 +670,7 @@ impl AppView {
             && let Some(tab) = self.tabs.iter().find(|t| t.id == id)
         {
             match &tab.view {
+                TabView::Reader(e) => e.update(cx, |v, _| v.set_focus_mode(false)),
                 TabView::Notes(e) => e.update(cx, |v, _| v.set_focus_mode(false)),
                 TabView::NotesWorkspace(w) => {
                     if let Some(ed) = w.read(cx).editor_entity() {
@@ -683,7 +684,8 @@ impl AppView {
         self.focus_tab_id = None;
     }
 
-    /// Ctrl+Shift+F: toggle focus mode on the active notes surface.
+    /// Ctrl+Shift+F: toggle focus mode on the active document surface
+    /// (notes editor/workspace or PDF reader — Tauri eligibility).
     pub(super) fn toggle_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.focus_mode {
             self.exit_focus_mode(cx);
@@ -691,6 +693,14 @@ impl AppView {
             return;
         }
         let flipped = match &self.tabs[self.tabs.active].view {
+            TabView::Reader(e) => {
+                let on = !e.read(cx).focus_mode();
+                e.update(cx, |v, cx| {
+                    v.set_focus_mode(on);
+                    cx.notify();
+                });
+                true
+            }
             TabView::Notes(e) => {
                 let on = !e.read(cx).focus_mode();
                 e.update(cx, |v, cx| {

@@ -519,15 +519,16 @@ impl Render for AppView {
         // mirrors it to hide titlebar/sidebar.
         {
             let active_id = self.tabs[self.tabs.active].id;
-            let note_focus = match &self.tabs[self.tabs.active].view {
+            let surface_focus = match &self.tabs[self.tabs.active].view {
+                TabView::Reader(e) => e.read(cx).focus_mode(),
                 TabView::Notes(e) => e.read(cx).focus_mode(),
                 TabView::NotesWorkspace(w) => w.read(cx).focus_mode(cx),
                 _ => false,
             };
-            if note_focus && !self.focus_mode {
+            if surface_focus && !self.focus_mode {
                 self.focus_mode = true;
                 self.focus_tab_id = Some(active_id);
-            } else if self.focus_mode && self.focus_tab_id == Some(active_id) && !note_focus {
+            } else if self.focus_mode && self.focus_tab_id == Some(active_id) && !surface_focus {
                 self.focus_mode = false;
                 self.focus_tab_id = None;
             }
