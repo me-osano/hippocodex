@@ -16,6 +16,12 @@ const NOTES_LIST_DEFAULT_WIDTH: f32 = 340.0;
 pub(super) struct NotesWorkspace {
     store: Arc<Mutex<Store>>,
     pub(super) focus: FocusHandle,
+    /// The search field's own focus handle. Sharing `focus` with the
+    /// workspace shell/resizer breaks GPUI's focus path: keydown then
+    /// dispatches to the shell element, so the search div's
+    /// on_key_down (backspace/delete/arrows) never fires while IME
+    /// typing still works.
+    pub(super) search_focus: FocusHandle,
     list_scroll: ScrollHandle,
     list_width: f32,
     list_visible: bool,
@@ -57,6 +63,7 @@ impl NotesWorkspace {
         Self {
             store,
             focus: cx.focus_handle(),
+            search_focus: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
             list_width,
             list_visible,
@@ -344,6 +351,7 @@ impl Render for NotesWorkspace {
                 .child(
                     div()
                         .id("notes-search")
+                        .debug_selector(|| "notes-search".to_owned())
                         .h(px(32.0))
                         .px_2()
                         .py_1()
@@ -351,7 +359,7 @@ impl Render for NotesWorkspace {
                         .border_1()
                         .border_color(theme().overlay(0.12))
                         .bg(theme().overlay(0.04))
-                        .track_focus(&self.focus)
+                        .track_focus(&self.search_focus)
                         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                             search_input::handle_key_down(this, event, window, cx);
                         }))
@@ -599,6 +607,63 @@ mod tests {
         assert_eq!(filtered[0].title, "First line title");
         assert_eq!(selected, Some(note.id));
         assert!(has_editor);
+
+        drop(workspace);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[gpui::test]
+    fn notes_search_backspace_and_delete_edit_at_cursor(cx: &mut TestAppContext) {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "hippo-notes-search-keys-{}-{stamp}",
+            std::process::id()
+        ));
+        let store = Arc::new(Mutex::new(Store::open(&root).unwrap()));
+        let store_for_view = store.clone();
+        let (workspace, cx) = cx.add_window_view(move |window, cx| {
+            let view = NotesWorkspace::new(store_for_view, cx);
+            window.focus(&view.focus_handle(), cx);
+            view
+        });
+
+        let bounds = cx
+            .debug_bounds("notes-search")
+            .expect("search field is rendered");
+        cx.simulate_click(
+            point(bounds.left() + px(12.0), bounds.top() + px(10.0)),
+            Modifiers::default(),
+        );
+        cx.simulate_input("needle");
+        workspace.read_with(cx, |view, _| {
+            assert_eq!(view.query, "needle");
+            assert_eq!(view.query_cursor, 6);
+        });
+
+        cx.simulate_keystrokes("backspace");
+        workspace.read_with(cx, |view, _| {
+            assert_eq!(view.query, "needl");
+            assert_eq!(view.query_cursor, 5);
+        });
+
+        cx.simulate_keystrokes("left");
+        cx.simulate_keystrokes("left");
+        cx.simulate_keystrokes("delete");
+        workspace.read_with(cx, |view, _| {
+            assert_eq!(view.query, "neel", "delete removes the char at the cursor");
+            assert_eq!(view.query_cursor, 3);
+        });
+
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_keystrokes("backspace");
+        workspace.read_with(cx, |view, _| {
+            assert_eq!(view.query, "", "backspace deletes the selection");
+            assert_eq!(view.query_cursor, 0);
+        });
 
         drop(workspace);
         drop(store);

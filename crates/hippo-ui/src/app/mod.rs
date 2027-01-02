@@ -289,6 +289,10 @@ pub struct AppView {
     list_scroll: ScrollHandle,
     home_scroll: ScrollHandle,
     focus: FocusHandle,
+    /// Library search field's own focus handle (see NotesWorkspace:
+    /// sharing `focus` with the app root breaks keydown dispatch to
+    /// the search field's on_key_down).
+    pub(super) query_focus: FocusHandle,
     status: Option<String>,
     /// Last watched-folder poll (60 s cadence, driven from render).
     last_watch_poll: Option<std::time::Instant>,
@@ -393,6 +397,7 @@ impl AppView {
             list_scroll: ScrollHandle::new(),
             home_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            query_focus: cx.focus_handle(),
             status: None,
             last_watch_poll: None,
             tab_scroll: ScrollHandle::new(),
@@ -986,6 +991,17 @@ mod tests {
             assert_eq!(view.note_hits.len(), 1);
             assert_eq!(view.note_hits[0].note_id, matching_note_id);
             assert_eq!(view.notes_list.len(), 2);
+        });
+
+        // Backspace/delete edit at the cursor (dedicated query focus
+        // handle: sharing the app-root handle breaks keydown dispatch).
+        cx.simulate_keystrokes("backspace");
+        cx.simulate_keystrokes("left");
+        cx.simulate_keystrokes("left");
+        cx.simulate_keystrokes("delete");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.query, "neel");
+            assert_eq!(view.query_cursor, 3);
         });
 
         drop(view);

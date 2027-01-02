@@ -676,7 +676,7 @@ impl SearchInputModel for AppView {
     }
 
     fn search_focus(&self) -> FocusHandle {
-        self.focus.clone()
+        self.query_focus.clone()
     }
 
     fn search_marked_range(&self) -> Option<Range<usize>> {
@@ -729,7 +729,7 @@ impl SearchInputModel for NotesWorkspace {
     }
 
     fn search_focus(&self) -> FocusHandle {
-        self.focus.clone()
+        self.search_focus.clone()
     }
 
     fn search_marked_range(&self) -> Option<Range<usize>> {

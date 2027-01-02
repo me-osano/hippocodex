@@ -867,7 +867,7 @@ impl AppView {
                     .border_1()
                     .border_color(theme().overlay(0.15))
                     .bg(theme().overlay(0.08))
-                    .track_focus(&self.focus)
+                    .track_focus(&self.query_focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         search_input::handle_key_down(this, event, window, cx);
                     }))
