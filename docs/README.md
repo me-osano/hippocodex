@@ -1,7 +1,9 @@
 # Hippocodex v2 — documentation index
 
-Status: **implemented through M1/M2** (reader, library/store, CLI, notes
-engine + view, formats text extraction, theme tokens, bench baseline).
+Status: **implemented through M1/M2, well into M3/M4** (reader, library/store,
+CLI, notes engine + view + workspace, formats text extraction, theme
+tokens + bundled fonts, bench baseline). Cross-project evidence and the
+M6 convergence backlog: [`COMPARISON.md`](COMPARISON.md) (2027-01-02).
 This directory remains the canonical design record for the GPUI + Hayro/lopdf
 rebuild; [`../TODO.md`](../TODO.md) is the live status checklist.
 
@@ -18,6 +20,7 @@ rebuild; [`../TODO.md`](../TODO.md) is the live status checklist.
 | 7 | [TESTING.md](TESTING.md) | Fixture oracle, test layers, fuzzing, CI gates |
 | 8 | [RELEASING.md](RELEASING.md) | Packaging, signing, updates, versioning |
 | 9 | [NOTESEDITOR.md](NOTESEDITOR.md) | Structured notes engine (`hippo-notes`): doc model, transactions, Markdown adapters, build order (ADR-0004) |
+| 10 | [COMPARISON.md](COMPARISON.md) | Deep comparison vs Hippocodex v1 (Tauri) and Kitab at current HEADs: evidence table, findings, prioritised recommendations feeding TODO M6 |
 
 Project-level: [`../ROADMAP.md`](../ROADMAP.md) (phases + exit criteria),
 [`../TODO.md`](../TODO.md) (actionable checklist).
