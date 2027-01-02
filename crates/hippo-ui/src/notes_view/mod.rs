@@ -200,6 +200,7 @@ fn note_title_for(doc: &Document, fallback: Option<&str>) -> String {
 }
 
 mod render;
+mod slash;
 mod text_input;
 
 impl NotesView {
