@@ -11,11 +11,23 @@ criteria only; the actionable checklist is [`TODO.md`](TODO.md).
 | **M3 — Docs & notes** | Markdown viewer + split editor, EPUB/TXT reflow view, versioned notes (Markdown canonical, attachments, history), marks overlay + lopdf annotated-copy export | Notes survive restart + revision conflicts tested; marks export re-parses clean in Hayro; hostile-Markdown fixture suite passes |
 | **M4 — Tools & CLI** | `hippo` CLI (`info/text/markdown/search/merge/split/rotate/render/...`, `--json`), lopdf tools, bundle v2 export/import, reading stats, print (OS dialog) | CLI golden tests; input-never-mutated proven; bundle tamper tests pass; agent-skill file shipped |
 | **M5 — Release** | Linux (.deb/.tar.gz/AppImage) + macOS dmg + Windows zip/installer, SHA256SUMS, manual update check, clean-machine install tests per platform | RELEASING.md checklist complete on a real tag; unsigned status (if any) documented honestly |
+| **M6 — Convergence & trust** | Hippobundle v1→v2 importer [H], oracle corpus + differential harness [K], per-char text Device + XY-cut selection, search stages (chunking/typo/eval) [H], fuzz campaigns, window-level bench + nightly regression gate, live GUI pass, signing-key custody doc | A Tauri v1 bundle restores cleanly into v2 (test); oracle corpus ≥80 fixtures green in CI; bench nightly wired (or budgets deleted); SECURITY.md reporting live. See `docs/COMPARISON.md` |
 | **P2 (post-M5)** | Vault encryption, OCR evaluation, PDF signing (clean-room), TTS, i18n content, CBZ, accessibility pass, self-updater | Each gets its own ADR before work starts (see FEATURES.md re-entry criteria) |
+
+Status at 2027-01-02 (evidence in `docs/COMPARISON.md`): M0 done. M1
+code-complete; exit criteria *not* yet fully met — oracle corpus is still
+the 15-fixture spike set, bench is engine-only (no window-level harness),
+first hosted CI run unrecorded. M2 exit criteria met (round-trip +
+tamper tests, 10k search 39 ms recorded; only migration v1→v2 exists so
+far). M3 largely shipped ahead of its checkboxes (notes engine/view,
+marks highlight + lopdf export; reflow viewers, attachments UI, history
+UI, marks pane owed). M4 CLI/bundle/print(Unix) shipped; GUI tools
+workspace deliberately absent (CLI-first). M5 not started. M6 added by
+the comparison review: importer, oracle, fuzz, window bench, custody.
 
 ## v1.0 criteria (all must hold; no claiming “1.0” earlier)
 
-- M1–M5 exit criteria met and bench budgets verified on ≥2 platforms.
+- M1–M6 exit criteria met and bench budgets verified on ≥2 platforms.
 - Stored-DB migration path proven from M2 schema v1 → current.
 - Security checklist (SECURITY.md caps/guards) covered by fuzz + oracle tests.
 - At least one signed distribution channel (Store or notarised dmg/installer),

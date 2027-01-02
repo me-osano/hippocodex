@@ -18,7 +18,7 @@ Canonical design: [`docs/`](docs/README.md) · Phases: [`ROADMAP.md`](ROADMAP.md
 - [x] `hippo-ui`: window/tabs shell, virtualised reader (soft-preview→sharp tiles, byte-LRU), TOC/thumbnails/bookmarks sidebar, find bar, stale-bitmap-on-zoom, two-page spread
 - [x] `hippo-bench` v0: engine open/render/scroll/extract timings; first baseline in `docs/perf/baseline.json` (all within budget). Idle-CPU/window harness still owed
 - [x] CI on PRs: fmt, clippy `-D warnings`, tests, `cargo deny` **incl. advisories** (scoped ignores in deny.toml), source-hygiene script (theme-only colours, file-size budget — SPDX headers not adopted); Linux/macOS/Windows matrix in `.github/workflows/ci.yml`. First hosted green run still owed (not yet recorded)
-- [ ] Fuzz targets v0: hayro-render entry, lopdf round-trip; nightly campaign wiring (corpus committed)
+- [ ] Fuzz targets v0: hayro-render entry, lopdf round-trip; nightly campaign wiring (corpus committed) — full target list + campaign discipline in M6 below [H: Tauri ships 5 targets; compile-only coverage is not campaign coverage]
 
 ## M2 — Library & store
 
@@ -26,17 +26,24 @@ Canonical design: [`docs/`](docs/README.md) · Phases: [`ROADMAP.md`](ROADMAP.md
 - [x] Import (dialog + drag-drop), collections/tags (canonicalised), trash — library UI wired to store
 - [x] Watched folders (poll-import every 60 s while running, hash-deduped; no sync-delete)
 - [ ] Trash undo
-- [x] Library search UI w/ provenance snippets (typo fallback still owed)
+- [x] Library search UI w/ provenance snippets (typo fallback + chunk provenance owed — M6 search stages [H])
 - [x] Reading state persistence (page+zoom); single-instance argv forwarding (Unix socket)
 - [x] Perf smoke: 1k/10k-doc search suites (ignored; release-verified search 39 ms @10k, import ~9 ms/doc)
 
 ## M3 — Markdown, notes, marks
 
-- [ ] `hippo-md`: pulldown-cmark → sanitised block tree, syntax highlighting; split edit/preview; external-reload detection (standalone-file viewer; notes editing is `hippo-notes` below)
-- [ ] `hippo-notes` per NOTESEDITOR.md §11 phases (0 spike vs gpdoc → 1 headless core → 2 text view → 3 block widgets → 4 host UI → 5 Markdown hardening); store side (body_json/revisions/FTS) already landed in M2
-- [ ] EPUB/TXT reflow viewer (guarded parsers); CSV/TSV table view; docx/xlsx/pptx text extraction into FTS
-- [ ] Versioned notes: revision-checked autosave, attachments (blobs), history UI
-- [ ] Marks: selection→highlight/underline/strike/squiggle + note; Marks pane; lopdf live-annotation + flattened export
+- [x] `hippo-md`: pulldown-cmark → sanitised block tree, syntax highlighting shipped; standalone `.md` opens as an ephemeral structured view (read-only snapshot), library `.md` edits via linked note (evolved from the split edit/preview plan — the notes editor *is* the edit surface)
+- [ ] External-reload detection for disk-opened files (Kitab live-reload pattern [K]: mtime poll off-thread, reload in place, never clobber edit state)
+- [x] `hippo-notes` phases 1–4 shipped: headless core (doc/schema/steps/history), GPUI text view with IME text input, block widgets (paragraphs/headings/lists/tasks/code/blockquote/divider/tables), host UI (tabs + notes workspace with resizable list, search, slash menu); store side (body_json/revisions/FTS) landed in M2
+- [ ] `hippo-notes` phase 5 hardening: frontmatter preservation, unsupported-HTML round-trip policy; callout/math/Mermaid nodes stay P2 (FEATURES re-entry criteria)
+- [ ] EPUB/TXT reflow viewer (today: text-only ephemeral view); CSV/TSV table view
+- [x] docx/xlsx guarded text extraction into FTS (`hippo-formats`)
+- [ ] pptx text extraction into FTS (Tauri indexes per-slide [H]; v2 has no pptx parser yet)
+- [x] Versioned notes: revision-checked autosave shipped
+- [ ] Notes image attachments: store + bundle side shipped (`note_attachments`, blobs); insert UI (drag/drop, paste, toolbar) owed [H pattern: app-private attachment store, never relative paths]
+- [ ] Notes version-history UI (store API exists; restore-as-new-version like Tauri §4.5) and crash-recovery snapshots for the autosave debounce window [H §4.4]
+- [x] Marks: selection→highlight creation + lopdf live-annotation export (CLI + library annotate) shipped
+- [ ] Marks: underline/strike/squiggle creation UI (core kinds exist), Marks pane (list/jump/delete/recolour), flattened annotated-copy export
 
 ## M4 — Tools, CLI, bundle
 
@@ -50,6 +57,21 @@ Canonical design: [`docs/`](docs/README.md) · Phases: [`ROADMAP.md`](ROADMAP.md
 - [ ] release.yml: Linux .deb/.tar.gz/AppImage, macOS .dmg, Windows zip+installer; SHA256SUMS; clean-machine install tests
 - [ ] Manual update check (Settings→About), opt-in only; signing-key custody doc before any updater
 - [ ] CHANGELOG.md, NOTICE (deps + Kitab clean-room acknowledgement), PRIVACY.md if any network surface exists
+
+## M6 — Convergence & trust (from the 2027-01-02 comparison, `docs/COMPARISON.md`)
+
+- [ ] ADR: positioning (does v2 replace Tauri?) + GPUI-line decision (stay on the `gpui-pre` snapshot + `gpui-pdf` fork with upgrade rehearsals, or converge toward Kitab's crates.io line) — decide before the UI grows further; either way rehearse the fork exit ramp (own Hayro adapter) annually
+- [ ] Hippobundle v1 → v2 importer [H]: streaming import with entry allowlist + hash verification (Tauri bundle safety model, its LIBRARY.md §7), schema mapping for documents/notes/marks/bookmarks/collections/tags/reading state; success = clean-workspace restore from a real Tauri v1 bundle fixture + tamper tests. Without this, Tauri users cannot migrate — say so in the README until it lands
+- [ ] Oracle corpus expansion [K pattern, fresh fixtures]: `MANIFEST.md` + `expected.json` per fixture from independent tools (MuPDF/PDFium/pyHanko in harness only, never shipped), ≥80 fixtures incl. damaged/encrypted/forms/RTL-CJK/oversized/hostile-Markdown; differential engine job (Hayro vs MuPDF/PDFium page counts/dims/text hashes/outline) informational until the per-char Device lands
+- [ ] Per-char text Device in the `gpui-pdf` fork: char boxes + char offsets → selection quote-anchoring and FTS char provenance; column-aware selection/copy (recursive XY-cut ordering [H TODO 1.4 pattern, Tauri shipped]) — hardest open reader item, blocks search-provenance honesty
+- [ ] Search stages [H, walk Tauri SEARCH.md ladder]: structure-aware chunking (≤1200 chars) with page+char provenance and parser-version stamps on `page_texts` (schema v3 candidate); typo tolerance only-on-miss (trigram candidates + bounded edit distance); field/phrase query syntax; synthetic eval harness (recall@k/MRR/latency, ignored perf suites promoted to a recorded baseline); engine gate: revisit Tantivy-class only on a measured FTS5 deficit (Tauri gate evaluated 2026-12-13, FTS5 retained)
+- [ ] Fuzz targets + nightly campaigns [H]: guarded-ZIP, office parsers, Hayro-render entry, lopdf write round-trip, bundle envelope, FTS query parser; corpus committed, crashes become regression fixtures same day (SECURITY.md honesty rule: compile coverage ≠ campaign coverage)
+- [ ] Window-level bench [K]: external black-box harness (fresh profile, timed outside the process) for startup-to-first-page, idle CPU, scroll frame percentiles, find-first-hit; nightly job failing on >10% median regression vs last main (Kitab PLAN §6.4 — wire it or delete the promise, PERFORMANCE.md)
+- [ ] Live GUI pass [H discipline]: malformed/textless/wrong-extension files, annotation persistence click-through, tabs/session restore, watched folders, print (Unix), notes/settings/palette flows — record date + build + result in `docs/perf/` or TESTING.md log; unit-verified is not click-verified
+- [ ] Notes completion [H §4.4–4.6]: crash-recovery snapshots; external-change detection for linked notes (hash compare before overwrite); notes outline sidebar (headings, click-to-jump); word/char count in status; export note as Markdown file from the editor
+- [ ] Release hardening [H+K]: first hosted CI green run recorded in RELEASING.md; `CHANGELOG.md` (Keep a Changelog, source of truth for release notes); signing-key custody doc written *before* any key is generated (Tauri RELEASING custody/sanitisation lessons); clean-machine install tests per platform incl. file associations + bundle-v2 restore on a clean install; SBOM/reproducible-build evaluation at M5
+- [ ] Library indexing parity [H]: background indexing verified for bundle imports + startup scan of unopened PDFs; `rebuild_search_index` diagnostics (CLI + Settings→About); per-page extraction quality + parser version surfaced in library detail
+- [ ] Trust/a11y scaffolds [H+K]: SECURITY.md gains Reporting + Supported-versions sections; keyboard-only audit (Settings/Library/Notes — Tauri §5.1 still-open item); locale-file loading skeleton (`assets/locales/*.json`, en fallback) + completeness-checker script (Kitab pattern) before any translation content; full accessibility pass stays P2-gated (FEATURES)
 
 ## Later (P2 — each needs an ADR first)
 
