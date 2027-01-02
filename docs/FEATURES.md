@@ -36,7 +36,7 @@ ARCHITECTURE.md principle 6.
 | Reading stats (today/week, streak) | K | Store session intervals; UI bar chart |
 | CLI beyond tools: `info/text/markdown/search/render/pages/sign-verify` | K | `--json`, stable exit codes; agent skill file |
 | Hippobundle v2 export/import (unencrypted first) | H | Shipped; encrypted variant later (v1 used SQLCipher separately — do not repeat that coupling early) |
-| Hippobundle **v1 → v2 importer** | H | **P0 migration path** (M6): Tauri users' libraries are schema-v14/Hippobundle-v1; without an importer v2 cannot ask them to switch. Streaming, allowlist + hash-verify per H's bundle safety model |
+| Hippobundle **v1 → v2 importer** | H | **Dropped (owner decision 2027-01-02)**: Tauri was lightly used — no libraries to migrate. Fresh start: port best features/logic natively (see COMPARISON.md). Re-enter only if v1 gains users |
 | CSV/TSV table viewer, DOCX/XLSX/PPTX text search+preview | H | Guarded parsers; PPTX native drawn slides deferred (below) |
 | Print via OS dialog | K pattern | `hippo-print` crate: whole-document CUPS (`lp`, argv only) on Unix + Ctrl+P landed; Windows system-dialog path owed |
 

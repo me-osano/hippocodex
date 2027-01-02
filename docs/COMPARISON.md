@@ -56,11 +56,12 @@ and behaviour only, clean-room reimplementation, per ADR-0002), **[N]** new.
    ahead on exactly the provenance story v2 wants to tell. The 15-fixture
    self-generated corpus cannot surface fidelity losses; Kitab's oracle
    model (`MANIFEST.md` + `expected.json` from independent tools) can.
-3. **No migration path from v1.** Tauri schema v14/Hippobundle v1 vs v2
-   schema v2/Hippobundle v2 are mutually unintelligible; v2 users-to-be
-   must re-import by hand. Tauri's own docs flag old-app bundle
-   compatibility (LIBRARY §11.5) as proposed work — the same work v2
-   needs from the other side.
+3. **No migration path from v1 — and none needed (owner decision,
+   2027-01-02).** Tauri was lightly used; there are no user libraries to
+   migrate. v2 is a fresh start that ports the *best features and logic*
+   from both predecessors natively (Tauri code reusable MIT/Apache;
+   Kitab patterns clean-room), rather than preserving v1 data
+   compatibility. The importer recommendation below is therefore dropped.
 4. **Delivery infrastructure is v2's emptiest quadrant.** No release
    workflow, `packaging/` is a README, first hosted CI run still
    unrecorded (in-repo debt both predecessors also carried — v1 TODO
@@ -94,11 +95,11 @@ and behaviour only, clean-room reimplementation, per ADR-0002), **[N]** new.
 
 ## Recommendations (prioritised; sequenced in TODO.md M6)
 
-- **P0 — Convergence decision + importer [H].** ADR: does v2 replace
-  Tauri? If yes, Hippobundle v1→v2 importer (streaming, hash-verified,
-  entry allowlist — Tauri bundle import safety model, LIBRARY §7.3) is
-  the flagship M6 item; schema-v14→v2 document mapping for
-  notes/marks/bookmarks/collections. Until decided, say so in README.
+- **P0 — Convergence decision (importer dropped).** ADR: v2 is the
+  fresh Hippocodex; Tauri remains the reference parts bin (its storage
+  was lightly used — no Hippobundle v1 importer, no schema-v14 mapping).
+  Port best features/logic natively, sequenced in TODO M6. Remaining
+  decision: GPUI line (snapshot+fork vs converge with Kitab).
 - **P0 — Oracle corpus + differential harness [K pattern, N code].**
   Grow fixtures toward Kitab's MANIFEST/expected.json model (fresh
   generation, ≥80 by M2-exit standards in TESTING.md), with a
