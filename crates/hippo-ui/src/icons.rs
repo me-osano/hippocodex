@@ -42,8 +42,28 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/arrow-down.svg"),
     ),
     (
+        "icons/arrow-left-from-line.svg",
+        include_bytes!("../../../assets/icons/arrow-left-from-line.svg"),
+    ),
+    (
+        "icons/arrow-left-to-line.svg",
+        include_bytes!("../../../assets/icons/arrow-left-to-line.svg"),
+    ),
+    (
         "icons/arrow-left.svg",
         include_bytes!("../../../assets/icons/arrow-left.svg"),
+    ),
+    (
+        "icons/arrow-right-from-line.svg",
+        include_bytes!("../../../assets/icons/arrow-right-from-line.svg"),
+    ),
+    (
+        "icons/arrow-right-left.svg",
+        include_bytes!("../../../assets/icons/arrow-right-left.svg"),
+    ),
+    (
+        "icons/arrow-right-to-line.svg",
+        include_bytes!("../../../assets/icons/arrow-right-to-line.svg"),
     ),
     (
         "icons/arrow-right.svg",
@@ -146,6 +166,10 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/collapse.svg"),
     ),
     (
+        "icons/contact.svg",
+        include_bytes!("../../../assets/icons/contact.svg"),
+    ),
+    (
         "icons/contrast.svg",
         include_bytes!("../../../assets/icons/contrast.svg"),
     ),
@@ -218,6 +242,10 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/file-archive.svg"),
     ),
     (
+        "icons/file-code.svg",
+        include_bytes!("../../../assets/icons/file-code.svg"),
+    ),
+    (
         "icons/file.svg",
         include_bytes!("../../../assets/icons/file.svg"),
     ),
@@ -286,6 +314,10 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/keyboard.svg"),
     ),
     (
+        "icons/letter-b.svg",
+        include_bytes!("../../../assets/icons/letter-b.svg"),
+    ),
+    (
         "icons/line-height.svg",
         include_bytes!("../../../assets/icons/line-height.svg"),
     ),
@@ -296,6 +328,22 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "icons/link.svg",
         include_bytes!("../../../assets/icons/link.svg"),
+    ),
+    (
+        "icons/list-check.svg",
+        include_bytes!("../../../assets/icons/list-check.svg"),
+    ),
+    (
+        "icons/list-checks.svg",
+        include_bytes!("../../../assets/icons/list-checks.svg"),
+    ),
+    (
+        "icons/list-ordered.svg",
+        include_bytes!("../../../assets/icons/list-ordered.svg"),
+    ),
+    (
+        "icons/list-todo.svg",
+        include_bytes!("../../../assets/icons/list-todo.svg"),
     ),
     (
         "icons/list.svg",
@@ -314,6 +362,10 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/log.svg"),
     ),
     (
+        "icons/logs.svg",
+        include_bytes!("../../../assets/icons/logs.svg"),
+    ),
+    (
         "icons/markdown.svg",
         include_bytes!("../../../assets/icons/markdown.svg"),
     ),
@@ -328,6 +380,10 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "icons/menu.svg",
         include_bytes!("../../../assets/icons/menu.svg"),
+    ),
+    (
+        "icons/mic.svg",
+        include_bytes!("../../../assets/icons/mic.svg"),
     ),
     (
         "icons/minus.svg",
@@ -506,6 +562,10 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/typography.svg"),
     ),
     (
+        "icons/underline.svg",
+        include_bytes!("../../../assets/icons/underline.svg"),
+    ),
+    (
         "icons/undo.svg",
         include_bytes!("../../../assets/icons/undo.svg"),
     ),
@@ -536,6 +596,10 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "icons/whole-word.svg",
         include_bytes!("../../../assets/icons/whole-word.svg"),
+    ),
+    (
+        "icons/width.svg",
+        include_bytes!("../../../assets/icons/width.svg"),
     ),
     (
         "icons/win-max.svg",
