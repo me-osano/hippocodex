@@ -1,6 +1,6 @@
-
 use super::*;
 use gpui::{Modifiers, TestAppContext, point};
+use hippo_notes::Mark;
 
 #[gpui::test]
 fn toolbar_mark_action_preserves_selection_and_supports_undo(cx: &mut TestAppContext) {
